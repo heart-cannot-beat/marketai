@@ -2,6 +2,183 @@
 
 日期：2026-10-17。生产入口：[MarketAI](https://marketai-web-production.up.railway.app)。
 
+## 新开头上线（ADR 0018、ADR 0019）
+
+本节写上线要做什么、打开后怎样确认、出问题怎样关回去。2026-11-30 先按 main `802c545` 整理，当时 #289 还没合并、开关还关着；同一天开关打开后，按 main `b30ec96` 补上了“现状”和“上线进度”。核对时看了 Railway 控制台、生产的公开页面和首批报价接口，没有连生产库。生产上的证据（工作区、产品、截图、首批编号）放私有仓库 `marketai-ops`，不进本仓库。
+
+- **范围。**
+  - 第 1 步（依赖图 [#187](https://github.com/heart-cannot-beat/marketai/issues/187)）：贴链接 → 广告想法 → 核对 → 下载。验收见[第 1 步验收记录](ads-first-step-1-acceptance.md)。
+  - 第 2 步（依赖图 [#245](https://github.com/heart-cannot-beat/marketai/issues/245)）：留下的广告 → 拿去测试 → 广告包 → 传回报表 → 看结果、测试记录。验收见[第 2 步验收记录](ads-first-step-2-acceptance.md)。
+  - 之后的修复：#286（修 #285，连点“留下这张”少算一张）、#288（修 #268，GPT-Image 出的 4:5 图真的是 4:5）、#289（修 #267，整理事实被拒时自动重来一次）。
+  - 不含第 3 步：产品里的“结论”仍然链到改版前的测试页。
+- **现状（2026-11-30）。** 开关已经在生产上打开，所有工作区的用户都看到新开头；改版前的营销测试在左边栏“更多功能 → 改版前的测试”。
+  - 生产跑的是 main `b30ec96`（#289）：Railway 上 web、api、worker 在线，Release 服务执行完成；worker 当前生效的部署是这个提交，api 的首批报价已是 7 步。
+  - 开关是在 Railway 的 web 服务上加 `NEXT_PUBLIC_MARKETAI_ADS_FIRST=true`、重新构建后打开的，api、worker 和其他变量都没动。生产登录页加载的公开脚本里，开关从 `adsFirstEnabled:!1` 变成了 `adsFirstEnabled:!0`。
+  - 开关是全站统一的，没有只给一个工作区先开的办法，所以第 5 步“告诉用户之前先走一遍”做不到：打开那一刻起，用户就都能看到。
+  - 上线顺序走到哪一步、还差什么，见“上线进度”。
+- **来源。** 第 1 步的上线清单原来写在 [#204 的评论](https://github.com/heart-cannot-beat/marketai/issues/204)里，第 2 步的写在第 2 步验收记录的最后。本节把两份合在一起，按 #289 改了最高费用的算法，并补上迁移和回滚。
+
+### 迁移
+
+12 个迁移随各自的 PR 合并，由 Release 服务自动执行。库的 head 是 `zzw250a1b2c3`；#286、#288、#289 都没有迁移。
+
+| 迁移 | Issue | 合并提交 | 做了什么 |
+| --- | --- | --- | --- |
+| `zzm189a1b2c3` | #189 | `dc58f7f` | `marketing_projects` 加 `flow`（默认 `plan_first`）、`market`、`ad_language`、`ideas_json`；新表 `marketing_ad_keeps` |
+| `zzn193a1b2c3` | #193 | `698b695` | 新表 `marketing_first_batches`；给 Worker 加 16 项现有表的权限 |
+| `zzo197a1b2c3` | #197 | `2fd4fb8` | `marketing_ai_qc_calls` 的 `round_id` 改为可空，加 `project_id` 和两条 CHECK |
+| `zzp198a1b2c3` | #198 | `30852b5` | 新表 `marketing_ideas_export_records` |
+| `zzq200a1b2c3` | #200 | `f1076e0` | `marketing_feedback_drafts`、`marketing_image_edits` 的 `round_id` 改为可空，加 `project_id`；新表 `marketing_ideas_uploads` |
+| `zzr233a1b2c3` | #233 | `d83bdf7` | 新表 `marketing_product_photos`；`reference_objects` 加一条唯一约束 |
+| `zzs241a1b2c3` | #241 | `0f0e008` | 只加授权：Worker 读 `workspace_provider_bindings` |
+| `zzt247a1b2c3` | #247 | `07d9a41` | `marketing_projects` 加 `source_project_id` 和一条只约束 `ads_test` 行的 CHECK |
+| `zzu253a1b2c3` | #253 | `a5cd68a` | 新表 `marketing_round_schedule_changes` |
+| `zzv254a1b2c3` | #254 | `8fad842` | 新表 `marketing_round_deviations` |
+| `zzv252a1b2c3` | #252 | `d1b0c9b` | `marketing_ad_bindings` 加 `replaces_id`、`removed`、`actor_id`；唯一约束换成只约束首条记录的部分唯一索引 |
+| `zzw250a1b2c3` | #250 | `30934ee` | `marketing_qc_reviews.quality_review_id` 改为可空 |
+
+- 链的顺序是 `zzv254` 在 `zzv252` 之前（看各文件的 `down_revision`），和 Issue 号的顺序相反。
+- 新表都开了强制 RLS、带 `tenant_isolation` 策略，授权同步写在 `deploy/postgres/domain-tenant-roles.sql`。
+- 改版前的代码不写这些新列和新 `flow`，各迁移的注释写明了旧版本在迁移期间照常运行。
+- **部署记录。** GitHub 上 Railway 的部署记录里，这 12 个提交都有 `success`，但记录不分服务，不能据此确认 Release 服务执行了迁移；`802c545`（#288）当时也只有一个服务报了 `success`。#289 合并后在 Railway 控制台上核对：`b30ec96` 这一轮 web、api、worker 都在线，Release 服务执行完成。Release 跑的是 `alembic upgrade head`，这个提交的 head 是 `zzw250a1b2c3`，所以库应当在这个版本；没有连生产库直接查 `alembic current`。
+
+### 配置清单
+
+API 和 Worker 两个服务都要配，值一样。
+
+| 用途 | 变量 | 要求 | 缺了会怎样 |
+| --- | --- | --- | --- |
+| 出图 | `OPENAI_IMAGE_MODEL` | 首批用的 OpenAI 图片模型 | — |
+| 出图价格 | `MARKETAI_GENERATION_MAX_COSTS_JSON` | 有这个模型的 `1K` 上限，例如 `{"openai":{"<模型>":{"1K":"<部署报价>"}}}` | 报价是 `price_unavailable`，开始页的按钮点不了 |
+| 策划（整理事实、想主张） | `MARKETAI_PLANNING_PROVIDER` / `_MODEL` / `_MAX_COST_USD` 已经是 `openai` 就不用改；否则加 `MARKETAI_PLANNING_MODELS_JSON` 的 `openai` 条目 | 模型支持 JSON 输出；`max_cost_usd` 大于 0、不超过 10，是部署报价，不是供应商现价 | `planner_not_configured`，开始不了 |
+| 视觉检查（首批的单图检查、第 2 步的“一起看”） | `MARKETAI_MARKETING_QC_PROVIDER` / `_MODEL` / `_MAX_COST_USD` 已经是 `openai` 就不用改；否则加 `MARKETAI_MARKETING_QC_MODELS_JSON` 的 `openai` 条目 | 模型支持图片输入和结构化 JSON；上限的要求同上 | 首批是 `qc_not_configured`，整个开始不了；“拿去测试”的按钮写“这个站点还没把设置配好” |
+| 读产品 | 不用配 | 用 OpenAI 默认的读产品模型，费用上限由代码里的模型登记算出 | — |
+| Meta 写入 | `META_WRITE_ACCESS_TOKEN` | 保持为空；广告由人在 Meta 后台建 | — |
+| 网页开关 | web 服务的 `NEXT_PUBLIC_MARKETAI_ADS_FIRST` | `true` 才打开。它在构建时写进页面（`deploy/railway/Dockerfile.web` 的 ARG），改了要重新构建 | 不设就是关着 |
+
+格式见根目录的 `.env.example`、`docs/development.md`、`docs/product/ai-marketing-planning-slice.md`（“正式 AI 策划配置”）和 `docs/product/ai-marketing-ai-qc.md`。
+
+### 花费上限够不够首批
+
+- **首批最高费用** = 读产品上限 + 策划上限 × 4 + 1K 出图上限 × 6 + 检查上限 × 6。
+  - 策划的 4 次是：整理事实、想主张，以及两者各一次被拒后重新起草的额度（#193、#267）。没用上的额度不收费。
+  - #289 合并之前是 × 3。
+- 报价拿这个总数和工作区的**单次**、24 小时、每期上限逐项比，任何一项不够，开始页就写“这次会超过工作区的花费上限”，按钮点不了。
+- 新工作区默认单次 $5、24 小时 $20、每期 $100。按 `.env.example` 的示例价格（策划 0.10、1K 出图 0.30、检查 0.10），总价约为读产品 + 0.40 + 1.80 + 0.60 ≈ $2.9，单次上限够用。
+- **用生产的真实配置算一遍。** 超过 $5 时，要么调低部署报价，要么调高新工作区的默认单次上限（`MARKETAI_PLATFORM_MAX_PER_OPERATION`，这是另一个决定）。
+- 第 2 步的费用另算：每次“开始测试”的按钮写这一次“一起看”检查的最高费用，用户点一次就是确认。
+
+### 上线顺序
+
+每一步都只能由维护者做：要改 Railway 配置、用真实的 Key、在生产上操作。
+
+1. **确认生产在跑最新的 main。**
+   - 在 Railway 上看 api、worker、web 和 Release 服务都部署到了同一个 main 提交（包含 #289）。
+   - 在领域库上，`alembic current` 是 `zzw250a1b2c3`。
+   - 第 2 步的两张新表 `marketing_round_schedule_changes`、`marketing_round_deviations` 开了 RLS，三种角色的授权和 `deploy/postgres/domain-tenant-roles.sql` 一致。
+2. **按“配置清单”核对 API 和 Worker 的设置**，两边的值要一样。
+3. **先确认报价（开关还关着时就能做，接口不受开关控制）。** 用一个只绑了 OpenAI Key 的测试工作区登录，在浏览器打开 `/api/domain/v1/w/<测试工作区 slug>/marketing/first-batch-quote`。要看到：
+   - `"available": true`；
+   - `maximum_cost` 和上面算的一样；
+   - `steps` 有 7 步，其中包括 `understanding_retry`；
+   - `image_model` 是预期的模型。
+
+   `unavailable_reason` 是什么，就回到第 2 步补什么。
+4. **打开开关。** 在 Railway 的 web 服务上加 `NEXT_PUBLIC_MARKETAI_ADS_FIRST=true`，然后触发重新构建。API 和 Worker 不用动。发布那一刻已经打开、还没刷新的页面，新开头的图会显示不出来，刷新即好（#222）。
+5. **打开后，告诉用户之前，用测试工作区走一遍第 1 步。** 贴一个可以公开的产品页：
+   1. 空工作区打开 `/w/<slug>`，直接是开始页；按钮写“开始 · 最多 $X”，和第 3 步的报价一致。
+   2. 点一次开始，之后不用再点：读产品页依次出现事实、主张，6 张图出来，检查跑完，自动打开广告想法页。
+   3. 全程不出现 `credential_required`、`planner_not_configured`、`qc_not_configured`，也不出现任何错误码或内部编号。
+   4. 下载的图是 1024×1280（4:5）；标题、正文和产品都在图里，没有被裁到（#268）。
+   5. 如果整理事实时有一条引用被拒，首批会自己再起草一次，不停下（#267）。被拒的原因记在领域库 `marketing_planning_calls` 那次调用的 `output_json` 里，`validation_errors` 写明是哪条事实。
+   6. 留下两张 → 只下载图片 → 下载前核对勾完 → 下载到 2 个文件。
+   7. 设置里本月用量增加的金额，不超过按钮上的最高费用。
+   8. 另一个工作区的成员看不到这个产品。
+   9. 已有的营销测试，从左边栏“更多功能 → 改版前的测试”照常打开。
+   10. 如果 Key 所在的 OpenAI 组织还没通过图片模型的验证，出图会停下，读产品页会说明要去 OpenAI 后台处理。这是 OpenAI 的限制，不是故障。
+6. **接着走第 2 步。**
+   1. 留下两张核对过的广告 → 拿去测试 → 三个问题。
+   2. 按钮应写“开始测试 · 最多 $X”，X 大于 0；如果写的是“这个站点还没把设置配好”，回到第 2 步核对视觉检查的配置。
+   3. 点开始 → “一起看”的检查 → 下载广告包。实际花费不超过按钮上的金额。
+7. **几天后，用真实的报表走完第 2 步。**
+   1. 在 Meta 后台用广告包里的广告名建广告。MarketAI 里 Meta 写入保持关闭。
+   2. 投出去以后，导出真实报表传回来：看列名、币种、时区、归因窗口能不能认出来，广告名里的短键能不能自动预填对应。
+   3. 到期后看一次结果；测试记录里列出这次测试和每一份上传。
+
+任何一步不对，就按下面的“回滚”关回去，查清原因、修好以后，从第 3 步重新开始。
+
+### 上线进度
+
+截至 2026-11-30，对照上面的“上线顺序”：
+
+| 步骤 | 状态 | 说明 |
+| --- | --- | --- |
+| 1. 生产在跑最新的 main | 部分确认 | api、worker、web 在线，Release 执行完成，见“迁移”的部署记录。没有连生产库，`alembic current` 和两张新表的 RLS、授权都没有直接查。 |
+| 2. 核对配置 | 由报价间接确认 | 没有逐个看变量。第 3 步的报价可用，说明出图模型、出图价格、策划和视觉检查都已配好，否则报价会写对应的 `unavailable_reason`。 |
+| 3. 先确认报价 | 完成 | 开关关着时，用维护者的工作区看报价：`available: true`，6 步。#289 部署后变成 7 步（含 `understanding_retry`），`maximum_cost` 和“花费上限”的算法一致，开始按钮写“最多 $2.86”，在新工作区默认的单次上限 $5 以内。 |
+| 4. 打开开关 | 完成 | 见“现状”。打开后，登录的工作区首页直接是新的总览页。 |
+| 5. 走第 1 步 | 没走完 | 第一次试跑停在读产品：工作区绑定的 OpenAI Key 已经过期，OpenAI 拒绝了请求，没有收费。页面却写“读到的内容没能整理成产品”，让用户改贴介绍或截图，照做只会再停一次。已开 #291，修复在 PR #292。Key 过期不是新开头的故障；提示写错会误导用户，但不影响数据和计费，所以没有关开关。换一个有效的 Key 后重跑第 5 步。 |
+| 6. 走第 2 步 | 没开始 | 等第 5 步走完。 |
+| 7. 用真实报表走完第 2 步 | 没开始 | 等第 6 步的广告包在 Meta 上投出去。 |
+
+还没处理的已知问题：
+
+- 开始前的报价只检查工作区“有没有” OpenAI Key，不检查它是否还有效。Key 过期时，用户要先点一次开始，读产品停下后才知道（不收费）。要不要在开始前先校验 Key，还没定。
+- #266：没有产品照片时，同一批 6 张图里的产品长得不一样。
+- 第 3 步“结论”还没做，见“范围”。
+
+### 回滚
+
+**先关开关，不动数据。**
+
+1. 把 web 服务的 `NEXT_PUBLIC_MARKETAI_ADS_FIRST` 删掉或设为空，重新构建 web。
+2. 开关只在网页上起作用，后端不受它控制。所有新开头的接口照常挂载，服务端没有对应的开关。关掉以后：
+   - 新开头的页面返回 404：总览、开始页、竞品页，以及产品下的广告想法、产品资料、结论、拿去测试、测试记录（页面带 `adsFirstOnly`，见 `web/lib/workspace-bootstrap.ts`）；
+   - 左边栏换回改版前的功能列表，`/w/{slug}` 落到 `/experiments`；
+   - 改版前的接口看不到新开头的项目：`get_project` 默认只找 `plan_first`，营销测试列表也只列 `plan_first`。按轮次编号操作的接口还认 `ads_test`，但不认 `ads_first`；
+   - 新开头建的产品、广告和测试都留在库里，接口也照常返回；产品本身仍出现在改版前的产品页里（第 1 步上线清单在本地栈核实过）。
+3. 已经开始的首批，会在 Worker 里照常跑完、照常结算。关开关不会中断它，也不会重复收费。
+4. 进行中的测试项目在关掉期间没有页面可看，数据不受影响。重新打开开关以后，可以接着传报表、看结果。
+
+**不回滚 schema。** 生产一旦有了新开头的数据（首批、留下的广告、核对和下载记录、测试项目），就保留表和证据，用前向迁移或修代码来处理。各迁移的 downgrade 如下（逐个读过代码），按执行顺序从 head 往下列：
+
+| 迁移 | downgrade 前先查什么，有行就拒绝 | 检查通过后 |
+| --- | --- | --- |
+| `zzw250a1b2c3` | `marketing_qc_reviews` 里 `quality_review_id` 为空的行 | 把这一列改回 NOT NULL |
+| `zzv252a1b2c3` | `marketing_ad_bindings` 里 `replaces_id` 不为空或 `removed` 的行 | 删三列，恢复原唯一约束。**`actor_id` 会直接丢掉，不检查**；确认人仍留在 `marketing.test_bindings_confirmed` 审计事件里 |
+| `zzv254a1b2c3` | `marketing_round_deviations` 有行 | 删表 |
+| `zzu253a1b2c3` | `marketing_round_schedule_changes` 有行 | 删表 |
+| `zzt247a1b2c3` | `marketing_projects` 里 `flow = 'ads_test'` 的行 | 删 CHECK、索引、外键和列 |
+| `zzs241a1b2c3` | 不查 | 撤销 Worker 读 `workspace_provider_bindings` 的权限 |
+| `zzr233a1b2c3` | `marketing_product_photos` 有行 | 删表和那条唯一约束 |
+| `zzq200a1b2c3` | `marketing_ideas_uploads` 有行；两张表里 `project_id` 不为空的行 | 删表，把 `round_id` 改回 NOT NULL |
+| `zzp198a1b2c3` | `marketing_ideas_export_records` 有行 | 删表 |
+| `zzo197a1b2c3` | `marketing_ai_qc_calls` 里 `project_id` 不为空的行 | 撤销 Worker 的 INSERT，删约束和列，把 `round_id` 改回 NOT NULL |
+| `zzn193a1b2c3` | `marketing_first_batches` 有行 | 撤销 Worker 的 16 项权限后删表。按列授的 `UPDATE (…)` 是按整表撤销的（`privilege.split(" ")[0]`），见下面第三条 |
+| `zzm189a1b2c3` | `marketing_projects` 里 `flow = 'ads_first'` 的行；`marketing_ad_keeps` 有行 | 删表和四列 |
+
+- **事务。** 迁移在一个事务里执行（`migrations/env.py`），有一步拒绝，整条 downgrade 都回滚，库停在原版本。在 PostgreSQL 上，每个带检查的 downgrade 都先关掉本事务的行级安全，免得强制 RLS 让计数变成 0、检查被跳过。
+- **测试。** 9 个迁移在 SQLite 上有“空库能降、有行就拒绝”的测试。`zzn193`、`zzo197` 没有拒绝的测试，`zzs241` 没有直接的测试。没有在 PostgreSQL 上测过任何一条拒绝。
+- **`zzn193` 降级后的 Worker 权限。** 降级把 `resolution_previews`、`spend_guardrails` 上按列授的 UPDATE 按整表撤销。`deploy/postgres/domain-tenant-roles.sql` 在迁移前后都会重新执行，所以降级后 Worker 到底有哪些权限，取决于当时用的是哪一版角色文件。这一条按代码推断，没有演练。
+
+**代码回退**（按代码推断，没有演练）：
+
+- **做法。** 在 Railway 上把 api、worker、web 重新部署到更早的成功部署，库保持在 `zzw250a1b2c3`。
+- **不要让 Release 服务用更早的代码再跑一次。** 旧代码里没有当前库版本的迁移文件，`alembic upgrade head` 会找不到 `zzw250a1b2c3`，Release 会失败。
+- 只是想停掉新开头，关开关就够了，不需要回退代码。
+
+### 已知未覆盖与待分诊
+
+- **只有维护者能验的：**
+  - 用真实的 Key 跑完首批和“一起看”；
+  - 真实的出图供应商用上自己上传的产品照片；
+  - 真实 Meta 导出的报表。
+
+  见“上线顺序”第 5–7 步，以及两份验收记录里标“留给维护者”的条目。
+- **#266（待分诊）：** 没有产品照片时，同一批 6 张图里的产品每张都长得不一样。有照片时没有这个问题；在定下做法之前，可以先请用户上传产品照片。
+- **两步验收时看到、没改的：** 见第 1 步验收记录的“复验时看到、这次没改的”，和第 2 步验收记录的“看到、这次没改的”。
+- **教程：** [新开头教程](../tutorials/ads-first-tutorial.html)的截图是本地栈 Controlled Mock 拍的；`validation.json` 记的是 #259 那一版。
+
 ## Usage 开始记录（#8）
 
 2026-11-12 整理。本节的编号都指本仓库 `heart-cannot-beat/marketai`；本文其余各节的裸编号指 `heart-cannot-beat/marketai-archive`。
