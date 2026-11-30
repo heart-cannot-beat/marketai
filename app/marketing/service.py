@@ -230,6 +230,21 @@ def advance(session, ctx, row, revision, reason, *, allow_call=False, **fields):
 #: The codes ``validate_understanding`` refuses a fact with.
 FACT_ERRORS = ("fact_source_missing", "fact_claim_unsupported")
 
+#: Punctuation that may end a quote although the source does not have it there (#293).
+QUOTE_END = ".。!！?？;；,，:：…"
+
+
+def quoted(quote, source_text):
+    """Whether ``quote`` is one unbroken passage of ``source_text``.
+
+    A page that runs one selling point straight into the next has no period between them, and a model
+    copying one ends it with a period anyway (#293). So punctuation that only ends the quote is let go;
+    any other difference still is one, and a quote of nothing but punctuation stays refused."""
+    if quote in source_text:
+        return True
+    passage = quote.rstrip(QUOTE_END).rstrip()
+    return bool(passage) and passage in source_text
+
 
 def fact_errors(source_text, understanding):
     """Every fact whose quote is not one unbroken passage of ``source_text``, or whose statement claims more
@@ -237,7 +252,7 @@ def fact_errors(source_text, understanding):
     from .claims import unsupported_claims
     errors = []
     for index, fact in enumerate(understanding.facts):
-        if fact.source_quote not in source_text:
+        if not quoted(fact.source_quote, source_text):
             errors.append({"type": "fact_source_missing", "loc": ["facts", index, "source_quote"],
                            "msg": f"事实 {fact.id} 的 source_quote 不是原始资料里连续的一段原文"})
         elif unsupported_claims(fact.statement, fact.source_quote):

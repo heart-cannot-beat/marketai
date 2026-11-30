@@ -137,6 +137,18 @@ def spliced_quote(inputs):
     return drafted
 
 
+def period_added(inputs):
+    """An understanding whose second fact copies a passage the source runs straight on from, and ends it
+    with a period the source does not have there (#293)."""
+    drafted = example_result("understanding", inputs)
+    source = inputs["source_text"]
+    passage = source[:24].rstrip()
+    assert passage in source and f"{passage}." not in source
+    drafted["facts"].append({"id": "f2", "statement": passage, "source_quote": f"{passage}.",
+                             "confirmation": "unconfirmed"})
+    return drafted
+
+
 def understandings(*answers):
     """``planner.example_result`` answering each drafting of the understanding with the next of ``answers``."""
     queue = list(answers)
@@ -625,6 +637,16 @@ class FirstBatchStopTests(FirstBatchFixtures):
         self.assertEqual((progress["understanding_retry_used"], progress["ideas_retry_used"]), (True, False))
         self.assertEqual(self.runs(), 6)
 
+    def test_a_quote_ending_in_a_period_the_source_lacks_is_not_refused(self):
+        # #293: the page ran one selling point into the next; the model ended its quote with a period.
+        with patch("app.marketing.planner.example_result", side_effect=understandings(period_added)):
+            done = self.started_and_drained()
+        self.assertEqual(done["state"], "done", done["attention"])
+        calls = self.calls(done["project_id"])
+        self.assertEqual([(c.kind, c.state) for c in calls], [("understanding", "succeeded"), ("ideas", "succeeded")])
+        self.assertFalse(self.record(done["id"]).progress_json["understanding_retry_used"])
+        self.assertEqual(self.runs(), 6)
+
     def test_an_understanding_refused_twice_stops(self):
         with patch("app.marketing.planner.example_result", side_effect=understandings(spliced_quote, spliced_quote)):
             stopped = self.started_and_drained()
@@ -1086,6 +1108,38 @@ class FactErrorTests(unittest.TestCase):
         self.assertIn("f2", errors[0]["msg"])
         self.assertIn("f3", errors[1]["msg"])
         self.assertEqual(service.fact_errors(self.SOURCE, understanding_of(self.SOURCE)), [])
+
+    #: A product page that runs each selling point straight into the next, with no period between (#293).
+    RUN_ON = ("WORKS WITH EVERY NACS EV – Acme Charge Home fits Model Y (2026) "
+              "HARDWIRED 48A POWER – Delivers 48 A at 240 V. Rated IP65.")
+
+    def errors_for(self, *quotes):
+        from app.marketing.ideas_contracts import IdeasUnderstanding
+        drafted = example_result("understanding", {"source_text": self.RUN_ON})
+        drafted["facts"] += [{"id": f"q{i}", "statement": "Acme Charge Home", "confirmation": "unconfirmed",
+                              "source_quote": quote} for i, quote in enumerate(quotes, start=1)]
+        understanding = IdeasUnderstanding.model_validate(drafted)
+        return [(e["type"], e["loc"][1]) for e in service.fact_errors(self.RUN_ON, understanding)]
+
+    def test_final_punctuation_the_source_lacks_is_not_an_error(self):
+        self.assertEqual(self.errors_for(
+            "Acme Charge Home fits Model Y (2026).",
+            "Acme Charge Home fits Model Y (2026)。",
+            "Delivers 48 A at 240 V!",
+            "HARDWIRED 48A POWER…",
+            "Acme Charge Home fits Model Y (2026) .",
+            # A period the source has is still part of the passage.
+            "Delivers 48 A at 240 V.",
+            "Rated IP65."), [])
+
+    def test_only_final_punctuation_is_forgiven(self):
+        self.assertEqual(self.errors_for(
+            "Acme Charge Home fits Model Y (2025).",
+            "Acme Charge Home fits Model Y. (2026)",
+            "Acme Charge Home fits Model Y  (2026).",
+            "Acme Charge Home fits Model Y (2026) - HARDWIRED 48A POWER.",
+            # Nothing is left once the punctuation goes.
+            "?!"), [("fact_source_missing", index) for index in range(1, 6)])
 
     def test_validating_an_edit_raises_the_first_error_as_before(self):
         with self.assertRaises(service.MarketingError) as raised:
