@@ -5,6 +5,7 @@ import {
   progressSteps,
   quoteState,
   readFromImagesOnly,
+  readingKeyProblem,
   stopView,
   type FirstBatch,
   type FirstBatchQuote,
@@ -419,5 +420,39 @@ describe('readFromImagesOnly', () => {
       readFromImagesOnly({ url: null, text_chars: 0, upload_count: 0 })
     ).toBe(false);
     expect(readFromImagesOnly(undefined)).toBe(false);
+  });
+});
+
+describe('readingKeyProblem (#291)', () => {
+  const stopped = (
+    reason: 'reading_failed' | 'page_unreadable',
+    code: string | null
+  ) =>
+    batch({
+      state: 'failed',
+      attention: { reason, step: 'reading', code, resumable: false },
+    });
+
+  it('names the key problem a reading stopped on', () => {
+    expect(
+      readingKeyProblem(stopped('reading_failed', 'credential_rejected'))
+    ).toBe('refused');
+    expect(
+      readingKeyProblem(stopped('reading_failed', 'quota_exhausted'))
+    ).toBe('quota');
+    expect(
+      readingKeyProblem(stopped('reading_failed', 'credential_unavailable'))
+    ).toBe('unavailable');
+  });
+
+  it('is nothing for any other reading failure or a page that could not be read', () => {
+    expect(
+      readingKeyProblem(stopped('reading_failed', 'extraction_invalid'))
+    ).toBeNull();
+    expect(readingKeyProblem(stopped('reading_failed', null))).toBeNull();
+    expect(
+      readingKeyProblem(stopped('page_unreadable', 'credential_rejected'))
+    ).toBeNull();
+    expect(readingKeyProblem(batch())).toBeNull();
   });
 });
