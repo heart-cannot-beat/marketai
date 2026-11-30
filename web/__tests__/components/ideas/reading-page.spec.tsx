@@ -29,9 +29,10 @@ jest.mock('next/router', () => ({
     replace: mockReplace,
   }),
 }));
+let mockRole = 'OWNER';
 jest.mock('@/components/workspace/WorkspaceProvider', () => ({
   useWorkspace: () => ({
-    current: { slug: 'acme', workspaceId: 'ws_1', role: 'OWNER' },
+    current: { slug: 'acme', workspaceId: 'ws_1', role: mockRole },
   }),
 }));
 const mockGateway = {
@@ -742,6 +743,129 @@ describe('ReadingPage (#195)', () => {
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/credential_rejected/);
   });
+
+  describe('a reading stopped by the OpenAI key (#291)', () => {
+    afterEach(() => {
+      mockRole = 'OWNER';
+    });
+
+    const stopped = (code: string) =>
+      batch({
+        state: 'failed',
+        attention: {
+          reason: 'reading_failed',
+          step: 'reading',
+          code,
+          resumable: false,
+        },
+      });
+
+    it.each([
+      [
+        'credential_rejected',
+        "OpenAI refused the workspace's key",
+        'The key may have expired or been revoked. The Owner can save a new OpenAI key in Settings; then start again.',
+      ],
+      [
+        'quota_exhausted',
+        'The OpenAI key has no credit left',
+        "The OpenAI account behind the workspace's key has run out of balance or quota. Top it up in OpenAI, or the Owner can save another key in Settings; then start again.",
+      ],
+      [
+        'credential_unavailable',
+        "The workspace's OpenAI key can't be used",
+        'The Owner can save the OpenAI key again in Settings; then start again.',
+      ],
+    ])(
+      '%s says it is the key, not the page, and how to start again',
+      async (code, title, body) => {
+        await renderPage(stopped(code));
+        const stop = screen.getByTestId('reading-stop');
+        expect(
+          within(stop).getByRole('heading', { name: title })
+        ).toBeInTheDocument();
+        expect(within(stop).getByText(body)).toBeInTheDocument();
+        expect(stop).not.toHaveTextContent(
+          "We couldn't make a product from what we read"
+        );
+        expect(
+          within(stop).getByRole('link', { name: 'Change the key' })
+        ).toHaveAttribute('href', '/w/acme/settings#provider-credentials');
+        // Once the key is changed, the same link can be pasted and started again.
+        expect(
+          within(stop).getByLabelText('Product link, description or images')
+        ).toBeInTheDocument();
+        expect(
+          await within(stop).findByRole('button', {
+            name: 'Start · up to $0.87',
+          })
+        ).toBeInTheDocument();
+        expect(document.body.textContent).not.toContain(code);
+      }
+    );
+
+    it('a member reads the same reason but gets no way to Settings', async () => {
+      mockRole = 'MEMBER';
+      await renderPage(stopped('credential_rejected'));
+      const stop = screen.getByTestId('reading-stop');
+      expect(
+        within(stop).getByRole('heading', {
+          name: "OpenAI refused the workspace's key",
+        })
+      ).toBeInTheDocument();
+      expect(
+        within(stop).queryByRole('link', { name: 'Change the key' })
+      ).toBeNull();
+    });
+
+    it('any other reading failure still asks for a description or screenshots', async () => {
+      await renderPage(stopped('extraction_invalid'));
+      const stop = screen.getByTestId('reading-stop');
+      expect(
+        within(stop).getByRole('heading', {
+          name: "We couldn't make a product from what we read",
+        })
+      ).toBeInTheDocument();
+      expect(
+        within(stop).queryByRole('link', { name: 'Change the key' })
+      ).toBeNull();
+    });
+  });
+
+  it.each([
+    [
+      'planner_credential_rejected',
+      "OpenAI refused the workspace's key: it may have expired or been revoked. The Owner can save a new OpenAI key in Settings.",
+    ],
+    [
+      'planner_quota_exhausted',
+      "The OpenAI account behind the workspace's key has run out of balance or quota. Top it up in OpenAI, or the Owner can save another key in Settings.",
+    ],
+  ])(
+    'a drafting step stopped by the key (%s) says why and links to the key (#291)',
+    async (code, why) => {
+      await renderPage(
+        batch({
+          ...READ,
+          state: 'needs_attention',
+          needs_attention: true,
+          attention: {
+            reason: 'step_failed',
+            step: 'understanding',
+            code,
+            resumable: true,
+          },
+          resume: RESUME,
+        })
+      );
+      const stop = screen.getByTestId('reading-stop');
+      expect(within(stop).getByText(why)).toBeInTheDocument();
+      expect(
+        within(stop).getByRole('link', { name: 'Change the key' })
+      ).toHaveAttribute('href', '/w/acme/settings#provider-credentials');
+      expect(document.body.textContent).not.toContain(code);
+    }
+  );
 
   it('a spending-limit stop gives the Owner the way to the limits (#204)', async () => {
     await renderPage(

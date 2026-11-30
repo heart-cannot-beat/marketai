@@ -21,6 +21,7 @@ import {
   isRunning,
   progressSteps,
   readFromImagesOnly,
+  readingKeyProblem,
   stopView,
   type FirstBatch,
   type ProgressStepState,
@@ -29,6 +30,7 @@ import {
 import { productViewHref } from '@/lib/products/workspace-products';
 import { newProductHref } from '@/lib/workspace-navigator';
 import { PhotoStatusBadge, PhotoThumbnail, usePhotoLabel } from './PhotoParts';
+import { KeySettingsLink } from './KeySettingsLink';
 import { SpendLimitLink } from './SpendLimitLink';
 import { StartForm } from './StartForm';
 
@@ -40,10 +42,20 @@ export const STEP_FAILED_WHY: Record<string, string> = {
   credential_rejected: 'stop-why-image-key',
   credential_required: 'stop-why-key',
   openai_key_required: 'stop-why-key',
+  // Drafting the understanding or the ideas: the key itself was refused (#291).
+  planner_credential_rejected: 'stop-why-key-refused',
+  planner_quota_exhausted: 'stop-why-key-quota',
   planner_not_configured: 'stop-why-not-set-up',
   price_unavailable: 'stop-why-not-set-up',
   qc_not_configured: 'stop-why-not-set-up',
 };
+
+/** The reasons whose remedy is changing the workspace's OpenAI key (#291). */
+const KEY_WHY: ReadonlySet<string> = new Set([
+  'stop-why-key',
+  'stop-why-key-refused',
+  'stop-why-key-quota',
+]);
 
 const CARD =
   'rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900 sm:p-5';
@@ -495,8 +507,12 @@ function StopPanel({
 
   // Ads that did not come out; a stop before any was admitted reads as the step failing.
   const imagesFailed = view.failedAds > 0;
-  const title =
-    view.kind === 'start_again'
+  // A reading the key stopped: the page was fine, so say it is the key (#291).
+  const keyProblem =
+    view.kind === 'start_again' ? readingKeyProblem(batch) : null;
+  const title = keyProblem
+    ? t(`stop-reading-key-${keyProblem}-title`)
+    : view.kind === 'start_again'
       ? t(
           `stop-${view.reason === 'page_unreadable' ? 'page_unreadable' : 'reading_failed'}-title`
         )
@@ -507,8 +523,9 @@ function StopPanel({
               step: t(`reading-step-${view.step}`),
             })
           : t(`stop-${view.reason}-title`);
-  const body =
-    view.kind === 'start_again'
+  const body = keyProblem
+    ? t(`stop-reading-key-${keyProblem}-body`)
+    : view.kind === 'start_again'
       ? t(
           `stop-${view.reason === 'page_unreadable' ? 'page_unreadable' : 'reading_failed'}-body`
         )
@@ -557,6 +574,7 @@ function StopPanel({
         <p className="text-sm">{body}</p>
         {why && <p className="text-sm">{t(why)}</p>}
         {why === STEP_FAILED_WHY.budget_exceeded && <SpendLimitLink />}
+        {(keyProblem || (why && KEY_WHY.has(why))) && <KeySettingsLink />}
         {view.kind !== 'start_again' && (
           <p className="text-sm text-gray-700 dark:text-gray-300">
             {t('stop-kept')}
@@ -566,7 +584,10 @@ function StopPanel({
 
       {view.kind === 'start_again' && (
         <StartForm
-          label={t('stop-start-again-label')}
+          label={
+            // After a key stop the link itself was fine: paste it again.
+            keyProblem ? t('start-paste-label') : t('stop-start-again-label')
+          }
           target={{ market: batch.market, adLanguage: batch.ad_language }}
           compact
         />

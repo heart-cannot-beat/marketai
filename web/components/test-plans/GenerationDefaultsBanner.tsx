@@ -3,9 +3,10 @@ import { useTranslation } from 'next-i18next';
 import { InformationCircleIcon } from '@heroicons/react/24/outline';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { useGenerationDefaults } from '@/hooks/test-plans/useGenerationDefaults';
+import { PROVIDER_CREDENTIALS_ANCHOR } from '@/lib/credentials/settings-anchor';
 
 /** Where Settings renders the provider-credential section. */
-export const PROVIDER_CREDENTIALS_ANCHOR = 'provider-credentials';
+export { PROVIDER_CREDENTIALS_ANCHOR };
 
 /**
  * The legacy front flow's top banner (contract §4): shown while the

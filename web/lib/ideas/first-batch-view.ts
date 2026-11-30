@@ -164,6 +164,25 @@ export function stopView(batch: FirstBatch): StopView | null {
   };
 }
 
+/**
+ * What was wrong with the workspace's OpenAI key when a reading stopped on it
+ * (#291): the page was read, the key was not accepted, so pasting the product
+ * again changes nothing until the key does.
+ */
+export type ReadingKeyProblem = 'refused' | 'quota' | 'unavailable';
+
+const READING_KEY_PROBLEMS: Record<string, ReadingKeyProblem> = {
+  credential_rejected: 'refused',
+  quota_exhausted: 'quota',
+  credential_unavailable: 'unavailable',
+};
+
+export function readingKeyProblem(batch: FirstBatch): ReadingKeyProblem | null {
+  const attention = batch.attention;
+  if (attention?.reason !== 'reading_failed') return null;
+  return READING_KEY_PROBLEMS[attention.code ?? ''] ?? null;
+}
+
 export type QuoteState =
   | { kind: 'loading' }
   | { kind: 'ready'; maximum: string; quoteHash: string }
