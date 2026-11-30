@@ -110,7 +110,7 @@ def dispatch_prompt(frozen, variant_index, provider=None):
 
     Product facts are claim evidence, not ad copy (#289): sent as frozen, never translated, in a closing
     section after every instruction. A plan's confirmed ad language is the only copy exception the header names.
-    A ``provider`` that renders a nearby canvas is told the frame the Worker keeps (``canvas_fit``, #268)."""
+    A ``provider`` that renders a nearby canvas is told how the Worker fits it (``canvas_fit``, #268, #295)."""
     import json
     from . import canvas_fit
     parts = [frozen["prompt"]]
@@ -368,7 +368,7 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
             tool_evidence["delivery"] = delivery_metadata(tool_spec["kind"], edit_mask)
         else:
             content = result.output_bytes
-            # GPT-Image renders 4:5 as 2:3; keep the central 4:5 the user chose (#268).
+            # GPT-Image renders 4:5 as 2:3; pad all of it to the 4:5 the user chose (#268, #295).
             from . import canvas_fit
             fitted = canvas_fit.plan(recipe["provider"], fmt["aspect_ratio"])
             if fitted:
