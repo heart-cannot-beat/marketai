@@ -234,16 +234,23 @@ FACT_ERRORS = ("fact_source_missing", "fact_claim_unsupported")
 QUOTE_END = ".。!！?？;；,，:：…"
 
 
+def _spaced(text):
+    """``text`` with every run of whitespace, line breaks included, written as one space."""
+    return " ".join(text.split())
+
+
 def quoted(quote, source_text):
     """Whether ``quote`` is one unbroken passage of ``source_text``.
 
     A page that runs one selling point straight into the next has no period between them, and a model
-    copying one ends it with a period anyway (#293). So punctuation that only ends the quote is let go;
-    any other difference still is one, and a quote of nothing but punctuation stays refused."""
+    copying one ends it with a period anyway (#293). The page reader also puts every table cell, heading
+    and list item on a line of its own, and a model copying a few of them joins them with spaces (#297).
+    So punctuation that only ends the quote, and how much whitespace stands between its words, are let
+    go; any other difference still is one, and a quote of nothing but punctuation stays refused."""
     if quote in source_text:
         return True
-    passage = quote.rstrip(QUOTE_END).rstrip()
-    return bool(passage) and passage in source_text
+    passage = _spaced(quote.rstrip(QUOTE_END))
+    return bool(passage) and passage in _spaced(source_text)
 
 
 def fact_errors(source_text, understanding):
@@ -259,6 +266,27 @@ def fact_errors(source_text, understanding):
             errors.append({"type": "fact_claim_unsupported", "loc": ["facts", index, "statement"],
                            "msg": f"事实 {fact.id} 的认证、参数或价格在它的 source_quote 里没有依据"})
     return errors
+
+
+def set_aside_unsourced(source_text, understanding):
+    """A new opening's understanding with every fact ``fact_errors`` finds listed as a claim without a source.
+
+    The maintainer decided the source check no longer stops a first batch (#297): a fact whose quote is
+    not in the source, or whose statement claims more than its quote, becomes an ``unsupported_claims``
+    entry under its own id and wording, which no claim, way of telling or ad may use (#224). Inferences
+    stop citing it; the other facts are kept as drafted. Returns the understanding and the errors that
+    set facts aside (none: the same understanding)."""
+    errors = fact_errors(source_text, understanding)
+    if not errors:
+        return understanding, []
+    wrong = {understanding.facts[error["loc"][1]].id for error in errors}
+    drafted = understanding.model_dump(mode="json")
+    drafted["facts"] = [fact for fact in drafted["facts"] if fact["id"] not in wrong]
+    drafted["unsupported_claims"] = (drafted.get("unsupported_claims", []) + [
+        {"id": fact.id, "text": fact.statement} for fact in understanding.facts if fact.id in wrong])[:20]
+    for inference in drafted["inferences"]:
+        inference["fact_ids"] = [fact_id for fact_id in inference["fact_ids"] if fact_id not in wrong]
+    return type(understanding).model_validate(drafted), errors
 
 
 def validate_understanding(row, understanding):
