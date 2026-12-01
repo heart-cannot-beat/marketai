@@ -701,7 +701,8 @@ class DispositionSnoozeOrthogonalityTests(AdviceTestBase):
         eval1 = self._add_evaluation(self.episode.id, snapshot_id="snap-1", candidates=[candidate])
         thread_id = self._process(self.episode.id, eval1.id, [candidate], day=date(2026, 9, 1))[0]
 
-        snooze_until = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        # Always in the future: a fixed date stopped being one on 2026-12-01 and the snooze was refused.
+        snooze_until = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=30)
         create_snooze(self.session, self.context, thread_id, snooze_until, actor_id="user_1", reason="quiet")
 
         thread = self.session.get(ScaleAdviceThreadRecord, thread_id)

@@ -724,10 +724,13 @@ async def execute_planning(ctx, call_id, *, complete=text_completion):
                 return
             if call.kind == "plan" and frozen["input_json"].get("requested_direction") and data.get("stage") != frozen["input_json"]["requested_direction"]:
                 raise service.MarketingError("planning_direction_mismatch", "方案阶段与已确认的下一步不一致。")
+            set_aside = []
             if call.kind == "understanding":
                 if row.flow == "ads_first":  # it also lists the claims read without a source (#224)
                     from .ideas_contracts import IdeasUnderstanding
                     value = IdeasUnderstanding.model_validate(data)
+                    # A fact the source does not back is listed as such, never a refusal (#297).
+                    value, set_aside = service.set_aside_unsourced(row.source_text, value)
                 else:
                     value = Understanding.model_validate(data)
                 service.validate_understanding(row, value)
@@ -776,7 +779,8 @@ async def execute_planning(ctx, call_id, *, complete=text_completion):
                 fields = {"state": "plan_draft", "plan_json": stored_plan(value, brief_basis(value))}
             service.advance(session, ctx, row, frozen["input_revision"], "ai_drafted", allow_call=True, **fields)
             from .competitor_review import compact
-            call.output_json = {"result": compact(value.model_dump(mode="json")), "provider_receipt": receipt}
+            call.output_json = {"result": compact(value.model_dump(mode="json")), "provider_receipt": receipt,
+                                **({"set_aside_facts": set_aside} if set_aside else {})}
             call.state = "succeeded"
             _end_operation(session, ctx, call, OperationState.SUCCEEDED)
         except (ValidationError, service.MarketingError, ValueError) as exc:

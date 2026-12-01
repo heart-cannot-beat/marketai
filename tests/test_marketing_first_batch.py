@@ -126,9 +126,16 @@ def repeated_mechanism(inputs):
     return drafted
 
 
+def no_situations(inputs):
+    """An understanding the application refuses for a reason other than its facts: it names no situation."""
+    drafted = example_result("understanding", inputs)
+    drafted["situations"] = []
+    return drafted
+
+
 def spliced_quote(inputs):
-    """An understanding the application refuses (#267): its second fact quotes two passages of the source
-    that are not next to each other, as one."""
+    """An understanding whose second fact quotes two passages of the source that are not next to each other,
+    as one. A new opening sets that fact aside as a claim without a source (#297); it was refused (#267)."""
     drafted = example_result("understanding", inputs)
     source = inputs["source_text"]
     quote = source[:24] + " " + source[-24:]
@@ -616,23 +623,41 @@ class FirstBatchStopTests(FirstBatchFixtures):
         self.assertEqual(self.batch(stopped["id"])["state"], "done")
         self.assertEqual(len(self.calls(stopped["project_id"])), 4)
 
-    def test_a_refused_understanding_is_drafted_again_once_naming_the_facts(self):
-        # #267: one quote joined two passages of the source; the other facts were right.
+    def test_a_fact_without_its_source_is_set_aside_and_the_batch_goes_on(self):
+        # #297: one quote joined two passages of the source. The draft is not refused and nothing is drafted
+        # again: that fact is listed with the claims read without a source, the other facts are kept.
         with patch("app.marketing.planner.example_result", side_effect=understandings(spliced_quote)):
+            done = self.started_and_drained()
+        self.assertEqual(done["state"], "done", done["attention"])
+        calls = self.calls(done["project_id"])
+        self.assertEqual([(c.kind, c.state) for c in calls], [("understanding", "succeeded"), ("ideas", "succeeded")])
+        self.assertFalse(self.record(done["id"]).progress_json["understanding_retry_used"])
+        with tenant_session(self.context) as session:
+            stored = session.get(MarketingProjectRecord, done["project_id"]).understanding_json
+        self.assertEqual([f["id"] for f in stored["facts"]], ["f1"])
+        [aside] = stored["unsupported_claims"]
+        self.assertEqual(aside["id"], "f2")
+        # The call's record says which fact was set aside and why.
+        [why] = calls[0].output_json["set_aside_facts"]
+        self.assertEqual((why["type"], why["loc"]), ("fact_source_missing", ["facts", 1, "source_quote"]))
+        self.assertIn("f2", why["msg"])
+        self.assertEqual(self.runs(), 6)
+
+    def test_a_refused_understanding_is_drafted_again_once(self):
+        # #267: drafting again is kept for an understanding refused for another reason.
+        with patch("app.marketing.planner.example_result", side_effect=understandings(no_situations)):
             done = self.started_and_drained()
         self.assertEqual(done["state"], "done", done["attention"])
         calls = self.calls(done["project_id"])
         self.assertEqual([(c.kind, c.state) for c in calls],
                          [("understanding", "failed"), ("understanding", "succeeded"), ("ideas", "succeeded")])
         self.assertEqual(calls[0].error_code, "planner_output_invalid")
-        [error] = calls[0].output_json["validation_errors"]
-        self.assertEqual((error["type"], error["loc"]), ("fact_source_missing", ["facts", 1, "source_quote"]))
-        self.assertIn("f2", error["msg"])
-        # The second draft reads the refused draft and which fact to correct.
+        self.assertEqual(calls[0].output_json["validation_errors"][0]["loc"], ["situations"])
+        # The second draft reads the refused draft and what was wrong with it.
         feedback = calls[1].input_json["rejected_plan_feedback"]
         self.assertEqual((feedback["policy"], feedback["previous_call_id"]), (service.REPAIRS["understanding"], calls[0].id))
-        self.assertEqual(feedback["validation_errors"][0]["loc"], ["facts", 1, "source_quote"])
-        self.assertEqual([f["id"] for f in feedback["rejected_plan"]["facts"]], ["f1", "f2"])
+        self.assertEqual(feedback["validation_errors"][0]["loc"], ["situations"])
+        self.assertEqual(feedback["rejected_plan"]["situations"], [])
         progress = self.record(done["id"]).progress_json
         self.assertEqual((progress["understanding_retry_used"], progress["ideas_retry_used"]), (True, False))
         self.assertEqual(self.runs(), 6)
@@ -648,7 +673,7 @@ class FirstBatchStopTests(FirstBatchFixtures):
         self.assertEqual(self.runs(), 6)
 
     def test_an_understanding_refused_twice_stops(self):
-        with patch("app.marketing.planner.example_result", side_effect=understandings(spliced_quote, spliced_quote)):
+        with patch("app.marketing.planner.example_result", side_effect=understandings(no_situations, no_situations)):
             stopped = self.started_and_drained()
             self.assertEqual((stopped["state"], stopped["attention"]["reason"], stopped["attention"]["step"]),
                              ("needs_attention", "step_failed", "understanding"))
@@ -671,7 +696,7 @@ class FirstBatchStopTests(FirstBatchFixtures):
         with tenant_session(self.context) as session:
             row = session.get(MarketingFirstBatchRecord, batch["id"])
             row.progress_json = {k: v for k, v in row.progress_json.items() if k != "understanding_retry_used"}
-        with patch("app.marketing.planner.example_result", side_effect=understandings(spliced_quote)):
+        with patch("app.marketing.planner.example_result", side_effect=understandings(no_situations)):
             self.drain()
         stopped = self.batch(batch["id"])
         self.assertEqual((stopped["attention"]["reason"], stopped["attention"]["step"]), ("step_failed", "understanding"))
@@ -775,7 +800,7 @@ class FirstBatchPaidTests(FirstBatchFixtures):
         self.assertEqual(Decimal(done["confirmed_max_cost"]) - Decimal(done["reserved_total"]), Decimal("0.2"))
 
     def test_a_refused_understanding_is_drafted_again_within_the_confirmed_total(self):
-        self.understanding_answers = [spliced_quote]
+        self.understanding_answers = [no_situations]
         batch = self.start("byok")
         self.drain()
         done = self.batch(batch["id"])
@@ -784,15 +809,14 @@ class FirstBatchPaidTests(FirstBatchFixtures):
         self.assertEqual(Decimal(done["reserved_total"]), self.reserved(done))
         self.assertEqual(Decimal(done["confirmed_max_cost"]) - Decimal(done["reserved_total"]), Decimal("0.1"),
                          "the extra understanding was used; only the extra ideas draft was not reserved")
-        # The model is told, after its refused draft, which fact to correct and how.
+        # The model is told, after its refused draft, what to correct and how.
         from app.marketing.planner import completion_messages
         retry = [user for _, user in self.planning_requests if "rejected_plan_feedback" in json.loads(user)]
         self.assertEqual(len(retry), 1)
         messages = completion_messages("system", retry[0])
         self.assertEqual([m["role"] for m in messages], ["system", "user", "assistant", "user"])
-        self.assertIn("f2", json.loads(messages[2]["content"])["facts"][1]["id"])
-        self.assertIn('"loc": ["facts", 1, "source_quote"]', messages[3]["content"])
-        self.assertIn("连续的一段原文", messages[3]["content"])
+        self.assertEqual(json.loads(messages[2]["content"])["situations"], [])
+        self.assertIn('"loc": ["situations"]', messages[3]["content"])
 
     def test_the_same_advance_twice_adds_no_reservation(self):
         batch = self.start("byok")
@@ -1113,13 +1137,14 @@ class FactErrorTests(unittest.TestCase):
     RUN_ON = ("WORKS WITH EVERY NACS EV – Acme Charge Home fits Model Y (2026) "
               "HARDWIRED 48A POWER – Delivers 48 A at 240 V. Rated IP65.")
 
-    def errors_for(self, *quotes):
+    def errors_for(self, *quotes, source=None):
         from app.marketing.ideas_contracts import IdeasUnderstanding
-        drafted = example_result("understanding", {"source_text": self.RUN_ON})
+        source = source or self.RUN_ON
+        drafted = example_result("understanding", {"source_text": source})
         drafted["facts"] += [{"id": f"q{i}", "statement": "Acme Charge Home", "confirmation": "unconfirmed",
                               "source_quote": quote} for i, quote in enumerate(quotes, start=1)]
         understanding = IdeasUnderstanding.model_validate(drafted)
-        return [(e["type"], e["loc"][1]) for e in service.fact_errors(self.RUN_ON, understanding)]
+        return [(e["type"], e["loc"][1]) for e in service.fact_errors(source, understanding)]
 
     def test_final_punctuation_the_source_lacks_is_not_an_error(self):
         self.assertEqual(self.errors_for(
@@ -1132,14 +1157,54 @@ class FactErrorTests(unittest.TestCase):
             "Delivers 48 A at 240 V.",
             "Rated IP65."), [])
 
-    def test_only_final_punctuation_is_forgiven(self):
+    def test_only_whitespace_and_final_punctuation_are_forgiven(self):
         self.assertEqual(self.errors_for(
             "Acme Charge Home fits Model Y (2025).",
             "Acme Charge Home fits Model Y. (2026)",
-            "Acme Charge Home fits Model Y  (2026).",
             "Acme Charge Home fits Model Y (2026) - HARDWIRED 48A POWER.",
             # Nothing is left once the punctuation goes.
-            "?!"), [("fact_source_missing", index) for index in range(1, 6)])
+            "?!"), [("fact_source_missing", index) for index in range(1, 5)])
+
+    #: A specification table as the page reader keeps it: every cell on a line of its own (#297).
+    TABLE = "Weatherproof Rating\nIP65\nOperating Temperature\n−22°F to 122°F\nWeight\n2 lbs"
+
+    def test_lines_joined_by_spaces_are_still_one_passage(self):
+        self.assertEqual(self.errors_for(
+            "Weatherproof Rating IP65",
+            "Weatherproof Rating IP65 Operating Temperature −22°F to 122°F.",
+            "Weatherproof  Rating\n\nIP65",
+            source=self.TABLE), [])
+
+    def test_other_differences_between_lines_are_still_errors(self):
+        self.assertEqual(self.errors_for(
+            "IP65 Weatherproof Rating",
+            "Weatherproof Rating: IP65",
+            "Weatherproof Rating IP65 Weight 2 lbs",
+            source=self.TABLE), [("fact_source_missing", index) for index in range(1, 4)])
+
+    def test_wrong_facts_are_set_aside_as_claims_without_a_source(self):
+        # #297: neither kind of wrong fact stops a new opening's understanding any more.
+        from app.marketing.ideas_contracts import IdeasUnderstanding
+        drafted = self.understanding().model_dump(mode="json")
+        drafted["unsupported_claims"] = [{"id": "u1", "text": "3x faster than the rest"}]
+        drafted["inferences"].append({"id": "i2", "statement": "Fast and easy to fit.", "rationale": "From the page.",
+                                      "fact_ids": ["f1", "f2", "f3"]})
+        kept, errors = service.set_aside_unsourced(self.SOURCE, IdeasUnderstanding.model_validate(drafted))
+        self.assertEqual([f.id for f in kept.facts], ["f1"])
+        self.assertEqual([(c.id, c.text) for c in kept.unsupported_claims],
+                         [("u1", "3x faster than the rest"), ("f2", "Charges at 11 kW, rated IP65"),
+                          ("f3", "Charges at 22 kW in most garages")])
+        self.assertEqual([i.fact_ids for i in kept.inferences], [["f1"], ["f1"]])
+        self.assertEqual([(e["type"], e["loc"]) for e in errors],
+                         [("fact_source_missing", ["facts", 1, "source_quote"]),
+                          ("fact_claim_unsupported", ["facts", 2, "statement"])])
+        self.assertEqual(service.fact_errors(self.SOURCE, kept), [])
+
+    def test_an_understanding_whose_facts_all_hold_is_kept_as_it_is(self):
+        understanding = understanding_of(self.SOURCE)
+        kept, errors = service.set_aside_unsourced(self.SOURCE, understanding)
+        self.assertIs(kept, understanding)
+        self.assertEqual(errors, [])
 
     def test_validating_an_edit_raises_the_first_error_as_before(self):
         with self.assertRaises(service.MarketingError) as raised:
