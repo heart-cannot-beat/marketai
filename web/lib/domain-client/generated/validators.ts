@@ -12558,7 +12558,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
   },
   ProductPhotoReference: {
     properties: {
-      reference_version_id: { type: 'string' },
+      reference_version_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
       content_sha256: { type: 'string' },
       content_hash: { type: 'string' },
       source: { type: 'string' },

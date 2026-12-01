@@ -30,7 +30,8 @@ from app.marketing.ai_qc_models import MarketingAIQCRecord
 from app.marketing.workflow_contracts import ResourceEnvelope
 from app.marketing.workflow_models import MarketingHandoffRecord, MarketingQCRecord, MarketingRoundRecord
 from tests.test_ads_first_drafts_stay_out import CHECKED, RoundGateFixtures
-from tests.test_marketing_test_start import TestStartFixtures
+from tests.test_marketing_ideas_photos import PhotoFixtures
+from tests.test_marketing_test_start import KeptAdPhotoTests, TestStartFixtures
 
 NOTE = "Placeholder image in the Controlled Mock example; the comparison reads as planned."
 
@@ -457,6 +458,26 @@ class CheckTableTests(PackageFixtures):
         # Each check of the image alone is one the ads-first check asks of the same intent.
         self.assertEqual({k for k, v in ad_tests.CHECK_SOURCES.items() if v == "ideas_check"},
                          set(workflow.CHECKS) - set(workflow.PAIRED_CHECKS))
+
+
+class PhotoPackageTests(PackageCommands, PhotoFixtures, TestStartFixtures):
+    """A kept ad made with the product's photos from its reading, which have no creative-library version yet."""
+
+    checked_with_photos = KeptAdPhotoTests.checked_with_photos
+
+    def test_the_round_still_reads_once_the_package_is_made(self):
+        project = self.checked_with_photos()
+        self.keep(project, "c1_1")
+        test = self.start_test(project)
+        self.answer_checks(test)
+        self.package_test(test)
+        # The package names the photos the ad was made with; a reading's photo has no library version id.
+        round_data = self.round_read(test["current_round_id"], "?include_qc_kinds=true")
+        [entry] = round_data["handoff"]["entries"]
+        references = entry["product_references"]["references"]
+        self.assertTrue(references)
+        self.assertEqual({ref["reference_version_id"] for ref in references}, {None})
+        self.round_read(test["current_round_id"])
 
 
 class EarlierTestTests(PackageCommands, RoundGateFixtures):

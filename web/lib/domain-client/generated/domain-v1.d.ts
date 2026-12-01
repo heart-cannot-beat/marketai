@@ -11946,7 +11946,7 @@ export interface components {
       references?: components['schemas']['ProductPhotoReference'][];
     };
     ProductPhotoReference: {
-      reference_version_id: string;
+      reference_version_id: string | null;
       content_sha256: string;
       content_hash: string;
       source: string;
