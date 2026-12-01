@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from sqlalchemy import select
 
@@ -449,6 +450,44 @@ class PackageAccessTests(PackageFixtures):
                                     json={"asset_version_id": ad, "quality": "approved", "checks": {}, "note": NOTE})
         self.assertEqual((response.status_code, response.json()["code"]), (409, "test_review_by_checks"))
         self.assertEqual(self.shared_reviews([ad]), [])
+
+
+class OneAdTests(PackageFixtures):
+    """A test of one kept ad compares nothing (``business_retest``): its "look together" check still asks whether
+    the ad shows its own claim and way of telling it, but not whether what changes matches a comparison (#302)."""
+
+    def test_one_ad_whose_check_passed_is_packaged_without_a_reason(self):
+        _, test = self.started("c1_1")
+        [ad] = self.kept_ids(test)
+        call = self.paired_check_calls(test["current_round_id"])[ad]
+        self.answer_checks(test)
+        [review] = self.package_test(test)["reviews"]
+        self.assertNotIn("comparison_faithful", review["evidence"])
+        self.assertEqual(review["evidence"]["belongs_to_intended_combination"],
+                         [{"source": "paired_check", "id": call.id, "finding_id": "belongs_to_intended_combination"}])
+        self.assertEqual(review["accepted_findings"], [])
+        self.assertNotIn("comparison_faithful", self.review_records(test["current_round_id"])[ad].findings_json["checks"])
+
+    def test_the_mock_check_of_one_ad_lists_no_comparison_finding(self):
+        _, test = self.started("c1_1")
+        self.drain(job_types=("marketing.ai_qc",))
+        refused = self.package_test(test, expect=409)
+        self.assertEqual(refused["code"], "check_findings_open")
+        [item] = refused["params"]["findings"]
+        self.assertEqual(item["finding_ids"], ["belongs_to_intended_combination"])
+        self.package_test(test, [{**item, "note": NOTE}])
+
+    def test_a_plan_first_retest_still_asks_the_comparison_check(self):
+        """Only a test project's round that compares nothing leaves it out; the plan-first flow keeps its checks."""
+        project = SimpleNamespace(workspace_id=self.context.workspace_id, flow="plan_first")
+        session = SimpleNamespace(get=lambda cls, key: project if key == "mp_retest" else None)
+        plan = {"comparison_kind": "business_retest"}
+        row = SimpleNamespace(project_id="mp_retest", snapshot_json={"plan": plan})
+        self.assertTrue(workflow.round_compares(session, self.context, row))
+        project.flow = ad_tests.FLOW
+        self.assertFalse(workflow.round_compares(session, self.context, row))
+        plan["comparison_kind"] = "whole_combinations"
+        self.assertTrue(workflow.round_compares(session, self.context, row))
 
 
 class CheckTableTests(PackageFixtures):

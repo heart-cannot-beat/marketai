@@ -514,8 +514,10 @@ def _reviews(session, ctx, test, row, assets, accepted_findings) -> dict:
         raise service.MarketingError("checks_running", "“一起看”的检查还没有全部出结果，请稍等。", 409,
                                      params={"running": running, "uncertain": uncertain})
 
+    compares = workflow.round_compares(session, ctx, row)
+
     def required(combo):
-        return workflow.required_checks(combo, plan)
+        return workflow.required_checks(combo, plan, compares=compares)
 
     def paired_findings(call, combo):
         """The comparison checks of an ad, by check id, as its newest check answers them."""

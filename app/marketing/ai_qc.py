@@ -238,7 +238,7 @@ def frozen_input(session, ctx, row, asset_id, *, kind, language=None, policy=Non
                 expression=next(e for e in meaning["expressions"] if e["id"] == combination["expression_id"]))
     angle = angle_of[combo["angle_id"]]
     expression = next(e for e in angle["expressions"] if e["id"] == combo["expression_id"])
-    required = workflow.kind_checks(workflow.required_checks(combo, plan), kind)
+    required = workflow.kind_checks(workflow.round_checks(session, ctx, row, combo), kind)
     policy = policy or (POLICIES[kind] if language else LEGACY_POLICIES[kind])
     inputs = {"policy_version": policy, **({"kind": kind} if kind else {}),
         **({"strategy_language": language} if language else {}), "round_id": row.id, "asset_version_id": version.id,
