@@ -258,7 +258,8 @@ class CreativeProvenance(Document):
 
 
 class ProductPhotoReference(Document):
-    reference_version_id: str
+    # None for a photo from the product reading: it has no creative-library version yet (#299).
+    reference_version_id: str | None
     content_sha256: str
     content_hash: str
     source: str
