@@ -63,7 +63,7 @@ def prepare(session, ctx, row, body):
     if not qc and not report and not body.note.strip() and not body.image_tool:
         raise MarketingError("feedback_qc_required", "请先运行 AI 检查或保存质量审核意见。")
     findings = [f for _, _, r in current.values() for f in r["findings"] if f["status"] != "pass"]
-    required = workflow.required_checks(combo, row.snapshot_json["plan"])
+    required = workflow.round_checks(session, ctx, row, combo)
     human_findings = [{"check_id": key, "status": status, "correction": required[key]}
         for key, status in (qc.findings_json.get("checks", {}) if qc else {}).items() if status != "pass"]
     review_note = qc.findings_json.get("note", "").strip() if qc else ""

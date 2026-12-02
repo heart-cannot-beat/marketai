@@ -242,16 +242,19 @@ def latest_qc(session, ctx, row, version_id):
         QC.asset_version_id == version_id).order_by(QC.created_at.desc(), QC.id.desc()).limit(1))
 
 
-def required_checks(combo, plan):
+def required_checks(combo, plan, *, compares=True):
     """Rounds frozen before a check existed keep the check list they were reviewed against.
 
     Whether an image shows its own expression, distinct from the same angle's others, is judged against how the
     plan says expressions differ; expressions frozen without those details keep expression_realized and
     comparison_faithful only. expressions_distinct applies when the comparison scope holds another expression of
-    the same angle; the plan declares that, never a missing image.
+    the same angle; the plan declares that, never a missing image. A round that compares nothing (``compares``
+    false, ``round_compares``) has no changes to match, so comparison_faithful is not asked (#302).
     """
     from .board import distinct_counterparts
     skip = set() if combo.get("image_brief") else {"language_correct"}
+    if not compares:
+        skip.add("comparison_faithful")
     if "style_variation" not in plan:
         skip.update(STYLE_CHECKS)
     expression = next((e for a in plan.get("angles", ()) if a["id"] == combo.get("angle_id")
@@ -262,6 +265,18 @@ def required_checks(combo, plan):
         skip.add("expressions_distinct")
     checks = {k: v for k, v in CHECKS.items() if k not in skip}
     return {**checks, **{f"intent_{index + 1}": item for index, item in enumerate(combo["checks"])}}
+
+
+def round_compares(session, ctx, row):
+    """Whether the round compares its ads with each other. A test project's round of one kept ad, or of one
+    combination's versions (``business_retest``, step 2 design §5.2), only checks them against the goal (#302);
+    a plan-first round keeps the checks it always had."""
+    return not (row.snapshot_json["plan"]["comparison_kind"] == "business_retest" and full_report_round(session, ctx, row))
+
+
+def round_checks(session, ctx, row, combo):
+    """``required_checks`` of one combination in this round."""
+    return required_checks(combo, row.snapshot_json["plan"], compares=round_compares(session, ctx, row))
 
 
 def kind_checks(required, kind):
@@ -387,7 +402,7 @@ def review(session, ctx, row, body):
     if body.asset_version_id not in assets:
         raise MarketingError("asset_not_in_round", "素材不属于当前方案与生成模式。")
     version, recipe, combo = assets[body.asset_version_id]
-    required = required_checks(combo, row.snapshot_json["plan"])
+    required = round_checks(session, ctx, row, combo)
     if set(body.checks) != set(required):
         raise MarketingError("qc_checks_incomplete", "请逐项检查主张、表达、产品与本轮对照要求。")
     peers = set(body.compared_asset_version_ids)
@@ -795,6 +810,7 @@ def round_dict(session, ctx, row, *, include_image_edits=False, include_version_
         ads = ads_of_ideas(session, ctx, [v.id for v, r, _ in creative_records if r.canonical_json.get("reuse")])
     else:
         ads = set()
+    compares = round_compares(session, ctx, row)
     for version, recipe, combo in creative_records:
         qc, quality, fact = qcs.get(version.id), reviews.get(version.id, []), facts[version.id]
         frozen_references = recipe.canonical_json.get("selection", {}).get("product_references", [])
@@ -806,7 +822,7 @@ def round_dict(session, ctx, row, *, include_image_edits=False, include_version_
         assets.append({**({"parent_version_id": version.parent_version_id} if include_image_edits else {}),
             **({"asset_id": version.asset_id, "created_at": version.created_at.isoformat(), "edit_operation": operation_of(recipe)} if include_version_history else {}),
             "ai_qc": single, "paired_ai_qc": paired, "asset_version_id": version.id, "combination_id": combo["id"], "headline": combo["headline"],
-            "body_copy": combo["body_copy"], "required_checks": required_checks(combo, row.snapshot_json["plan"]),
+            "body_copy": combo["body_copy"], "required_checks": required_checks(combo, row.snapshot_json["plan"], compares=compares),
             "quality": quality_projection(qc.findings_json) if qc else None,
             "ready": fact["references_current"] and _quality_ready(qc, quality, fact["blocking"], kept=kept), "mime_type": version.mime_type,
             **({"editable": project is None or (editable(project, recipe) and version.id not in ads)}

@@ -225,9 +225,10 @@ class StartTests(TestStartFixtures):
         self.assertEqual((quote["comparison"], quote["checks"]["quantity"]), ("single", 1))
         started = self.start_test(project, quote)
         [call] = self.paired_calls(started["current_round_id"])
-        # Nothing is compared: the check asks whether the ad shows its own claim and way of telling it.
+        # Nothing is compared: the check asks whether the ad shows its own claim and way of telling it, and not
+        # whether what changes matches a comparison the round does not make (#302).
         self.assertEqual([i["role"] for i in call.input_json["images"]], ["target"])
-        self.assertIn("belongs_to_intended_combination", call.input_json["required_checks"])
+        self.assertEqual(set(call.input_json["required_checks"]), {"belongs_to_intended_combination"})
         self.assertEqual(call.input_json["comparison_kind"], "business_retest")
         # A test makes no image, so the board waits for none.
         board = self.client.get(f"/api/v1/marketing/rounds/{started['current_round_id']}?include_board=true"
@@ -249,6 +250,7 @@ class StartTests(TestStartFixtures):
             other = ({ads["c1_1"]["asset_version_id"], ads["c1_2"]["asset_version_id"]} - {call.asset_version_id}).pop()
             self.assertEqual([i["asset_version_id"] for i in call.input_json["images"] if i["role"] == "comparison"], [other])
             self.assertIn("expressions_distinct", call.input_json["required_checks"])
+            self.assertIn("comparison_faithful", call.input_json["required_checks"])
 
 
 class StartRefusalTests(TestStartFixtures):
