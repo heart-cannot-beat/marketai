@@ -13,10 +13,10 @@
 #   1. start postgres; refuse if the databases exist, unless --replace (then
 #      web, api and worker are stopped and both databases dropped)
 #   2. deploy/postgres/apply-roles.sh: roles and both empty databases
-#   3. pg_restore each dump as its schema owner, so every object belongs to
-#      marketai_control_owner / marketai_domain_owner as a migration would
-#      have left it (the owner's default privileges grant the control-plane
-#      app role its access)
+#   3. pg_restore (PostgreSQL 16's, in the postgres container) each dump as
+#      its schema owner, so every object belongs to marketai_control_owner /
+#      marketai_domain_owner as a migration would have left it (the owner's
+#      default privileges grant the control-plane app role its access)
 #   4. deploy/postgres/release.sh: domain roles, target check, Alembic (no-op
 #      at the backup's head), the runtime grant matrix
 #   5. row count and content hash of every table -> <dir>/counts-restored.txt
@@ -44,7 +44,7 @@ echo "domain:  $domain_dump"
 
 su_psql() { "$compose" exec -T postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$@"' psql "$@"; }
 in_release() {
-  "$compose" run --rm --no-deps -T -v "$dir:/restore:ro" --entrypoint bash release -c "$1"
+  "$compose" run --rm --no-deps -T --entrypoint bash release -c "$1"
 }
 
 echo "==> 1/5 postgres"
@@ -65,9 +65,18 @@ echo "==> 2/5 roles and empty databases (apply-roles.sh)"
 in_release "deploy/postgres/apply-roles.sh"
 
 echo "==> 3/5 pg_restore as the schema owners"
-in_release "pg_restore --no-owner --no-privileges --exit-on-error -d \"\$CONTROL_OWNER_DATABASE_URL\" /restore/$control_dump"
+# PostgreSQL 16's pg_restore, inside the postgres container (the daily dumps
+# come from 16's pg_dump). The release image's 18 pg_restore would send a 17+
+# setting that a 16 server rejects. --role makes every object belong to the
+# schema owner, as a migration would have left it.
+restore_as_owner() {
+  "$compose" exec -T postgres sh -c \
+    'exec pg_restore -U "$POSTGRES_USER" --role="$1" --no-owner --no-privileges --exit-on-error -d "$2"' \
+    pg_restore "$1" "$2" < "$dir/$3"
+}
+restore_as_owner marketai_control_owner marketai_control "$control_dump"
 echo "  marketai_control restored"
-in_release "pg_restore --no-owner --no-privileges --exit-on-error -d \"\$DOMAIN_OWNER_DATABASE_URL\" /restore/$domain_dump"
+restore_as_owner marketai_domain_owner marketai_domain "$domain_dump"
 echo "  marketai_domain restored"
 
 echo "==> 4/5 domain roles and grants (deploy/postgres/release.sh)"

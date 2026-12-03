@@ -33,6 +33,8 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 compose="$here/../compose.sh"
+src="$(cd "$here/../../.." && pwd)"
+config_dir="${ADS_CONFIG_DIR:-/srv/ads}"
 dir="${1:?usage: restore.sh <dir with marketai_control.sql.gz and marketai_domain.sql.gz> [--replace] [--no-release]}"
 shift
 replace=false
@@ -103,10 +105,20 @@ echo "  $(wc -l < "$dir/counts-vps.txt") tables -> $dir/counts-vps.txt (compare:
 echo "==> 6/6 backup and restore on this server (deploy/release/restore-rehearsal.sh)"
 # Dumps both restored databases and restores them into sibling databases on
 # this PostgreSQL, then compares versions, row counts, money totals and
-# content hashes. Only the PASS/FAIL summary is shown here; the full report
-# (it prints totals) goes to <dir>/restore-rehearsal.log.
-if "$compose" run --rm --no-deps -T --entrypoint bash release deploy/release/restore-rehearsal.sh \
-     > "$dir/restore-rehearsal.log" 2>&1; then
+# content hashes. It runs with the postgres service's own client tools
+# (PostgreSQL 16, like the daily backup): the release image carries 18's,
+# whose pg_restore sends a 17+ setting that a 16 server rejects. The owner
+# and superuser URLs reach the container through the environment. Only the
+# PASS/FAIL summary is shown here; the full report (it prints totals) goes to
+# <dir>/restore-rehearsal.log.
+set -a
+# shellcheck disable=SC1091
+. "$config_dir/release.env"
+set +a
+if "$compose" run --rm --no-deps -T --entrypoint bash \
+     -v "$src/deploy/release:/release-scripts:ro" \
+     -e CONTROL_OWNER_DATABASE_URL -e DOMAIN_OWNER_DATABASE_URL -e SUPERUSER_DATABASE_URL \
+     postgres /release-scripts/restore-rehearsal.sh > "$dir/restore-rehearsal.log" 2>&1; then
   grep -E '^=== Restore Rehearsal:' "$dir/restore-rehearsal.log" | sed 's/^/  /'
 else
   echo "  restore-rehearsal.sh failed:" >&2
