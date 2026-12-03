@@ -17,7 +17,9 @@
 #      containers
 #   5. recreate web, api and worker on the new images and wait for health
 #
-# Options: --no-pull (deploy the checkout as it is), --skip-build.
+# Options: --no-pull (deploy the checkout as it is), --skip-build,
+#          --build-only (steps 1 and 3: build the images ahead of a
+#          maintenance window without touching the running stack).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,11 +29,13 @@ config_dir="${ADS_CONFIG_DIR:-/srv/ads}"
 
 pull=true
 build=true
+build_only=false
 ref="origin/main"
 for arg in "$@"; do
   case "$arg" in
     --no-pull) pull=false ;;
     --skip-build) build=false ;;
+    --build-only) build_only=true ;;
     -*) echo "unknown option $arg" >&2; exit 2 ;;
     *) ref="$arg" ;;
   esac
@@ -46,8 +50,10 @@ if $pull; then
 fi
 echo "  at $(git -C "$src" log --oneline -1)"
 
-step "2/5 env files against the service contracts"
-python3 "$here/check_env.py" --config-dir "$config_dir"
+if ! $build_only; then
+  step "2/5 env files against the service contracts"
+  python3 "$here/check_env.py" --config-dir "$config_dir"
+fi
 
 wait_for_other_builds() {
   local waited=0
@@ -77,6 +83,12 @@ if $build; then
     echo "  building $service"
     "$compose" --profile ops build "$service"
   done
+fi
+
+if $build_only; then
+  echo ""
+  echo "Images built at $(git -C "$src" rev-parse --short HEAD); the running stack was not touched."
+  exit 0
 fi
 
 step "4/5 release"
