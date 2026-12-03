@@ -102,7 +102,7 @@ Worker 收到停止信号后会先把手上的任务做完（最多 300 秒）�
 | 名字 | 做什么 | 看 |
 |---|---|---|
 | `clinkai-ads-dispatch.timer` | 每 5 分钟派发一次授权（`npm run ops:dispatch-entitlements`）。上一次没跑完，这一次就跳过 | `journalctl -u clinkai-ads-dispatch` |
-| `clinkai-backup.timer`（底座的） | 每天东京时间凌晨 3 点，调用 `/srv/ads/backup.sh` 导出两个库，加密后传到 R2，留 30 天 | `/srv/backups/backup.log` |
+| `clinkai-backup.timer`（底座的） | 每天东京时间凌晨 3 点（服务器时钟是北京时间 2 点），调用 `/srv/ads/backup.sh` 导出两个库，连同 env 文件和站点文件加密后传到 R2 的 `clinkai-backups`，留 30 天 | `journalctl -u clinkai-backup` |
 
 重装派发定时器或备份钩子：`/srv/ads/src/deploy/vps/install.sh timer`、`install.sh hook`；`install.sh status` 看装了什么。
 
@@ -159,4 +159,13 @@ Worker 收到停止信号后会先把手上的任务做完（最多 300 秒）�
 
 ## Railway
 
-Railway 上的项目搬完以后留 7 天，Web 挂维护页，Worker 和派发授权停着（免得两边同时跑任务、同时调 Meta 的接口），确认没问题由负责人手动删。`deploy/railway/` 和 [railway-beta-runbook.md](railway-beta-runbook.md) 留作参考，2026-12 起不用。
+2026-12-03 搬完。Railway 上的项目留 7 天，确认没问题由负责人手动删（不要让 Claude 删）。在那之前 Railway 上是这样（都能改回去，什么都没删）：
+
+| 服务 | 现在 | 改回去 |
+|---|---|---|
+| `marketai-web` | 启动命令换成一行 Node：所有请求 301 跳到 `https://ads.clinkai.app`，路径和参数不变 | 清空启动命令，重新部署 |
+| `marketai-worker`、`marketai-dispatcher` | 当前部署已停止（Railway 的「停止部署」），免得两边同时跑任务、同时调 Meta 的接口 | 重新部署 |
+| `marketai-web`、`api`、`worker`、`dispatcher`、`release` | 和 GitHub 断开了：合并到 main 不会再在 Railway 上部署 | `railway service source connect --repo heart-cannot-beat/marketai --branch main --service <服务>` |
+| `marketai-api`、`marketai-postgres` | 还在跑，数据停在 2026-12-03 切换那一刻 | — |
+
+`deploy/railway/` 和 [railway-beta-runbook.md](railway-beta-runbook.md) 留作参考，2026-12 起不用。

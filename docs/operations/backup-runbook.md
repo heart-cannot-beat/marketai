@@ -26,7 +26,7 @@ R2 and deletes R2 copies older than 30 days. Success and failure are reported
 to an external cron monitor; a missed or failed run alerts.
 
 - Run one now: `sudo systemctl start clinkai-backup.service`, then read
-  `/srv/backups/backup.log`.
+  `journalctl -u clinkai-backup`.
 - Restore: [vps-runbook.md → 从备份恢复](vps-runbook.md#从备份恢复)
   (`deploy/vps/restore-backup.sh`).
 - Monthly drill: the owner runs the base layer's `drill.sh` (needs the age

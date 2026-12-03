@@ -2,7 +2,7 @@
 
 MarketAI 帮用户提出营销假设、组织测试、解释结果。用户提供产品信息、判断和微调，AI 负责起草和组织，最终交付值得继续投放的具体广告组合、支持证据和下一步建议。项目目前是邀请制 Beta。
 
-[打开 MarketAI](https://marketai-web-production.up.railway.app) · [图文教程](docs/tutorials/marketai-tutorial.html) · [文档目录](docs/README.md) · [开发与运行](docs/development.md)
+[打开 MarketAI](https://ads.clinkai.app) · [图文教程](docs/tutorials/marketai-tutorial.html) · [文档目录](docs/README.md) · [开发与运行](docs/development.md)
 
 > 本仓库于 2026-11-06 从私有仓库迁移公开，不含此前的提交历史。文档中较早的 `#编号`、Epic 和 `marketai-archive` 链接指向迁移前的私有仓库，公开读者无法打开。
 

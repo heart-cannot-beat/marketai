@@ -4,7 +4,7 @@
 
 适用版本：2026-10-23 已上线的营销测试与素材编辑流程（main `8cf5ba8a`）。图文版逐图保留 10-18 基础示例与 10-23 编辑练习的拍摄日期。默认从 **Marketing Tests** 开始，首次完成“提供资料、确认理解、确认方案”，后续在同一页生成、检查、修订、导出和分析结果。界面部分按钮为英文，下面保留对应名称方便寻找。
 
-[打开 MarketAI](https://marketai-web-production.up.railway.app) · [项目首页](../README.md) · [文档目录](README.md)
+[打开 MarketAI](https://ads.clinkai.app) · [项目首页](../README.md) · [文档目录](README.md)
 
 ## 新开头：先看广告，再定测试
 
