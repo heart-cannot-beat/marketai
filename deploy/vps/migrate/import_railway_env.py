@@ -184,7 +184,10 @@ def build_files(
             if key in values:
                 values[key] = database_url_for_compose(values[key])
 
-    superuser = urlsplit(release["SUPERUSER_DATABASE_URL"])
+    # Railway's superuser URL names Railway's own default database
+    # ("railway"); the superuser connects to the one every cluster has.
+    superuser = urlsplit(release["SUPERUSER_DATABASE_URL"])._replace(path="/postgres")
+    release["SUPERUSER_DATABASE_URL"] = urlunsplit(superuser)
     files["postgres.env"] = {
         "POSTGRES_USER": unquote(superuser.username or ""),
         "POSTGRES_PASSWORD": unquote(superuser.password or ""),
