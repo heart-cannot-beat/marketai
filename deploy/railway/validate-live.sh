@@ -63,7 +63,9 @@ fi
 # login and a redirect response need not carry the final page's headers.
 web_page_headers=$(curl -fsS -D - -o /dev/null --max-time 10 \
   "${WEB_URL%/}/auth/login" 2>/dev/null || true)
-if printf '%s\n' "$web_page_headers" | grep -Eq '^HTTP/[0-9.]+[[:space:]]+200[[:space:]]*$'; then
+# HTTP/2 status lines carry no reason phrase ("HTTP/2 200"), HTTP/1.1 ones do
+# ("HTTP/1.1 200 OK", e.g. inside the server's private network).
+if printf '%s\n' "$web_page_headers" | grep -Eq '^HTTP/[0-9.]+[[:space:]]+200([[:space:]]|$)'; then
   pass "Public login page returns HTTP 200"
 else
   fail "Public login page did not return HTTP 200"

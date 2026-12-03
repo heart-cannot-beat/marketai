@@ -248,9 +248,9 @@ def main() -> int:
                 "optional_capabilities": capabilities,
                 "browser_cors": (
                     {
-                        f"{config.BLOB_STORE_BROWSER_CORS}d_origins": len(
-                            config.BLOB_STORE_BROWSER_ORIGINS
-                        )
+                        {"converge": "converged_origins", "verify": "verified_origins"}[
+                            config.BLOB_STORE_BROWSER_CORS
+                        ]: len(config.BLOB_STORE_BROWSER_ORIGINS)
                     }
                     if config.BLOB_STORE_BROWSER_ORIGINS
                     else "skipped (MARKETAI_BLOB_STORE_BROWSER_ORIGINS unset)"

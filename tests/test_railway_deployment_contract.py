@@ -186,6 +186,16 @@ class RailwayDeploymentContractTests(unittest.TestCase):
         "esac\n"
     )
 
+    def test_live_validator_accepts_an_http_1_1_login_status_line(self) -> None:
+        curl = self._HEALTHY_CURL.replace(
+            "*'/auth/login'*) printf 'HTTP/2 200\\r",
+            "*'/auth/login'*) printf 'HTTP/1.1 200 OK\\r",
+        )
+        self.assertNotEqual(curl, self._HEALTHY_CURL)
+        result = self._run_live_validator(curl, WEB_URL="http://web:4002")
+        self.assertIn("Public login page returns HTTP 200", result.stdout)
+        self.assertNotIn("Public login page did not return HTTP 200", result.stdout)
+
     def test_live_validator_takes_a_generic_url_and_probes_private_ports(self) -> None:
         result = self._run_live_validator(
             self._HEALTHY_CURL,
