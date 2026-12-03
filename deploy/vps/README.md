@@ -36,7 +36,7 @@
 
 5–7 先演练一遍（不停机，Railway 照常跑；演练时**不起** worker 和派发定时器，免得重复执行任务）。正式那次要停机：
 
-1. Railway（2026-12-03 实际这样做的，`railway api` 和 `railway service source disconnect`）：先停掉 Worker、派发授权和 Web 的当前部署（`deploymentStop`，写入立刻停了）；Web 的启动命令换成一行 Node，把所有请求 301 到新地址，重新部署；五个服务和 GitHub 断开，合并到 main 不再部署到 Railway。现状和怎么改回去见 [vps-runbook.md → Railway](../../docs/operations/vps-runbook.md#railway)。
+1. Railway（2026-12-03 实际这样做的，`railway api` 和 `railway service source disconnect`）：先停掉 Worker、派发授权和 Web 的当前部署（`deploymentStop`，写入立刻停了）；Web 的启动命令换成一行 Node，把所有请求 301 到新地址，重新部署；五个服务和 GitHub 断开，合并到 main 不再部署到 Railway。当天 Railway 的订阅也取消了，改不回去了，见 [vps-runbook.md → Railway](../../docs/operations/vps-runbook.md#railway)。
 2. 再跑一次 2、4（只拷新增）、5、6（`restore.sh ... --replace`）、7。
 3. `deploy.sh --no-pull`，`install.sh hook`，`install.sh timer`。
 4. 用户在 Cloudflare 加 A 记录 `ads` → 服务器 IP（灰云）。解析生效后 `install.sh site`，Caddy 自己签证书。

@@ -159,13 +159,10 @@ Worker 收到停止信号后会先把手上的任务做完（最多 300 秒）�
 
 ## Railway
 
-2026-12-03 搬完。Railway 上的项目留 7 天，确认没问题由负责人手动删（不要让 Claude 删）。在那之前 Railway 上是这样（都能改回去，什么都没删）：
+2026-12-03 搬完，当天取消了 Railway 的订阅（Hobby，用到 2026-12-05）。Railway 已经开始停掉账号里的所有服务：旧地址 `marketai-web-production.up.railway.app` 现在回 404，不再跳到 `https://ads.clinkai.app`；`api`、`worker`、`dispatcher`、`release`、`postgres` 都不跑了。**切回 Railway 这条路没有了**，出了问题按上面的[回滚](#回滚)和[从备份恢复](#从备份恢复)在这台服务器上处理。
 
-| 服务 | 现在 | 改回去 |
-|---|---|---|
-| `marketai-web` | 启动命令换成一行 Node：所有请求 301 跳到 `https://ads.clinkai.app`，路径和参数不变 | 清空启动命令，重新部署 |
-| `marketai-worker`、`marketai-dispatcher` | 当前部署已停止（Railway 的「停止部署」），免得两边同时跑任务、同时调 Meta 的接口 | 重新部署 |
-| `marketai-web`、`api`、`worker`、`dispatcher`、`release` | 和 GitHub 断开了：合并到 main 不会再在 Railway 上部署 | `railway service source connect --repo heart-cannot-beat/marketai --branch main --service <服务>` |
-| `marketai-api`、`marketai-postgres` | 还在跑，数据停在 2026-12-03 切换那一刻 | — |
+- Railway 上的数据库停在 2026-12-03 切换那一刻，里面的数据都已经搬到这台服务器，每天备份到 R2；用户上传的文件也都在 R2（见[布局](#布局)）。Railway 那边没有还要用的东西。
+- 按 Railway 的说明，Hobby 计划取消后 60 天会删掉卷里的数据（数据库也在卷里）。想早点删，由负责人在 Railway 上手动删项目（不要让 Claude 删）。
+- 订阅到期前，Railway 账单页上可以点「Renew subscription」续上，但服务要重新部署，Railway 没写数据能不能原样回来。不打算这么做。
 
 `deploy/railway/` 和 [railway-beta-runbook.md](railway-beta-runbook.md) 留作参考，2026-12 起不用。
