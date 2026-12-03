@@ -475,7 +475,8 @@ class RunbookCompleteness(unittest.TestCase):
         path = REPO / "docs" / "operations" / "disaster-recovery-runbook.md"
         self.assertTrue(path.exists())
         content = path.read_text(encoding="utf-8")
-        self.assertIn("15 minute", content.lower())
+        # The self-hosted server keeps daily backups: RPO is one day (2026-12).
+        self.assertIn("24 hours", content.lower())
         self.assertIn("4 hour", content.lower())
 
     def test_dr_runbook_covers_forward_only_rule(self):

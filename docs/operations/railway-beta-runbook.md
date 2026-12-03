@@ -1,5 +1,9 @@
 # Railway Beta Operations Runbook
 
+> **旧，2026-12 起不用。**生产已经搬到自己的服务器上，见 [vps-runbook.md](vps-runbook.md)。
+> 这份留作参考：服务之间的信任边界、变量合同、Worker 停机、JWKS 轮换、告警分类这些内容仍然适用，
+> 只是部署和运维的写法换了。Railway 上的项目搬完后留 7 天再删。
+
 ## Ownership and Response Targets
 
 | Field | Value |

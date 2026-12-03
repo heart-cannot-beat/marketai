@@ -1,6 +1,6 @@
 # 开发与运行入口
 
-新版用户操作见[使用教程](user-guide.md)。本文面向开发与运维；托管环境配置以[Railway 运行手册](operations/railway-beta-runbook.md)及[发布手册](operations/release-runbook.md)为准。
+新版用户操作见[使用教程](user-guide.md)。本文面向开发与运维；生产环境配置以[服务器部署和日常运维](operations/vps-runbook.md)及[发布手册](operations/release-runbook.md)为准（[Railway 运行手册](operations/railway-beta-runbook.md)是 2026-12 以前的）。
 
 ## 服务与本地启动
 
