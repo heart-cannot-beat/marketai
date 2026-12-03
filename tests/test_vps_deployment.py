@@ -306,6 +306,7 @@ class ImportAndCheckTests(unittest.TestCase):
         release = self.read("release.env")
         self.assertNotIn("NEXTAUTH_SECRET", release)
         self.assertNotIn("MARKETAI_BOOTSTRAP_OWNER_PASSWORD", release)
+        self.assertEqual(release["MARKETAI_BLOB_STORE_BROWSER_CORS"], "verify")
         # Railway's default database "railway" does not exist on the server.
         self.assertEqual(release["SUPERUSER_DATABASE_URL"], "postgresql://postgres:su%24pw@postgres:5432/postgres")
 

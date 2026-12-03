@@ -175,6 +175,9 @@ def build_files(
     release = {key: release_source[key] for key in RELEASE_KEEP}
     release.update(
         MARKETAI_BLOB_STORE_BROWSER_ORIGINS=origin,
+        # The R2 token reaches only the bucket's objects; the CORS rule is set
+        # once in the R2 dashboard and the Release checks it by preflight.
+        MARKETAI_BLOB_STORE_BROWSER_CORS="verify",
         DEPLOY_ENVIRONMENT="production",
     )
     files["release.env"] = release

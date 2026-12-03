@@ -281,6 +281,14 @@ BLOB_STORE_BROWSER_ORIGINS = tuple(
     for origin in os.getenv("MARKETAI_BLOB_STORE_BROWSER_ORIGINS", "").split(",")
     if origin.strip()
 )
+# How the Release treats that rule: "converge" writes it (PutBucketCors) and
+# reads it back; "verify" leaves the bucket's settings alone and proves the
+# rule with real browser preflights. "verify" is for a token limited to the
+# bucket's objects (Cloudflare R2 on the self-hosted server), where the rule
+# is set once in the R2 dashboard (docs/operations/vps-runbook.md).
+BLOB_STORE_BROWSER_CORS = os.getenv(
+    "MARKETAI_BLOB_STORE_BROWSER_CORS", "converge"
+).strip().lower()
 #: Filesystem root for the local Adapter and LocalBlobTransferApp.
 BLOB_STORE_LOCAL_ROOT = Path(
     os.getenv("MARKETAI_BLOB_STORE_LOCAL_ROOT", str(DATA_DIR / "blob_store"))

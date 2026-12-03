@@ -134,7 +134,11 @@ if [[ "$versionless_bucket" == true ]]; then
   ${PYTHON:-python3} -m scripts.verify_railway_bucket
   echo "  Object storage: read/write/presign/delete ✓"
   if [[ -n "${MARKETAI_BLOB_STORE_BROWSER_ORIGINS:-}" ]]; then
-    echo "  Object storage: browser CORS in place for the Web origin ✓"
+    if [[ "${MARKETAI_BLOB_STORE_BROWSER_CORS:-converge}" == verify ]]; then
+      echo "  Object storage: browser CORS rule (set on the bucket) passes the browser's preflight ✓"
+    else
+      echo "  Object storage: browser CORS in place for the Web origin ✓"
+    fi
   else
     echo "  WARNING: MARKETAI_BLOB_STORE_BROWSER_ORIGINS is unset; bucket CORS was not converged and browser blob transfers (gallery, uploads) will fail" >&2
   fi

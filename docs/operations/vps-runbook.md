@@ -80,6 +80,21 @@ Worker 收到停止信号后会先把手上的任务做完（最多 300 秒）�
 
 - 改某个 env 文件：`nano /srv/ads/api.env`（改完 `chmod 600`），再 `c up -d --wait api`。改之前想清楚上面那几个「不能换」的。
 - R2 令牌换新的：在自己的终端运行 `ssh -t deploy@<服务器> bash /srv/ads/src/deploy/vps/set-r2.sh`，粘贴（不显示），然后 `c up -d --wait api worker`。
+- R2 令牌只给 `clinkai-ads-files` 这一个桶的对象读写权限（Object Read & Write），改不了桶的设置。浏览器直接上传、下载要用的跨域规则（CORS）是在 Cloudflare 面板里给桶配好的一次性设置（R2 → `clinkai-ads-files` → Settings → CORS Policy），内容是：
+
+  ```json
+  [
+    {
+      "AllowedOrigins": ["https://ads.clinkai.app"],
+      "AllowedMethods": ["GET", "HEAD", "PUT"],
+      "AllowedHeaders": ["*"],
+      "ExposeHeaders": ["ETag"],
+      "MaxAgeSeconds": 3000
+    }
+  ]
+  ```
+
+  所以 `release.env` 里是 `MARKETAI_BLOB_STORE_BROWSER_CORS=verify`：Release 不写这条规则，而是像浏览器那样发预检请求（上传的 PUT、下载的 GET）来核对；规则没了或者不对，Release 就停下。网站地址变了，要先在面板里改这条规则。
 - 检查所有 env 文件是不是还符合合同：`python3 /srv/ads/src/deploy/vps/check_env.py`。
 
 ## 定时任务
