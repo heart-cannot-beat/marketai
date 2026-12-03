@@ -19,7 +19,7 @@
 #      app role its access)
 #   4. deploy/postgres/release.sh: domain roles, target check, Alembic (no-op
 #      at the backup's head), the runtime grant matrix
-#   5. row counts of every table -> <dir>/counts-restored.txt
+#   5. row count and content hash of every table -> <dir>/counts-restored.txt
 #
 # Then start the stack with deploy.sh --no-pull, which runs the full Release.
 # Set ADS_PROJECT to rehearse into a separate Compose project (only postgres
@@ -73,9 +73,9 @@ echo "  marketai_domain restored"
 echo "==> 4/5 domain roles and grants (deploy/postgres/release.sh)"
 in_release "PYTHON=python3 ALEMBIC=alembic deploy/postgres/release.sh"
 
-echo "==> 5/5 row counts"
+echo "==> 5/5 row counts and content hashes"
 for db in marketai_control marketai_domain; do
-  su_psql -d "$db" -At -F ' ' -f - < "$here/migrate/table_counts.sql" | sed "s/^/$db /"
+  su_psql -q -d "$db" -At -f - < "$here/migrate/table_fingerprints.sql" | sed "s/^/$db /"
 done > "$dir/counts-restored.txt"
 echo "  $(wc -l < "$dir/counts-restored.txt") tables -> $dir/counts-restored.txt"
 echo "Next: $here/deploy.sh --no-pull (runs the full Release and starts web, api, worker)."

@@ -11,9 +11,9 @@
 #                            the Railway PostgreSQL service ->
 #                            <server>:/srv/ads/migration/<db>.sql.gz (SHA-256
 #                            and completeness checked on arrival)
-#   from-railway.sh counts   row counts of every table on Railway, next to the
-#                            server's counts-vps.txt (restore.sh); prints only
-#                            the tables whose counts differ
+#   from-railway.sh counts   row count and content hash of every table on
+#                            Railway, next to the server's counts-vps.txt
+#                            (restore.sh); prints only the tables that differ
 #
 # Required environment:
 #   VPS_SSH            ssh destination, e.g. deploy@<server>
@@ -79,19 +79,20 @@ cmd_dump() {
 }
 
 cmd_counts() {
-  local db query railway_counts
-  query="$(grep -v '^--' "$(dirname "${BASH_SOURCE[0]}")/table_counts.sql" | tr '\n' ' ')"
+  local db sql railway_counts
+  # The SQL goes over as base64, so no shell on the way can mangle its quotes.
+  sql="$(base64 < "$(dirname "${BASH_SOURCE[0]}")/table_fingerprints.sql" | tr -d '\n')"
   railway_counts="$(mktemp)"
   trap 'rm -f "$railway_counts"' RETURN
   for db in marketai_control marketai_domain; do
-    in_railway_postgres "psql -X -h 127.0.0.1 -U \"\${PGUSER:-postgres}\" -d $db -At -F ' ' -c \"$query\"" \
-      | tr -d '\r' | grep -E '^[A-Za-z_0-9]+ [0-9]+$' | sed "s/^/$db /"
+    in_railway_postgres "sh -c 'echo $sql | base64 -d | psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U \"\${PGUSER:-postgres}\" -d $db -At -f -'" \
+      | tr -d '\r' | grep -E '^[A-Za-z_0-9]+ [0-9]+ [0-9a-f]{32}$' | sed "s/^/$db /"
   done > "$railway_counts"
-  echo "Railway: $(wc -l < "$railway_counts") tables counted"
+  echo "Railway: $(wc -l < "$railway_counts") tables counted and hashed"
   if on_server "cat $remote_dir/counts-vps.txt" | diff -u --label railway --label server "$railway_counts" -; then
-    echo "Every table has the same row count on Railway and on the server."
+    echo "Every table has the same rows (count and content hash) on Railway and on the server."
   else
-    echo "Row counts differ (lines above)." >&2
+    echo "Tables differ (lines above: table, row count, content hash)." >&2
     return 1
   fi
 }

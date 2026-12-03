@@ -29,8 +29,8 @@
 | 3 | 服务器 | `deploy.sh --build-only`：先打包 |
 | 4 | 服务器 | `migrate/copy-bucket.sh`：先把 Railway 桶里的文件拷到 R2（可以重复跑，第二次只拷新增的） |
 | 5 | 有 Railway CLI 的电脑 | `from-railway.sh dump`：在 Railway 的数据库服务里 `pg_dump` 两个库（纯 SQL 再 gzip），经 SSH 传到服务器 `/srv/ads/migration/<库>.sql.gz`，到了核对 SHA-256 和结尾那行「dump complete」 |
-| 6 | 服务器 | `migrate/restore.sh /srv/ads/migration`：建角色、每个库在一个事务里导入（保留 owner 和权限，出错整库回滚）、跑 Release、数行数 |
-| 7 | 有 Railway CLI 的电脑 | `from-railway.sh counts`：两边每张表的行数对一遍 |
+| 6 | 服务器 | `migrate/restore.sh /srv/ads/migration`：建角色、每个库在一个事务里导入（保留 owner 和权限，出错整库回滚）、跑 Release、每张表数行数并算内容哈希、再用 `deploy/release/restore-rehearsal.sh` 在服务器上备份恢复一遍 |
+| 7 | 有 Railway CLI 的电脑 | `from-railway.sh counts`：两边每张表的行数和内容哈希对一遍（`migrate/table_fingerprints.sql`，16 和 18 上结果一样） |
 
 为什么是纯 SQL：Railway 上是 PostgreSQL 18，服务器上是 16（和 CI 一样），16 的 `pg_restore` 读不了 18 的归档；纯 SQL 里只有开头一行 `SET transaction_timeout` 是 17 以后才有的，`restore.sh` 去掉它。
 

@@ -430,12 +430,22 @@ class RestoreScriptTests(unittest.TestCase):
         self.assertIn("ON_ERROR_STOP=1", text)
         self.assertIn("sed '/^SET transaction_timeout = 0;$/d'", text)
         self.assertNotRegex(text, r"(?m)^[^#]*pg_restore")
+        self.assertIn("deploy/release/restore-rehearsal.sh", text)
+        self.assertIn("table_fingerprints.sql", text)
+
+    def test_fingerprints_pin_every_setting_that_shapes_a_rows_text(self) -> None:
+        sql = (VPS / "migrate" / "table_fingerprints.sql").read_text()
+        for setting in ("TimeZone", "DateStyle", "IntervalStyle", "extra_float_digits", "bytea_output"):
+            self.assertRegex(sql, rf"(?m)^SET {setting} TO ")
+        self.assertIn("ORDER BY convert_to(t::text, ''UTF8'')", sql)
 
     def test_from_railway_dumps_plain_sql_and_needs_the_project(self) -> None:
         text = (VPS / "migrate" / "from-railway.sh").read_text()
         self.assertIn("pg_dump -Fp", text)
         self.assertIn("$db.sql.gz", text)
         self.assertIn("RAILWAY_PROJECT:?", text)
+        self.assertIn("table_fingerprints.sql", text)
+        self.assertIn("base64 -d | psql", text)
 
 
 if __name__ == "__main__":

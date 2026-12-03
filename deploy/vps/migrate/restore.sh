@@ -19,8 +19,10 @@
 #      ON_ERROR_STOP: any error leaves that database empty, not half-loaded
 #   4. the Release (pre-release backup, Prisma + Alembic, role convergence,
 #      bucket probe and CORS), exactly as deploy.sh runs it
-#   5. row counts of every table into <dir>/counts-vps.txt, to compare with
-#      the same query on Railway (from-railway.sh `counts`)
+#   5. row count and content hash of every table into <dir>/counts-vps.txt,
+#      to compare with the same query on Railway (from-railway.sh `counts`)
+#   6. deploy/release/restore-rehearsal.sh: a backup of the restored data
+#      restores on this server too (sibling databases, dropped afterwards)
 #
 # Never prints a credential. On failure only psql's first ERROR lines, cut
 # short, are shown; the full log (DETAIL and CONTEXT can quote row data)
@@ -40,7 +42,7 @@ done
 
 su_psql() { "$compose" exec -T postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$@"' psql "$@"; }
 
-echo "==> 1/5 postgres"
+echo "==> 1/6 postgres"
 "$compose" up -d --wait postgres
 existing="$(su_psql -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname IN ('marketai_control','marketai_domain')")"
 if [[ $existing != 0 ]]; then
@@ -54,10 +56,10 @@ if [[ $existing != 0 ]]; then
   su_psql -d postgres -c "DROP DATABASE IF EXISTS marketai_domain WITH (FORCE)"
 fi
 
-echo "==> 2/5 roles and empty databases (apply-roles.sh)"
+echo "==> 2/6 roles and empty databases (apply-roles.sh)"
 "$compose" run --rm --no-deps -T --entrypoint bash release deploy/postgres/apply-roles.sh
 
-echo "==> 3/5 load the dumps (owners and grants kept, one transaction each)"
+echo "==> 3/6 load the dumps (owners and grants kept, one transaction each)"
 for db in marketai_control marketai_domain; do
   log="$dir/$db.restore.log"
   started=$SECONDS
@@ -72,11 +74,25 @@ for db in marketai_control marketai_domain; do
   fi
 done
 
-echo "==> 4/5 release"
+echo "==> 4/6 release"
 "$compose" run --rm release
 
-echo "==> 5/5 row counts"
+echo "==> 5/6 row counts and content hashes"
 for db in marketai_control marketai_domain; do
-  su_psql -d "$db" -At -F ' ' -f - < "$here/table_counts.sql" | sed "s/^/$db /"
+  su_psql -q -d "$db" -At -f - < "$here/table_fingerprints.sql" | sed "s/^/$db /"
 done > "$dir/counts-vps.txt"
-echo "  $(wc -l < "$dir/counts-vps.txt") tables counted -> $dir/counts-vps.txt"
+echo "  $(wc -l < "$dir/counts-vps.txt") tables -> $dir/counts-vps.txt (compare: from-railway.sh counts)"
+
+echo "==> 6/6 backup and restore on this server (deploy/release/restore-rehearsal.sh)"
+# Dumps both restored databases and restores them into sibling databases on
+# this PostgreSQL, then compares versions, row counts, money totals and
+# content hashes. Only the PASS/FAIL summary is shown here; the full report
+# (it prints totals) goes to <dir>/restore-rehearsal.log.
+if "$compose" run --rm --no-deps -T --entrypoint bash release deploy/release/restore-rehearsal.sh \
+     > "$dir/restore-rehearsal.log" 2>&1; then
+  grep -E '^=== Restore Rehearsal:' "$dir/restore-rehearsal.log" | sed 's/^/  /'
+else
+  echo "  restore-rehearsal.sh failed:" >&2
+  grep -E '^  FAIL:|^=== ' "$dir/restore-rehearsal.log" | sed -E 's/(source|restored)=[^ ]*/\1=…/g' >&2 || true
+  exit 1
+fi
