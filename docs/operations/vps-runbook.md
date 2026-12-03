@@ -111,7 +111,8 @@ Worker 收到停止信号后会先把手上的任务做完（最多 300 秒）�
 | `SMTP_FROM` | `ClinkAI Ads <noreply@clinkai.app>` |
 
 - 端口只能用 587：`sendEmail.ts` 写死了 `secure: false`，先明文连上，再用 STARTTLS 加密。465 一连上就要 TLS，接不上。服务器往外的 25 端口被云厂商封了。
-- `clinkai.app` 的 DMARC 是 `p=reject`：没有签名的信，收件方直接退回。所以 Cloudflare 的 DNS 里加了 Resend 给的三条记录（都是「仅 DNS」）：`resend._domainkey` 的 TXT（DKIM 公钥），`send` 的 MX 和 TXT（SPF，退信走这个子域）。Resend 面板 Domains 里 `clinkai.app` 是 Verified 才发得出去。这三条记录删了或改了，信就会被退。
+- `clinkai.app` 的 DMARC 是 `p=reject`：没有签名的信，收件方直接退回。所以 Cloudflare 的 DNS 里加了 Resend 给的三条记录（都是「仅 DNS」，不能开代理）：`resend._domainkey` 的 TXT（DKIM 公钥），`send` → `send.forge.rmta.net` 和 `rsend` → `rsend.forge.rmta.net` 两条 CNAME（SPF 和退信靠它们）。Resend 还建议在根域名加一条 MX 用来收信，没加：这里只发不收。Resend 面板 Domains 里 `clinkai.app` 是 Verified 才发得出去。这三条记录删了或改了，信就会被退。
+- 用的是 Resend 的免费版：每天 100 封、每月 3000 封，最多 3 个域名（这个账号里还有别的产品的域名）。超了当天就发不出去，要升级或者换账号。
 - 设置或换 key：先在 Resend 面板 API Keys 里新建一个（Sending access，域名 `clinkai.app`），再在自己的终端运行
 
   ```bash
