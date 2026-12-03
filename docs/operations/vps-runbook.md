@@ -95,7 +95,32 @@ Worker 收到停止信号后会先把手上的任务做完（最多 300 秒）�
   ```
 
   所以 `release.env` 里是 `MARKETAI_BLOB_STORE_BROWSER_CORS=verify`：Release 不写这条规则，而是像浏览器那样发预检请求（上传的 PUT、下载的 GET）来核对；规则没了或者不对，Release 就停下。网站地址变了，要先在面板里改这条规则。
+- 发信的 key 换新的：见下面的「发信」。
 - 检查所有 env 文件是不是还符合合同：`python3 /srv/ads/src/deploy/vps/check_env.py`。
+
+## 发信
+
+网页（`web`）自己发邮件：工作区邀请、账号被锁的通知、MFA 找回的确认信，还有验证邮箱、重置密码。发信走 Resend 的 SMTP 中继，2026-12-03 开通。在那之前 `SMTP_*` 一直是空的（Railway 上也是）：`web/lib/email/sendEmail.ts` 看到 `SMTP_HOST` 是空的就什么都不发，界面却照样说邀请已经发出。
+
+| `web.env` 里的变量 | 值 |
+|---|---|
+| `SMTP_HOST` | `smtp.resend.com` |
+| `SMTP_PORT` | `587` |
+| `SMTP_USER` | `resend` |
+| `SMTP_PASSWORD` | Resend 的 API key：权限只开发信（Sending access），域名只选 `clinkai.app` |
+| `SMTP_FROM` | `ClinkAI Ads <noreply@clinkai.app>` |
+
+- 端口只能用 587：`sendEmail.ts` 写死了 `secure: false`，先明文连上，再用 STARTTLS 加密。465 一连上就要 TLS，接不上。服务器往外的 25 端口被云厂商封了。
+- `clinkai.app` 的 DMARC 是 `p=reject`：没有签名的信，收件方直接退回。所以 Cloudflare 的 DNS 里加了 Resend 给的三条记录（都是「仅 DNS」，不能开代理）：`resend._domainkey` 的 TXT（DKIM 公钥），`send` → `send.forge.rmta.net` 和 `rsend` → `rsend.forge.rmta.net` 两条 CNAME（SPF 和退信靠它们）。Resend 还建议在根域名加一条 MX 用来收信，没加：这里只发不收。Resend 面板 Domains 里 `clinkai.app` 是 Verified 才发得出去。这三条记录删了或改了，信就会被退。
+- 用的是 Resend 的免费版：每天 100 封、每月 3000 封，最多 3 个域名（这个账号里还有别的产品的域名）。超了当天就发不出去，要升级或者换账号。
+- 设置或换 key：先在 Resend 面板 API Keys 里新建一个（Sending access，域名 `clinkai.app`），再在自己的终端运行
+
+  ```bash
+  ssh -t deploy@<服务器> python3 /srv/ads/src/deploy/vps/set_smtp.py
+  ```
+
+  它问主机、端口、用户名、寄件人（回车沿用方括号里的值）和 key（不显示）。写之前先连上 Resend、用 STARTTLS 登录一次，登录不成功就什么都不写。成功了只改 `web.env` 里 `SMTP_*` 这几行，权限还是 600，然后跑一遍 `check_env.py`。只打印变量名，不打印值。最后 `c up -d --wait web`，只重建 web。确认新 key 发得出信，再到 Resend 里删掉旧的。
+- 看信发没发出去：Resend 面板 Emails 里每封信有状态（Delivered、Bounced 等）。发信失败时，邀请那一步会报错，但邀请记录已经建了；再邀请同一个地址会提示已经有邀请，要先撤销那条再邀请。
 
 ## 定时任务
 

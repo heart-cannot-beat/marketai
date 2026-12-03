@@ -114,8 +114,12 @@ def compose_services(text: str) -> dict[str, dict]:
 
 
 def read_env_file(path: Path) -> dict[str, str]:
+    return read_env_text(path.read_text(encoding="utf-8"))
+
+
+def read_env_text(text: str) -> dict[str, str]:
     values: dict[str, str] = {}
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
