@@ -196,6 +196,10 @@ def main() -> int:
             "From, e.g. Acme Charge <noreply@acme.example>", defaults.get("SMTP_FROM")
         ),
     }
+    print(
+        f"Will log in to {values['SMTP_HOST']}:{values['SMTP_PORT']} as user "
+        f"{values['SMTP_USER']!r} and send as {values['SMTP_FROM']!r}."
+    )
     values["SMTP_PASSWORD"] = getpass.getpass("SMTP password or API key (hidden): ")
 
     try:
