@@ -25,12 +25,14 @@
 | 步 | 在哪 | 做什么 |
 |---|---|---|
 | 1 | 用户自己的终端 | `ssh -t deploy@<服务器> bash /srv/ads/src/deploy/vps/set-r2.sh`：填 `clinkai-ads-files` 桶的令牌 |
-| 2 | 有 Railway CLI 的电脑 | `VPS_SSH=deploy@<服务器> ADS_DOMAIN=ads.clinkai.app deploy/vps/migrate/from-railway.sh env`：把 Railway 五个服务的变量直接写进服务器的 env 文件（`migrate/import_railway_env.py`：地址改成新的，密钥原样，不显示任何值） |
+| 2 | 有 Railway CLI 的电脑 | `VPS_SSH=deploy@<服务器> RAILWAY_PROJECT=<项目名> ADS_DOMAIN=ads.clinkai.app deploy/vps/migrate/from-railway.sh env`：把 Railway 五个服务的变量直接写进服务器的 env 文件（`migrate/import_railway_env.py`：地址改成新的，密钥原样，不显示任何值） |
 | 3 | 服务器 | `deploy.sh --build-only`：先打包 |
 | 4 | 服务器 | `migrate/copy-bucket.sh`：先把 Railway 桶里的文件拷到 R2（可以重复跑，第二次只拷新增的） |
-| 5 | 有 Railway CLI 的电脑 | `from-railway.sh dump`：在 Railway 的数据库服务里 `pg_dump` 两个库，经 SSH 传到服务器 `/srv/ads/migration/`，到了核对 SHA-256 |
-| 6 | 服务器 | `migrate/restore.sh /srv/ads/migration`：建角色、恢复（保留 owner 和权限）、跑 Release、数行数 |
+| 5 | 有 Railway CLI 的电脑 | `from-railway.sh dump`：在 Railway 的数据库服务里 `pg_dump` 两个库（纯 SQL 再 gzip），经 SSH 传到服务器 `/srv/ads/migration/<库>.sql.gz`，到了核对 SHA-256 和结尾那行「dump complete」 |
+| 6 | 服务器 | `migrate/restore.sh /srv/ads/migration`：建角色、每个库在一个事务里导入（保留 owner 和权限，出错整库回滚）、跑 Release、数行数 |
 | 7 | 有 Railway CLI 的电脑 | `from-railway.sh counts`：两边每张表的行数对一遍 |
+
+为什么是纯 SQL：Railway 上是 PostgreSQL 18，服务器上是 16（和 CI 一样），16 的 `pg_restore` 读不了 18 的归档；纯 SQL 里只有开头一行 `SET transaction_timeout` 是 17 以后才有的，`restore.sh` 去掉它。
 
 5–7 先演练一遍（不停机，Railway 照常跑；演练时**不起** worker 和派发定时器，免得重复执行任务）。正式那次要停机：
 

@@ -7,18 +7,19 @@
 #   from-railway.sh env      Railway variables of web, api, worker, dispatcher
 #                            and release -> import_railway_env.py on the server
 #                            (writes /srv/ads/*.env, mode 600)
-#   from-railway.sh dump     pg_dump both databases inside the Railway
-#                            PostgreSQL service -> <server>:/srv/ads/migration/
-#                            (SHA-256 checked on arrival)
+#   from-railway.sh dump     pg_dump both databases (plain SQL, gzipped) inside
+#                            the Railway PostgreSQL service ->
+#                            <server>:/srv/ads/migration/<db>.sql.gz (SHA-256
+#                            and completeness checked on arrival)
 #   from-railway.sh counts   row counts of every table on Railway, next to the
 #                            server's counts-vps.txt (restore.sh); prints only
 #                            the tables whose counts differ
 #
 # Required environment:
 #   VPS_SSH            ssh destination, e.g. deploy@<server>
+#   RAILWAY_PROJECT    Railway project name or id (`railway list`)
 #   ADS_DOMAIN         public host name (env only), e.g. ads.example
 # Optional:
-#   RAILWAY_PROJECT    Railway project name or id (default lucky-art)
 #   RAILWAY_ENV        Railway environment (default production)
 #   VPS_SSH_OPTS       extra ssh options, e.g. "-i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes"
 #
@@ -27,8 +28,18 @@
 set -euo pipefail
 
 : "${VPS_SSH:?set VPS_SSH, e.g. deploy@<server>}"
-project="${RAILWAY_PROJECT:-lucky-art}"
+project="${RAILWAY_PROJECT:?set RAILWAY_PROJECT to the Railway project name or id}"
 environment="${RAILWAY_ENV:-production}"
+if [[ ! $project =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  # `railway ssh -p` and `railway variables -p` take the project id.
+  project="$(railway list --json | python3 -c '
+import json, sys
+name = sys.argv[1]
+ids = [p["id"] for p in json.load(sys.stdin) if p.get("name") == name]
+if len(ids) != 1:
+    sys.exit(f"Railway project {name!r}: {len(ids)} matches")
+print(ids[0])' "$project")"
+fi
 remote_dir=/srv/ads/migration
 src=/srv/ads/src/deploy/vps/migrate
 # shellcheck disable=SC2206
@@ -59,10 +70,11 @@ cmd_dump() {
   on_server "install -d -m 700 $remote_dir"
   for db in marketai_control marketai_domain; do
     echo "==> $db"
-    # Full archive (owners and grants kept) from the service's own pg_dump, so
-    # client and server versions match. PG* variables are the service's own.
-    in_railway_postgres "sh -c 'set -e; f=\$(mktemp); pg_dump -Fc -h 127.0.0.1 -d $db -f \"\$f\"; echo -----BEGIN DUMP-----; base64 -w0 \"\$f\"; echo; echo \"-----END DUMP \$(sha256sum \"\$f\" | cut -d\" \" -f1)-----\"; rm -f \"\$f\"'" \
-      | on_server "python3 $src/receive_dump.py $remote_dir/$db.dump"
+    # Whole database, owners and grants kept, from the service's own pg_dump
+    # (client and server versions match). Plain SQL, not the custom format:
+    # Railway runs PostgreSQL 18, the server 16 (see restore.sh).
+    in_railway_postgres "sh -c 'set -e; f=\$(mktemp -d)/$db.sql; pg_dump -Fp -h 127.0.0.1 -U \"\${PGUSER:-postgres}\" -d $db -f \"\$f\"; gzip \"\$f\"; echo -----BEGIN DUMP-----; base64 -w0 \"\$f.gz\"; echo; echo \"-----END DUMP \$(sha256sum \"\$f.gz\" | cut -d\" \" -f1)-----\"; rm -rf \"\$(dirname \"\$f\")\"'" \
+      | on_server "python3 $src/receive_dump.py $remote_dir/$db.sql.gz"
   done
 }
 
@@ -72,7 +84,7 @@ cmd_counts() {
   railway_counts="$(mktemp)"
   trap 'rm -f "$railway_counts"' RETURN
   for db in marketai_control marketai_domain; do
-    in_railway_postgres "psql -X -h 127.0.0.1 -d $db -At -F ' ' -c \"$query\"" \
+    in_railway_postgres "psql -X -h 127.0.0.1 -U \"\${PGUSER:-postgres}\" -d $db -At -F ' ' -c \"$query\"" \
       | tr -d '\r' | grep -E '^[A-Za-z_0-9]+ [0-9]+$' | sed "s/^/$db /"
   done > "$railway_counts"
   echo "Railway: $(wc -l < "$railway_counts") tables counted"

@@ -6,6 +6,7 @@ import with fictional values, and run the dump receiver -- no Docker needed.
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -364,6 +365,25 @@ class ImportAndCheckTests(unittest.TestCase):
 
 
 class ReceiveDumpTests(unittest.TestCase):
+    SQL = (
+        b"--\n-- PostgreSQL database dump\n--\n\n"
+        b"SET transaction_timeout = 0;\n"
+        b"CREATE TABLE public.brand (id uuid NOT NULL, name text);\n"
+        b"COPY public.brand (id, name) FROM stdin;\n"
+        b"7f0c1d2e-0000-4000-8000-000000000001\tAcme Charge\n\\.\n\n"
+        b"--\n-- PostgreSQL database dump complete\n--\n\n"
+    )
+
+    def framed(self, payload: bytes, digest_of: bytes | None = None) -> bytes:
+        digest = hashlib.sha256(payload if digest_of is None else digest_of).hexdigest()
+        return (
+            b"Connecting...\r\n-----BEGIN DUMP-----\r\n"
+            + base64.b64encode(payload)
+            + b"\r\n-----END DUMP "
+            + digest.encode()
+            + b"-----\r\n"
+        )
+
     def run_receiver(self, stream: bytes, target: pathlib.Path):
         return subprocess.run(
             [sys.executable, str(VPS / "migrate" / "receive_dump.py"), str(target)],
@@ -372,34 +392,50 @@ class ReceiveDumpTests(unittest.TestCase):
             check=False,
         )
 
-    def test_a_verified_archive_is_written_privately(self) -> None:
-        payload = b"PGDMP" + os.urandom(2048)
-        stream = (
-            b"Connecting...\r\n-----BEGIN DUMP-----\r\n"
-            + base64.b64encode(payload)
-            + b"\r\n-----END DUMP "
-            + hashlib.sha256(payload).hexdigest().encode()
-            + b"-----\r\n"
-        )
+    def test_a_verified_dump_is_written_privately(self) -> None:
+        payload = gzip.compress(self.SQL + os.urandom(2048).hex().encode() + self.SQL)
         with tempfile.TemporaryDirectory() as directory:
-            target = pathlib.Path(directory) / "marketai_domain.dump"
-            result = self.run_receiver(stream, target)
+            target = pathlib.Path(directory) / "marketai_domain.sql.gz"
+            result = self.run_receiver(self.framed(payload), target)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(target.read_bytes(), payload)
             self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            self.assertNotIn(b"Acme Charge", result.stdout + result.stderr)
 
-    def test_a_damaged_or_truncated_archive_is_refused(self) -> None:
-        payload = b"PGDMP" + os.urandom(64)
-        good = hashlib.sha256(payload).hexdigest().encode()
-        for stream in (
-            b"-----BEGIN DUMP-----\n" + base64.b64encode(payload[:-1]) + b"\n-----END DUMP " + good + b"-----\n",
-            b"-----BEGIN DUMP-----\n" + base64.b64encode(payload),
-        ):
-            with tempfile.TemporaryDirectory() as directory:
-                target = pathlib.Path(directory) / "x.dump"
+    def test_a_damaged_truncated_or_unfinished_dump_is_refused(self) -> None:
+        payload = gzip.compress(self.SQL)
+        unfinished = gzip.compress(self.SQL.split(b"--\n-- PostgreSQL database dump complete")[0])
+        streams = {
+            "sha mismatch": self.framed(payload[:-1], digest_of=payload),
+            "no end marker": b"-----BEGIN DUMP-----\n" + base64.b64encode(payload),
+            "cut gzip": self.framed(payload[: len(payload) // 2]),
+            "not gzip": self.framed(self.SQL),
+            "custom archive": self.framed(b"PGDMP" + os.urandom(64)),
+            "no footer": self.framed(unfinished),
+            "not a dump": self.framed(gzip.compress(b"hello\n")),
+        }
+        for name, stream in streams.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                target = pathlib.Path(directory) / "x.sql.gz"
                 result = self.run_receiver(stream, target)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(target.exists())
+                self.assertFalse(target.with_name("x.sql.gz.part").exists())
+
+
+class RestoreScriptTests(unittest.TestCase):
+    def test_restore_loads_plain_sql_in_one_transaction_without_the_pg17_setting(self) -> None:
+        text = (VPS / "migrate" / "restore.sh").read_text()
+        self.assertIn("--single-transaction", text)
+        self.assertIn("ON_ERROR_STOP=1", text)
+        self.assertIn("sed '/^SET transaction_timeout = 0;$/d'", text)
+        self.assertNotRegex(text, r"(?m)^[^#]*pg_restore")
+
+    def test_from_railway_dumps_plain_sql_and_needs_the_project(self) -> None:
+        text = (VPS / "migrate" / "from-railway.sh").read_text()
+        self.assertIn("pg_dump -Fp", text)
+        self.assertIn("$db.sql.gz", text)
+        self.assertIn("RAILWAY_PROJECT:?", text)
 
 
 if __name__ == "__main__":

@@ -4,32 +4,38 @@
 #
 #   restore.sh <dir> [--replace]
 #
-# <dir> holds marketai_control.dump and marketai_domain.dump: full
-# pg_dump --format=custom archives (owners and grants included) taken by
-# from-railway.sh `dump`. Steps:
+# <dir> holds marketai_control.sql.gz and marketai_domain.sql.gz: full
+# plain-SQL pg_dumps (owners and grants included) taken by from-railway.sh
+# `dump`. Plain SQL because Railway runs PostgreSQL 18 and the server 16:
+# 16's pg_restore cannot read an 18 archive, but 16 runs the SQL once the one
+# 17+ setting in its preamble (SET transaction_timeout) is left out. Steps:
 #
 #   1. start postgres; refuse if the two databases already exist, unless
 #      --replace (then web, api and worker are stopped and both databases
 #      dropped first -- for a rehearsal copy being replaced by the final one)
 #   2. deploy/postgres/apply-roles.sh: the role topology and both empty
 #      databases, with the role passwords carried over from Railway
-#   3. pg_restore each archive as the superuser, keeping owners and grants
+#   3. psql each dump as the superuser in ONE transaction with
+#      ON_ERROR_STOP: any error leaves that database empty, not half-loaded
 #   4. the Release (pre-release backup, Prisma + Alembic, role convergence,
 #      bucket probe and CORS), exactly as deploy.sh runs it
 #   5. row counts of every table into <dir>/counts-vps.txt, to compare with
 #      the same query on Railway (from-railway.sh `counts`)
 #
-# Never prints a credential.
+# Never prints a credential. On failure only psql's first ERROR lines, cut
+# short, are shown; the full log (DETAIL and CONTEXT can quote row data)
+# stays in <dir>, mode 600.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 compose="$here/../compose.sh"
-dir="${1:?usage: restore.sh <dir with marketai_control.dump and marketai_domain.dump> [--replace]}"
+dir="${1:?usage: restore.sh <dir with marketai_control.sql.gz and marketai_domain.sql.gz> [--replace]}"
 replace="${2:-}"
 dir="$(cd "$dir" && pwd)"
+umask 077
 
 for db in marketai_control marketai_domain; do
-  [[ -s $dir/$db.dump ]] || { echo "missing $dir/$db.dump" >&2; exit 1; }
+  [[ -s $dir/$db.sql.gz ]] || { echo "missing $dir/$db.sql.gz" >&2; exit 1; }
 done
 
 su_psql() { "$compose" exec -T postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$@"' psql "$@"; }
@@ -51,15 +57,17 @@ fi
 echo "==> 2/5 roles and empty databases (apply-roles.sh)"
 "$compose" run --rm --no-deps -T --entrypoint bash release deploy/postgres/apply-roles.sh
 
-echo "==> 3/5 pg_restore (owners and grants kept)"
+echo "==> 3/5 load the dumps (owners and grants kept, one transaction each)"
 for db in marketai_control marketai_domain; do
   log="$dir/$db.restore.log"
-  if "$compose" exec -T postgres sh -c 'exec pg_restore -U "$POSTGRES_USER" -d "$1" --exit-on-error' pg_restore "$db" \
-       < "$dir/$db.dump" > "$log" 2>&1; then
-    echo "  $db restored"
+  started=$SECONDS
+  if gzip -dc "$dir/$db.sql.gz" \
+       | sed '/^SET transaction_timeout = 0;$/d' \
+       | su_psql -q --single-transaction -d "$db" -f - > "$log" 2>&1; then
+    echo "  $db loaded in $((SECONDS - started))s"
   else
-    echo "  $db: pg_restore failed; first lines of $log:" >&2
-    head -5 "$log" >&2
+    echo "  $db: load failed and was rolled back; psql said:" >&2
+    grep -m 5 -E '(^|: )ERROR:' "$log" | cut -c1-240 >&2 || true
     exit 1
   fi
 done
