@@ -411,6 +411,28 @@ class RailwayBucketFactoryTests(unittest.TestCase):
             addressing_style="virtual",
         )
 
+    def test_factory_wires_the_provider_neutral_name_to_the_same_adapter(self) -> None:
+        # Cloudflare R2 on the self-hosted server (deploy/vps) has no object
+        # versioning either, so it selects this adapter by a neutral name.
+        with (
+            patch.object(config, "BLOB_STORE_ADAPTER", "s3_versionless"),
+            patch.object(config, "BLOB_STORE_S3_BUCKET", "bucket"),
+            patch.object(config, "BLOB_STORE_S3_ENDPOINT_URL", "https://endpoint"),
+            patch.object(config, "BLOB_STORE_S3_REGION", "auto"),
+            patch.object(config, "BLOB_STORE_S3_ADDRESSING_STYLE", "path"),
+            patch(
+                "app.adapters.blob_store_railway_bucket.RailwayBucketBlobStore"
+            ) as adapter,
+        ):
+            result = build_blob_store()
+        self.assertIs(result, adapter.return_value)
+        adapter.assert_called_once_with(
+            bucket="bucket",
+            endpoint_url="https://endpoint",
+            region="auto",
+            addressing_style="path",
+        )
+
     def test_factory_rejects_unknown_adapter(self) -> None:
         with patch.object(config, "BLOB_STORE_ADAPTER", "typo"):
             with self.assertRaises(ValueError):

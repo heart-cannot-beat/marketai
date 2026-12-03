@@ -68,7 +68,8 @@ dump_database() {
 }
 METAEOF
 
-  if [[ "${MARKETAI_BLOB_STORE_ADAPTER:-}" == "railway_bucket" ]]; then
+  if [[ "${MARKETAI_BLOB_STORE_ADAPTER:-}" == "railway_bucket" \
+        || "${MARKETAI_BLOB_STORE_ADAPTER:-}" == "s3_versionless" ]]; then
     # Keep production dumps in the existing private deployment bucket. No
     # public URL is issued and the release aborts if persistence fails.
     ${PYTHON:-python3} "$here/persist_backup.py" "$dump_file" "$meta_file"

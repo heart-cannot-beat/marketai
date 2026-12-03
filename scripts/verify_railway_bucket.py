@@ -1,4 +1,7 @@
-"""Release-time read/write/delete probe for the configured Railway Bucket.
+"""Release-time read/write/delete probe for the configured versionless bucket.
+
+Covers ``MARKETAI_BLOB_STORE_ADAPTER=s3_versionless`` (Cloudflare R2 on the
+self-hosted server) and its original Railway name ``railway_bucket``.
 
 The probe deliberately emits no URL, header, endpoint, bucket name, or
 credential.  A random object is always deleted in ``finally`` and deletion is
@@ -31,12 +34,14 @@ from app.platform.blob_store import (
     UploadSpec,
     derive_committed_key,
 )
-from app.platform.blob_store_factory import build_blob_store
+from app.platform.blob_store_factory import VERSIONLESS_S3_ADAPTERS, build_blob_store
 
 
 async def verify() -> dict[str, bool]:
-    if config.BLOB_STORE_ADAPTER != "railway_bucket":
-        raise RuntimeError("release bucket probe requires railway_bucket adapter")
+    if config.BLOB_STORE_ADAPTER not in VERSIONLESS_S3_ADAPTERS:
+        raise RuntimeError(
+            "release bucket probe requires the s3_versionless (railway_bucket) adapter"
+        )
 
     store = build_blob_store()
     if not isinstance(store, RailwayBucketBlobStore):

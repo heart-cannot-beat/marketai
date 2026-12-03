@@ -11,6 +11,12 @@ import secrets
 from .. import config
 from .blob_store import BlobStore
 
+#: Names that select the versionless S3 adapter (`RailwayBucketBlobStore`).
+#: `s3_versionless` is the provider-neutral name (Cloudflare R2 on the
+#: self-hosted server); `railway_bucket` stays accepted for the Railway
+#: deployment and every environment that still sets it.
+VERSIONLESS_S3_ADAPTERS = frozenset({"s3_versionless", "railway_bucket"})
+
 
 def build_blob_store() -> BlobStore:
     if config.BLOB_STORE_ADAPTER == "s3":
@@ -18,7 +24,7 @@ def build_blob_store() -> BlobStore:
 
         return S3BlobStore(bucket=config.BLOB_STORE_S3_BUCKET, region=config.BLOB_STORE_S3_REGION)
 
-    if config.BLOB_STORE_ADAPTER == "railway_bucket":
+    if config.BLOB_STORE_ADAPTER in VERSIONLESS_S3_ADAPTERS:
         from ..adapters.blob_store_railway_bucket import RailwayBucketBlobStore
 
         return RailwayBucketBlobStore(
@@ -30,7 +36,8 @@ def build_blob_store() -> BlobStore:
 
     if config.BLOB_STORE_ADAPTER != "local":
         raise ValueError(
-            "MARKETAI_BLOB_STORE_ADAPTER must be one of: local, s3, railway_bucket"
+            "MARKETAI_BLOB_STORE_ADAPTER must be one of: "
+            "local, s3, s3_versionless, railway_bucket"
         )
 
     from ..adapters.blob_store_local import LocalFileBlobStore

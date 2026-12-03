@@ -260,8 +260,10 @@ def parse_entitlement_key_ring() -> dict[str, bytes]:
 DELEGATED_IDENTITY_ENABLED = bool(DELEGATED_JWKS_URL) and not LOCAL_IDENTITY_ENABLED
 
 # ---- BlobStore (spec §7) ----
-#: "s3" (versioned S3), "railway_bucket" (versionless Railway Bucket), or
-#: "local" (dev-only, backed by LocalBlobTransferApp).
+#: "s3" (versioned S3), "s3_versionless" (any S3-compatible bucket without
+#: object versioning, e.g. Cloudflare R2), "railway_bucket" (the same adapter
+#: under its original Railway name), or "local" (dev-only, backed by
+#: LocalBlobTransferApp).
 BLOB_STORE_ADAPTER = os.getenv("MARKETAI_BLOB_STORE_ADAPTER", "local").strip().lower()
 BLOB_STORE_S3_BUCKET = os.getenv("MARKETAI_BLOB_STORE_S3_BUCKET", "").strip()
 BLOB_STORE_S3_REGION = os.getenv("MARKETAI_BLOB_STORE_S3_REGION", "").strip() or None

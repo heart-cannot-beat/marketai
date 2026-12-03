@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app import config
 from app.platform.blob_store import GeneratedArtifactSpec
-from app.platform.blob_store_factory import build_blob_store
+from app.platform.blob_store_factory import VERSIONLESS_S3_ADAPTERS, build_blob_store
 
 
 async def persist(dump: Path, metadata: Path, store) -> list[dict]:
@@ -41,7 +41,10 @@ async def persist(dump: Path, metadata: Path, store) -> list[dict]:
 
 
 if __name__ == "__main__":
-    if config.BLOB_STORE_ADAPTER != "railway_bucket":
-        raise SystemExit("Production backup persistence requires the private Railway bucket")
+    if config.BLOB_STORE_ADAPTER not in VERSIONLESS_S3_ADAPTERS:
+        raise SystemExit(
+            "Production backup persistence requires the private deployment bucket "
+            "(s3_versionless or railway_bucket)"
+        )
     result = asyncio.run(persist(Path(sys.argv[1]), Path(sys.argv[2]), build_blob_store()))
     print(json.dumps({"private_backup": result}))
