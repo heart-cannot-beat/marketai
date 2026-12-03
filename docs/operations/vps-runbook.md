@@ -11,7 +11,7 @@
 | `web` | Next.js 控制面和 BFF，端口 4002 | 产品自己的 `internal`，加上共用的 `edge`（别名 `ads-web`）。最前面的 Caddy 只认这个别名 |
 | `api` | FastAPI，端口 8000 | 只在 `internal` |
 | `worker` | 后台任务，并发 1 | 只在 `internal` |
-| `postgres` | PostgreSQL 16：`marketai_control`、`marketai_domain` | 只在 `internal`，数据在卷 `ads_pgdata` |
+| `postgres` | PostgreSQL 16（和 CI 一样；Railway 上原来是 18，搬家时用纯 SQL 导过来）：`marketai_control`、`marketai_domain` | 只在 `internal`，数据在卷 `ads_pgdata` |
 | `release` | 一次性：发布前备份、Prisma 和 Alembic 迁移、角色收敛、桶探测和跨域规则 | 只在 `internal` |
 | `dispatcher` | 一次性：派发授权，宿主机定时器 `clinkai-ads-dispatch.timer` 每 5 分钟起一次 | 只在 `internal` |
 
@@ -101,6 +101,8 @@ Worker 收到停止信号后会先把手上的任务做完（最多 300 秒）�
   ```
 
 - **数据库**只往前修，不回滚，见 [forward-rollback-procedure.md](forward-rollback-procedure.md)。每次 Release 之前会先导出两个库，存进 R2 桶的 `committed/platform-release-backups/`。
+
+  注意版本：服务器上的数据库是 PostgreSQL 16，Release 镜像里的 `pg_dump`、`pg_restore` 是 18。所以 Release 之前的那份备份只有 18 的 `pg_restore` 读得了，而它往 16 里恢复时会多发一句 `SET transaction_timeout`，16 不认识，报一个错。用它恢复时不要加 `--exit-on-error`，并核对只有这一个错（`errors ignored on restore: 1`）。每天凌晨的备份是用 16 的 `pg_dump` 导的，没有这个问题，`restore-backup.sh` 也是用 16 的 `pg_restore` 恢复。
 
 ## 从备份恢复
 
