@@ -2,7 +2,7 @@
 # Restore the two Railway databases into the self-hosted PostgreSQL, then run
 # the Release on them. One-off, for the move; runs on the server.
 #
-#   restore.sh <dir> [--replace]
+#   restore.sh <dir> [--replace] [--no-release]
 #
 # <dir> holds marketai_control.sql.gz and marketai_domain.sql.gz: full
 # plain-SQL pg_dumps (owners and grants included) taken by from-railway.sh
@@ -18,7 +18,9 @@
 #   3. psql each dump as the superuser in ONE transaction with
 #      ON_ERROR_STOP: any error leaves that database empty, not half-loaded
 #   4. the Release (pre-release backup, Prisma + Alembic, role convergence,
-#      bucket probe and CORS), exactly as deploy.sh runs it
+#      bucket probe and CORS), exactly as deploy.sh runs it; --no-release
+#      skips it (a rehearsal before r2.env has the bucket token: then run
+#      `compose.sh run --rm release` once it has)
 #   5. row count and content hash of every table into <dir>/counts-vps.txt,
 #      to compare with the same query on Railway (from-railway.sh `counts`)
 #   6. deploy/release/restore-rehearsal.sh: a backup of the restored data
@@ -31,8 +33,17 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 compose="$here/../compose.sh"
-dir="${1:?usage: restore.sh <dir with marketai_control.sql.gz and marketai_domain.sql.gz> [--replace]}"
-replace="${2:-}"
+dir="${1:?usage: restore.sh <dir with marketai_control.sql.gz and marketai_domain.sql.gz> [--replace] [--no-release]}"
+shift
+replace=false
+release=true
+for arg in "$@"; do
+  case "$arg" in
+    --replace) replace=true ;;
+    --no-release) release=false ;;
+    *) echo "unknown option $arg" >&2; exit 2 ;;
+  esac
+done
 dir="$(cd "$dir" && pwd)"
 umask 077
 
@@ -46,7 +57,7 @@ echo "==> 1/6 postgres"
 "$compose" up -d --wait postgres
 existing="$(su_psql -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname IN ('marketai_control','marketai_domain')")"
 if [[ $existing != 0 ]]; then
-  if [[ $replace != --replace ]]; then
+  if ! $replace; then
     echo "marketai_control / marketai_domain already exist; pass --replace to drop and restore again" >&2
     exit 1
   fi
@@ -74,8 +85,14 @@ for db in marketai_control marketai_domain; do
   fi
 done
 
-echo "==> 4/6 release"
-"$compose" run --rm release
+if $release; then
+  echo "==> 4/6 release"
+  started=$SECONDS
+  "$compose" run --rm release
+  echo "  release finished in $((SECONDS - started))s"
+else
+  echo "==> 4/6 release skipped (--no-release)"
+fi
 
 echo "==> 5/6 row counts and content hashes"
 for db in marketai_control marketai_domain; do
