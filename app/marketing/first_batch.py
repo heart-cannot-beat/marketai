@@ -84,13 +84,26 @@ def _image(mode: str) -> dict:
     return {"provider": "openai", "model": config.OPENAI_IMAGE_MODEL, "format": dict(IMAGE_FORMAT)}
 
 
+def _offered(image: dict) -> bool:
+    from app.providers.router import get_provider
+    return image["model"] in get_provider(image["provider"]).models
+
+
 def _image_unit(image: dict) -> Decimal:
     """One image's maximum; ``SelectionError`` when the deployment has no price for it."""
     from app.generation.selection import maximum_unit_cost
-    from app.providers.router import get_provider
-    if image["model"] not in get_provider(image["provider"]).models:
+    if not _offered(image):
         raise SelectionError("model_unavailable", "该供应商不支持所选模型。")
     return maximum_unit_cost(image["provider"], image["model"], image["format"]["image_size"]) * image["format"]["variants"]
+
+
+def _next_image(batch) -> dict:
+    """What the batch's next images are made with: what it started with, while the deployment still offers that
+    model. A model the provider shut down since can never make an image again (OpenAI's gpt-image-1.5 on 2026-12-01,
+    #311), so the rest are made with the deployment's current choice, at its own price, within what the user
+    confirmed like any step."""
+    image = (batch.progress_json or {})["image"]
+    return image if _offered(image) else _image(batch.execution_mode)
 
 
 def _planning(session, ctx, mode: str, assuming: tuple[str, ...] = ()) -> tuple[Decimal, str, str | None]:
@@ -632,7 +645,7 @@ def _generate(session, ctx, batch, row, resumed: bool) -> None:
 
 
 def _admit_images(session, ctx, batch, row, combination_ids) -> None:
-    image = (batch.progress_json or {})["image"]
+    image = _next_image(batch)
     try:
         unit = _image_unit(image)
     except SelectionError as exc:
@@ -660,6 +673,12 @@ def _admit_images(session, ctx, batch, row, combination_ids) -> None:
         _stop(session, ctx, batch, "step_failed", "images", code=_code(exc))
         return
     _record_step(batch, "images", maximum, runs=runs)
+    started_with = batch.progress_json["image"]
+    if image != started_with:
+        # Each run's recipe keeps the model it was made with; the batch now names the one its images use.
+        batch.progress_json = {**batch.progress_json, "image": image}
+        append_event(session, event_type="marketing.first_batch_image_model_replaced", resource_type=RESOURCE_TYPE,
+                     resource_id=batch.id, details={"from": started_with["model"], "to": image["model"]})
     _set_state(batch, "generating")
 
 
@@ -765,7 +784,7 @@ def resume_offer(session, ctx, batch) -> dict | None:
     the steps from where it stopped. Continuing confirms it, like the start button. After a ``fault`` it
     is the number already confirmed (#269): no step failed, and the step it names has mostly finished,
     so counting it again would charge the user for our error. A step that then does not fit stops as
-    ``over_budget``, like any other."""
+    ``over_budget``, like any other. Images are priced at the model they will be made with (``_next_image``)."""
     attention = batch.attention_json or {}
     reason, step = attention.get("reason"), attention.get("step")
     if batch.state != "needs_attention":
@@ -776,8 +795,9 @@ def resume_offer(session, ctx, batch) -> dict | None:
     elif reason not in RESUMABLE:
         return None
     planning, planning_hash, unavailable = _planning(session, ctx, batch.execution_mode)
+    image = _next_image(batch)
     try:
-        unit = _image_unit((batch.progress_json or {})["image"])
+        unit = _image_unit(image)
     except SelectionError:
         return None
     check, check_cap = _check_unit(session, ctx, batch.execution_mode)
@@ -804,7 +824,7 @@ def resume_offer(session, ctx, batch) -> dict | None:
     requires = (["selected_variant"] if reason == "several_models" else []) + (
         ["additional_text"] if reason == "too_few_claims" else [])
     quote_hash = service.digest([QUOTE_VERSION, "resume", batch.id, attention, batch.reserved_total,
-                                 batch.confirmed_max_cost, str(maximum), planning_hash, str(unit), str(check)])
+                                 batch.confirmed_max_cost, str(maximum), planning_hash, image["model"], str(unit), str(check)])
     return {"maximum_cost": _money(maximum), "additional_cost": _money(maximum - Decimal(batch.confirmed_max_cost)),
             "currency": "USD", "quote_hash": quote_hash, "requires": requires}
 

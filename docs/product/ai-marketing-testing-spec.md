@@ -140,6 +140,8 @@ AI 对每个角度给出：购买主张、面向谁/什么情境、为什么值�
 >
 > **OpenAI 拒绝出图的种类（#309）。** OpenAI 明确拒绝出图（400、401、403、422，什么都没做出来，也不扣费）时，分类按种类给：401、403 是 `credential_rejected`；OpenAI 的安全检查拒了照片或文字（它的 `error.code` 是 `moderation_blocked` 或 `content_policy_violation`）是 `moderation_blocked`；账户余额或额度用完（`billing_hard_limit_reached`、`insufficient_quota`）是 `quota_exhausted`；其余是 `openai_<状态码>`。读产品页对每一种说一句话（`openai_<状态码>` 只在出图这一步说）。OpenAI 自己的代码比分类多说了什么时，跟在摘要最后（例如 `provider_rejected: openai_400: invalid_value`）。出图尝试的 `failure_classified` 事件留下 HTTP 状态和 OpenAI 的 `error.code`、`error.type`，事件的 `request_id` 是 OpenAI 的请求号，方便找 OpenAI 核对；OpenAI 的原话不留。429 和 5xx 仍是“结果不确定”，不分类，但同样留下这些。
 >
+> **OpenAI 停掉的出图模型（#311）。** OpenAI 在 2026-10-23 停掉了 `gpt-image-1`，2026-12-01 停掉了 `gpt-image-1.5` 和 `gpt-image-1-mini`；现在只提供 `gpt-image-2`，部署不另外设置 `OPENAI_IMAGE_MODEL` 时首批也用它（`gpt-image-2` 将在 2027-02-10 停用）。首批开始时定下出图模型；这个模型后来不再提供时，剩下的图改用部署现在的模型出，按它的价格算，仍在用户确认的最高费用以内，超出就照常停下（`over_budget`）；停下后继续时的报价也按它算。换模型记一条 `marketing.first_batch_image_model_replaced`（从哪个换到哪个），首批详情的 `image_model` 随之变成新的；每次出图的记录仍留着当时用的模型。同一版广告想法已经按一个不再提供的模型准备过草稿时，再按别的设置准备不报 `ideas_drafts_already_prepared`，而是像修改草稿那样把这份草稿改成新的设置（草稿版本加一，记 `marketing.ideas_draft_model_replaced`），之后重新预览、提交；已经出过的图仍是广告。抠图（去背景）只有这几个停掉的模型原生支持，`gpt-image-2` 的透明背景还是预览功能，所以 OpenAI 现在不提供抠图。
+>
 > **拿去测试（第 2 步，[ADR 0019](../adr/0019-take-to-test-opens-a-test-project.md)，#245）。** 开关打开后，用户从广告想法里留下的广告“拿去测试”：每次新开一个测试项目（`flow = "ads_test"`），方案由代码按模板生成并记为已确认，本节第 1–7 项里除业务目标（一单多少钱以内算成功）、本轮预算和周期外都取默认值，用户可改。比较方式是整组广告比，结论范围是这几张广告；“一起看”的检查照本节要求做，付费、费用写在按钮上；质量审核只记这一轮的。改版前的项目仍按本节原文确认方案。设计见[第 2 步设计](../superpowers/specs/2026-11-21-ads-first-step-2-take-to-test-design.md)。
 
 AI 起草，用户以普通语言确认或直接修改；高级统计参数折叠，但关键取舍始终可见。

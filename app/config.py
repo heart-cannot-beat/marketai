@@ -54,8 +54,11 @@ ARK_BASE_URL = os.getenv("ARK_BASE_URL", "https://ark.cn-beijing.volces.com/api/
 # ---- 图片模型默认值（2026-08 核实的现役模型，可在 .env 覆盖）----
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
 GEMINI_IMAGE_MODELS = ["gemini-3.1-flash-image", "gemini-3-pro-image", "gemini-3.1-flash-lite-image", "gemini-2.5-flash-image"]
-OPENAI_IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-1.5")
-OPENAI_IMAGE_MODELS = ["gpt-image-1.5", "gpt-image-1", "gpt-image-1-mini", "gpt-image-2"]
+# OpenAI shut down gpt-image-1 on 2026-10-23 and gpt-image-1.5 and gpt-image-1-mini on 2026-12-01: they are no longer
+# offered, and work frozen on them continues on the current model where it can (#311). gpt-image-2 itself is
+# announced to shut down on 2027-02-10.
+OPENAI_IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2")
+OPENAI_IMAGE_MODELS = ["gpt-image-2"]
 SEEDREAM_MODEL = os.getenv("SEEDREAM_MODEL", "doubao-seedream-4-5-251128")
 SEEDREAM_MODELS = ["doubao-seedream-4-5-251128", "doubao-seedream-4-0-250828"]
 

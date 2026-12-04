@@ -3,6 +3,8 @@ import asyncio
 import base64
 import hashlib
 import io
+import json
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -23,6 +25,7 @@ from app.providers.base import reference_delivery_metadata
 from app.providers.openai_img import OpenAIImageProvider
 from app.providers.gemini import GeminiProvider
 from app.providers.seedream import SeedreamProvider
+from tests.support.image_models import RETIRED, offering
 from tests.test_marketing_workflow import MarketingWorkflowFixtures
 
 
@@ -111,6 +114,16 @@ def test_opaque_or_empty_cutout_cannot_become_a_success(transparent_color):
         finish(picture(), picture(color=transparent_color), spec("remove_background"))
 
 
+def cutting_out():
+    """No model OpenAI still serves cuts out natively (#311; gpt-image-2's transparency is still in preview), so a
+    cut-out runs on the shut-down model that did, offered and priced again like the current one."""
+    prices = json.loads(config.GENERATION_MAX_COSTS_JSON)
+    prices["openai"][RETIRED] = prices["openai"][config.OPENAI_IMAGE_MODEL]
+    stack = offering(RETIRED)
+    stack.enter_context(patch.object(config, "GENERATION_MAX_COSTS_JSON", json.dumps(prices)))
+    return stack
+
+
 class TestSupplierImageTools(MarketingWorkflowFixtures):
     # The round's images are 4:5 like GPT-Image's stored 4:5 output (#268), and the tools say so.
     generated_size = (80, 100)
@@ -153,7 +166,7 @@ class TestSupplierImageTools(MarketingWorkflowFixtures):
         row = self.command(row, "reviews", {"asset_version_id":source_id, "quality":"approved",
             "checks": {k:"pass" for k in row["assets"][0]["required_checks"]}, "note":"Original fixture review"}, 201)
         for kind in ("upscale", "remove_background", "erase"):
-            with self.subTest(kind=kind):
+            with self.subTest(kind=kind), (cutting_out() if kind == "remove_background" else nullcontext()):
                 row, draft, preview = self.prepare(row, kind)
                 self.assertEqual(preview["image_tool"]["kind"], kind)
                 self.assertEqual(preview["maximum_cost"]["amount"], "0.50")
@@ -198,8 +211,9 @@ class TestSupplierImageTools(MarketingWorkflowFixtures):
 
     def test_invalid_cutout_is_failed_but_paid_call_is_settled_without_retry(self):
         _, row = self.setup_round(paid=True)
-        row, draft, preview = self.prepare(row, "remove_background")
-        item_id, job_id = self.submit(draft, preview)
+        with cutting_out():
+            row, draft, preview = self.prepare(row, "remove_background")
+            item_id, job_id = self.submit(draft, preview)
         provider = self.adapter(picture())
         for _ in range(2):
             asyncio.run(execute_run_item(self.context, job_id, item_id, self.blobs, adapter=provider))
@@ -262,7 +276,7 @@ class TestSupplierImageTools(MarketingWorkflowFixtures):
         self.paid_setup()
         catalog = self.client.get("/api/v1/generation/capabilities").json()["provider_options"]
         openai = next(p for p in catalog if p["id"] == "openai")
-        self.assertIn("remove_background", next(m for m in openai["models"] if m["id"] == "gpt-image-1.5")["image_tools"])
-        self.assertNotIn("remove_background", next(m for m in openai["models"] if m["id"] == "gpt-image-2")["image_tools"])
+        # The models that cut out natively were shut down (#311); gpt-image-2's transparency is still in preview.
+        self.assertEqual([(m["id"], m["image_tools"]) for m in openai["models"]], [("gpt-image-2", ["upscale", "erase"])])
         for name in ("gemini", "seedream"):
             self.assertTrue(all(m["image_tools"] == ["upscale"] for m in next(p for p in catalog if p["id"] == name)["models"]))

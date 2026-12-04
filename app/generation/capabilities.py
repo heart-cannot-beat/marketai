@@ -99,10 +99,8 @@ PLATFORM_ADAPTER_REGISTRY: dict = {
                 "max_reference_images": 4,
             }
             for model_id, display_name in (
+                # Only the models OpenAI still serves (``config.OPENAI_IMAGE_MODELS``, #311).
                 ("gpt-image-2", "GPT Image 2"),
-                ("gpt-image-1.5", "GPT Image 1.5"),
-                ("gpt-image-1", "GPT Image 1"),
-                ("gpt-image-1-mini", "GPT Image 1 mini"),
             )
         },
     },

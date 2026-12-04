@@ -236,6 +236,32 @@ class IdeasGenerationTests(IdeasGenerationFixtures):
             self.assertEqual(len(session.scalars(select(GenerationDraftRecord).where(
                 GenerationDraftRecord.workspace_id == self.context.workspace_id)).all()), len(first["drafts"]))
 
+    def test_ads_prepared_on_a_model_shut_down_since_move_to_the_current_one(self):
+        """A draft on a model the provider no longer offers can never make its ad (#311): preparing the same
+        revision on the current model moves the draft to it instead of refusing the other settings."""
+        from app import config
+        from app.adapters.persistence.models import AuditEventRecord
+        from tests.support.image_models import RETIRED, offering
+        project = self.with_ideas()
+        with offering(RETIRED, chosen=False):
+            old = self.prepared(project, provider="openai", model=RETIRED)
+            # While it is still offered, other settings are refused as before.
+            conflict = self.prepare(project, provider="openai", model=config.OPENAI_IMAGE_MODEL)
+            self.assertEqual((conflict.status_code, conflict.json()["code"]), (409, "ideas_drafts_already_prepared"))
+        self.assertEqual(self.prepared(project, provider="openai", model=config.OPENAI_IMAGE_MODEL), old)
+        with tenant_session(self.context) as session:
+            drafts = [session.get(GenerationDraftRecord, d["draft_id"]) for d in old["drafts"]]
+            moved = session.scalars(select(AuditEventRecord.details_json).where(
+                AuditEventRecord.workspace_id == self.context.workspace_id, AuditEventRecord.resource_id == project["id"],
+                AuditEventRecord.event_type == "marketing.ideas_draft_model_replaced")).all()
+        # Each draft took the current model as an edit would: one more revision, which a new preview freezes.
+        self.assertEqual({(draft.model, draft.revision) for draft in drafts}, {(config.OPENAI_IMAGE_MODEL, 2)})
+        self.assertEqual(sorted((m["combination_id"], m["draft_id"], m["from_model"], m["to_model"]) for m in moved),
+                         sorted((d["combination_id"], d["draft_id"], RETIRED, config.OPENAI_IMAGE_MODEL) for d in old["drafts"]))
+        # Preparing again changes nothing more.
+        self.assertEqual(self.prepared(project, provider="openai", model=config.OPENAI_IMAGE_MODEL), old)
+        self.assertEqual(len(moved), len(old["drafts"]))
+
     def test_photos_checked_after_preparing_do_not_block_preparing_again(self):
         """Only the settings the client chose can conflict; the product's photos are the application's."""
         from unittest.mock import patch
