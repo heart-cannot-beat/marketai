@@ -411,7 +411,10 @@ def generation_drafts(session, ctx, row, revision, provider, model, format_confi
     revision returns the same drafts. The appearance references are the product's photos as they are at
     this revision (``product_references.for_ideas``, #199): checked ones first, then those the reading
     found that nobody checked yet, never a rejected one. A photo decision is a verification, which spends
-    a revision, so new photos always mean new drafts."""
+    a revision, so new photos always mean new drafts. A draft on a model its provider no longer offers can never
+    make its ad (OpenAI shut down gpt-image-1.5 on 2026-12-01, #311): instead of refusing other settings, the
+    draft takes them, as editing it would. Its new revision gets its own preview; the runs of the old one keep
+    the recipe they froze."""
     service.ensure_active(session, ctx)
     call = service.latest_call(session, ctx, row.id)
     if call and call.state in ("queued", "running", "uncertain"):
@@ -420,7 +423,7 @@ def generation_drafts(session, ctx, row, revision, provider, model, format_confi
         raise service.MarketingError("stale_marketing_revision", "内容已更新，请刷新后重试。", 409)
     if row.state != "ideas_ready" or not row.ideas_json:
         raise service.MarketingError("ideas_not_ready", "请先起草广告主张。", 409)
-    from app.generation.draft import create_draft
+    from app.generation.draft import create_draft, update_draft
     from app.generation.models import GenerationDraftRecord
     from app.providers.router import get_provider
     from . import brand_kits
@@ -444,8 +447,15 @@ def generation_drafts(session, ctx, row, revision, provider, model, format_confi
             # preview checks again, rather than blocking this revision for good.
             existing = session.get(GenerationDraftRecord, link.draft_id)
             if (existing.provider, existing.model, existing.format_json) != (provider, model, format_config):
-                raise service.MarketingError("ideas_drafts_already_prepared",
-                                             "这些广告已按其他出图设置准备过；请用相同的设置，或重新起草主张后再准备。", 409)
+                if existing.model in get_provider(existing.provider).models:
+                    raise service.MarketingError("ideas_drafts_already_prepared",
+                                                 "这些广告已按其他出图设置准备过；请用相同的设置，或重新起草主张后再准备。", 409)
+                append_event(session, event_type="marketing.ideas_draft_model_replaced", resource_type="marketing_project",
+                             resource_id=row.id, details={"plan_revision": revision, "combination_id": combo.id,
+                                                          "draft_id": existing.id, "from_model": existing.model,
+                                                          "to_model": model})
+                update_draft(session, ctx, existing.id, expected_revision=existing.revision, provider=provider, model=model,
+                             execution_mode="mock" if provider == "mock" else "byok", format_config=format_config)
             drafts.append({"combination_id": combo.id, "draft_id": link.draft_id})
             continue
         if combo.image_brief is None:  # drafted ideas always have one (``checked_ideas``)
