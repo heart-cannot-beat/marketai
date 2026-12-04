@@ -4,8 +4,13 @@
 
 | Objective | Target | Mechanism |
 |-----------|--------|-----------|
-| RPO (Recovery Point Objective) | 15 minutes | Railway PITR + pre-release backups |
+| RPO (Recovery Point Objective) | 24 hours (one day) | Daily encrypted backup to R2 + pre-release backups |
 | RTO (Recovery Time Objective) | 4 hours | Documented procedure below |
+
+> **2026-12 起**生产在自己的服务器上，Railway PITR 没有了，RPO 从 15 minutes 变成
+> 24 hours：恢复到最近一次凌晨 3 点（东京时间）的备份。整台机器坏了、或者要从备份恢复，
+> 照 [vps-runbook.md → 从备份恢复](vps-runbook.md#从备份恢复)。下面写到 PITR 和
+> Railway 的步骤只适用于 Railway，留作参考。
 
 ## Recovery Decision Tree
 
@@ -33,7 +38,7 @@ Incident detected
         → RTO: 2-4 hours
 ```
 
-## Procedure: PITR Recovery
+## Procedure: PITR Recovery (Railway only, historical)
 
 Use when: data corruption, accidental deletion, or full loss within the last
 15 minutes.

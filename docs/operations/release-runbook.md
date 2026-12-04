@@ -1,5 +1,9 @@
 # Release Runbook
 
+> **2026-12 起**生产在自己的服务器上：发布就是在服务器上运行 `deploy/vps/deploy.sh`，
+> 它跑的是同一个 Release（`deploy/release/release.sh`），见 [vps-runbook.md](vps-runbook.md)。
+> 下面写 Railway 的地方留作参考。
+
 ## Overview
 
 Every production change follows the same path: staging validation, explicit

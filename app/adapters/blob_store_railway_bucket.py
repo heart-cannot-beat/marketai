@@ -1,4 +1,10 @@
-"""Railway Bucket ``BlobStore`` adapter.
+"""Versionless S3 ``BlobStore`` adapter (Railway Bucket, Cloudflare R2).
+
+Selected by ``MARKETAI_BLOB_STORE_ADAPTER=s3_versionless`` or by its original
+name ``railway_bucket``.  It needs only plain S3 calls (Get/Put/Delete object,
+presigned GET/PUT, bucket CORS) and no object versioning, which is why the
+same code serves Railway's bucket and Cloudflare R2.  Error messages keep the
+"Railway Bucket" wording so existing log searches and alerts still match.
 
 Railway Bucket intentionally has no object versioning.  A staging key can
 therefore be overwritten between :meth:`inspect_upload` and

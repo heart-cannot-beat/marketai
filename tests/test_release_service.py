@@ -217,6 +217,34 @@ class ReleaseServiceOrderingTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not allowed in production", result.stderr + result.stdout)
 
+    def test_self_hosted_production_accepts_the_versionless_adapter(self):
+        """deploy/vps runs the same Release with R2 under `s3_versionless`."""
+        result, calls = self.run_release(
+            RELEASE_SKIP_BACKUP="false",
+            DEPLOY_ENVIRONMENT="production",
+            RAILWAY_ENVIRONMENT="",
+            MARKETAI_BLOB_STORE_ADAPTER="s3_versionless",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("python -m scripts.verify_railway_bucket", calls)
+        self.assertTrue(
+            [c for c in calls if c.startswith("python") and "persist_backup.py" in c],
+            "production pre-release dumps must be persisted to the bucket",
+        )
+        self.assertIn("MarketAI Release — production", result.stdout)
+
+    def test_production_refuses_a_versioned_or_local_adapter(self):
+        for adapter in ("s3", "local", ""):
+            with self.subTest(adapter=adapter):
+                result, calls = self.run_release(
+                    RELEASE_SKIP_BACKUP="false",
+                    DEPLOY_ENVIRONMENT="production",
+                    MARKETAI_BLOB_STORE_ADAPTER=adapter,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("s3_versionless", result.stderr)
+                self.assertFalse([c for c in calls if c.startswith("node")])
+
     def test_evidence_output_includes_versions(self):
         result, _ = self.run_release()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -447,7 +475,8 @@ class RunbookCompleteness(unittest.TestCase):
         path = REPO / "docs" / "operations" / "disaster-recovery-runbook.md"
         self.assertTrue(path.exists())
         content = path.read_text(encoding="utf-8")
-        self.assertIn("15 minute", content.lower())
+        # The self-hosted server keeps daily backups: RPO is one day (2026-12).
+        self.assertIn("24 hours", content.lower())
         self.assertIn("4 hour", content.lower())
 
     def test_dr_runbook_covers_forward_only_rule(self):

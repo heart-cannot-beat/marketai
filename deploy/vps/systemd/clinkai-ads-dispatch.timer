@@ -1,0 +1,13 @@
+# Installed by deploy/vps/install.sh to /etc/systemd/system/.
+# Every 5 minutes, like the Railway cron (*/5 * * * *). A run still active
+# when the timer fires is not started twice: the elapse is skipped.
+[Unit]
+Description=MarketAI: entitlement dispatch every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

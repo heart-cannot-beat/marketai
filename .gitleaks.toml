@@ -19,4 +19,6 @@ regexes = [
   # Fake PEM in web/__tests__/delegated-identity/key-protector.spec.ts; gitleaks
   # 8.22.1 (the CI version) reports it, newer releases do not.
   '''^-----BEGIN EC PRIVATE KEY-----\\nfake\\n-----END EC PRIVATE KEY-----$''',
+  # Made-up MFA_ENCRYPTION_KEY in tests/test_vps_deployment.py (env import fixture).
+  '''^bWZhLWtleS1mb3ItdGVzdHMtb25seS0zMi1ieXRlcyE=$''',
 ]

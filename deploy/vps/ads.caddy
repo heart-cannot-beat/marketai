@@ -1,0 +1,11 @@
+# Site for the self-hosted MarketAI Web. deploy/vps/install.sh renders this to
+# /srv/edge/sites/ads.caddy with @ADS_DOMAIN@ replaced from build.env, after
+# the DNS record points at the server (Caddy then obtains the certificate).
+#
+# `ads-web` is the web service's alias on the shared `edge` network
+# (deploy/vps/compose.yml). Caddy replaces any client-sent X-Forwarded-For
+# with the real client address, which the Web's rate limiting reads.
+@ADS_DOMAIN@ {
+	encode zstd gzip
+	reverse_proxy ads-web:4002
+}

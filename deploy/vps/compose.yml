@@ -1,0 +1,145 @@
+# MarketAI on a self-hosted server (Docker Compose). See deploy/vps/README.md.
+#
+# Services match the Railway deployment one to one and reuse its Dockerfiles:
+#   web         Next.js control plane + BFF, the only service the edge Caddy reaches
+#   api         FastAPI domain API, internal only
+#   worker      durable job Worker (concurrency 1), internal only
+#   postgres    PostgreSQL 16: marketai_control + marketai_domain, least-privilege roles
+#   release     run-to-completion: pre-release backup, Prisma + Alembic, role convergence
+#   dispatcher  one entitlement-dispatch run; a host systemd timer starts it every 5 min
+#
+# Rules this file keeps (deploy/vps/check-compose.py enforces the first two):
+#   - No service publishes a port. Docker-published ports bypass the host
+#     firewall; the edge Caddy (outside this project) is the only listener.
+#   - Only `web` joins the shared external network `edge`, under the
+#     product-prefixed alias `ads-web` so it cannot collide with another
+#     product's service of the same name.
+#   - Each service reads only its own env files (ADS_CONFIG_DIR, mode 600),
+#     checked against deploy/railway/env/*.env.contract by check-env.py.
+#     Bucket credentials live in r2.env and reach api, worker and release
+#     only -- never web or dispatcher.
+#
+# Always run through deploy/vps/compose.sh, which adds the project name and
+# the build-time env file (build.env: NEXT_PUBLIC_* values inlined by
+# `next build`).
+name: ads
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    env_file:
+      - ${ADS_CONFIG_DIR:-/srv/ads}/postgres.env
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - max_connections=100
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [internal]
+    shm_size: 256m
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/railway/Dockerfile.web
+      args:
+        NEXT_PUBLIC_MARKETAI_STORAGE_ORIGINS: ${NEXT_PUBLIC_MARKETAI_STORAGE_ORIGINS:?set it in build.env before building}
+        NEXT_PUBLIC_MARKETAI_ADS_FIRST: ${NEXT_PUBLIC_MARKETAI_ADS_FIRST:-}
+    image: ads-web:latest
+    restart: unless-stopped
+    env_file:
+      - ${ADS_CONFIG_DIR:-/srv/ads}/web.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      internal: {}
+      edge:
+        aliases: [ads-web]
+    mem_limit: 1g
+
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/railway/Dockerfile.api
+    image: ads-api:latest
+    restart: unless-stopped
+    env_file:
+      - ${ADS_CONFIG_DIR:-/srv/ads}/api.env
+      - ${ADS_CONFIG_DIR:-/srv/ads}/r2.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+    mem_limit: 1g
+    healthcheck:
+      # The API's first JWKS load waits for web (up to ~5.5 min of retries).
+      start_period: 360s
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/railway/Dockerfile.worker
+    image: ads-worker:latest
+    restart: unless-stopped
+    env_file:
+      - ${ADS_CONFIG_DIR:-/srv/ads}/worker.env
+      - ${ADS_CONFIG_DIR:-/srv/ads}/r2.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+    mem_limit: 1536m
+    # SIGTERM lets the in-flight job finish (WORKER_DRAIN_TIMEOUT_SECONDS,
+    # default 300); only then may Docker SIGKILL.
+    stop_grace_period: 330s
+
+  release:
+    build:
+      context: ../..
+      dockerfile: deploy/release/Dockerfile.release
+    image: ads-release:latest
+    profiles: [ops]
+    restart: "no"
+    env_file:
+      - ${ADS_CONFIG_DIR:-/srv/ads}/release.env
+      - ${ADS_CONFIG_DIR:-/srv/ads}/r2.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+    mem_limit: 1536m
+
+  dispatcher:
+    # Same image as web (deploy/railway/dispatcher.env.contract); built by
+    # the web service, never pulled.
+    image: ads-web:latest
+    pull_policy: never
+    profiles: [ops]
+    restart: "no"
+    command: ["npm", "run", "ops:dispatch-entitlements"]
+    env_file:
+      - ${ADS_CONFIG_DIR:-/srv/ads}/dispatcher.env
+    networks: [internal]
+    mem_limit: 512m
+    healthcheck:
+      disable: true
+
+networks:
+  # Product-private bridge. Not `internal: true`: api and worker call AI
+  # providers and the bucket, web may send mail.
+  internal: {}
+  edge:
+    external: true
+
+volumes:
+  pgdata: {}

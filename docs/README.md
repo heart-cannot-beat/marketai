@@ -23,7 +23,7 @@
 
 - [领域词表](../CONTEXT.md)、[架构决策](adr/)。
 - [控制面与服务边界](architecture/control-plane-fork-boundary.md)、[Web/BFF/API 契约](architecture/saas-ui-fastapi-integration-contract.md)。
-- [Web README](../web/README.md)、[Railway 运行手册](operations/railway-beta-runbook.md)、[发布手册](operations/release-runbook.md)。
+- [Web README](../web/README.md)、[服务器部署和日常运维](operations/vps-runbook.md)（2026-12 起）、[发布手册](operations/release-runbook.md)；[Railway 运行手册](operations/railway-beta-runbook.md)（旧，2026-12 起不用）。
 - [备份](operations/backup-runbook.md)、[灾难恢复](operations/disaster-recovery-runbook.md)、[前向回滚](operations/forward-rollback-procedure.md)。
 - [创意库契约](product/creative-library-ownership-and-reuse-contract.md)、[本地化真值](product/localization-truth-package-contract.md)、[放量建议](product/scale-advice-semantics-contract.md)。
 

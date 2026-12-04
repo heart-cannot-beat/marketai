@@ -149,6 +149,82 @@ class RailwayDeploymentContractTests(unittest.TestCase):
         self.assertIn("Public login page returns HTTP 200", result.stdout)
         self.assertIn("Web sends Content-Security-Policy", result.stdout)
 
+    # `nc -z -w 5 <host> <port>`: the port is $5. Like the self-hosted
+    # server, refuse everything except SSH.
+    _SERVER_NC = '#!/bin/sh\n[ "$5" = "22" ] && exit 0\nexit 1\n'
+
+    def _run_live_validator(
+        self, curl_body: str, nc_body: str = _SERVER_NC, **env_overrides: str
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            curl = pathlib.Path(directory) / "curl"
+            curl.write_text(curl_body)
+            curl.chmod(0o755)
+            nc = pathlib.Path(directory) / "nc"
+            nc.write_text(nc_body)
+            nc.chmod(0o755)
+            env = dict(os.environ)
+            env.pop("RAILWAY_WEB_URL", None)
+            env["PATH"] = f"{directory}:{env['PATH']}"
+            env.update(env_overrides)
+            return subprocess.run(
+                ["bash", str(ROOT / "deploy/railway/validate-live.sh")],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    _HEALTHY_CURL = (
+        "#!/bin/sh\n"
+        "case \"$*\" in\n"
+        "  *'/auth/login'*) printf 'HTTP/2 200\\r\\nContent-Security-Policy: default-src self\\r\\nX-Frame-Options: DENY\\r\\nSet-Cookie: __Host-x=1; Path=/; Secure\\r\\n\\r\\n' ;;\n"
+        "  *'/api/auth/csrf'*) printf 'HTTP/2 200\\r\\nSet-Cookie: __Host-next-auth.csrf-token=v; Path=/; HttpOnly; Secure; SameSite=Lax\\r\\n\\r\\n' ;;\n"
+        "  *'/api/readiness'*|*'/.well-known/jwks.json'*) printf '200' ;;\n"
+        "  *) printf 'HTTP/2 307\\r\\nLocation: /auth/login\\r\\n\\r\\n' ;;\n"
+        "esac\n"
+    )
+
+    def test_live_validator_accepts_an_http_1_1_login_status_line(self) -> None:
+        curl = self._HEALTHY_CURL.replace(
+            "*'/auth/login'*) printf 'HTTP/2 200\\r",
+            "*'/auth/login'*) printf 'HTTP/1.1 200 OK\\r",
+        )
+        self.assertNotEqual(curl, self._HEALTHY_CURL)
+        result = self._run_live_validator(curl, WEB_URL="http://web:4002")
+        self.assertIn("Public login page returns HTTP 200", result.stdout)
+        self.assertNotIn("Public login page did not return HTTP 200", result.stdout)
+
+    def test_live_validator_takes_a_generic_url_and_probes_private_ports(self) -> None:
+        result = self._run_live_validator(
+            self._HEALTHY_CURL,
+            WEB_URL="https://ads.example",
+            PROBE_HOST="ads.example",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Port 5432 on ads.example refuses connections", result.stdout)
+        self.assertIn("Port 8000 on ads.example refuses connections", result.stdout)
+        self.assertIn("Cookies issued before login are host-only", result.stdout)
+
+    def test_live_validator_fails_an_open_private_port(self) -> None:
+        result = self._run_live_validator(
+            self._HEALTHY_CURL,
+            nc_body='#!/bin/sh\n[ "$5" = "5432" ] && exit 0\nexit 1\n',
+            WEB_URL="https://ads.example",
+            PROBE_HOST="ads.example",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Port 5432 on ads.example accepts connections", result.stdout)
+
+    def test_live_validator_fails_a_cookie_scoped_to_a_parent_domain(self) -> None:
+        curl = self._HEALTHY_CURL.replace(
+            "SameSite=Lax", "SameSite=Lax; Domain=.example"
+        )
+        result = self._run_live_validator(curl, WEB_URL="https://ads.example")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("A cookie carries a Domain attribute", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

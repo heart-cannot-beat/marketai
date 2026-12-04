@@ -1,6 +1,6 @@
 # 营销测试新版上线记录
 
-日期：2026-10-17。生产入口：[MarketAI](https://marketai-web-production.up.railway.app)。
+日期：2026-10-17。生产入口：[MarketAI](https://ads.clinkai.app)（2026-12-03 起；之前在 Railway，Railway 的订阅已经取消，旧地址打不开了）。
 
 ## 新开头上线（ADR 0018、ADR 0019）
 

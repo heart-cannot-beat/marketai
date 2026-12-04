@@ -1,0 +1,14 @@
+# Installed by deploy/vps/install.sh to /etc/systemd/system/.
+[Unit]
+Description=MarketAI: one entitlement-dispatch run
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+Environment=ADS_CONFIG_DIR=/srv/ads
+ExecStart=/srv/ads/src/deploy/vps/dispatch.sh
+# A run must exit; Railway's cron had the same contract.
+TimeoutStartSec=240

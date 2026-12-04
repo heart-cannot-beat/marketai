@@ -1,6 +1,6 @@
 # ADR 0010: Railway production topology and trust boundaries
 
-**Status:** Accepted  
+**Status:** Accepted; hosting superseded 2026-12 — production moved from Railway to a self-hosted server (`deploy/vps/`, [vps-runbook](../operations/vps-runbook.md)). The trust boundaries below still hold there: only Web is reachable, API/Worker/PostgreSQL stay private, least-privilege roles and per-service variable contracts are unchanged; the versionless bucket adapter now also serves Cloudflare R2 as `s3_versionless`.  
 **Date:** 2026-09-22  
 **Part of:** #30 (Production readiness), implements #108  
 **Supersedes:** `origin/codex/railway-shared-dev` (shared-development topology)

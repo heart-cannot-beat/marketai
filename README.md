@@ -2,7 +2,7 @@
 
 MarketAI 帮用户提出营销假设、组织测试、解释结果。用户提供产品信息、判断和微调，AI 负责起草和组织，最终交付值得继续投放的具体广告组合、支持证据和下一步建议。项目目前是邀请制 Beta。
 
-[打开 MarketAI](https://marketai-web-production.up.railway.app) · [图文教程](docs/tutorials/marketai-tutorial.html) · [文档目录](docs/README.md) · [开发与运行](docs/development.md)
+[打开 MarketAI](https://ads.clinkai.app) · [图文教程](docs/tutorials/marketai-tutorial.html) · [文档目录](docs/README.md) · [开发与运行](docs/development.md)
 
 > 本仓库于 2026-11-06 从私有仓库迁移公开，不含此前的提交历史。文档中较早的 `#编号`、Epic 和 `marketai-archive` 链接指向迁移前的私有仓库，公开读者无法打开。
 
@@ -45,7 +45,7 @@ MarketAI 帮用户提出营销假设、组织测试、解释结果。用户提�
 | Domain API | `app/`    | FastAPI：营销状态、版本、权限、费用与证据规则                                                                       |
 | Worker     | `worker/` | 持久化任务、供应商调用、私有文件和恢复                                                                              |
 
-其余目录：`migrations/`（领域库 Alembic 迁移）、`contracts/`（OpenAPI 与 E2E 契约）、`deploy/`（Docker、PostgreSQL 角色、Railway 和发布脚本）、`tests/`、`test-support/`（受控供应商等测试替身）、`docs/`。
+其余目录：`migrations/`（领域库 Alembic 迁移）、`contracts/`（OpenAPI 与 E2E 契约）、`deploy/`（Docker、PostgreSQL 角色、自托管服务器 `deploy/vps/`、旧的 Railway 和发布脚本）、`tests/`、`test-support/`（受控供应商等测试替身）、`docs/`。
 
 设计上的几条不变式：
 
@@ -70,7 +70,7 @@ make web-verify    # 控制面格式、lint、类型、单测、生产构建、C
 
 `make compose-up` 用仓库内的 compose 专用配置在本机起一套生产形态的栈：PostgreSQL、控制面 Web（`localhost:4002`）、领域 API（`localhost:8787`）、Worker 和本地 blob 存储，供集成测试使用；`make compose-down` 停止并删除数据卷。
 
-分别启动各服务、配置数据库角色和供应商 Key 的步骤见[开发与运行](docs/development.md)与 [Web README](web/README.md)；托管部署见 [Railway 运行手册](docs/operations/railway-beta-runbook.md)和[发布手册](docs/operations/release-runbook.md)。`python run.py` 只启动冻结的旧版 SQLite 工作台，见[历史说明](docs/legacy-workbench.md)。
+分别启动各服务、配置数据库角色和供应商 Key 的步骤见[开发与运行](docs/development.md)与 [Web README](web/README.md)；生产部署见[服务器部署和日常运维](docs/operations/vps-runbook.md)和[发布手册](docs/operations/release-runbook.md)（[Railway 运行手册](docs/operations/railway-beta-runbook.md)是 2026-12 以前的，留作参考）。`python run.py` 只启动冻结的旧版 SQLite 工作台，见[历史说明](docs/legacy-workbench.md)。
 
 ## 文档
 

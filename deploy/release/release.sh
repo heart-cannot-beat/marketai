@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # deploy/release/release.sh
 #
-# Run-to-completion release for the MarketAI Railway deployment.
-# Entrypoint for the Release service container (Dockerfile.release).
+# Run-to-completion release for a MarketAI deployment (Railway, or the
+# self-hosted server in deploy/vps/). Entrypoint for the Release service
+# container (Dockerfile.release).
 #
 # Ordered sequence:
 #   1. Pre-flight — verify environment, database identity, connectivity
@@ -31,15 +32,24 @@
 # Optional:
 #   BACKUP_DIR                    where to write pre-migration dumps
 #   RELEASE_SKIP_BACKUP           set to "true" to skip backup (staging only)
-#   RAILWAY_ENVIRONMENT           "staging" or "production"
-#   MARKETAI_BLOB_STORE_ADAPTER   must be "railway_bucket" in production
+#   DEPLOY_ENVIRONMENT            "staging" or "production" (falls back to
+#                                 RAILWAY_ENVIRONMENT, which Railway injects)
+#   MARKETAI_BLOB_STORE_ADAPTER   must be "s3_versionless" or its Railway name
+#                                 "railway_bucket" in production
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 cd "$repo"
 
-RAILWAY_ENVIRONMENT="${RAILWAY_ENVIRONMENT:-unknown}"
+RAILWAY_ENVIRONMENT="${DEPLOY_ENVIRONMENT:-${RAILWAY_ENVIRONMENT:-unknown}}"
+
+# The versionless S3 adapter: `s3_versionless` (Cloudflare R2 on the
+# self-hosted server) or its original Railway name.
+versionless_bucket=false
+case "${MARKETAI_BLOB_STORE_ADAPTER:-}" in
+  s3_versionless|railway_bucket) versionless_bucket=true ;;
+esac
 
 echo "================================================================="
 echo "  MarketAI Release — ${RAILWAY_ENVIRONMENT}"
@@ -63,13 +73,12 @@ echo "==> 1/6 Pre-flight"
 : "${DOMAIN_READONLY_PASSWORD:?DOMAIN_READONLY_PASSWORD is required}"
 : "${MARKETAI_TENANT_CONTEXT_SECRET:?MARKETAI_TENANT_CONTEXT_SECRET is required}"
 
-if [[ "$RAILWAY_ENVIRONMENT" == "production" \
-      && "${MARKETAI_BLOB_STORE_ADAPTER:-}" != "railway_bucket" ]]; then
-  echo "FATAL: production requires MARKETAI_BLOB_STORE_ADAPTER=railway_bucket" >&2
+if [[ "$RAILWAY_ENVIRONMENT" == "production" && "$versionless_bucket" != true ]]; then
+  echo "FATAL: production requires MARKETAI_BLOB_STORE_ADAPTER=s3_versionless (or railway_bucket)" >&2
   exit 1
 fi
 
-if [[ "${MARKETAI_BLOB_STORE_ADAPTER:-}" == "railway_bucket" ]]; then
+if [[ "$versionless_bucket" == true ]]; then
   : "${MARKETAI_BLOB_STORE_S3_BUCKET:?MARKETAI_BLOB_STORE_S3_BUCKET is required}"
   : "${MARKETAI_BLOB_STORE_S3_ENDPOINT_URL:?MARKETAI_BLOB_STORE_S3_ENDPOINT_URL is required}"
   : "${MARKETAI_BLOB_STORE_S3_REGION:?MARKETAI_BLOB_STORE_S3_REGION is required}"
@@ -119,18 +128,22 @@ fi
 echo "  Control-plane: ${control_db} as ${control_user} ✓"
 echo "  Domain:        ${domain_db} as ${domain_user} ✓"
 
-if [[ "${MARKETAI_BLOB_STORE_ADAPTER:-}" == "railway_bucket" ]]; then
+if [[ "$versionless_bucket" == true ]]; then
   # PYTHON may intentionally be a multi-word command in CI/release images.
   # shellcheck disable=SC2086
   ${PYTHON:-python3} -m scripts.verify_railway_bucket
-  echo "  Railway Bucket: read/write/presign/delete ✓"
+  echo "  Object storage: read/write/presign/delete ✓"
   if [[ -n "${MARKETAI_BLOB_STORE_BROWSER_ORIGINS:-}" ]]; then
-    echo "  Railway Bucket: browser CORS converged for the Web origin ✓"
+    if [[ "${MARKETAI_BLOB_STORE_BROWSER_CORS:-converge}" == verify ]]; then
+      echo "  Object storage: browser CORS rule (set on the bucket) passes the browser's preflight ✓"
+    else
+      echo "  Object storage: browser CORS in place for the Web origin ✓"
+    fi
   else
     echo "  WARNING: MARKETAI_BLOB_STORE_BROWSER_ORIGINS is unset; bucket CORS was not converged and browser blob transfers (gallery, uploads) will fail" >&2
   fi
 else
-  echo "  Railway Bucket: skipped outside production"
+  echo "  Object storage: skipped outside production"
 fi
 
 # ----------------------------------------------------------------
