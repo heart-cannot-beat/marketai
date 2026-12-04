@@ -186,6 +186,8 @@
   "stop-why-key-refused": "OpenAI 拒绝了工作区的 Key：它可能已经过期或被撤销。Owner 可以在设置里换一个新的 OpenAI Key。",
   "stop-why-key-quota": "工作区 Key 所在的 OpenAI 账户余额或额度已经用完。请在 OpenAI 充值，或者由 Owner 在设置里换一个 Key。",
   "stop-why-image-key": "OpenAI 拒绝用这个 Key 出图。常见原因是这个 Key 所在的 OpenAI 组织还没通过验证（用它的图片模型要先验证），或者 Key 没有出图权限。在 OpenAI 后台处理好之后再重试。",
+  "stop-why-image-safety": "OpenAI 的安全检查拒绝出这些图：产品照片或广告文字里有东西触发了它，原样重试多半还会被拒。",
+  "stop-why-image-refused": "OpenAI 拒绝了这次出图请求，什么都没做出来，也没有扣费。重试还是这样的话，请告诉管理员。",
   "stop-why-not-set-up": "这个站点还没把做广告需要的设置配好。请联系管理员。",
   "ideas-ad-retry-cost": "重试 · 最多多花 {{cost}}",
   "ideas-batch-running": "第一批广告还在做。",

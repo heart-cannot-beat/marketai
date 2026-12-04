@@ -80,6 +80,11 @@ class ProviderDispatchError(Exception):
     ``retryable`` classifies the failure for the caller (a rate limit may be
     retried later as a new call; a rejected credential may not until the key
     is rebound); ``None`` means the adapter does not say.
+
+    ``diagnostics`` are the provider's own facts about a refusal, kept as the
+    attempt's evidence (#309): ``http_status`` and, when the provider gave
+    them as short identifiers, its ``error_code``, ``error_type`` and
+    ``request_id``. Never a credential, a prompt or the provider's words.
     """
 
     def __init__(
@@ -90,11 +95,13 @@ class ProviderDispatchError(Exception):
         *,
         retryable: bool | None = None,
         reported_cost: ReportedCost | None = None,
+        diagnostics: Mapping[str, Any] | None = None,
     ) -> None:
         self.dispatch_certainty = dispatch_certainty
         self.error_code = error_code
         self.retryable = retryable
         self.reported_cost = reported_cost
+        self.diagnostics = dict(diagnostics) if diagnostics else None
         super().__init__(message or f"provider dispatch failed ({dispatch_certainty})")
 
 

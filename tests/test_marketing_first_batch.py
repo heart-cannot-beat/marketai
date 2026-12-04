@@ -208,6 +208,25 @@ class RefusedImages(FakeImages):
                                     error_code="credential_rejected")
 
 
+class OpenAIRefuses(FakeImages):
+    """The real OpenAI image adapter, answered by a fake OpenAI that refuses every image (#309)."""
+
+    def __init__(self, status, error):
+        super().__init__()
+        self.status, self.error = status, error
+
+    def answer(self, request):
+        return httpx.Response(self.status, json={"error": {"message": "The fixture refuses.", "param": None, **self.error}},
+                              headers={"x-request-id": f"req_fixture_{self.calls}"})
+
+    async def execute(self, request):
+        from app.providers.openai_img import OpenAIImageProvider
+        self.calls += 1
+        client = httpx.AsyncClient
+        with patch("httpx.AsyncClient", side_effect=lambda **kw: client(transport=httpx.MockTransport(self.answer), **kw)):
+            return await OpenAIImageProvider().execute(request)
+
+
 class FirstBatchFixtures(IdeasPlanningFixtures):
     def setUp(self):
         super().setUp()
@@ -747,6 +766,44 @@ class FirstBatchImageFailureTests(FirstBatchFixtures):
             summaries = {item.error_summary for item in session.scalars(select(RunItemRecord).where(
                 RunItemRecord.workspace_id == self.context.workspace_id)).all()}
         self.assertEqual(summaries, {"provider_rejected: credential_rejected"})
+        self.assertEqual({error_code_of(summary) for summary in summaries}, {"provider_rejected"})
+
+    def summaries_and_refusals(self):
+        from app.generation.models import ProviderAttemptEventRecord
+        with tenant_session(self.context) as session:
+            summaries = {item.error_summary for item in session.scalars(select(RunItemRecord).where(
+                RunItemRecord.workspace_id == self.context.workspace_id)).all()}
+            events = session.scalars(select(ProviderAttemptEventRecord).where(
+                ProviderAttemptEventRecord.workspace_id == self.context.workspace_id,
+                ProviderAttemptEventRecord.event_type == "failure_classified")).all()
+            refusals = [(event.payload_json.get("provider"), event.request_id) for event in events]
+        return summaries, refusals
+
+    def test_images_openai_refused_say_which_kind_of_refusal(self):
+        # The real OpenAI adapter, not a fake that already knows the code: the refusal's kind reaches the stop (#309).
+        self.images = OpenAIRefuses(400, {"code": "moderation_blocked", "type": "image_generation_user_error"})
+        stopped = self.started_and_drained()
+        self.assertEqual((stopped["attention"]["reason"], stopped["attention"]["step"], stopped["attention"]["code"]),
+                         ("step_failed", "images", "moderation_blocked"))
+        self.assertEqual(len(stopped["attention"]["combination_ids"]), 6)
+        summaries, refusals = self.summaries_and_refusals()
+        self.assertEqual(summaries, {"provider_rejected: moderation_blocked"})
+        # Each attempt keeps OpenAI's own status, code, type and request id; never OpenAI's words.
+        self.assertEqual(len(refusals), 6)
+        self.assertEqual({json.dumps(provider, sort_keys=True) for provider, _ in refusals},
+                         {json.dumps({"http_status": 400, "error_code": "moderation_blocked",
+                                      "error_type": "image_generation_user_error"}, sort_keys=True)})
+        self.assertEqual(sorted(request_id for _, request_id in refusals),
+                         sorted(f"req_fixture_{n}" for n in range(1, 7)))
+        self.assertNotIn("fixture refuses", json.dumps([provider for provider, _ in refusals]))
+
+    def test_any_other_openai_refusal_keeps_openais_code_after_its_kind(self):
+        self.images = OpenAIRefuses(400, {"code": "invalid_value", "type": "invalid_request_error"})
+        stopped = self.started_and_drained()
+        self.assertEqual(stopped["attention"]["code"], "openai_400")
+        summaries, _ = self.summaries_and_refusals()
+        self.assertEqual(summaries, {"provider_rejected: openai_400: invalid_value"})
+        from app.generation.run_queries import error_code_of
         self.assertEqual({error_code_of(summary) for summary in summaries}, {"provider_rejected"})
 
 

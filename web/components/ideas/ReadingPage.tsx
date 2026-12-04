@@ -42,6 +42,10 @@ export const STEP_FAILED_WHY: Record<string, string> = {
   credential_rejected: 'stop-why-image-key',
   credential_required: 'stop-why-key',
   openai_key_required: 'stop-why-key',
+  // OpenAI's safety check refused the images' photos or wording (#309).
+  moderation_blocked: 'stop-why-image-safety',
+  // The OpenAI account behind the key has no balance left (#309).
+  quota_exhausted: 'stop-why-key-quota',
   // Drafting the understanding or the ideas: the key itself was refused (#291).
   planner_credential_rejected: 'stop-why-key-refused',
   planner_quota_exhausted: 'stop-why-key-quota',
@@ -49,6 +53,22 @@ export const STEP_FAILED_WHY: Record<string, string> = {
   price_unavailable: 'stop-why-not-set-up',
   qc_not_configured: 'stop-why-not-set-up',
 };
+
+/** Any other refusal OpenAI gave an image request, by its status (`openai_400`, #309). */
+const OPENAI_IMAGE_REFUSAL = /^openai_\d{3}$/;
+
+/** Why a step failed, said plainly, when the stop's code has a plain reason. */
+export function stepFailedWhy(
+  step: string,
+  code: string | null | undefined
+): string | undefined {
+  if (!code) return undefined;
+  if (Object.prototype.hasOwnProperty.call(STEP_FAILED_WHY, code))
+    return STEP_FAILED_WHY[code];
+  return step === 'images' && OPENAI_IMAGE_REFUSAL.test(code)
+    ? 'stop-why-image-refused'
+    : undefined;
+}
 
 /** The reasons whose remedy is changing the workspace's OpenAI key (#291). */
 const KEY_WHY: ReadonlySet<string> = new Set([
@@ -539,8 +559,8 @@ function StopPanel({
             ? t('stop-uncertain-images-body')
             : t(`stop-${view.reason}-body`);
   const why =
-    view.reason === 'step_failed' && batch.attention?.code
-      ? STEP_FAILED_WHY[batch.attention.code]
+    view.reason === 'step_failed'
+      ? stepFailedWhy(view.step, batch.attention?.code)
       : undefined;
 
   const button = (label: string, onClick: () => void, disabled = false) => (

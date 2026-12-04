@@ -105,3 +105,64 @@ def test_missing_reference_path_cannot_be_silently_omitted(provider, model, tmp_
             asyncio.run(provider().execute(request(model, reference_inputs=(tmp_path / "missing.jpg",))))
     assert err.value.dispatch_certainty == "not_dispatched"
     client.assert_not_called()
+
+
+# -- OpenAI's refusal, said by its kind (#309) --------------------------------------------------------
+
+OPENAI = PROVIDERS[2]
+OPENAI_WORDS = "Your request was rejected by the safety system. Contact us and include the request ID."
+
+
+def openai_refusal(status, error=None, request_id="req_fixture"):
+    """A fake OpenAI refusal: its JSON error, words included, and its request id."""
+    def respond(req):
+        return httpx.Response(status, json={"error": {"message": OPENAI_WORDS, "param": None, **(error or {})}},
+                              headers={"x-request-id": request_id} if request_id else {})
+    return respond
+
+
+@pytest.mark.parametrize("status,error,code", [
+    (400, {"code": "moderation_blocked", "type": "image_generation_user_error"}, "moderation_blocked"),
+    (400, {"code": "content_policy_violation", "type": "invalid_request_error"}, "moderation_blocked"),
+    (400, {"code": "billing_hard_limit_reached", "type": "invalid_request_error"}, "quota_exhausted"),
+    (401, {"code": "invalid_api_key", "type": "invalid_request_error"}, "credential_rejected"),
+    (403, {"code": None, "type": "invalid_request_error"}, "credential_rejected"),
+    (400, {"code": "invalid_value", "type": "invalid_request_error"}, "openai_400"),
+    (422, {}, "openai_422"),
+])
+def test_openai_image_refusal_says_its_kind(status, error, code):
+    with pytest.raises(ProviderDispatchError) as err:
+        execute(*OPENAI, openai_refusal(status, error))
+    assert err.value.dispatch_certainty == "not_dispatched"
+    assert err.value.error_code == code
+
+
+def test_openai_image_refusal_keeps_openais_own_code_never_its_words_or_the_key():
+    with pytest.raises(ProviderDispatchError) as err:
+        execute(*OPENAI, openai_refusal(400, {"code": "moderation_blocked", "type": "image_generation_user_error"}))
+    assert err.value.diagnostics == {"http_status": 400, "error_code": "moderation_blocked",
+                                     "error_type": "image_generation_user_error", "request_id": "req_fixture"}
+    assert "safety system" not in repr(err.value.diagnostics)
+    assert "fixture-key" not in repr(err.value.diagnostics) and "fixture-key" not in str(err.value)
+
+
+@pytest.mark.parametrize("answer", [
+    httpx.Response(400, text="Bad Request"),
+    httpx.Response(400, json={"error": "not an object"}),
+    httpx.Response(400, json={"error": {"code": "Not A Code!", "type": 7}}, headers={"x-request-id": "req id with spaces"}),
+    # Longer than the event's request id column: dropped, never cut.
+    httpx.Response(400, json={"error": {"code": "x" * 65}}, headers={"x-request-id": "r" * 101}),
+])
+def test_openai_refusal_without_a_usable_error_still_says_its_status(answer):
+    with pytest.raises(ProviderDispatchError) as err:
+        execute(*OPENAI, lambda req: answer)
+    assert (err.value.error_code, err.value.diagnostics) == ("openai_400", {"http_status": 400})
+
+
+@pytest.mark.parametrize("status,error", [(429, {"code": "insufficient_quota", "type": "insufficient_quota"}),
+                                          (500, {"type": "server_error"})])
+def test_openai_ambiguous_refusal_is_not_classified_but_is_kept(status, error):
+    with pytest.raises(ProviderDispatchError) as err:
+        execute(*OPENAI, openai_refusal(status, error))
+    assert (err.value.dispatch_certainty, err.value.error_code) == ("may_have_dispatched", None)
+    assert err.value.diagnostics["http_status"] == status

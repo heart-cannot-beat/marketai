@@ -392,17 +392,27 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
             # output needs reconciliation, never another provider call.
             uncertain = not certain_no_call and not invalid_tool_output and recipe["execution_mode"] == "byok"
             failure_code = "provider_outcome_unknown" if uncertain else "image_tool_output_invalid" if invalid_tool_output else "provider_rejected"
+            # The provider's own facts about the refusal (#309): its status, code and type as evidence, its
+            # request id on the event, so a refusal can be looked up with the provider.
+            diagnostics = dict(getattr(exc, "diagnostics", None) or {})
+            provider_request_id = diagnostics.pop("request_id", "")
             append_event(session, workspace_id=ctx.workspace_id,
                          provider_call_attempt_id=prepared["attempt_id"], event_type="failure_classified",
                          payload={"classification": "uncertain" if uncertain else "terminal",
-                                  "code": failure_code}, executor="worker")
+                                  "code": failure_code, **({"provider": diagnostics} if diagnostics else {})},
+                         executor="worker", request_id=provider_request_id)
             # The summary leads with the code the interface renders; a refusal the provider classified
             # (``credential_rejected`` for a key refused for images, ...) follows it as the diagnostic, so
             # the ads-first first batch can say why its images failed (#204) while every page that renders
-            # the leading code reads exactly as before.
+            # the leading code reads exactly as before. The provider's own code, when it says more than the
+            # classification, comes last (``provider_rejected: openai_400: invalid_value``, #309).
             provider_code = exc.error_code if certain_no_call and getattr(exc, "error_code", None) else None
+            summary = f"{failure_code}: {provider_code}" if provider_code else failure_code
+            said = diagnostics.get("error_code") or diagnostics.get("error_type")
+            if provider_code and said and said != provider_code:
+                summary = f"{summary}: {said}"
             _transition_item(session, ctx, item, state="uncertain" if uncertain else "failed",
-                             error_summary=f"{failure_code}: {provider_code}" if provider_code else failure_code)
+                             error_summary=summary[:1000])
             if recipe["execution_mode"] == "byok":
                 if result is not None:
                     _settle(session, reservation, prepared["attempt_id"], called=True)
