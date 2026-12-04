@@ -138,6 +138,8 @@ AI 对每个角度给出：购买主张、面向谁/什么情境、为什么值�
 >
 > **首批停下时的说法和找回（#204）。** 首批在出图时停下，如果失败的图都是同一个原因，停下原因带上它（`attention.code`，例如 OpenAI 拒绝用这个 Key 出图时是 `credential_rejected`，常见于组织还没通过 OpenAI 的图片模型验证），页面据此说明怎么处理。出图的结果不确定时，停下原因带上要核对的出图任务（`attention.run_ids`），用现有的出图任务核对（`reconcile_generation_run`）说明它出没出来，之后首批照常继续；策划和检查的不确定没有自助核对，要管理员对照供应商记录处理。还没建出产品的首批（还在读，或停在“选型号”）可以用 `list_marketing_first_batches` 列出来，最多 20 个、最新的在前，不含已结束的；总览和开始页靠它让离开了读产品页的用户找回进度。出图失败时，出图记录的摘要仍以 `provider_rejected` 开头，后面跟供应商自己的分类（例如 `provider_rejected: credential_rejected`），所以显示出图记录的旧页面读到的代码不变。
 >
+> **OpenAI 拒绝出图的种类（#309）。** OpenAI 明确拒绝出图（400、401、403、422，什么都没做出来，也不扣费）时，分类按种类给：401、403 是 `credential_rejected`；OpenAI 的安全检查拒了照片或文字（它的 `error.code` 是 `moderation_blocked` 或 `content_policy_violation`）是 `moderation_blocked`；账户余额或额度用完（`billing_hard_limit_reached`、`insufficient_quota`）是 `quota_exhausted`；其余是 `openai_<状态码>`。读产品页对每一种说一句话（`openai_<状态码>` 只在出图这一步说）。OpenAI 自己的代码比分类多说了什么时，跟在摘要最后（例如 `provider_rejected: openai_400: invalid_value`）。出图尝试的 `failure_classified` 事件留下 HTTP 状态和 OpenAI 的 `error.code`、`error.type`，事件的 `request_id` 是 OpenAI 的请求号，方便找 OpenAI 核对；OpenAI 的原话不留。429 和 5xx 仍是“结果不确定”，不分类，但同样留下这些。
+>
 > **拿去测试（第 2 步，[ADR 0019](../adr/0019-take-to-test-opens-a-test-project.md)，#245）。** 开关打开后，用户从广告想法里留下的广告“拿去测试”：每次新开一个测试项目（`flow = "ads_test"`），方案由代码按模板生成并记为已确认，本节第 1–7 项里除业务目标（一单多少钱以内算成功）、本轮预算和周期外都取默认值，用户可改。比较方式是整组广告比，结论范围是这几张广告；“一起看”的检查照本节要求做，付费、费用写在按钮上；质量审核只记这一轮的。改版前的项目仍按本节原文确认方案。设计见[第 2 步设计](../superpowers/specs/2026-11-21-ads-first-step-2-take-to-test-design.md)。
 
 AI 起草，用户以普通语言确认或直接修改；高级统计参数折叠，但关键取舍始终可见。

@@ -744,6 +744,61 @@ describe('ReadingPage (#195)', () => {
     expect(document.body.textContent).not.toMatch(/credential_rejected/);
   });
 
+  describe('images OpenAI refused say which kind of refusal (#309)', () => {
+    const refused = (code: string, step: 'images' | 'checks' = 'images') =>
+      batch({
+        ...READ,
+        state: 'needs_attention',
+        needs_attention: true,
+        attention: {
+          reason: 'step_failed',
+          step,
+          code,
+          combination_ids: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'],
+          resumable: true,
+        },
+        resume: RESUME,
+      });
+    const SAFETY =
+      "OpenAI's safety check refused to make these images. Something in the product photos or the ad wording set it off, so trying again as it is will most likely be refused again.";
+    const REFUSED =
+      'OpenAI turned the image request down, so nothing was made and nothing was charged. If trying again fails the same way, tell the administrator.';
+
+    it.each([
+      ['moderation_blocked', SAFETY],
+      ['openai_400', REFUSED],
+      ['openai_422', REFUSED],
+    ])('%s says why, in words', async (code, why) => {
+      await renderPage(refused(code));
+      const stop = screen.getByTestId('reading-stop');
+      expect(within(stop).getByText(why)).toBeInTheDocument();
+      expect(
+        within(stop).queryByRole('link', { name: 'Change the key' })
+      ).toBeNull();
+      expect(document.body.textContent).not.toMatch(new RegExp(code));
+    });
+
+    it('an OpenAI account out of balance says so and leads the Owner to the key', async () => {
+      await renderPage(refused('quota_exhausted'));
+      const stop = screen.getByTestId('reading-stop');
+      expect(
+        within(stop).getByText(
+          "The OpenAI account behind the workspace's key has run out of balance or quota. Top it up in OpenAI, or the Owner can save another key in Settings."
+        )
+      ).toBeInTheDocument();
+      expect(
+        within(stop).getByRole('link', { name: 'Change the key' })
+      ).toBeInTheDocument();
+    });
+
+    it('an OpenAI status from the checks says nothing about images', async () => {
+      await renderPage(refused('openai_400', 'checks'));
+      const stop = screen.getByTestId('reading-stop');
+      expect(within(stop).queryByText(REFUSED)).toBeNull();
+      expect(within(stop).queryByText(SAFETY)).toBeNull();
+    });
+  });
+
   describe('a reading stopped by the OpenAI key (#291)', () => {
     afterEach(() => {
       mockRole = 'OWNER';

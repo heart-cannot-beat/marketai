@@ -186,6 +186,8 @@
   "stop-why-key-refused": "OpenAI refused the workspace's key: it may have expired or been revoked. The Owner can save a new OpenAI key in Settings.",
   "stop-why-key-quota": "The OpenAI account behind the workspace's key has run out of balance or quota. Top it up in OpenAI, or the Owner can save another key in Settings.",
   "stop-why-image-key": "OpenAI refused to make images with this key. Usually the key's OpenAI organization hasn't been verified yet (its image models need verification), or the key has no image permission. Sort it out in your OpenAI account, then try again.",
+  "stop-why-image-safety": "OpenAI's safety check refused to make these images. Something in the product photos or the ad wording set it off, so trying again as it is will most likely be refused again.",
+  "stop-why-image-refused": "OpenAI turned the image request down, so nothing was made and nothing was charged. If trying again fails the same way, tell the administrator.",
   "stop-why-not-set-up": "Making ads isn't fully set up on this site. Contact the administrator.",
   "ideas-ad-retry-cost": "Try again · up to {{cost}} more",
   "ideas-batch-running": "The first ads are still being made.",
