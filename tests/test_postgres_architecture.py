@@ -295,7 +295,7 @@ class PostgresArchitectureTests(unittest.TestCase):
                     self.assertIsNone(getattr(version, field), field)
 
     def test_supplier_tools_use_the_real_api_worker_roles_and_fresh_review(self):
-        from tests.test_supplier_image_tools import TestSupplierImageTools, picture
+        from tests.test_supplier_image_tools import TestSupplierImageTools, cutting_out, picture
         from app.generation.image_tools import delivery_metadata
         from app.providers.base import reference_delivery_metadata
         from app.providers.adapter import ProviderCallResult
@@ -316,7 +316,9 @@ class PostgresArchitectureTests(unittest.TestCase):
         count = 5
         for kind, parameters in (('upscale', {}), ('remove_background', {}), ('erase', {}),
                 ('erase', {'region': None, 'strokes': [{'width': .1, 'points': [{'x': .2, 'y': .3}, {'x': .6, 'y': .7}]}]})):
-            with patch('app.adapters.persistence.database.SessionLocal', self.sessions[1]):
+            # No model OpenAI still serves cuts out natively (#311): the cut-out runs on the shut-down one that did.
+            with patch('app.adapters.persistence.database.SessionLocal', self.sessions[1]), \
+                 (cutting_out() if kind == 'remove_background' else contextlib.nullcontext()):
                 row, draft, preview = fixture.prepare(row, kind, **parameters)
                 fixture.submit(draft, preview)
             count += 1
