@@ -39,6 +39,7 @@ from app.products.intake_fetch import SafeFetcher
 from app.providers.adapter import ProviderCallResult, ProviderDispatchError
 from app.providers.llm_mock import register_llm_mock_fixture
 from app.worker_runtime import WorkerRuntime
+from tests.support.image_models import RETIRED, offering
 from tests.support.library_fixtures import png_bytes
 from tests.support.queue_hygiene import cancel_workspace_jobs, quarantine_foreign_jobs
 from tests.test_marketing_ideas_planning import PLANNING_ENV, IdeasPlanningFixtures
@@ -805,6 +806,88 @@ class FirstBatchImageFailureTests(FirstBatchFixtures):
         self.assertEqual(summaries, {"provider_rejected: openai_400: invalid_value"})
         from app.generation.run_queries import error_code_of
         self.assertEqual({error_code_of(summary) for summary in summaries}, {"provider_rejected"})
+
+
+class FirstBatchRetiredModelTests(FirstBatchFixtures):
+    """A batch started on an image model OpenAI shut down since (#311) makes the rest of its ads with the model
+    the deployment offers now, at that model's price."""
+
+    def setUp(self):
+        super().setUp()
+        self.byok()
+        # The retired model was cheaper: continuing is priced at the current one.
+        prices = {RETIRED: {"1K": "0.05"}, config.OPENAI_IMAGE_MODEL: {"1K": "0.07"}}
+        patcher = patch.object(config, "GENERATION_MAX_COSTS_JSON", json.dumps({"openai": prices}))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_models(self):
+        from app.generation.models import GenerationRecipeSnapshotRecord
+        with tenant_session(self.context) as session:
+            return sorted(session.scalars(select(GenerationRecipeSnapshotRecord.canonical_json["model"].as_string())
+                .join(GenerationRunRecord, (GenerationRunRecord.recipe_snapshot_id == GenerationRecipeSnapshotRecord.id)
+                      & (GenerationRunRecord.workspace_id == self.context.workspace_id))
+                .where(GenerationRecipeSnapshotRecord.workspace_id == self.context.workspace_id)).all())
+
+    def replacements(self, batch_id):
+        with tenant_session(self.context) as session:
+            return session.scalars(select(AuditEventRecord.details_json).where(
+                AuditEventRecord.workspace_id == self.context.workspace_id, AuditEventRecord.resource_id == batch_id,
+                AuditEventRecord.event_type == "marketing.first_batch_image_model_replaced")).all()
+
+    def test_continuing_after_the_model_was_shut_down_makes_the_rest_with_the_current_one(self):
+        # As in production on 2026-12-01: started on the old model, and OpenAI refused every image of it.
+        self.images = OpenAIRefuses(400, {"code": "invalid_value", "type": "invalid_request_error"})
+        with offering(RETIRED):
+            batch = self.start("byok")
+            self.drain()
+            stopped = self.batch(batch["id"])
+        self.assertEqual((stopped["attention"]["reason"], stopped["attention"]["step"], stopped["attention"]["code"]),
+                         ("step_failed", "images", "openai_400"))
+        self.assertEqual(stopped["image_model"], RETIRED)
+        # The model is no longer offered: trying again is offered, priced at the current model.
+        offer = self.batch(batch["id"])["resume"]
+        self.assertIsNotNone(offer)
+        self.assertEqual(Decimal(offer["maximum_cost"]),
+                         Decimal(stopped["reserved_total"]) + Decimal("0.07") * 6 + Decimal("0.05") * 6)
+        self.images = FakeImages()
+        self.resume(stopped)
+        self.drain()
+        done = self.batch(batch["id"])
+        self.assertEqual(done["state"], "done", done["attention"])
+        self.assertEqual(done["image_model"], config.OPENAI_IMAGE_MODEL)
+        # Each run keeps the model it was made with: six refused on the old one, six made on the current one.
+        self.assertEqual(self.run_models(), sorted([RETIRED] * 6 + [config.OPENAI_IMAGE_MODEL] * 6))
+        project = self.read_ideas({"id": done["project_id"]})
+        self.assertEqual((len(project["ads"]), project["pending"]), (6, []))
+        # Each ad's draft at this revision is now the one on the current model.
+        self.assertEqual(self.count(MarketingGenerationLinkRecord, project_id=done["project_id"]), 6)
+        self.assertEqual(self.replacements(batch["id"]), [{"from": RETIRED, "to": config.OPENAI_IMAGE_MODEL}])
+        self.assertEqual(Decimal(done["reserved_total"]), self.reserved(done))
+        self.assertLessEqual(Decimal(done["reserved_total"]), Decimal(done["confirmed_max_cost"]))
+
+    def test_a_batch_still_drafting_when_the_model_was_shut_down_makes_its_ads_with_the_current_one(self):
+        with offering(RETIRED):
+            batch = self.start("byok")
+        self.drain()
+        done = self.batch(batch["id"])
+        # The current model fits in what the user confirmed, so nothing stops to ask.
+        self.assertEqual(done["state"], "done", done["attention"])
+        self.assertEqual(self.run_models(), [config.OPENAI_IMAGE_MODEL] * 6)
+        self.assertEqual(self.replacements(batch["id"]), [{"from": RETIRED, "to": config.OPENAI_IMAGE_MODEL}])
+        self.assertLessEqual(Decimal(done["reserved_total"]), Decimal(done["confirmed_max_cost"]))
+
+    def test_a_model_still_offered_is_kept_when_continuing(self):
+        self.images = OpenAIRefuses(400, {"code": "invalid_value", "type": "invalid_request_error"})
+        stopped = self.started_and_drained("byok")
+        self.assertEqual(stopped["attention"]["code"], "openai_400")
+        self.images = FakeImages()
+        self.resume(stopped)
+        self.drain()
+        done = self.batch(stopped["id"])
+        self.assertEqual(done["state"], "done", done["attention"])
+        self.assertEqual(self.run_models(), [config.OPENAI_IMAGE_MODEL] * 12)
+        self.assertEqual(self.replacements(stopped["id"]), [])
 
 
 class FirstBatchPaidTests(FirstBatchFixtures):
