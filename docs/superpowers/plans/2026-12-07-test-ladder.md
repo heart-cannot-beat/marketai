@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-07-test-ladder-design.md`](../specs/2026-12-07-test-ladder-design.md)（上位设计：[新开头设计](../specs/2026-11-16-ads-first-opening-design.md)、[第 2 步设计](../specs/2026-11-21-ads-first-step-2-take-to-test-design.md)、ADR 0018、ADR 0019）
 
-**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0 和 L1 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
+**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0、L1 和 L2 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
 
 ## Global Constraints
 
@@ -149,16 +149,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 
 ---
 
-## 各块说明（L2 起开工时再写逐步计划）
-
-**L2 每次加购成本。**
-- Files：`app/marketing/metrics.py`（`ALIASES`、`read_rows`）、`app/marketing/contracts.py`（`DecisionRules`）、`app/marketing/workflow_contracts.py`（协议）、`app/experiments/judge.py`、`app/marketing/evaluation.py`、`app/marketing/service.py`（`validate_plan`）、`app/marketing/ad_test_progress.py`；测试 `tests/test_marketing_metrics*.py`、`tests/test_experiments_judge*.py`、`tests/test_marketing_ad_test_progress*.py`。
-- 先要拿到一份真实导出的表头：维护者私下提供，放在 `data/`，不进仓库；测试里只写虚构的表头。
-- 测试覆盖 Review Focus 1、2：
-  - 归因设置那一列和这一轮不一致时，报 `row_attribution_mismatch`；
-  - 加购空着报 `missing_value`；
-  - 加购轮缺这一列报 `required_column_missing`；
-  - 订单轮和 `plan_first` 不读这一列，`rows_json` 的字节不变。
+## 各块说明（L3 起开工时再写逐步计划）
 
 **L3 第 1 轮。**
 - Files：新建 `app/marketing/ladder.py`；改 `app/marketing/ad_test_plans.py`（`build_claims_round_plan`）、`app/marketing/ad_tests.py`（`start_ladder`，复用 `_attach_kept` 和 `_admit_checks`）、`app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`、`app/marketing/export_text.py`（每组一个广告组、相同预算、不用广告系列预算优化；这一轮用哪种归因）；新迁移（`ladder_json`）。
@@ -484,4 +475,399 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   ```bash
   git add app contracts web tests
   git commit -m "质检：读质检和记一次通过或打回的接口"
+  ```
+
+---
+
+## L2：后端：每次加购成本
+
+**Files:**
+- Modify: `app/marketing/metrics.py`（新常量 `META_EXPORT`；`ALIASES` 第 14–22 行、`ISSUE_FIELDS` 第 64–66 行、`read_rows` 第 134–238 行）
+- Modify: `app/marketing/contracts.py:281`（`DecisionRules.business_metric`）
+- Modify: `app/marketing/workflow_contracts.py`（`EvaluationProtocol` 第 16–28 行、`MetricTotals` 第 360–366 行、`EvaluationResult.metric` 第 376 行、`WorkflowEvaluation.metric` 第 399 行）
+- Modify: `app/marketing/service.py:300-336`（`validate_plan`）、`app/marketing/ad_test_plans.py:301-303`（`check_plan`）、`app/marketing/planner.py:324-337`（`planner_plan_schema`）
+- Modify: `app/experiments/judge.py:95-172`、`app/marketing/evaluation.py`（第 65–85、92、114–115、120、164 行）
+- Modify: `app/marketing/ad_test_progress.py:156-191`、`app/marketing/ad_test_progress_contracts.py:33-49`、`app/marketing/ad_tests_api.py:183-216`
+- Modify: `web/locales/en/common.json`、`web/locales/zh-CN/common.json`、`web/lib/domain-client/gateway.ts`（`getMarketingTestProgress`，第 1361、5912 行）、`web/__tests__/domain-client/gateway.spec.ts`
+- 重新生成：`contracts/openapi/marketai-domain-v1.json`、`web/lib/domain-client/generated/`
+- Test: `tests/test_marketing_adds_to_cart.py`（新建）
+- 没有迁移；不加接口，接口数仍是 283。
+
+**Interfaces:**
+- Consumes：`metrics.read_rows(row, body, bindings, issue) -> (rows, mapping | None)`、`metrics.preflight_issue`、`service.digest`、`judge(snapshot)`、`evaluation.evaluate_snapshot(inputs)`、`workflow.counted_report_rows`。测试夹具：
+  - `tests.test_marketing_evaluation.fixture`；
+  - `tests.test_marketing_test_quote` 的 `ideas_row`、`kept`、`ANSWERS`、`conditions`；
+  - `tests.test_marketing_workflow.MarketingWorkflowFixtures`、`tests.test_marketing_test_progress.ProgressFixtures`、`tests.test_marketing_test_schedule.days`。
+- Produces（L3、L4、F3 用这些名字）：
+  - 指标值 `"cost_per_add_to_cart"`：`DecisionRules.business_metric`、`EvaluationResult.metric`、`WorkflowEvaluation.metric` 都接受。`service.PLAN_FIRST_METRICS = ("cpa", "roas", "ctr")`。
+  - `service.validate_plan(row, plan, *, require_brief=True, confirming=False, basis=None, citation=None, allow_adds_to_cart=False)`：不允许时用这个指标，422 `metric_not_available`。`ad_test_plans.check_plan` 传 `allow_adds_to_cart=True`，L3 的方案经它校验。
+  - `EvaluationProtocol.min_adds_to_cart: int | None`：5–1000000，默认 `None`，为 `None` 时 dump 里没有这个键。
+  - `workflow_contracts.MIN_ADDS_TO_CART = 20`；`workflow_contracts.min_adds_to_cart(protocol: dict) -> int`，没有这一项或为 `None` 时是 20。L3 冻结加购轮时显式写 `min_adds_to_cart=MIN_ADDS_TO_CART`，快照里写明这条规则。
+  - 报表的行：只有加购轮的行和列对应有 `"adds_to_cart"`（十进制字符串或 `None`）。`metrics.META_EXPORT` 是 Meta 导出字符串唯一的出处。L3 给加购轮的日报模板加列时用键 `adds_to_cart`。
+  - 评估：加购轮每个结果多 `totals["adds_to_cart"]`（只在加购轮出现）。没凑够时 `reason_codes` 含 `"insufficient_adds_to_cart"`。`qualified_asset_version_ids == []`，`all_assets_failed is False`，`relative_group_ids` 按越低越好。L4 的“还差 N 次加购”是 `min_adds_to_cart(snapshot["protocol"])` 减 `totals["adds_to_cart"]`。
+  - `ad_test_progress.progress(session, ctx, test_row, row, *, include_adds_to_cart: bool = False) -> dict`；`MarketingTestProgressComparison.adds_to_cart: str | None`、`cost_per_add_to_cart: str | None`，只在 `include_adds_to_cart=true` 时出现；网页 `gateway.getMarketingTestProgress({..., includeAddsToCart?: boolean})`。
+
+**这一块定下的：**
+- 只有指标是 `cost_per_add_to_cart` 的轮次读加购列和 Meta 的归因设置列。点击率轮不读：点击、展示、花费不随归因设置变。订单轮（包括第 3 轮）和 `plan_first` 照旧只认原来那列 `attribution_window`，改版前和第 2 步的测试行为不变。
+- 归因设置列的值和这一轮的归因对不上，或者是认不出的值，都报 `row_attribution_mismatch`：
+  - `expected` 是这一轮归因在 Meta 里的写法；`META_EXPORT` 里没有这种归因时用归因代码。
+  - `found` 是格子里原样的字。比较前去掉首尾空白，不分大小写。
+  - 空格子、没有这一列都不报：设计 §5.4 说这时查不出来，靠页面提示。
+- 加购的格子照订单数读：非负十进制，最多 6 位小数。整列都没有时报 `required_column_missing`，之后每行还有 `missing_value`，和缺订单列时一样。“导出时加上加购这一列”的提示由传报表的页面按 `field == "adds_to_cart"` 给（F3）。
+- 加购轮可以在列对应里把 `adds_to_cart` 手选到任何一列。别的轮次的 `field_mapping` 里有 `adds_to_cart` 时，仍报 `unknown_mapping_field`，和改版前一样。
+- 不加新的预检代码。新加的只有三样：`MarketingError` 代码 `metric_not_available`（E4）、评估原因 `insufficient_adds_to_cart`、字段名 `adds_to_cart`。
+
+### Task 2.1：读报表：加购列和归因设置列
+
+> **派发这个任务之前，控制者先核对 `META_EXPORT`。**
+> - 维护者私下给的真实导出表头放在 `data/`，不进仓库。
+> - 逐个对照 Step 3 里的字符串：加购列名、归因设置列名、两种归因在这一列里的写法。
+> - 不一样就先改本任务 Step 1 和 Step 3 里的字符串，再派发。表头是中文导出时，中文列名也写进同一个常量。
+> - 只有 Meta 的标准列名和取值能写进仓库。表头里别的列（例如自定义转化的名字）不进仓库、提交、PR 或 Issue。
+
+- [ ] **Step 1: 写失败的测试**（新建 `tests/test_marketing_adds_to_cart.py`，类 `AddsToCartReadingTests(unittest.TestCase)`，直接调 `read_rows`，不碰数据库；证明 Review Focus 1、2）
+
+  ```python
+  from app.marketing.service import digest  # sha256 of sorted-key JSON, as used for the digests below
+
+  def round_of(metric, window="1d_click"):
+      return SimpleNamespace(start_date=date(2025, 1, 1), end_date=date(2025, 1, 7),
+                             snapshot_json={"plan": {"rules": {"business_metric": metric}}, "attribution_window": window})
+
+  def upload(csv_text, window="1d_click", field_mapping=None):
+      return SimpleNamespace(csv_text=csv_text, currency="USD", attribution_window=window, field_mapping=field_mapping or {})
+
+  def read(row, body):
+      issues = []
+      rows, mapping = metrics.read_rows(row, body, {"9001": SimpleNamespace(entry_id="e1")},
+                                        lambda n, f, c, **p: issues.append(metrics.preflight_issue(n, f, c, **p)))
+      return rows, mapping, issues
+
+  ADDS = round_of("cost_per_add_to_cart")
+  HEADER = "Day,Ad ID,Amount spent (USD),Impressions,Link clicks,Adds to cart,Attribution setting\n"
+  #: An order round's export that also has both new columns; its setting would not match a 7-day round.
+  ORDER_CSV = ("Day,Ad ID,Amount spent (USD),Impressions,Link clicks,Purchases,Website purchases conversion value,"
+               "Adds to cart,Attribution setting\n2025-01-01,9001,12.50,1000,30,2,80.00,4,1-day click\n"
+               "2025-01-02,9001,11.00,900,25,,,,1-day click\n")
+  #: digest([rows, mapping, issues]) of ORDER_CSV on a 7d_click_1d_view round, computed on main 8079db3 before L2.
+  READ_BEFORE_L2 = {"cpa": "d30ae7f02a3dcb1f1bb16ae0748bdf6c9a4b5435680881df838ede5c86d2e44d",
+                    "roas": "777bfb262de9f6a61ba495760ed8898544b35b50fe4e3ca3d6d6f55b87b1cc46",
+                    "ctr": "5d7e9ff301e088740268dc821c80c94c40c2931f36f95579bb835a74f6b5e969"}
+
+  class AddsToCartReadingTests(unittest.TestCase):
+      def test_an_adds_round_reads_the_adds_column_and_needs_no_orders(self):
+          rows, mapping, issues = read(ADDS, upload(HEADER + "2025-01-01,9001,12.50,1000,30,4,1-day click\n"))
+          self.assertEqual((rows[0]["adds_to_cart"], mapping["adds_to_cart"], issues), ("4", "Adds to cart", []))
+
+      def test_meta_attribution_setting_must_match_the_round(self):
+          for cell in ("7-day click or 1-day view", "28-day click"):
+              issues = read(ADDS, upload(HEADER + f"2025-01-01,9001,12.50,1000,30,4,{cell}\n"))[2]
+              self.assertEqual(issues, [{"row": 2, "field": "attribution_window", "code": "row_attribution_mismatch",
+                                         "params": {"expected": "1-day click", "found": cell}}])
+          for cell in ("1-day click", " 1-DAY CLICK ", ""):
+              self.assertEqual(read(ADDS, upload(HEADER + f"2025-01-01,9001,12.50,1000,30,4,{cell}\n"))[2], [])
+          # 再加一种：表头和每行都没有 "Attribution setting" 这一列，issues == []
+
+      def test_order_rounds_and_plan_first_read_exactly_as_before(self):
+          for metric, expected in READ_BEFORE_L2.items():
+              rows, mapping, issues = read(round_of(metric, "7d_click_1d_view"), upload(ORDER_CSV, "7d_click_1d_view"))
+              self.assertEqual(digest([rows, mapping, issues]), expected, metric)
+          # cpa 轮手选 {"adds_to_cart": "Adds to cart"}：issues[0] == {"row": 1, "field": "headers", "code": "unknown_mapping_field"}
+  ```
+
+  另外四条照下面写全（表头和行都用 `HEADER` 的样子改）：
+  - `test_an_empty_adds_cell_is_missing_not_zero`：第 3 行的加购空着，issues 里有 `{"row": 3, "field": "adds_to_cart", "code": "missing_value"}`，`rows[1]["adds_to_cart"] is None`。第 2 行写 `-1`，有 `{"row": 2, "field": "adds_to_cart", "code": "invalid_nonnegative_number"}`。
+  - `test_an_adds_round_without_the_column_says_what_is_missing`：去掉加购列，`issues[0] == {"row": 1, "field": "adds_to_cart", "code": "required_column_missing"}`，其余每条都是 `("adds_to_cart", "missing_value")`，没有 `purchases` 的问题。
+  - `test_website_adds_to_cart_reads_and_both_columns_are_ambiguous`：只有 `Website adds to cart` 时，`mapping["adds_to_cart"] == "Website adds to cart"`。两列都有时，issues 里有 `{"row": 1, "field": "adds_to_cart", "code": "ambiguous_column_mapping", "params": {"columns": ["Adds to cart", "Website adds to cart"]}}`。
+  - `test_the_adds_column_can_be_mapped_by_hand`：表头 `ATC (website)` 配 `field_mapping={"adds_to_cart": "ATC (website)"}`，读到这一列，`mapping` 记下它。`field_mapping={"add_to_carts": "ATC (website)"}` 时，issues 里有 `{"row": 1, "field": "headers", "code": "unknown_mapping_field"}`。
+
+  `test_order_rounds_and_plan_first_read_exactly_as_before` 在改代码之前就通过。它守住订单轮和 `plan_first` 的 `rows_json`、列对应和问题，一个字节都不变。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_adds_to_cart.py::AddsToCartReadingTests -v`
+  Expected: `test_order_rounds_and_plan_first_read_exactly_as_before` PASS，其余 FAIL（`KeyError: 'adds_to_cart'` 或断言不符）
+
+- [ ] **Step 3: 改 `app/marketing/metrics.py`**
+
+  在 `ALIASES` 前面加这个常量（字符串是控制者按 `data/` 核对过的）：
+
+  ```python
+  #: Meta's own export strings for the add-to-cart rounds (#316), in this one place. Checked against a real
+  #: export header kept outside the repository (``data/``); change them only here.
+  META_EXPORT = {
+      "adds_to_cart": ("Adds to cart", "Website adds to cart"),
+      "attribution_column": "Attribution setting",
+      "attribution_values": {"1d_click": ("1-day click",), "7d_click_1d_view": ("7-day click or 1-day view",)},
+  }
+  ```
+
+  - `ALIASES` 末尾加 `"adds_to_cart": ("adds_to_cart", *META_EXPORT["adds_to_cart"])`；`ISSUE_FIELDS` 加 `"adds_to_cart"`。
+  - `read_rows`：把读 `metric` 挪到列对应之前。
+    - 不是加购轮：列对应的循环和 `unknown_mapping_field` 认的字段都跳过 `adds_to_cart`。
+    - 是加购轮：`required` 加 `"adds_to_cart"`；逐行读值的字段多一个 `"adds_to_cart"`，读法同 `purchases`。每行按“这一块定下的”比对 `META_EXPORT["attribution_column"]` 那一格和 `row.snapshot_json["attribution_window"]`。
+    - 原来那列 `attribution_window` 的检查不动。
+  - 两套文案加 `marketing-issue-field-adds_to_cart`：英文 `"Adds to cart"`，中文 `"加购"`。
+
+- [ ] **Step 4: 跑测试，确认通过**
+
+  Run: `python -m pytest tests/test_marketing_adds_to_cart.py tests/test_marketing_preflight_issues.py tests/test_marketing_test_reports.py tests/test_marketing_integration_contracts.py tests/test_marketing_workflow.py -q`，再 `cd web && npm test -- __tests__/locales && npm run check-format`
+  Expected: PASS（`text-codes.spec.ts` 找到新字段的文案）
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app/marketing/metrics.py web/locales tests/test_marketing_adds_to_cart.py
+  git commit -m "每次加购成本：加购轮读加购列和 Meta 的归因设置列"
+  ```
+
+### Task 2.2：指标值、最少加购次数，改版前的方案不能用
+
+- [ ] **Step 1: 写失败的测试**（同一文件。新类 `AddsToCartRulesTests(unittest.TestCase)`、`AddsToCartPlanFirstTests(MarketingWorkflowFixtures)`、`AddsToCartReportTests(AddsToCartRoundFixtures)`，夹具类 `AddsToCartRoundFixtures(ProgressFixtures)`。E4 的证据在前两个类；`AddsToCartReportTests` 是 Review Focus 1、2 走接口的证据）
+
+  ```python
+  from app.marketing.contracts import TestPlan as MarketingTestPlan  # as tests/test_marketing_test_quote.py does
+
+  V1 = {"version": "marketing-eval-v1", "min_days": 7, "min_impressions": 1000, "min_clicks": 20, "min_purchases": 20,
+        "min_spend": "20", "alpha": "0.05", "attribution_lag_days": 8, "allocation": "equal_budget",
+        "max_spend_ratio": "2", "checkpoint": "end_of_window"}
+
+  def adds_plan():
+      plan = ad_test_plans.build_plan(ideas_row(), kept("c1", "c3"), ANSWERS, conditions())
+      return plan.model_copy(update={"rules": plan.rules.model_copy(
+          update={"business_metric": "cost_per_add_to_cart", "threshold": Decimal("2.5")})})
+
+  class AddsToCartRulesTests(unittest.TestCase):
+      def test_a_protocol_without_the_key_reads_and_dumps_as_before(self):
+          self.assertEqual(EvaluationProtocol().model_dump(mode="json"), V1)
+          read = EvaluationProtocol.model_validate(V1)
+          self.assertEqual((read.min_adds_to_cart, read.model_dump(mode="json"), min_adds_to_cart(V1)), (None, V1, 20))
+
+      def test_a_plan_first_plan_is_refused_and_a_test_plan_is_not(self):
+          plan = adds_plan()
+          self.assertEqual(MarketingTestPlan.model_validate(plan.model_dump(mode="json")).rules.business_metric,
+                           "cost_per_add_to_cart")
+          row = SimpleNamespace(understanding_json=ad_test_plans.understanding(ideas_row()))
+          for confirming in (False, True):
+              with self.assertRaises(service.MarketingError) as caught:
+                  service.validate_plan(row, plan, confirming=confirming)
+              self.assertEqual((caught.exception.code, caught.exception.status), ("metric_not_available", 422))
+          ad_test_plans.check_plan(ideas_row(), plan)  # a test project's plan may use it
+
+  class AddsToCartRoundFixtures(ProgressFixtures):
+      def adds_round(self) -> tuple[str, dict]:
+          """bound_test() 的那一轮，快照改成按每次加购成本判：threshold "7.5"、attribution_window "1d_click"，重算 plan_hash。
+          L3 之前没有命令能冻结这种轮次，所以测试直接改快照；返回 (test_id, round_row(...))。"""
+
+      def adds_report(self, test_id, round_id, report_days, adds="4", *, adds_column="Adds to cart",
+                      attribution="1-day click") -> tuple[dict, int]:
+          """每天每个 Meta 广告一行：spend 10 + 第几天（从 0 数），10000 展示，100 点击，adds 次加购。adds_column=None 时
+          没有加购列，attribution=None 时没有 "Attribution setting" 列。走测试的完整报表 preview（attribution_window
+          "1d_click"、customer_file），再 confirm；返回 (preview 的 JSON, confirm 的状态码)。"""
+
+  class AddsToCartReportTests(AddsToCartRoundFixtures):
+      def test_a_seven_day_export_is_refused_on_an_adds_round(self):
+          test_id, row = self.adds_round()
+          preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7),
+                                                attribution="7-day click or 1-day view")
+          self.assertEqual(({i["code"] for i in preview["issues"]}, preview["issues"][0]["params"], confirmed),
+                           ({"row_attribution_mismatch"}, {"expected": "1-day click", "found": "7-day click or 1-day view"}, 409))
+          preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7))
+          self.assertEqual((preview["issues"], confirmed), ([], 200))
+  ```
+
+  另外五条照下面写全：
+  - `AddsToCartRulesTests.test_min_adds_to_cart_is_kept_once_set`：`EvaluationProtocol(min_adds_to_cart=30).model_dump(mode="json") == {**V1, "min_adds_to_cart": 30}`，`min_adds_to_cart({**V1, "min_adds_to_cart": 30}) == 30`；4 和 1000001 是 `ValidationError`。
+  - `AddsToCartRulesTests.test_the_planner_is_still_offered_three_metrics`：`competitor` 为 `False`、`True` 时，`planner_plan_schema(competitor=...)["$defs"]["DecisionRules"]["properties"]["business_metric"]["enum"] == ["cpa", "roas", "ctr"]`。
+  - `AddsToCartPlanFirstTests.test_a_plan_first_project_cannot_save_or_confirm_the_metric`：`project = self.drafted()`，把 `plan["rules"]["business_metric"]` 改成 `"cost_per_add_to_cart"`。`self.edit(project, "save_plan", plan=...)` 和 `"confirm_plan"` 都是 `(422, "metric_not_available")`，`self.read(project)["revision"]` 不变。
+  - `AddsToCartPlanFirstTests.test_a_round_frozen_without_the_key_replays_and_reads_as_before`：`project = self.confirmed()`，`row = self.start_round(project)`。`"min_adds_to_cart" not in row["snapshot"]["protocol"]`；再 `start_round(project)` 得到同一个 id。同样的请求、`protocol` 多 `"min_adds_to_cart": 30` 时是 `(409, "round_already_frozen")`。
+  - `AddsToCartReportTests.test_a_report_without_adds_or_with_an_empty_cell_is_refused`：`adds_column=None` 时 `issues[0] == {"row": 1, "field": "adds_to_cart", "code": "required_column_missing"}`，confirm 409。`adds=""` 时 `{(i["field"], i["code"]) for i in issues} == {("adds_to_cart", "missing_value")}`，confirm 409。
+
+  报表的两条走测试自己的报表接口，证明 Task 2.1 的读法在这条路上同样拒绝（`ad_test_reports.NOT_REFUSED` 不含这三种代码）。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_adds_to_cart.py -v`
+  Expected: FAIL，`ImportError: cannot import name 'min_adds_to_cart'`
+
+- [ ] **Step 3: 改合同和方案校验**
+
+  - `contracts.py:281`：`Literal["cpa", "roas", "ctr", "cost_per_add_to_cart"]`。
+  - `workflow_contracts.py`：加 `MIN_ADDS_TO_CART = 20` 和 `min_adds_to_cart(protocol: dict) -> int`。`EvaluationProtocol` 在 `min_purchases` 后加 `min_adds_to_cart: int | None = Field(default=None, ge=5, le=1000000, exclude_if=lambda v: v is None)`，`version` 仍是 `marketing-eval-v1`。这样写有两个原因：
+    - `exclude_if`（仓库用的 pydantic 2.14.3 支持）让没写这一项的协议 dump 出来和以前一字不差。依赖这一点的有：冻结重放的比较 `workflow.py:131`、幂等指纹（`_resource_command` 对 `body.model_dump` 求 hash）、第 2 步的 `quote_hash`（`ad_test_plans.py:313`）、评估比较前几轮的 `p["protocol"] == protocol`（`evaluation.py:129`）。
+    - 用 `int | None` 而不用 `int = 20`：生成的 TS 类型会把带默认值的字段变成必填，`web/components/workspace/MarketingExecution.tsx:1274` 自己拼的协议就过不了 `tsc`。
+  - `service.py`：加 `PLAN_FIRST_METRICS`。`validate_plan` 加参数 `allow_adds_to_cart: bool = False`。第一项检查：不允许，并且指标不在 `PLAN_FIRST_METRICS` 里，就 `raise MarketingError("metric_not_available", "每次加购成本只用在从广告想法开始的测试里；请改选每单成本、ROAS 或点击率。")`（422）。
+  - `ad_test_plans.check_plan`：传 `allow_adds_to_cart=True`。
+  - `planner.planner_plan_schema`：把 `DecisionRules.business_metric` 的 `enum` 改回 `list(service.PLAN_FIRST_METRICS)`，策划读到的结构和以前一样。
+  - 两套文案加 `error-metric_not_available`：
+    - 英文：`"Cost per add to cart is only used in tests started from ad ideas. Choose cost per purchase, ROAS or CTR."`
+    - 中文：`"每次加购成本只用在从广告想法开始的测试里，请改选每单成本、ROAS 或点击率。"`
+  - 重新生成：`python scripts/generate_openapi.py`，再 `bash scripts/generate_all.sh`（`TestPlan`、`FrozenTestPlan`、`EvaluationProtocol-Input/-Output` 会变）。等它跑完再跑 `make web-verify`。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: `python -m pytest tests/test_marketing_adds_to_cart.py tests/test_marketing_test_quote.py tests/test_marketing_planning.py tests/test_marketing_workflow.py tests/test_marketing_competitor_rules.py tests/test_marketing_evaluation.py tests/test_openapi_generation.py -q`，再 `make web-verify`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_adds_to_cart.py
+  git commit -m "每次加购成本：指标值和最少加购次数，改版前的方案不能用"
+  ```
+
+### Task 2.3：判断和评估
+
+- [ ] **Step 1: 写失败的测试**（同一文件，新类 `AddsToCartJudgeTests`、`AddsToCartEvaluationTests`，都是 `unittest.TestCase`；`AddsToCartReportTests` 里再加一条）
+
+  ```python
+  def twin(metric, field, **config):
+      """Seven days, spend 10..16 and 4 or 5 of ``field`` a day: 91 spent for 31."""
+      daily = [{"spend": str(10 + d), "impressions": 1000, "clicks": 30, field: str(4 + d % 2)} for d in range(7)]
+      return {"snapshot_hash": "d" * 64, "experiment": {"config": {"primary_metric": metric, f"{metric}_threshold": "7.5",
+              "alpha": "0.05", "bootstrap_samples": 500, "min_days": 3, "min_impressions": 0, **config}},
+              "entries": [{"id": "group:g1", "position": 0, "daily": daily}]}
+
+  #: digest(evaluate_snapshot(fixture())) under each rule (threshold), computed on main 8079db3 before L2.
+  EVALUATED_BEFORE_L2 = {"cpa": (None, "4dc02cfff7aaa36ad9c737a5671b494b4d7eefe3fc3d2ae1f5fa297933ce3189"),
+                         "roas": ("1.5", "b33164a367e346a96b1357d09122194727098b26b912abc6679d2b1e75550b4a"),
+                         "ctr": ("0.005", "60b93d1cb137c662a1d29f06a22f8428edf9bd88d1956c39128e5658981d1282")}
+
+  def adds_inputs(adds=None):
+      """``fixture()`` judged by cost per add to cart (threshold 7.5): ads 0 and 1 (group g1) add 20 a day, ads 2-4
+      (group g2) 4; ``adds`` maps an ad id to another daily value."""
+
+  class AddsToCartJudgeTests(unittest.TestCase):
+      def test_cost_per_add_to_cart_is_spend_over_adds_with_the_cpa_bootstrap(self):
+          adds = judge(twin("cost_per_add_to_cart", "adds_to_cart", min_adds_to_cart=20))["entries"][0]
+          cpa = judge(twin("cpa", "purchases", min_purchases=20))["entries"][0]
+          interval = ("estimate", "interval_low", "interval_high")
+          self.assertEqual((adds["verdict"], *[adds[k] for k in interval]),
+                           ("win", "2.935483870968", "2.562500000000", "3.357142857143"))
+          self.assertEqual([adds[k] for k in interval], [cpa[k] for k in interval])
+          self.assertEqual(adds["totals"]["adds_to_cart"], "31.000000000000")
+          self.assertEqual(set(cpa["totals"]), {"days", "impressions", "clicks", "spend", "purchases", "purchase_value"})
+
+  class AddsToCartEvaluationTests(unittest.TestCase):
+      def test_order_roas_and_click_rounds_are_evaluated_exactly_as_before(self):
+          for metric, (threshold, expected) in EVALUATED_BEFORE_L2.items():
+              inputs = fixture()
+              if threshold:
+                  inputs["snapshot"]["plan"]["rules"].update(business_metric=metric, threshold=threshold)
+              self.assertEqual(digest(evaluate_snapshot(inputs)), expected, metric)
+
+      def test_the_lower_cost_per_add_to_cart_is_the_one_that_separates(self):
+          result = evaluate_snapshot(adds_inputs())
+          groups = {r["id"]: r for r in result["results"] if r["kind"] == "group"}
+          self.assertEqual((result["metric"], result["relative_status"], result["relative_group_ids"]),
+                           ("cost_per_add_to_cart", "separated_under_observed_conditions", ["group:g1"]))
+          self.assertEqual((groups["group:g1"]["estimate"], groups["group:g2"]["estimate"]), ("0.650000000000", "3.250000000000"))
+          self.assertEqual(groups["group:g1"]["totals"]["adds_to_cart"], "280.000000000000")
+  ```
+
+  另外六条照下面写全：
+  - `AddsToCartJudgeTests.test_fewer_adds_than_the_minimum_is_inconclusive_with_its_own_reason`：`twin(..., min_adds_to_cart=32)` 的 `(verdict, reason_codes) == ("inconclusive", ["insufficient_adds_to_cart"])`；`min_adds_to_cart=31` 时是 `"win"`。
+  - `AddsToCartEvaluationTests.test_an_adds_round_qualifies_no_ad_and_never_ends_with_none_qualified`：`adds_inputs()` 的 `qualified_asset_version_ids == []`。threshold 改 `"0.01"` 后每张图都是 `does_not_pass`，`all_assets_failed` 仍是 `False`。
+  - `AddsToCartEvaluationTests.test_the_minimum_comes_from_the_protocol_and_is_twenty_without_it`：`adds_inputs({"0": "2"})` 里 `asset:v0` 七天 14 次，`reason_codes` 含 `"insufficient_adds_to_cart"`。`snapshot["protocol"]["min_adds_to_cart"] = 10` 再评估，不含。
+  - `AddsToCartEvaluationTests.test_an_unknown_add_to_cart_is_missing_and_orders_are_not_needed`：每行 `purchases` 改成 `None`，广告 `"3"` 第一天的 `adds_to_cart` 改成 `None`。`"missing_metric_value"` 在 `asset:v3`、`group:g2` 的 `reason_codes` 里，不在 `asset:v0`、`group:g1` 里。
+  - `AddsToCartEvaluationTests.test_identical_daily_costs_are_degenerate_as_for_cpa`：广告 0、1 每天的 `adds_to_cart` 等于当天的 `spend`。`group:g1` 的 `interval_low == interval_high`，`business_status` 是 `"uncertain"`，`reason_codes` 含 `"degenerate_daily_uncertainty"`，`relative_status` 是 `"insufficient"`。
+  - `AddsToCartReportTests.test_an_adds_round_is_evaluated_by_cost_per_add_to_cart`：7 天、每天 4 次的报表确认后 `self.evaluate(row["id"])`，读 `self.round_row(row["id"])["evaluation"]`（路由按 `WorkflowEvaluation` 校验过）。`metric` 是 `"cost_per_add_to_cart"`，`qualified_asset_version_ids == []`，`all_assets_failed` 是 `False`；每组 `Decimal(totals["adds_to_cart"]) == 28 × 组里的广告数`，`Decimal(estimate) == Decimal("3.25")`。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_adds_to_cart.py -k "Judge or Evaluation or evaluated_by" -v`
+  Expected: `test_order_roas_and_click_rounds_are_evaluated_exactly_as_before` PASS，它守住别的指标不变；其余 FAIL（判断那里是 `ValueError: unsupported primary_metric: cost_per_add_to_cart`）
+
+- [ ] **Step 3: 改判断、评估和评估的合同**
+
+  - `judge.py`：
+    - 认 `"cost_per_add_to_cart"`。只在这个指标时，`totals` 多 `"adds_to_cart": _fmt(加购合计)`；别的指标的 `totals` 不变。
+    - 新的一支放在订单那一支之前：加购少于 `config.get("min_adds_to_cart", 1)` 报 `insufficient_adds_to_cart`，花费为 0 报 `no_spend`。
+    - 区间用 `_bootstrap_ratios(daily, numerator="spend", denominator="adds_to_cart", ..., zero_denominator_is_infinite=True)`，门槛读 `cost_per_add_to_cart_threshold`，输赢判法同 `cpa`。
+  - `evaluation.py`：
+    - 加两个常量：`LOWER_IS_BETTER = ("cpa", "cost_per_add_to_cart")`、`NO_QUALIFIED = ("ctr", "cost_per_add_to_cart")`。
+    - 只在加购指标时：每天的合计多 `adds_to_cart`，读 `record.get("adds_to_cart")`，为 `None` 报 `missing_metric_value`；`config` 多 `"min_adds_to_cart": min_adds_to_cart(protocol)`。
+    - 第 92 行的退化区间也认这个指标；第 115 行按 `LOWER_IS_BETTER` 比；第 120 行和第 164 行按 `NO_QUALIFIED` 排除。
+  - `workflow_contracts.py`：`EvaluationResult.metric`、`WorkflowEvaluation.metric` 加这个值；`MetricTotals` 加 `adds_to_cart: str | None = Field(default=None, exclude_if=lambda v: v is None)`，别的轮次的回应不多键。
+  - 两套文案加 `marketing-reason-insufficient_adds_to_cart`：英文 `"Adds to cart are below the declared minimum."`，中文 `"加购次数低于设定的最低值。"`。
+  - 重新生成：`python scripts/generate_openapi.py`，再 `bash scripts/generate_all.sh`。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: `python -m pytest tests/test_marketing_adds_to_cart.py tests/test_marketing_evaluation.py tests/test_marketing_test_schedule.py tests/test_marketing_test_progress.py tests/test_marketing_integration_contracts.py tests/test_openapi_generation.py -q`，`python -m pytest tests/test_foundation.py -k judge -q`，再 `make web-verify`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_adds_to_cart.py
+  git commit -m "每次加购成本：判断和评估，加购轮不说达标"
+  ```
+
+### Task 2.4：目前的数字带上加购
+
+- [ ] **Step 1: 写失败的测试**（新类 `AddsToCartProgressTests(AddsToCartRoundFixtures)`；网页一条写进 `web/__tests__/domain-client/gateway.spec.ts`）
+
+  ```python
+  COMPARISON_KEYS = {"id", "label", "asset_version_ids", "spend", "purchases", "cost_per_purchase",
+                     "remaining_purchases", "conditions_changed"}
+
+  class AddsToCartProgressTests(AddsToCartRoundFixtures):
+      def with_adds(self, test_id, round_id, status=200):
+          """GET progress?include_adds_to_cart=true；200 时用 MarketingTestProgress 校验，返回 JSON。"""
+
+      def test_with_the_flag_each_group_shows_adds_and_cost_per_add(self):
+          test_id, row = self.adds_round()
+          empty = self.with_adds(test_id, row["id"])
+          self.assertEqual({(c["adds_to_cart"], c["cost_per_add_to_cart"]) for c in empty["comparisons"]}, {("0", None)})
+          self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 3))
+          for comparison in self.with_adds(test_id, row["id"])["comparisons"]:
+              ads = len(comparison["asset_version_ids"])  # one Meta ad each
+              self.assertEqual((comparison["adds_to_cart"], comparison["cost_per_add_to_cart"]), (str(12 * ads), "2.75"))
+  ```
+
+  ```ts
+  test('the numbers so far ask for adds to cart only when told to (#316)', async () => {
+    const fetchMock = jest.fn().mockImplementation(async () => jsonResponse(200, {}));
+    const { gateway } = makeGateway(fetchMock);
+    const ids = { workspaceSlug: 'acme', testId: 'mp_test', roundId: 'mround_1' };
+    await gateway.getMarketingTestProgress({ ...ids, includeAddsToCart: true });
+    await gateway.getMarketingTestProgress(ids);
+    const url = new URL(fetchMock.mock.calls[0][0], 'https://local.test');
+    expect(url.searchParams.get('include_adds_to_cart')).toBe('true');
+    expect(fetchMock.mock.calls[1][0]).not.toContain('?');
+  });
+  ```
+
+  另外三条照下面写全：
+  - `test_without_the_flag_the_numbers_are_exactly_as_before`：`adds_round()` 传过报表之后，不带参数的 GET 和 `deviate()` 的回应，顶层键都是原来的 14 个，每个 comparison 的键 `== COMPARISON_KEYS`。
+  - `test_an_order_round_shows_no_adds_even_with_the_flag`：`bound_test()` 的订单轮，`upload(round_id, days(date(2025, 1, 1), 3), purchases=2)` 之后，`with_adds` 每组是 `(None, None)`，其余字段和不带参数时一样。
+  - `test_another_workspace_cannot_read_it_with_the_flag`：照 `ProgressAccessTests`，`self.use(另一个工作区)` 后带参数 GET，得到 `(404, "marketing_test_not_found")`。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_adds_to_cart.py::AddsToCartProgressTests -v`
+  Expected: 带参数的两条 FAIL，`KeyError: 'adds_to_cart'`（参数还没人认）；不带参数的和另一个工作区的已经通过，它们守住不变的部分
+
+- [ ] **Step 3: 加查询参数**
+
+  - `ad_test_progress.progress` 加 `include_adds_to_cart: bool = False`。为真时每个比较对象多两项：
+    - 加购轮：`adds_to_cart = _count(合计)`；`cost_per_add_to_cart = _money(花费 / 合计)`，合计为 0 时是 `None`。
+    - 别的轮次：两项都是 `None`。
+    - 不为真时字典里没有这两个键。
+  - `ad_test_progress_contracts.MarketingTestProgressComparison` 加 `adds_to_cart: str | None = None`、`cost_per_add_to_cart: str | None = None`，注释写明只在 `include_adds_to_cart=true` 时出现、还不是结论。
+  - `ad_tests_api.py`：`get_progress` 加 `include_adds_to_cart: bool = False` 并传下去。它和 `record_deviation`（也返回 `MarketingTestProgress`）都加 `response_model_exclude_unset=True`，不带参数的回应就不多键。两个路由返回的字典已经写全原有的每个字段，所以原有的键一个不少。
+  - `gateway.ts`：接口和实现的 `getMarketingTestProgress` 加 `includeAddsToCart?: boolean`，路径后接 `this.buildQuery({ include_adds_to_cart: params.includeAddsToCart || undefined })`。`useTestInProgress` 不动，F3 再打开。
+  - 重新生成：`python scripts/generate_openapi.py`，再 `bash scripts/generate_all.sh`。策略文件不动，`gateway-operations.spec.ts` 里的数仍是 283。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: `python -m pytest tests/test_marketing_adds_to_cart.py tests/test_marketing_test_progress.py -q`，再 `make verify` 和 `make web-verify`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_adds_to_cart.py
+  git commit -m "每次加购成本：目前的数字可以带上加购次数和每次加购成本"
   ```
