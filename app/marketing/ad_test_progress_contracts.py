@@ -44,6 +44,11 @@ class MarketingTestProgressComparison(Document):
     remaining_purchases: int
     #: A deviation was recorded for its ads, or noted when their Meta ads were matched: no conclusion this round.
     conditions_changed: bool
+    #: Only with ``include_adds_to_cart=true``, and only on a round that judges by cost per add to cart (``None`` on
+    #: any other): adds to cart over the counted days so far. Running numbers, not a conclusion.
+    adds_to_cart: str | None = None
+    #: Spend per add to cart so far; ``None`` until the first one. Present as ``adds_to_cart`` is.
+    cost_per_add_to_cart: str | None = None
 
 
 class MarketingTestChangedAd(Document):

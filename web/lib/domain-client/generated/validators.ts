@@ -10915,6 +10915,8 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       cost_per_purchase: { anyOf: [{ type: 'string' }, { type: 'null' }] },
       remaining_purchases: { type: 'integer' },
       conditions_changed: { type: 'boolean' },
+      adds_to_cart: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      cost_per_add_to_cart: { anyOf: [{ type: 'string' }, { type: 'null' }] },
     },
     additionalProperties: false,
     type: 'object',

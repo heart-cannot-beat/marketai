@@ -986,7 +986,7 @@ export type DomainOperationMap = {
   };
   get_marketing_test_progress: {
     pathParams: { test_id: string; round_id: string };
-    queryParams: Record<string, never>;
+    queryParams: { include_adds_to_cart?: string };
     requestBody: never;
     successResponses: { 200: components['schemas']['MarketingTestProgress'] };
   };

@@ -181,18 +181,21 @@ from .ad_test_progress_contracts import MarketingTestProgress, RecordMarketingTe
 
 
 @router.get("/{test_id}/rounds/{round_id}/progress", operation_id="get_marketing_test_progress",
-            response_model=MarketingTestProgress)
-def get_progress(test_id: str, round_id: str, response: Response, ctx: TenantContext = Depends(request_tenant_context)):
+            response_model=MarketingTestProgress, response_model_exclude_unset=True)
+def get_progress(test_id: str, round_id: str, response: Response, include_adds_to_cart: bool = False,
+                 ctx: TenantContext = Depends(request_tenant_context)):
     """Each compared group's spend, orders, cost per order and missing orders so far -- not a conclusion --, the
-    recorded deviations and the ads the ideas changed since the test started. Reading it evaluates nothing."""
+    recorded deviations and the ads the ideas changed since the test started. Reading it evaluates nothing.
+    ``include_adds_to_cart=true`` adds each group's adds to cart and cost per add to cart (#316)."""
     with tenant_session(ctx) as session:
         test, row = _test_round(session, ctx, test_id, round_id)
         set_etag(response, row.revision)
-        return ad_test_progress.progress(session, ctx, test, row)
+        return ad_test_progress.progress(session, ctx, test, row, include_adds_to_cart=include_adds_to_cart)
 
 
 @router.post("/{test_id}/rounds/{round_id}/deviations", operation_id="record_marketing_test_deviation",
-             response_model=MarketingTestProgress, status_code=201, openapi_extra={"x-marketai-idempotent": True})
+             response_model=MarketingTestProgress, response_model_exclude_unset=True, status_code=201,
+             openapi_extra={"x-marketai-idempotent": True})
 def record_deviation(test_id: str, round_id: str, body: RecordMarketingTestDeviation, request: Request, response: Response,
                      ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key),
                      if_match: str | None = Header(default=None, alias="If-Match")):

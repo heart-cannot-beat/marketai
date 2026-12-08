@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from app.adapters.persistence.database import tenant_session
 from app.experiments.judge import judge
+from app.marketing.ad_test_progress_contracts import MarketingTestProgress
 from app.marketing.evaluation import evaluate_snapshot
 from app.marketing import ad_test_plans, metrics, planner, service, workflow
 from app.marketing.contracts import TestPlan as MarketingTestPlan  # as tests/test_marketing_test_quote.py does
@@ -348,6 +349,58 @@ class AddsToCartEvaluationTests(unittest.TestCase):
         self.assertEqual(group["business_status"], "uncertain")
         self.assertIn("degenerate_daily_uncertainty", group["reason_codes"])
         self.assertEqual(evaluate_snapshot(inputs)["relative_status"], "insufficient")
+
+
+COMPARISON_KEYS = {"id", "label", "asset_version_ids", "spend", "purchases", "cost_per_purchase",
+                   "remaining_purchases", "conditions_changed"}
+PROGRESS_KEYS = {"test_id", "round_id", "revision", "provisional", "currency", "target_cost", "min_purchases",
+                 "effective_start_date", "effective_end_date", "result_date", "data_through", "comparisons",
+                 "deviations", "changed_ads"}
+
+
+class AddsToCartProgressTests(AddsToCartRoundFixtures):
+    def with_adds(self, test_id, round_id, status=200):
+        """GET progress?include_adds_to_cart=true; checked against MarketingTestProgress on 200; the JSON."""
+        response = self.client.get(f"/api/v1/marketing/tests/{test_id}/rounds/{round_id}/progress",
+                                   params={"include_adds_to_cart": "true"})
+        self.assertEqual(response.status_code, status, response.text)
+        if status == 200:
+            MarketingTestProgress.model_validate(response.json())
+        return response.json()
+
+    def test_with_the_flag_each_group_shows_adds_and_cost_per_add(self):
+        test_id, row = self.adds_round()
+        empty = self.with_adds(test_id, row["id"])
+        self.assertEqual({(c["adds_to_cart"], c["cost_per_add_to_cart"]) for c in empty["comparisons"]}, {("0", None)})
+        self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 3))
+        for comparison in self.with_adds(test_id, row["id"])["comparisons"]:
+            ads = len(comparison["asset_version_ids"])  # one Meta ad each
+            self.assertEqual((comparison["adds_to_cart"], comparison["cost_per_add_to_cart"]),
+                             (str(12 * ads), "2.75"))
+
+    def test_without_the_flag_the_numbers_are_exactly_as_before(self):
+        test_id, row = self.adds_round()
+        self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 3))
+        ad = row["handoff"]["entries"][0]["asset_version_id"]
+        for body in (self.progress(test_id, row["id"]), self.deviate(test_id, row["id"], [ad])):
+            self.assertEqual(set(body), PROGRESS_KEYS)
+            for comparison in body["comparisons"]:
+                self.assertEqual(set(comparison), COMPARISON_KEYS)
+
+    def test_an_order_round_shows_no_adds_even_with_the_flag(self):
+        test_id, row = self.bound_test()
+        self.upload(row["id"], days(date(2025, 1, 1), 3), purchases=2)
+        plain = self.progress(test_id, row["id"])
+        flagged = self.with_adds(test_id, row["id"])
+        for comparison in flagged["comparisons"]:
+            self.assertEqual((comparison.pop("adds_to_cart"), comparison.pop("cost_per_add_to_cart")), (None, None))
+        self.assertEqual(flagged, plain)
+
+    def test_another_workspace_cannot_read_it_with_the_flag(self):
+        test_id, row = self.adds_round()
+        self.use(self._make_context())
+        body = self.with_adds(test_id, row["id"], 404)
+        self.assertEqual(body["code"], "marketing_test_not_found")
 
 
 if __name__ == "__main__":

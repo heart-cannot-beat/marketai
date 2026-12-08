@@ -1362,6 +1362,8 @@ export interface DomainGateway {
     workspaceSlug: string;
     testId: string;
     roundId: string;
+    /** Ask for each group's adds to cart and cost per add to cart too (#316). */
+    includeAddsToCart?: boolean;
   }): Promise<DomainResultFor<'get_marketing_test_progress'>>;
   /** Record that some of a test round's ads ran differently from the plan; their groups draw no conclusion (#254). */
   recordMarketingTestDeviation(params: {
@@ -5913,13 +5915,17 @@ export class DefaultDomainGateway implements DomainGateway {
     workspaceSlug: string;
     testId: string;
     roundId: string;
+    includeAddsToCart?: boolean;
   }): Promise<DomainResultFor<'get_marketing_test_progress'>> {
     return this.sendSafe<'get_marketing_test_progress'>(
       buildBffPath('get_marketing_test_progress', {
         slug: params.workspaceSlug,
         test_id: params.testId,
         round_id: params.roundId,
-      })
+      }) +
+        this.buildQuery({
+          include_adds_to_cart: params.includeAddsToCart || undefined,
+        })
     );
   }
 

@@ -3669,6 +3669,7 @@ export interface paths {
      * Get Progress
      * @description Each compared group's spend, orders, cost per order and missing orders so far -- not a conclusion --, the
      *     recorded deviations and the ads the ideas changed since the test started. Reading it evaluates nothing.
+     *     ``include_adds_to_cart=true`` adds each group's adds to cart and cost per add to cart (#316).
      */
     get: operations['get_marketing_test_progress'];
     put?: never;
@@ -11010,6 +11011,8 @@ export interface components {
       cost_per_purchase: string | null;
       remaining_purchases: number;
       conditions_changed: boolean;
+      adds_to_cart?: string | null;
+      cost_per_add_to_cart?: string | null;
     };
     /**
      * @description Whether the money answers the round's question, when the result is due and what starting costs at most.
@@ -21226,7 +21229,9 @@ export interface operations {
   };
   get_marketing_test_progress: {
     parameters: {
-      query?: never;
+      query?: {
+        include_adds_to_cart?: boolean;
+      };
       header?: never;
       path: {
         test_id: string;
