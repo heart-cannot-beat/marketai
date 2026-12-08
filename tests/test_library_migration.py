@@ -148,8 +148,8 @@ class LibraryMigrationDowngradeTests(unittest.TestCase):
         # zzu253a1b2c3 (a test round's moved start and early end, #253) and
         # zzv254a1b2c3 (a test round's recorded deviations, #254),
         # zzv252a1b2c3 (a test round's Meta ad matches changed by a new record, #252) and
-        # zzw250a1b2c3 (a test round's review record without a shared review, #250).
-        self.assertEqual(revision, "zzw250a1b2c3")
+        # zzx315a1b2c3 (ad QC marks, #315) follows zzw250a1b2c3 (a test round's review record without a shared review, #250).
+        self.assertEqual(revision, "zzx315a1b2c3")
         self.assertEqual(event_type, "library.withdrawal.affects_market_asset_binding")
 
 
@@ -263,8 +263,8 @@ class LibraryTemplatesDatasourcesMigrationTests(unittest.TestCase):
         # zzu253a1b2c3 (a test round's moved start and early end, #253) and
         # zzv254a1b2c3 (a test round's recorded deviations, #254),
         # zzv252a1b2c3 (a test round's Meta ad matches changed by a new record, #252) and
-        # zzw250a1b2c3 (a test round's review record without a shared review, #250).
-        self.assertEqual(revision, "zzw250a1b2c3")
+        # zzx315a1b2c3 (ad QC marks, #315) follows zzw250a1b2c3 (a test round's review record without a shared review, #250).
+        self.assertEqual(revision, "zzx315a1b2c3")
 
     def test_new_tables_exist_at_head(self) -> None:
         with sqlite3.connect(self.database) as connection:
