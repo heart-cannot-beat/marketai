@@ -79,13 +79,14 @@
 
 - **E1 梯子测试。** `marketing_projects` 加一列可空的 JSON `ladder_json`（L3 的迁移）。不为空的测试项目就是梯子测试，内容是 `{"version": 1, "adds_to_cart_tracked": bool, "target_cost": "<十进制字符串>", "estimate": {...}}`。第 2 步按“留下”建的测试，这一列为空，行为不变。常量和判断都放在新模块 `app/marketing/ladder.py`，例如 `ladder.is_ladder(test) -> bool`。
 - **E2 质检记录。** 新表 `marketing_ad_qc_marks`（L1），只追加。每次通过或打回一条：`decision` 是 `"passed"` 或 `"rejected"`，打回原因 `reasons` 取 `("product_wrong", "unsupported_claim", "text_wrong", "unusable", "other")`，另有一句话 `note`、操作人和时间。一张图的当前状态取最新一条，没有记录就是 `"unchecked"`。模块 `app/marketing/ideas_qc.py`。“留下”的表和接口不动，也不迁移。
-- **E3 进测试的图。** `ideas_qc.passed_ads(session, ctx, ideas_row) -> list[tuple[AssetVersionRecord, recipe]]`：当前是通过、并且 `ideas_export.ad_status(...)["status"] == "exportable"` 的图，按创建时间排。开轮时冻结的就是这一刻的图；之后再打回，不影响这一轮，由 L4 的读模型给出提示（`qc_changed_after_start`）。
+- **E3 进测试的图。** `ideas_qc.passed_ads(session, ctx, ideas_row) -> list[tuple[AssetVersionRecord, recipe]]`：当前状态是通过的图，按创建时间排，不按导出状态过滤。开一轮时再逐张查 `ideas_export.ad_status`，有不可导出的就拒绝 `ads_not_exportable` 并列出是哪几张（E6）。开轮时冻结的就是这一刻的图；之后再打回，不影响这一轮，由 L4 的读模型给出提示（`qc_changed_after_start`）。
 - **E4 新指标。**
   - `DecisionRules.business_metric` 加 `"cost_per_add_to_cart"`。报表的行多一个字段 `adds_to_cart`，只在这一轮的指标是它时才读，别的轮次 `rows_json` 的形状不变。
   - `judge` 加这一支，算法照 `cpa`：花费 ÷ 加购，按天分块 bootstrap。
   - 判断协议多一项 `min_adds_to_cart`，默认 20。怎样加由 L2 定，但必须做到：已冻结快照的字节、幂等重放、v1 协议的读法都不变。
   - `plan_first` 的方案不能用这个指标（`validate_plan` 拒绝，`metric_not_available`）。
   - 评估里，这个指标和 `ctr` 一样不产生 `qualified_asset_version_ids`：加购轮不说达标。
+  - L2 还要改 `app/marketing/evaluation.py` 的两处：`all_assets_failed`（第 164 行）现在只排除 `ctr`，要把 `cost_per_add_to_cart` 也排除，否则加购轮会以 `no_qualified` 结束；“越低越好”的分支（第 114–115 行）现在只认 `cpa`，要把 `cost_per_add_to_cart` 也算进去。
 - **E5 判法跟着这一轮比什么走。**
 
   | `stage` | 指标 | 归因 | `attribution_lag_days` | 方案里的 `threshold` |
@@ -101,15 +102,16 @@
   - **前两名再比一轮**：上一轮按点估计排在前两名的组，图不变，阶段和上一轮相同。
   - **换新主张重测**：还没进过任何一轮的新主张，加上上一轮比主张时排在前两名的主张。
   - 每一轮至少 2 组。所有图都必须是通过质检、并且可导出的，否则拒绝并列出是哪几张（`ads_not_exportable` 或 `ads_not_passed`）。
-- **E7 输赢分类**（L4，`ladder.outcomes(evaluation_result, metric) -> dict`）。只读现有评估的 `results` 和 `relative_ids`，不改 `evaluation.py`：
-  - **赢了**：在 `relative_ids` 里，也就是现有“分开了”的组。
-  - **输了**：区间整个差于点估计最好那一组的区间。
-  - **以后再试**：其余凑够数据的组。
-  - **还看不出来**：数据没凑够的组，带还差多少次加购或多少单。
-  - 加购轮和点击率轮：有“赢了”的组时，这一轮的结果是 `"winner"`，否则是 `"no_conclusion"`。
-  - 订单轮：有达标的组时是 `"passed"`，否则是 `"none_passed"`。
+- **E7 输赢分类**（L4，`ladder.outcomes(evaluation_result, metric) -> dict`）。只读现有评估的 `results`、`relative_status`、`relative_group_ids` 和 `limitations`，不改 `evaluation.py` 的算法（`relative_group_ids` 里的编号带 `group:` 前缀，比对时照 `results` 里的 `id`）：
+  - **还看不出来**：数据没凑够的组（不到最少加购次数 20，订单轮是不到最少订单数），带还差多少次加购或多少单。卡片标签是“第 N 轮还看不出来”。
+  - **评估比成了才分赢和输。** “比成了”指评估的 `relative_status` 不是 `"insufficient"`、`"not_compared"`（评估里的条件：所有组都够数据、区间没有退化、花费比不超过 `max_spend_ratio`、不是观察性）。比成了才有：
+    - **赢了**：在 `relative_group_ids` 里，也就是现有“分开了”的组；
+    - **输了**：区间整个差于点估计最好那一组的区间。
+  - **以后再试**：凑够数据、既没赢也没明显输的组；没比成时，凑够数据的组都是这一种。
+  - 加购轮和点击率轮：有“赢了”的组时，这一轮的结果是 `"winner"`，否则是 `"no_conclusion"`（本轮无结论）。没有“赢了”时，页面带上评估的局限说明，讲清为什么没比成或为什么分不开。
+  - 订单轮：有一组 `business_status` 是 `"passes"` 时是 `"passed"`，否则是 `"none_passed"`。按组判，不按单张广告（设计 §5.8）。
 - **E8 开下一轮**（L5）：命令 `start_marketing_ladder_round`，带 `kind`（`"expressions" | "elements" | "rerun_top_two" | "new_claims"`）、这一轮的预算、天数和报价 hash。在一个事务里依次做：
-  1. 要求当前这一轮已经到期并做过评估；
+  1. 要求当前这一轮已经到期并做过评估；`kind = "new_claims"` 只在要关上的这一轮是 `screen_angles`（比主张）时允许，其他轮次拒绝；
   2. 用内部结束原因 `"next_round"` 关上当前这一轮。这个原因不加进公开的结束接口，`plan_first` 不能用；
   3. 按 E6 写一版新的已确认方案；
   4. 冻结下一轮：上限按 E9 读；
@@ -117,7 +119,7 @@
 
   之后照第 2 步，由 `complete_marketing_test_start` 生成广告包。幂等，带测试的 If-Match。
 - **E9 上限。** 新表 `marketing_test_cap_changes`（L5），只追加：总预算、最多几轮、操作人、时间。只能往上提，提到的数不能低于已经花掉的。梯子测试冻结时，按最新一条上限检查；没有记录就用第 1 轮快照里的上限。`plan_first` 不变。
-- **E10 先到这里**（L5）：`end_marketing_ladder` 关上还开着的那一轮。最近一次订单轮的评估有达标的广告时，结束原因写 `asset_only`，否则写 `user_stopped`。不写 `completed`，也不写 `confirmed_combinations`（设计 §5.8）。
+- **E10 先到这里**（L5）：`end_marketing_ladder` 关上还开着的那一轮。读这个测试的每一轮比元素（`optimize_elements`）的评估，不只读最近一轮；BYOK 模式下任何一轮里有 `business_status` 为 `"passes"` 的组，结束原因写 `asset_only`，否则写 `user_stopped`。现有的 `workflow.close`（`app/marketing/workflow.py:748`）按 `qualified_asset_version_ids`，也就是按单张广告判 `asset_only`；L5 只为梯子测试扩展这一个检查，改成按组，`plan_first` 和别的测试不变。不写 `completed`，也不写 `confirmed_combinations`（设计 §5.8）。
 - **E11 下一轮的出图**（L6、L7、F4）：
   - 页面依次调用现有的付费接口，每次调用由 API 受理、各自预留；按钮上的最高费用取 `get_marketing_ladder_generation_quote`，是这几次调用的上限之和。
   - L6：追加讲法接受 `count`（1–3）和 `executions`（2）。已有的讲法补第 2 张，用现有的“原样再出一张”。
@@ -175,7 +177,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 
 **L5 开下一轮。**
 - Files：`app/marketing/ladder.py`、`app/marketing/ad_test_plans.py`（比讲法、比元素、再比一轮、新主张的模板）、`app/marketing/workflow.py`（梯子测试冻结时读最新上限）、新表 `marketing_test_cap_changes` 和迁移、API、合同。
-- 测试覆盖 Review Focus 3、4、5，以及“没有赢家时不能开比讲法”“比元素要求上一轮是比讲法并且有赢家，或者上一轮是比元素（换一种元素再比）”“`plan_first` 的结束接口不接受 `next_round`”。
+- 测试覆盖 Review Focus 3、4、5，以及“没有赢家时不能开比讲法”“比元素要求上一轮是比讲法并且有赢家，或者上一轮是比元素（换一种元素再比）”“`plan_first` 的结束接口不接受 `next_round`”“`new_claims` 只在比主张的一轮之后可用，比讲法、比元素的轮次拒绝”“有一组按订单达标（哪怕不是最近一轮）时先到这里以 `asset_only` 结束，没有时以 `user_stopped` 结束，单张广告达标而组没达标不算”“非梯子测试的 `asset_only` 判法不变”。
 
 **L6 比讲法的出图。**
 - Files：`app/marketing/ideas_claims.py` 或 `app/marketing/planner.py` 里追加讲法的那一支（按代码实际位置）、`app/marketing/ideas_contracts.py`（`addition` 的 `count`、`executions`）、`app/marketing/ladder.py`（`generation_quote`）、API。
@@ -219,9 +221,10 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 - Create: `docs/adr/0020-test-one-layer-at-a-time-and-qc-only.md`
 - Create: `docs/superpowers/specs/2026-12-07-test-ladder-design.md`（已写好）
 - Create: `docs/superpowers/plans/2026-12-07-test-ladder.md`（本文）
-- Modify: `docs/adr/0018-ads-before-test-setup.md`（“落地”一节加一句：“留下”由 ADR 0020 换成质检）
-- Modify: `docs/adr/0019-take-to-test-opens-a-test-project.md`（“落地”一节加一句：第 1、2 条由 ADR 0020 修订，只对梯子测试）
-- Modify: `docs/superpowers/specs/2026-11-21-ads-first-step-2-take-to-test-design.md`（§5.2、§5.9 开头各加一句注，指向新设计 §5.3、§5.5）
+- Modify: `docs/adr/0018-ads-before-test-setup.md`（“落地”一节加一句：“留下”由 ADR 0020 换成质检，第 4 条的测试设置后几轮再写）
+- Modify: `docs/adr/0019-take-to-test-opens-a-test-project.md`（“落地”一节加一句：第 1、2、3 条和判断协议、第 16 天由 ADR 0020 修订，只对梯子测试）
+- Modify: `docs/superpowers/specs/2026-11-21-ads-first-step-2-take-to-test-design.md`（§5.2、§5.9 开头各加一句注，指向新设计 §5.3、§5.5；只写被替换的部分）
+- Modify: `docs/superpowers/specs/2026-11-16-ads-first-opening-design.md`（§5.3、§5.5 各加一句注，指向 ADR 0020）
 - Modify: `docs/product/ai-marketing-testing-spec.md`（§5 加注：新开头的梯子测试怎样对应三个阶段、加购指标只用在测试项目；§6 加注：质检代替“留下”）
 - Modify: `CONTEXT.md`（新增：质检、通过、打回、以后再试、每次加购成本、梯子测试、按订单达标的组合）
 - Modify: `CLAUDE.md`（合同路由加一行：“一层一层往下测”→ 新设计、ADR 0020、依赖图 Issue）
@@ -250,8 +253,8 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 
 - [ ] **Step 3: 跑检查**
 
-  Run: `make verify`
-  Expected: 退出码 0，客户名单扫描、文档链接检查都过。
+  Run: `make verify`，再对改过的文档跑一遍相对链接检查（`make verify` 只含 pytest 和迁移检查，不含链接检查）。
+  Expected: `make verify` 退出码 0（含客户名单扫描器的测试）；改过的文档里的相对链接都指到存在的文件。
 
 - [ ] **Step 4: 提交**
 
@@ -280,7 +283,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   - `ideas_qc.REASONS: tuple[str, ...] = ("product_wrong", "unsupported_claim", "text_wrong", "unusable", "other")`
   - `ideas_qc.record(session, ctx, row, asset_version_id: str, decision: Literal["passed", "rejected"], reasons: list[str], note: str) -> MarketingAdQcMarkRecord`
   - `ideas_qc.current(session, ctx, row) -> dict[str, MarketingAdQcMarkRecord]`：每张图最新的一条。
-  - `ideas_qc.passed_ads(session, ctx, row) -> list[tuple[AssetVersionRecord, object]]`：E3。
+  - `ideas_qc.passed_ads(session, ctx, row) -> list[tuple[AssetVersionRecord, object]]`：E3，当前状态是通过的图，按创建时间排，不按导出状态过滤；开轮时再查可导出，不可导出的拒绝 `ads_not_exportable` 并列出（E6）。
   - `ideas_qc.qc_dict(session, ctx, row) -> dict`：形状同 `IdeasQc`。
   - 接口：`list_marketing_ideas_qc`、`record_marketing_ad_qc`，返回 `IdeasQc = {"project_id", "ads": [{"asset_version_id", "state": "unchecked"|"passed"|"rejected", "reasons", "note", "actor_id", "recorded_at"}], "passed_count", "rejected_count", "unchecked_count", "passed_claim_count"}`。
 
@@ -369,9 +372,9 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
       # record(..., "passed", ...) -> ("ad_needs_redo", 409)；打回照常可以
       ...
 
-  def test_passed_ads_are_passed_and_exportable_only(self):
-      # 三张图：通过并且可导出、通过但是草稿、打回；patch ad_status 让第二张是 "draft"
-      # passed_ads 只返回第一张
+  def test_passed_ads_are_current_passes_only(self):
+      # 四张图：通过、没检查、通过后又打回、再通过；passed_ads 不返回没检查的和通过后又被打回的，
+      # 返回通过的两张，按创建时间排；不 patch ad_status，不按导出状态过滤
       ...
 
   def test_another_workspace_cannot_read_or_mark(self):
@@ -398,7 +401,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   - 写审计事件 `marketing.ad_qc_recorded`，`details = {"asset_version_id", "decision", "reasons"}`。
   - `current` 每张图取 `created_at`、`id` 最大的一条。
   - `qc_dict` 按 `ideas.project_ads` 的顺序列出每张图；`passed_claim_count` 数的是有通过图的主张，主张编号取图的出图意图里的 `combination.angle_id`。
-  - `passed_ads` 照 `ad_tests.kept_ads` 的写法。
+  - `passed_ads` 照 `ad_tests.kept_ads` 的写法，但不按导出状态过滤；开轮时才查可导出（E3、E6）。通过时拒绝需要重出的图（`ad_needs_redo`）仍用 `ideas_export.ad_status`。
 
 - [ ] **Step 4: 跑测试，确认通过**
 
