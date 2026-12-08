@@ -8358,6 +8358,39 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'updated_at',
     ],
   },
+  IdeasQc: {
+    properties: {
+      project_id: { type: 'string' },
+      ads: { items: { $ref: '#/components/schemas/IdeasQcAd' }, type: 'array' },
+      passed_count: { type: 'integer' },
+      rejected_count: { type: 'integer' },
+      unchecked_count: { type: 'integer' },
+      passed_claim_count: { type: 'integer' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'project_id',
+      'ads',
+      'passed_count',
+      'rejected_count',
+      'unchecked_count',
+      'passed_claim_count',
+    ],
+  },
+  IdeasQcAd: {
+    properties: {
+      asset_version_id: { type: 'string' },
+      state: { type: 'string', enum: ['unchecked', 'passed', 'rejected'] },
+      reasons: { items: { type: 'string' }, type: 'array' },
+      note: { type: 'string' },
+      actor_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      recorded_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['asset_version_id', 'state', 'reasons', 'note'],
+  },
   IdeasUnderstanding: {
     properties: {
       product_name: { type: 'string', maxLength: 160, minLength: 1 },
@@ -12803,6 +12836,18 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       operator_note: { type: 'string', default: '' },
     },
     type: 'object',
+  },
+  RecordAdQc: {
+    properties: {
+      decision: { type: 'string', enum: ['passed', 'rejected'] },
+      reasons: { items: { type: 'string' }, type: 'array', maxItems: 5 },
+      note: { type: 'string', maxLength: 500, default: '' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['decision', 'reasons'],
+    description:
+      'One QC decision on an ad: passed, or rejected with reasons. Records are append-only (#315).',
   },
   RecordMarketingTestDeviation: {
     properties: {
@@ -23195,6 +23240,26 @@ const SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['items'],
   },
+  list_marketing_ideas_qc_200: {
+    properties: {
+      project_id: { type: 'string' },
+      ads: { items: { $ref: '#/components/schemas/IdeasQcAd' }, type: 'array' },
+      passed_count: { type: 'integer' },
+      rejected_count: { type: 'integer' },
+      unchecked_count: { type: 'integer' },
+      passed_claim_count: { type: 'integer' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'project_id',
+      'ads',
+      'passed_count',
+      'rejected_count',
+      'unchecked_count',
+      'passed_claim_count',
+    ],
+  },
   list_marketing_projects_200: {
     properties: {
       items: {
@@ -24582,6 +24647,38 @@ const SCHEMAS: Record<string, object> = {
       { $ref: '#/components/schemas/LibraryCommandReconciliationRequired' },
       { $ref: '#/components/schemas/LibraryCommandNotApplied' },
     ],
+  },
+  record_marketing_ad_qc_200: {
+    properties: {
+      project_id: { type: 'string' },
+      ads: { items: { $ref: '#/components/schemas/IdeasQcAd' }, type: 'array' },
+      passed_count: { type: 'integer' },
+      rejected_count: { type: 'integer' },
+      unchecked_count: { type: 'integer' },
+      passed_claim_count: { type: 'integer' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'project_id',
+      'ads',
+      'passed_count',
+      'rejected_count',
+      'unchecked_count',
+      'passed_claim_count',
+    ],
+  },
+  record_marketing_ad_qc_request: {
+    properties: {
+      decision: { type: 'string', enum: ['passed', 'rejected'] },
+      reasons: { items: { type: 'string' }, type: 'array', maxItems: 5 },
+      note: { type: 'string', maxLength: 500, default: '' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['decision', 'reasons'],
+    description:
+      'One QC decision on an ad: passed, or rejected with reasons. Records are append-only (#315).',
   },
   record_marketing_test_deviation_201: {
     properties: {
@@ -27576,6 +27673,10 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['list_marketing_ideas_200'],
     ],
     [
+      'list_marketing_ideas_qc_200',
+      VALIDATOR_FUNCTIONS['list_marketing_ideas_qc_200'],
+    ],
+    [
       'list_marketing_projects_200',
       VALIDATOR_FUNCTIONS['list_marketing_projects_200'],
     ],
@@ -27771,6 +27872,14 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
     [
       'reconcile_library_command_outcome_200',
       VALIDATOR_FUNCTIONS['reconcile_library_command_outcome_200'],
+    ],
+    [
+      'record_marketing_ad_qc_200',
+      VALIDATOR_FUNCTIONS['record_marketing_ad_qc_200'],
+    ],
+    [
+      'record_marketing_ad_qc_request',
+      VALIDATOR_FUNCTIONS['record_marketing_ad_qc_request'],
     ],
     [
       'record_marketing_test_deviation_201',
@@ -28602,6 +28711,11 @@ export const REQUEST_VALIDATORS = {
     'reconcile_generation_run_request'
   ] as ValidateFunction<
     DomainOperationMap['reconcile_generation_run']['requestBody']
+  >,
+  record_marketing_ad_qc: VALIDATOR_FUNCTIONS[
+    'record_marketing_ad_qc_request'
+  ] as ValidateFunction<
+    DomainOperationMap['record_marketing_ad_qc']['requestBody']
   >,
   record_marketing_test_deviation: VALIDATOR_FUNCTIONS[
     'record_marketing_test_deviation_request'

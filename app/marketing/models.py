@@ -101,6 +101,29 @@ class MarketingAdKeepRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class MarketingAdQcMarkRecord(Base):
+    """Append-only record of one QC decision on an ads-first ad (#315, ADR 0020): ``passed`` or ``rejected`` with reasons.
+
+    Never updated: the latest row per ad is its current mark, earlier rows stay as history.
+    """
+    __tablename__ = "marketing_ad_qc_marks"
+    __table_args__ = (
+        Index("ix_marketing_ad_qc_marks_ad", "workspace_id", "project_id", "asset_version_id", "created_at"),
+        ForeignKeyConstraint(["workspace_id", "project_id"], ["marketing_projects.workspace_id", "marketing_projects.id"],
+                             ondelete="RESTRICT", name="fk_marketing_ad_qc_mark_project"),
+        CheckConstraint("decision IN ('passed', 'rejected')", name="decision"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), nullable=False, index=True)
+    project_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    asset_version_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    reasons_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    actor_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class MarketingIdeasExportRecord(Base):
     """Append-only evidence of what took ads-first ads from draft to download (#198, ADR 0018).
 

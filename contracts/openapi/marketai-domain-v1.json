@@ -8748,6 +8748,74 @@
         }
       }
     },
+    "/api/v1/marketing/ideas/{project_id}/ads/{asset_version_id}/qc": {
+      "post": {
+        "operationId": "record_marketing_ad_qc",
+        "summary": "Record Ad Qc",
+        "description": "Pass an ad, or reject it with reasons; each record is appended and audited.",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asset_version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordAdQc"
+              }
+            }
+          }
+        },
+        "x-marketai-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeasQc"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketing/ideas/{project_id}/checks": {
       "post": {
         "operationId": "start_marketing_ideas_checks",
@@ -9528,6 +9596,45 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IdeasCallSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/marketing/ideas/{project_id}/qc": {
+      "get": {
+        "operationId": "list_marketing_ideas_qc",
+        "summary": "List Ideas Qc",
+        "description": "Each ad of these ideas with its latest QC state, and the counts.",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeasQc"
                 }
               }
             }
@@ -36233,6 +36340,93 @@
           "updated_at"
         ]
       },
+      "IdeasQc": {
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "ads": {
+            "items": {
+              "$ref": "#/components/schemas/IdeasQcAd"
+            },
+            "type": "array"
+          },
+          "passed_count": {
+            "type": "integer"
+          },
+          "rejected_count": {
+            "type": "integer"
+          },
+          "unchecked_count": {
+            "type": "integer"
+          },
+          "passed_claim_count": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "ads",
+          "passed_count",
+          "rejected_count",
+          "unchecked_count",
+          "passed_claim_count"
+        ]
+      },
+      "IdeasQcAd": {
+        "properties": {
+          "asset_version_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "unchecked",
+              "passed",
+              "rejected"
+            ]
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "note": {
+            "type": "string"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "asset_version_id",
+          "state",
+          "reasons",
+          "note"
+        ]
+      },
       "IdeasUnderstanding": {
         "properties": {
           "product_name": {
@@ -45462,6 +45656,36 @@
           }
         },
         "type": "object"
+      },
+      "RecordAdQc": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "rejected"
+            ]
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision",
+          "reasons"
+        ],
+        "description": "One QC decision on an ad: passed, or rejected with reasons. Records are append-only (#315)."
       },
       "RecordMarketingTestDeviation": {
         "properties": {

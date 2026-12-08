@@ -1162,6 +1162,18 @@
     "maxResponseBytes": 524288,
     "forwardConditionalHeaders": false
   },
+  "list_marketing_ideas_qc": {
+    "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas/:project_id/qc",
+    "maxRequestBytes": 0,
+    "maxResponseBytes": 524288,
+    "forwardConditionalHeaders": false
+  },
+  "record_marketing_ad_qc": {
+    "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas/:project_id/ads/:asset_version_id/qc",
+    "maxRequestBytes": 4096,
+    "maxResponseBytes": 524288,
+    "forwardConditionalHeaders": false
+  },
   "start_marketing_ideas_planning": {
     "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas/:project_id/planning",
     "maxRequestBytes": 8192,

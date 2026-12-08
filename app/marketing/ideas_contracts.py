@@ -354,6 +354,31 @@ class SetKept(Document):
     kept: bool
 
 
+class RecordAdQc(Document):
+    """One QC decision on an ad: passed, or rejected with reasons. Records are append-only (#315)."""
+    decision: Literal["passed", "rejected"]
+    reasons: list[str] = Field(max_length=5)
+    note: str = Field(default="", max_length=500)
+
+
+class IdeasQcAd(Document):
+    asset_version_id: str
+    state: Literal["unchecked", "passed", "rejected"]
+    reasons: list[str]
+    note: str
+    actor_id: str | None = None
+    recorded_at: str | None = None
+
+
+class IdeasQc(Document):
+    project_id: str
+    ads: list[IdeasQcAd]
+    passed_count: int
+    rejected_count: int
+    unchecked_count: int
+    passed_claim_count: int
+
+
 class PrepareIdeasGeneration(Document):
     """Image settings for the ads of these ideas: one generation draft per combination (#191).
 
