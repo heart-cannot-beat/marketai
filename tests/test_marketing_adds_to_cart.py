@@ -21,7 +21,7 @@ from tests.test_marketing_test_schedule import days
 from tests.test_marketing_workflow import MarketingWorkflowFixtures
 
 ATC = metrics.META_EXPORT["adds_to_cart"]
-SETTING = metrics.META_EXPORT["attribution_column"]
+SETTING = metrics.META_EXPORT["attribution_column"][0]
 ONE_DAY = metrics.META_EXPORT["attribution_values"]["1d_click"][0]
 SEVEN_DAY = metrics.META_EXPORT["attribution_values"]["7d_click_1d_view"][0]
 
@@ -191,12 +191,12 @@ class AddsToCartRoundFixtures(ProgressFixtures):
         return test_id, self.round_row(row["id"])
 
     def adds_report(self, test_id, round_id, report_days, adds="4", *, adds_column="Adds to cart",
-                    attribution="1-day click") -> tuple[dict, int]:
+                    attribution="1-day click", setting_header=None) -> tuple[dict, int]:
         """One row per day and bound Meta ad (spend 10 + the day's index), then the test's own report preview and
         confirm with attribution_window "1d_click" and a customer file; (the preview's JSON, confirm's status)."""
         row = self.round_row(round_id)
         header = "Day,Ad ID,Amount spent (USD),Impressions,Link clicks" + (f",{adds_column}" if adds_column else "")
-        header += f",{SETTING}" if attribution is not None else ""
+        header += f",{setting_header or SETTING}" if attribution is not None else ""
         text = header + "\n" + "".join(
             f"{day},{b['ad_id']},{10 + index},10000,100" + (f",{adds}" if adds_column else "")
             + (f",{attribution}" if attribution is not None else "") + "\n"
@@ -212,6 +212,13 @@ class AddsToCartRoundFixtures(ProgressFixtures):
 
 
 class AddsToCartReportTests(AddsToCartRoundFixtures):
+    def test_the_attribution_column_is_found_in_any_case_with_stray_spaces(self):
+        test_id, row = self.adds_round()
+        preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7),
+                                              attribution="7-day click or 1-day view",
+                                              setting_header="attribution setting ")
+        self.assertEqual(({i["code"] for i in preview["issues"]}, confirmed), ({"row_attribution_mismatch"}, 409))
+
     def test_a_seven_day_export_is_refused_on_an_adds_round(self):
         test_id, row = self.adds_round()
         preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7),
@@ -229,6 +236,7 @@ class AddsToCartReportTests(AddsToCartRoundFixtures):
         preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7), adds="")
         self.assertEqual(({(i["field"], i["code"]) for i in preview["issues"]}, confirmed),
                          ({("adds_to_cart", "missing_value")}, 409))
+
     def test_an_adds_round_is_evaluated_by_cost_per_add_to_cart(self):
         test_id, row = self.adds_round()
         preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7))

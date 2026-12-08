@@ -155,6 +155,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 - Files：新建 `app/marketing/ladder.py`；改 `app/marketing/ad_test_plans.py`（`build_claims_round_plan`）、`app/marketing/ad_tests.py`（`start_ladder`，复用 `_attach_kept` 和 `_admit_checks`）、`app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`、`app/marketing/export_text.py`（每组一个广告组、相同预算、不用广告系列预算优化；这一轮用哪种归因）；新迁移（`ladder_json`）。
 - 四个回答：目标每单成本、第 1 轮预算、天数、`adds_to_cart_tracked`。落地页照第 2 步。
 - 报价返回三轮估算和默认总预算（E12），以及报价 hash，算法照第 2 步的 E8，再加上通过质检的图。
+- 加购轮出现以后，现有的结果接口（`get_marketing_test_result`，`ad_test_schedule.result`）不能把 `business_status` 变成“达标”（`meets_goal`）：它背后的门槛是目标 ÷ 4，是 E5 说不给用户看的参考值。同一个返回里的 `remaining_purchases` 是按订单算的，加购轮也不返回。加购轮只返回组与组之间的比较（E7）。测试：加购轮的结果里没有 `meets_goal`，也没有 `remaining_purchases`（写进 L3 的测试清单）。
 
 **L4 读模型。**
 - Files：`app/marketing/ladder.py`（`outcomes`、`ladder_dict`、`claim_results`）、`app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`。
@@ -169,6 +170,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 **L5 开下一轮。**
 - Files：`app/marketing/ladder.py`、`app/marketing/ad_test_plans.py`（比讲法、比元素、再比一轮、新主张的模板）、`app/marketing/workflow.py`（梯子测试冻结时读最新上限）、新表 `marketing_test_cap_changes` 和迁移、API、合同。
 - 测试覆盖 Review Focus 3、4、5，以及“没有赢家时不能开比讲法”“比元素要求上一轮是比讲法并且有赢家，或者上一轮是比元素（换一种元素再比）”“`plan_first` 的结束接口不接受 `next_round`”“`new_claims` 只在比主张的一轮之后可用，比讲法、比元素的轮次拒绝”“有一组按订单达标（哪怕不是最近一轮）时先到这里以 `asset_only` 结束，没有时以 `user_stopped` 结束，单张广告达标而组没达标不算”“非梯子测试的 `asset_only` 判法不变”。
+- 梯子里按订单比的轮次（比元素，7 天点击或 1 天浏览）也要查 Meta 归因设置列（`row_attribution_mismatch`），和加购轮自 L2 起一样：设计 §5.4 说每一轮都要切换这个设置，第 3 轮的订单表停在“1 天点击”同样很可能是弄错了。这个检查要读 `ladder_json`，所以 L2 没有做。
 
 **L6 比讲法的出图。**
 - Files：`app/marketing/ideas_claims.py` 或 `app/marketing/planner.py` 里追加讲法的那一支（按代码实际位置）、`app/marketing/ideas_contracts.py`（`addition` 的 `count`、`executions`）、`app/marketing/ladder.py`（`generation_quote`）、API。
@@ -191,6 +193,9 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 
 **F3 测试页的梯子。**
 - Files：新建 `web/components/tests/LadderProgress.tsx`（进度条）、`web/components/tests/LadderRoundResult.tsx`（一句话、每组卡片、下一步）；改 `TestInProgress.tsx`（醒目写出这一轮用哪种归因；加购数字）、`web/components/ideas/ClaimMenu.tsx` 或主张卡片（轮次标签）。
+- 传报表的页面：某个问题的 `field == "adds_to_cart"` 时，给“导出时加上加购这一列”的提示。
+- `row_attribution_mismatch` 的参数 `expected`、`found` 是直接显示的字（Meta 的写法；认不出 Meta 的写法时是归因代码），不是翻译键。同一行可能重复报，显示时合并。
+- 加购轮的进行中页面不显示 `target_cost`、`min_purchases`、`remaining_purchases`（它们的意思是按订单算的）。“还差 N 次加购”需要后端补一小处，由 F3 负责：在现有的 `include_adds_to_cart` 开关下，每个比较对象多返回 `remaining_adds_to_cart`，顶层多返回 `min_adds_to_cart`；不加新接口。
 
 **F4 下一轮。**
 - Files：新建 `web/components/tests/LadderNextRound.tsx`：
@@ -516,6 +521,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 - 加购的格子照订单数读：非负十进制，最多 6 位小数。整列都没有时报 `required_column_missing`，之后每行还有 `missing_value`，和缺订单列时一样。“导出时加上加购这一列”的提示由传报表的页面按 `field == "adds_to_cart"` 给（F3）。
 - 加购轮可以在列对应里把 `adds_to_cart` 手选到任何一列。别的轮次的 `field_mapping` 里有 `adds_to_cart` 时，仍报 `unknown_mapping_field`，和改版前一样。
 - 不加新的预检代码。新加的只有三样：`MarketingError` 代码 `metric_not_available`（E4）、评估原因 `insufficient_adds_to_cart`、字段名 `adds_to_cart`。
+- 三件事留给后面的块，已写进各块说明：加购轮的结果接口不说“达标”、不报 `remaining_purchases`（L3）；按订单比的轮次也查归因设置列（L5）；传报表页的提示、参数显示和加购的进行中页面（F3）。
 
 ### Task 2.1：读报表：加购列和归因设置列
 

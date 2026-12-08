@@ -180,6 +180,8 @@ from . import ad_test_progress
 from .ad_test_progress_contracts import MarketingTestProgress, RecordMarketingTestDeviation
 
 
+# exclude_unset keeps adds_to_cart / cost_per_add_to_cart out unless include_adds_to_cart=true; so any new field with
+# a default must be set by progress(), or it silently drops from this route and record_deviation below.
 @router.get("/{test_id}/rounds/{round_id}/progress", operation_id="get_marketing_test_progress",
             response_model=MarketingTestProgress, response_model_exclude_unset=True)
 def get_progress(test_id: str, round_id: str, response: Response, include_adds_to_cart: bool = False,

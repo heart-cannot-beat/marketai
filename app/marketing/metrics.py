@@ -12,10 +12,11 @@ from .workflow_models import MarketingMetricBatchRecord as Batch
 from app.adapters.persistence.models import new_id
 
 #: Meta's own export strings for the add-to-cart rounds (#316), in this one place. Checked against a real
-#: export header kept outside the repository (``data/``); change them only here.
+#: export header kept outside the repository (``data/``); change them only here. ``attribution_column`` lists the
+#: accepted header names (matched ignoring case and surrounding spaces); the first one found is read.
 META_EXPORT = {
     "adds_to_cart": ("Adds to cart", "Website adds to cart"),
-    "attribution_column": "Attribution setting",
+    "attribution_column": ("Attribution setting",),
     "attribution_values": {"1d_click": ("1-day click",), "7d_click_1d_view": ("7-day click or 1-day view",)},
 }
 
@@ -153,6 +154,8 @@ def read_rows(row, body, bindings, issue):
         if not fields or len(set(fields)) != len(fields) or len(fields) > 100:
             issue(1, "headers", "invalid_headers")
         mapping = {}
+        wanted = {name.strip().casefold() for name in META_EXPORT["attribution_column"]}
+        attribution_header = next((f for f in fields if f.strip().casefold() in wanted), None)
         metric = row.snapshot_json["plan"]["rules"]["business_metric"]
         # Only an add-to-cart round reads the add-to-cart column and Meta's attribution setting (#316).
         adds_round = metric == "cost_per_add_to_cart"
@@ -208,7 +211,7 @@ def read_rows(row, body, bindings, issue):
             if reported_attribution and reported_attribution != body.attribution_window:
                 issue(number, 'attribution_window', 'row_attribution_mismatch', expected=body.attribution_window, found=reported_attribution)
             if adds_round:
-                found_setting = str(record.get(META_EXPORT["attribution_column"], "")).strip()
+                found_setting = str(record.get(attribution_header, "") if attribution_header else "").strip()
                 if found_setting and found_setting.lower() not in accepted_settings:
                     issue(number, 'attribution_window', 'row_attribution_mismatch',
                           expected=expected_setting[0], found=found_setting)
