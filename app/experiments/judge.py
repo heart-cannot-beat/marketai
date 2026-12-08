@@ -93,7 +93,7 @@ def judge(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Judge an immutable snapshot; equal input produces equal JSON-safe output."""
     config = snapshot["experiment"]["config"]
     metric = str(config["primary_metric"]).lower()
-    if metric not in {"ctr", "cpa", "roas"}:
+    if metric not in {"ctr", "cpa", "roas", "cost_per_add_to_cart"}:
         raise ValueError(f"unsupported primary_metric: {metric}")
     alpha = float(config.get("alpha", "0.05"))
     bootstrap_samples = int(config.get("bootstrap_samples", 2000))
@@ -114,6 +114,9 @@ def judge(snapshot: dict[str, Any]) -> dict[str, Any]:
             "days": len(daily), "impressions": impressions, "clicks": clicks,
             "spend": _fmt(spend), "purchases": _fmt(purchases), "purchase_value": _fmt(purchase_value),
         }
+        if metric == "cost_per_add_to_cart":
+            adds = sum((_decimal(row.get("adds_to_cart")) for row in daily), Decimal("0"))
+            totals["adds_to_cart"] = _fmt(adds)
         reasons = list(entry.get("data_quality_reasons") or [])
         if impressions < 0 or clicks < 0 or clicks > impressions or spend < 0 or purchases < 0 or purchase_value < 0:
             reasons.append("invalid_metric_values")
@@ -131,6 +134,26 @@ def judge(snapshot: dict[str, Any]) -> dict[str, Any]:
             estimate, low, high = _wilson(clicks, impressions, alpha)
             threshold = _decimal(config["ctr_threshold"])
             verdict = "win" if low >= threshold else "lose" if high < threshold else "learn"
+        elif metric == "cost_per_add_to_cart":
+            if adds < _decimal(config.get("min_adds_to_cart", 1)):
+                reasons.append("insufficient_adds_to_cart")
+            if spend <= 0:
+                reasons.append("no_spend")
+            if reasons:
+                results.append(_inconclusive(entry["id"], metric, reasons, totals))
+                continue
+            interval = _bootstrap_ratios(
+                daily, numerator="spend", denominator="adds_to_cart", samples=bootstrap_samples,
+                seed=_seed(snapshot["snapshot_hash"], entry["id"]), alpha=alpha,
+                zero_denominator_is_infinite=True,
+            )
+            threshold = _decimal(config["cost_per_add_to_cart_threshold"])
+            if interval is None:
+                results.append(_inconclusive(entry["id"], metric, ["bootstrap_undefined"], totals))
+                continue
+            estimate, low, high = interval
+            verdict = "win" if high is not None and high <= threshold else \
+                "lose" if low is not None and low > threshold else "learn"
         else:
             if purchases < _decimal(config.get("min_purchases", 1)):
                 reasons.append("insufficient_purchases")

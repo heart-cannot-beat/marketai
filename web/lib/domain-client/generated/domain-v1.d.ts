@@ -8210,7 +8210,7 @@ export interface components {
       entry_ids: string[];
       entry_id: string | null;
       /** @enum {string} */
-      metric: 'cpa' | 'roas' | 'ctr';
+      metric: 'cpa' | 'roas' | 'ctr' | 'cost_per_add_to_cart';
       estimate: string | null;
       interval_low: string | null;
       interval_high: string | null;
@@ -11298,6 +11298,7 @@ export interface components {
       spend: string;
       purchases: string;
       purchase_value: string;
+      adds_to_cart?: string | null;
     };
     /** @description One preflight finding; the browser words it from ``code`` (#255). */
     MetricsIssue: {
@@ -13658,7 +13659,7 @@ export interface components {
       /** @constant */
       algorithm_version: 'marketing-eval-v1';
       /** @enum {string} */
-      metric: 'cpa' | 'roas' | 'ctr';
+      metric: 'cpa' | 'roas' | 'ctr' | 'cost_per_add_to_cart';
       threshold: string;
       /** @enum {string} */
       currency:

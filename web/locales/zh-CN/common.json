@@ -870,6 +870,7 @@
   "marketing-reason-insufficient_days": "完整天数太少。",
   "marketing-reason-insufficient_impressions": "展示次数低于设定的最低值。",
   "marketing-reason-insufficient_purchases": "购买次数低于设定的最低值。",
+  "marketing-reason-insufficient_adds_to_cart": "加购次数低于设定的最低值。",
   "marketing-reason-no_spend": "没有可度量的花费。",
   "marketing-reason-bootstrap_undefined": "无法估计该指标的不确定性。",
   "marketing-reason-invalid_metric_values": "指标中包含无效值。",

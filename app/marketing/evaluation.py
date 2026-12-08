@@ -11,6 +11,10 @@ from decimal import Decimal
 
 from app.experiments.judge import judge
 from .service import digest
+from .workflow_contracts import min_adds_to_cart
+
+LOWER_IS_BETTER = ("cpa", "cost_per_add_to_cart")  # a lower interval is the better one
+NO_QUALIFIED = ("ctr", "cost_per_add_to_cart")  # these rounds compare; they never name an ad as meeting a goal
 
 
 def combination_key(snapshot, entry):
@@ -44,6 +48,7 @@ def evaluate_snapshot(inputs):
         "entry_ids": [e["entry_id"] for e in entries if e["combination_id"] in g["combination_ids"]]} for g in plan["groups"]]
     entities += [{"id": "asset:" + e["asset_version_id"], "kind": "asset", "label": e.get("display_name") or e["ad_name"],
                   "entry_ids": [e["entry_id"]]} for e in entries]
+    adds_round = metric == "cost_per_add_to_cart"
     judged = []
     for entity in entities:
         entry_ids = set(entity["entry_ids"])
@@ -62,14 +67,15 @@ def evaluate_snapshot(inputs):
             reasons.append("missing_ad_day_data")
         if any(not bindings[ad]["conditions_match"] or bindings[ad]["deviations"] for ad in ads):
             reasons.append("delivery_conditions_changed")
-        daily = defaultdict(lambda: {"impressions": 0, "clicks": 0, "spend": Decimal("0"), "purchases": Decimal("0"), "purchase_value": Decimal("0")})
+        daily = defaultdict(lambda: {"impressions": 0, "clicks": 0, "spend": Decimal("0"), "purchases": Decimal("0"), "purchase_value": Decimal("0"),
+                                     **({"adds_to_cart": Decimal("0")} if adds_round else {})})
         for record in inputs["rows"]:
             if record["ad_id"] not in ads:
                 continue
-            for field in ("impressions", "clicks", "spend", "purchases", "purchase_value"):
-                value = record[field]
+            for field in ("impressions", "clicks", "spend", "purchases", "purchase_value") + (("adds_to_cart",) if adds_round else ()):
+                value = record.get(field) if field == "adds_to_cart" else record[field]
                 if value is None:
-                    if field not in ("purchase_value", "purchases") or metric == "roas" or (field == "purchases" and metric == "cpa"):
+                    if field == "adds_to_cart" or field not in ("purchase_value", "purchases") or metric == "roas" or (field == "purchases" and metric == "cpa"):
                         reasons.append("missing_metric_value")
                     continue
                 daily[record["date"]][field] += Decimal(str(value))
@@ -82,6 +88,7 @@ def evaluate_snapshot(inputs):
     config = {"primary_metric": metric, "alpha": str(Decimal(protocol["alpha"]) / max(1, len(entities))),
         "bootstrap_samples": 4000, "min_days": protocol["min_days"], "min_impressions": protocol["min_impressions"],
         "min_clicks": protocol["min_clicks"], "min_purchases": protocol["min_purchases"],
+        **({"min_adds_to_cart": min_adds_to_cart(protocol)} if adds_round else {}),
         metric + "_threshold": plan["rules"]["threshold"]}
     output = judge({"experiment": {"config": config}, "snapshot_hash": digest(inputs), "entries": judged})
     results = []
@@ -89,7 +96,7 @@ def evaluate_snapshot(inputs):
         # judge sorts IDs. Resolve by immutable entity ID, never list position.
         result = next(r for r in output["entries"] if r["entry_id"] == meta["id"])
         verdict = {"win": "passes", "lose": "does_not_pass", "learn": "uncertain", "inconclusive": "insufficient"}[result["verdict"]]
-        if metric in ("cpa", "roas") and result["interval_low"] is not None and result["interval_low"] == result["interval_high"]:
+        if metric in ("cpa", "roas", "cost_per_add_to_cart") and result["interval_low"] is not None and result["interval_low"] == result["interval_high"]:
             verdict = "uncertain"
             result["reason_codes"] = [*result["reason_codes"], "degenerate_daily_uncertainty"]
         results.append({**meta, **{k: v for k, v in result.items() if k != "verdict"}, "business_status": verdict,
@@ -112,12 +119,12 @@ def evaluate_snapshot(inputs):
                 continue
             others = [g for g in groups if g["id"] != group["id"]]
             separated = all(g["interval_low"] is not None and g["interval_high"] is not None and (
-                Decimal(high) < Decimal(g["interval_low"]) if metric == "cpa" else Decimal(low) > Decimal(g["interval_high"])) for g in others)
+                Decimal(high) < Decimal(g["interval_low"]) if metric in LOWER_IS_BETTER else Decimal(low) > Decimal(g["interval_high"])) for g in others)
             if separated and others:
                 relative_ids.append(group["id"])
         if relative_ids:
             relative = "separated_under_observed_conditions"
-    qualified = [r["id"].removeprefix("asset:") for r in assets if r["business_status"] == "passes"] if metric != "ctr" and inputs["execution_mode"] == "byok" else []
+    qualified = [r["id"].removeprefix("asset:") for r in assets if r["business_status"] == "passes"] if metric not in NO_QUALIFIED and inputs["execution_mode"] == "byok" else []
     confirmations = []
     prior = inputs.get("prior_confirmations", [])
     if qualified and plan["stage"] == "confirm_combination":
@@ -161,7 +168,7 @@ def evaluate_snapshot(inputs):
         "evidence_status": "simulated" if inputs["execution_mode"] == "mock" else "not_supplied" if not inputs["rows"] else "user_supplied_delivery",
         "results": results, "relative_status": relative, "relative_group_ids": relative_ids,
         "qualified_asset_version_ids": qualified, "confirmed_combinations": confirmations,
-        "all_assets_failed": bool(assets) and all(r["business_status"] == "does_not_pass" for r in assets) and metric != "ctr",
+        "all_assets_failed": bool(assets) and all(r["business_status"] == "does_not_pass" for r in assets) and metric not in NO_QUALIFIED,
         "round_spend": str(budget), "small_round_budget": plan["small_round_budget"],
         "mature": inputs["mature"], "next_action": next_action, "limitations": limits,
         "factor_conclusion": "conditional_association_only" if plan["comparison_kind"] == "specific_factor" and relative_ids else "not_established",

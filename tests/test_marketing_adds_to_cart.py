@@ -6,11 +6,14 @@ from types import SimpleNamespace
 from pydantic import ValidationError
 
 from app.adapters.persistence.database import tenant_session
+from app.experiments.judge import judge
+from app.marketing.evaluation import evaluate_snapshot
 from app.marketing import ad_test_plans, metrics, planner, service, workflow
 from app.marketing.contracts import TestPlan as MarketingTestPlan  # as tests/test_marketing_test_quote.py does
 from app.marketing.service import digest  # sha256 of sorted-key JSON, as used for the digests below
 from app.marketing.workflow_contracts import EvaluationProtocol, MIN_ADDS_TO_CART, min_adds_to_cart
 from app.marketing.workflow_models import MarketingAdBindingRecord, MarketingRoundRecord
+from tests.test_marketing_evaluation import fixture
 from tests.test_marketing_test_progress import ProgressFixtures
 from tests.test_marketing_test_quote import ANSWERS, conditions, ideas_row, kept
 from tests.test_marketing_test_schedule import days
@@ -225,6 +228,126 @@ class AddsToCartReportTests(AddsToCartRoundFixtures):
         preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7), adds="")
         self.assertEqual(({(i["field"], i["code"]) for i in preview["issues"]}, confirmed),
                          ({("adds_to_cart", "missing_value")}, 409))
+
+def twin(metric, field, **config):
+    """Seven days, spend 10..16 and 4 or 5 of ``field`` a day: 91 spent for 31."""
+    daily = [{"spend": str(10 + d), "impressions": 1000, "clicks": 30, field: str(4 + d % 2)} for d in range(7)]
+    return {"snapshot_hash": "d" * 64, "experiment": {"config": {"primary_metric": metric, f"{metric}_threshold": "7.5",
+            "alpha": "0.05", "bootstrap_samples": 500, "min_days": 3, "min_impressions": 0, **config}},
+            "entries": [{"id": "group:g1", "position": 0, "daily": daily}]}
+
+
+#: digest(evaluate_snapshot(fixture())) under each rule (threshold), computed on main 8079db3 before L2.
+EVALUATED_BEFORE_L2 = {"cpa": (None, "4dc02cfff7aaa36ad9c737a5671b494b4d7eefe3fc3d2ae1f5fa297933ce3189"),
+                       "roas": ("1.5", "b33164a367e346a96b1357d09122194727098b26b912abc6679d2b1e75550b4a"),
+                       "ctr": ("0.005", "60b93d1cb137c662a1d29f06a22f8428edf9bd88d1956c39128e5658981d1282")}
+
+
+def adds_inputs(adds=None):
+    """``fixture()`` judged by cost per add to cart (threshold 7.5): ads 0 and 1 (group g1) add 20 a day, ads 2-4
+    (group g2) 4; ``adds`` maps an ad id to another daily value."""
+    inputs = fixture()
+    inputs["snapshot"]["plan"]["rules"].update(business_metric="cost_per_add_to_cart", threshold="7.5")
+    for record in inputs["rows"]:
+        record["adds_to_cart"] = str((adds or {}).get(record["ad_id"], "20" if record["ad_id"] in ("0", "1") else "4"))
+    return inputs
+
+
+def by_id(result):
+    return {r["id"]: r for r in result["results"]}
+
+    def test_an_adds_round_is_evaluated_by_cost_per_add_to_cart(self):
+        test_id, row = self.adds_round()
+        preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7))
+        self.assertEqual((preview["issues"], confirmed), ([], 200))
+        self.evaluate(row["id"])
+        evaluation = self.round_row(row["id"])["evaluation"]
+        self.assertEqual((evaluation["metric"], evaluation["qualified_asset_version_ids"], evaluation["all_assets_failed"]),
+                         ("cost_per_add_to_cart", [], False))
+        groups = [r for r in evaluation["results"] if r["kind"] == "group"]
+        self.assertTrue(groups)
+        for group in groups:
+            self.assertEqual(Decimal(group["totals"]["adds_to_cart"]), 28 * len(group["entry_ids"]))
+            self.assertEqual(Decimal(group["estimate"]), Decimal("3.25"))
+
+
+class AddsToCartJudgeTests(unittest.TestCase):
+    def test_cost_per_add_to_cart_is_spend_over_adds_with_the_cpa_bootstrap(self):
+        adds = judge(twin("cost_per_add_to_cart", "adds_to_cart", min_adds_to_cart=20))["entries"][0]
+        cpa = judge(twin("cpa", "purchases", min_purchases=20))["entries"][0]
+        interval = ("estimate", "interval_low", "interval_high")
+        self.assertEqual((adds["verdict"], *[adds[k] for k in interval]),
+                         ("win", "2.935483870968", "2.562500000000", "3.357142857143"))
+        self.assertEqual([adds[k] for k in interval], [cpa[k] for k in interval])
+        self.assertEqual(adds["totals"]["adds_to_cart"], "31.000000000000")
+        self.assertEqual(set(cpa["totals"]), {"days", "impressions", "clicks", "spend", "purchases", "purchase_value"})
+
+    def test_fewer_adds_than_the_minimum_is_inconclusive_with_its_own_reason(self):
+        short = judge(twin("cost_per_add_to_cart", "adds_to_cart", min_adds_to_cart=32))["entries"][0]
+        self.assertEqual((short["verdict"], short["reason_codes"]), ("inconclusive", ["insufficient_adds_to_cart"]))
+        enough = judge(twin("cost_per_add_to_cart", "adds_to_cart", min_adds_to_cart=31))["entries"][0]
+        self.assertEqual(enough["verdict"], "win")
+
+
+class AddsToCartEvaluationTests(unittest.TestCase):
+    def test_order_roas_and_click_rounds_are_evaluated_exactly_as_before(self):
+        for metric, (threshold, expected) in EVALUATED_BEFORE_L2.items():
+            inputs = fixture()
+            if threshold:
+                inputs["snapshot"]["plan"]["rules"].update(business_metric=metric, threshold=threshold)
+            self.assertEqual(digest(evaluate_snapshot(inputs)), expected, metric)
+
+    def test_the_lower_cost_per_add_to_cart_is_the_one_that_separates(self):
+        result = evaluate_snapshot(adds_inputs())
+        groups = {r["id"]: r for r in result["results"] if r["kind"] == "group"}
+        self.assertEqual((result["metric"], result["relative_status"], result["relative_group_ids"]),
+                         ("cost_per_add_to_cart", "separated_under_observed_conditions", ["group:g1"]))
+        self.assertEqual((groups["group:g1"]["estimate"], groups["group:g2"]["estimate"]), ("0.650000000000", "3.250000000000"))
+        self.assertEqual(groups["group:g1"]["totals"]["adds_to_cart"], "280.000000000000")
+
+    def test_other_rounds_have_no_adds_to_cart_total(self):
+        for threshold, metric in (("1.5", "roas"), ("0.005", "ctr"), (None, "cpa")):
+            inputs = fixture()
+            if threshold:
+                inputs["snapshot"]["plan"]["rules"].update(business_metric=metric, threshold=threshold)
+            self.assertTrue(all("adds_to_cart" not in r["totals"] for r in evaluate_snapshot(inputs)["results"]), metric)
+
+    def test_an_adds_round_qualifies_no_ad_and_never_ends_with_none_qualified(self):
+        result = evaluate_snapshot(adds_inputs())
+        self.assertEqual(result["qualified_asset_version_ids"], [])
+        inputs = adds_inputs()
+        inputs["snapshot"]["plan"]["rules"]["threshold"] = "0.01"
+        result = evaluate_snapshot(inputs)
+        self.assertTrue(all(r["business_status"] == "does_not_pass" for r in result["results"] if r["kind"] == "asset"))
+        self.assertFalse(result["all_assets_failed"])
+
+    def test_the_minimum_comes_from_the_protocol_and_is_twenty_without_it(self):
+        inputs = adds_inputs({"0": "2"})
+        self.assertIn("insufficient_adds_to_cart", by_id(evaluate_snapshot(inputs))["asset:v0"]["reason_codes"])
+        inputs["snapshot"]["protocol"]["min_adds_to_cart"] = 10
+        self.assertNotIn("insufficient_adds_to_cart", by_id(evaluate_snapshot(inputs))["asset:v0"]["reason_codes"])
+
+    def test_an_unknown_add_to_cart_is_missing_and_orders_are_not_needed(self):
+        inputs = adds_inputs()
+        for record in inputs["rows"]:
+            record["purchases"] = None
+        inputs["rows"][[r["ad_id"] for r in inputs["rows"]].index("3")]["adds_to_cart"] = None
+        found = by_id(evaluate_snapshot(inputs))
+        for entity in ("asset:v3", "group:g2"):
+            self.assertIn("missing_metric_value", found[entity]["reason_codes"], entity)
+        for entity in ("asset:v0", "group:g1"):
+            self.assertNotIn("missing_metric_value", found[entity]["reason_codes"], entity)
+
+    def test_identical_daily_costs_are_degenerate_as_for_cpa(self):
+        inputs = adds_inputs()
+        for record in inputs["rows"]:
+            if record["ad_id"] in ("0", "1"):
+                record["adds_to_cart"] = record["spend"]
+        group = by_id(evaluate_snapshot(inputs))["group:g1"]
+        self.assertEqual(group["interval_low"], group["interval_high"])
+        self.assertEqual(group["business_status"], "uncertain")
+        self.assertIn("degenerate_daily_uncertainty", group["reason_codes"])
+        self.assertEqual(evaluate_snapshot(inputs)["relative_status"], "insufficient")
 
 
 if __name__ == "__main__":

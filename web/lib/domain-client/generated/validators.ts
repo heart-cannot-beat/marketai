@@ -5595,7 +5595,10 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       label: { type: 'string' },
       entry_ids: { items: { type: 'string' }, type: 'array' },
       entry_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      metric: { type: 'string', enum: ['cpa', 'roas', 'ctr'] },
+      metric: {
+        type: 'string',
+        enum: ['cpa', 'roas', 'ctr', 'cost_per_add_to_cart'],
+      },
       estimate: { anyOf: [{ type: 'string' }, { type: 'null' }] },
       interval_low: { anyOf: [{ type: 'string' }, { type: 'null' }] },
       interval_high: { anyOf: [{ type: 'string' }, { type: 'null' }] },
@@ -11430,6 +11433,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       spend: { type: 'string' },
       purchases: { type: 'string' },
       purchase_value: { type: 'string' },
+      adds_to_cart: { anyOf: [{ type: 'string' }, { type: 'null' }] },
     },
     additionalProperties: false,
     type: 'object',
@@ -15533,7 +15537,10 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       id: { type: 'string' },
       input_hash: { type: 'string' },
       algorithm_version: { type: 'string', const: 'marketing-eval-v1' },
-      metric: { type: 'string', enum: ['cpa', 'roas', 'ctr'] },
+      metric: {
+        type: 'string',
+        enum: ['cpa', 'roas', 'ctr', 'cost_per_add_to_cart'],
+      },
       threshold: { type: 'string' },
       currency: {
         type: 'string',

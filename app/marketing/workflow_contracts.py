@@ -376,6 +376,7 @@ class MetricTotals(Document):
     spend: str
     purchases: str
     purchase_value: str
+    adds_to_cart: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class EvaluationResult(Document):
@@ -385,7 +386,7 @@ class EvaluationResult(Document):
     label: str
     entry_ids: list[str]
     entry_id: str | None
-    metric: Literal['cpa', 'roas', 'ctr']
+    metric: Literal['cpa', 'roas', 'ctr', 'cost_per_add_to_cart']
     estimate: str | None
     interval_low: str | None
     interval_high: str | None
@@ -408,7 +409,7 @@ class WorkflowEvaluation(Document):
     id: str
     input_hash: str
     algorithm_version: Literal['marketing-eval-v1']
-    metric: Literal['cpa', 'roas', 'ctr']
+    metric: Literal['cpa', 'roas', 'ctr', 'cost_per_add_to_cart']
     threshold: str
     currency: MediaCurrency
     attribution_window: AttributionWindow

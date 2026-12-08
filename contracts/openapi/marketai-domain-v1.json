@@ -30450,7 +30450,8 @@
             "enum": [
               "cpa",
               "roas",
-              "ctr"
+              "ctr",
+              "cost_per_add_to_cart"
             ]
           },
           "estimate": {
@@ -42824,6 +42825,16 @@
           },
           "purchase_value": {
             "type": "string"
+          },
+          "adds_to_cart": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -51691,7 +51702,8 @@
             "enum": [
               "cpa",
               "roas",
-              "ctr"
+              "ctr",
+              "cost_per_add_to_cart"
             ]
           },
           "threshold": {

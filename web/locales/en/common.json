@@ -870,6 +870,7 @@
   "marketing-reason-insufficient_days": "Too few complete days.",
   "marketing-reason-insufficient_impressions": "Impressions are below the declared minimum.",
   "marketing-reason-insufficient_purchases": "Purchases are below the declared minimum.",
+  "marketing-reason-insufficient_adds_to_cart": "Adds to cart are below the declared minimum.",
   "marketing-reason-no_spend": "No measured spend.",
   "marketing-reason-bootstrap_undefined": "The metric uncertainty could not be estimated.",
   "marketing-reason-invalid_metric_values": "The metrics contain invalid values.",
