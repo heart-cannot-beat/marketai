@@ -30,11 +30,13 @@ def record(session, ctx, row, asset_version_id: str, decision: Literal["passed",
         reasons, note = [], ""
     else:
         reasons = list(dict.fromkeys(reasons))
-        note = (note or "").strip()[:NOTE_MAX]
+        note = (note or "").strip()
         if not reasons:
             raise service.MarketingError("qc_reasons_required", "打回要选至少一个原因。", 422)
         if any(reason not in REASONS for reason in reasons):
             raise service.MarketingError("qc_reason_unknown", "不认识这个打回原因。", 422)
+        if len(note) > NOTE_MAX:
+            raise service.MarketingError("qc_note_too_long", f"说明最多 {NOTE_MAX} 个字。", 422)
         if "other" in reasons and not note:
             raise service.MarketingError("qc_note_required", "选了“其他”要写一句说明。", 422)
     mark = MarketingAdQcMarkRecord(id=new_id("mqc"), workspace_id=ctx.workspace_id, project_id=row.id,

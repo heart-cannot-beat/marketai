@@ -1,13 +1,14 @@
 """Ad QC marks (#315, ADR 0020): the user's pass / reject decisions on ads-first ads, append-only."""
-from uuid import uuid4
-
 from types import SimpleNamespace
 from unittest import mock
+from uuid import uuid4
 
 from sqlalchemy import select
 
 from app.adapters.persistence.database import tenant_session
-from app.adapters.persistence.models import AuditEventRecord, new_id, utcnow
+from app.adapters.persistence.models import (AssetVersionRecord, AuditEventRecord, GenerationRunRecord, new_id,
+                                            utcnow)
+from app.generation.models import GenerationRecipeSnapshotRecord, RunItemRecord
 from app.marketing import ideas, ideas_qc, service
 from app.marketing.models import MarketingAdQcMarkRecord
 from tests.test_marketing_ideas import MarketingIdeasFixtures
@@ -62,7 +63,8 @@ class IdeasQcServiceTests(IdeasQcFixtures):
             shown = ideas_qc.qc_dict(session, self.context, row)
             self.assertEqual((shown["ads"][0]["state"], shown["passed_count"], shown["unchecked_count"]), ("passed", 1, 0))
             events = session.scalars(select(AuditEventRecord).where(
-                AuditEventRecord.event_type == "marketing.ad_qc_recorded")).all()
+                AuditEventRecord.event_type == "marketing.ad_qc_recorded",
+                AuditEventRecord.resource_id == project_id)).all()
             self.assertEqual([e.details_json["decision"] for e in events], ["rejected", "passed"])
 
     def test_a_rejection_needs_a_reason_and_other_needs_a_note(self):
@@ -134,3 +136,62 @@ class IdeasQcServiceTests(IdeasQcFixtures):
             self.assertEqual(ideas_qc.current(session, other, SimpleNamespace(id=project_id)), {})
             self.assertEqual(session.scalars(select(MarketingAdQcMarkRecord).where(
                 MarketingAdQcMarkRecord.workspace_id == other.workspace_id)).all(), [])
+
+    def test_another_workspace_cannot_change_a_mark(self):
+        project_id = self.make()
+        ad = self.plant_ad(project_id)
+        with tenant_session(self.context) as session:
+            row = ideas.get_ideas_project(session, self.context, project_id)
+            ideas_qc.record(session, self.context, row, ad, "rejected", ["unusable"], "")
+        other = self._make_context()
+        with tenant_session(other) as session:
+            for decision, reasons in (("passed", []), ("rejected", ["unusable"])):
+                with self.assertRaises(service.MarketingError) as caught:
+                    ideas_qc.record(session, other, SimpleNamespace(id=project_id), ad, decision, reasons, "")
+                self.assertEqual((caught.exception.code, caught.exception.status), ("ad_not_found", 404))
+        with tenant_session(self.context) as session:
+            row = ideas.get_ideas_project(session, self.context, project_id)
+            self.assertEqual(ideas_qc.qc_dict(session, self.context, row)["ads"][0]["state"], "rejected")
+            self.assertEqual(len(session.scalars(select(MarketingAdQcMarkRecord).where(
+                MarketingAdQcMarkRecord.project_id == project_id)).all()), 1)
+
+    def test_a_note_is_at_most_500_characters(self):
+        project_id = self.make()
+        ad = self.plant_ad(project_id)
+        with tenant_session(self.context) as session:
+            row = ideas.get_ideas_project(session, self.context, project_id)
+            with self.assertRaises(service.MarketingError) as caught:
+                ideas_qc.record(session, self.context, row, ad, "rejected", ["other"], "x" * 501)
+            self.assertEqual((caught.exception.code, caught.exception.status), ("qc_note_too_long", 422))
+            self.assertEqual(ideas_qc.current(session, self.context, row), {})
+            mark = ideas_qc.record(session, self.context, row, ad, "rejected", ["other"], "x" * 500)
+            self.assertEqual(len(mark.note), 500)
+
+    def _set_angle(self, asset_version_id, angle_id):
+        with tenant_session(self.context) as session:
+            recipe = session.scalar(select(GenerationRecipeSnapshotRecord)
+                .join(GenerationRunRecord, GenerationRunRecord.recipe_snapshot_id == GenerationRecipeSnapshotRecord.id)
+                .join(RunItemRecord, RunItemRecord.generation_run_id == GenerationRunRecord.id)
+                .join(AssetVersionRecord, AssetVersionRecord.producing_run_item_id == RunItemRecord.id)
+                .where(AssetVersionRecord.id == asset_version_id))
+            canonical = {**recipe.canonical_json}
+            selection = {**canonical["selection"]}
+            intent = {**selection["marketing_intent"]}
+            intent["combination"] = {**intent["combination"], "angle_id": angle_id}
+            recipe.canonical_json = {**canonical, "selection": {**selection, "marketing_intent": intent}}
+
+    def test_passed_claim_count_counts_claims_not_ads(self):
+        project_id = self.make()
+        a1, a2, b1, c1 = (self.plant_ad(project_id, f"c{n}") for n in range(4))
+        for ad, angle in ((a1, "a1"), (a2, "a1"), (b1, "a2"), (c1, "a3")):
+            self._set_angle(ad, angle)
+        with tenant_session(self.context) as session:
+            row = ideas.get_ideas_project(session, self.context, project_id)
+            for ad in (a1, a2, b1):
+                session.add(MarketingAdQcMarkRecord(id=new_id("mqc"), workspace_id=self.context.workspace_id,
+                    project_id=project_id, asset_version_id=ad, decision="passed", reasons_json=[], note="",
+                    actor_id="u1", created_at=utcnow()))
+                session.flush()
+            shown = ideas_qc.qc_dict(session, self.context, row)
+            # Three passed ads over two claims; the third claim has no passed ad.
+            self.assertEqual((shown["passed_count"], shown["passed_claim_count"]), (3, 2))
