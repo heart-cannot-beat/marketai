@@ -24,6 +24,8 @@ def record(session, ctx, row, asset_version_id: str, decision: Literal["passed",
     # Serialize marks on one project, as ``ideas.set_kept`` does.
     session.execute(select(MarketingProjectRecord.id).where(MarketingProjectRecord.workspace_id == ctx.workspace_id,
         MarketingProjectRecord.id == row.id).with_for_update())
+    # Read the facts and ideas as they are now, not as they were before a concurrent edit held the lock.
+    session.refresh(row)
     if decision == "passed":
         if ideas_export.ad_status(session, ctx, row, asset_version_id)["status"] == "needs_redo":
             raise service.MarketingError("ad_needs_redo", "这张广告需要重出，不能通过。", 409)
@@ -75,7 +77,9 @@ def qc_dict(session, ctx, row) -> dict:
                     "actor_id": mark.actor_id if mark else None,
                     "recorded_at": mark.created_at.isoformat() if mark else None})
         if mark is not None and mark.decision == "passed":
-            passed_claims.add((ideas.intent_of(recipe).get("combination") or {}).get("angle_id", ""))
+            angle_id = (ideas.intent_of(recipe).get("combination") or {}).get("angle_id")
+            if angle_id:
+                passed_claims.add(angle_id)
     count = lambda state: sum(1 for ad in ads if ad["state"] == state)  # noqa: E731
     return {"project_id": row.id, "ads": ads, "passed_count": count("passed"), "rejected_count": count("rejected"),
             "unchecked_count": count("unchecked"), "passed_claim_count": len(passed_claims)}

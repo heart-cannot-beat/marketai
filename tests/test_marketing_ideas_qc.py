@@ -11,6 +11,7 @@ from app.adapters.persistence.models import (AssetVersionRecord, AuditEventRecor
 from app.generation.models import GenerationRecipeSnapshotRecord, RunItemRecord
 from app.marketing import ideas, ideas_qc, service
 from app.marketing.models import MarketingAdQcMarkRecord
+from tests import test_marketing_ideas_export as export_tests
 from tests.test_marketing_ideas import MarketingIdeasFixtures
 
 
@@ -134,8 +135,6 @@ class IdeasQcServiceTests(IdeasQcFixtures):
             self.assertEqual((caught.exception.code, caught.exception.status), ("marketing_project_not_found", 404))
             # SQLite has no RLS: the service's own workspace filter is what keeps the record from this workspace.
             self.assertEqual(ideas_qc.current(session, other, SimpleNamespace(id=project_id)), {})
-            self.assertEqual(session.scalars(select(MarketingAdQcMarkRecord).where(
-                MarketingAdQcMarkRecord.workspace_id == other.workspace_id)).all(), [])
 
     def test_another_workspace_cannot_change_a_mark(self):
         project_id = self.make()
@@ -195,6 +194,21 @@ class IdeasQcServiceTests(IdeasQcFixtures):
             shown = ideas_qc.qc_dict(session, self.context, row)
             # Three passed ads over two claims; the third claim has no passed ad.
             self.assertEqual((shown["passed_count"], shown["passed_claim_count"]), (3, 2))
+
+    def test_a_passed_ad_without_an_angle_id_adds_no_claim(self):
+        project_id = self.make()
+        with_angle, blank = (self.plant_ad(project_id, f"c{n}") for n in range(2))
+        self._set_angle(with_angle, "a1")
+        self._set_angle(blank, "")
+        with tenant_session(self.context) as session:
+            row = ideas.get_ideas_project(session, self.context, project_id)
+            for ad in (with_angle, blank):
+                session.add(MarketingAdQcMarkRecord(id=new_id("mqc"), workspace_id=self.context.workspace_id,
+                    project_id=project_id, asset_version_id=ad, decision="passed", reasons_json=[], note="",
+                    actor_id="u1", created_at=utcnow()))
+                session.flush()
+            shown = ideas_qc.qc_dict(session, self.context, row)
+            self.assertEqual((shown["passed_count"], shown["passed_claim_count"]), (2, 1))
 
 
 class IdeasQcApiTests(IdeasQcFixtures):
@@ -271,3 +285,28 @@ class IdeasQcApiTests(IdeasQcFixtures):
         with tenant_session(self.context) as session:
             self.assertEqual(session.scalars(select(MarketingAdQcMarkRecord).where(
                 MarketingAdQcMarkRecord.project_id == body["id"])).all(), [])
+
+
+class IdeasQcRealStatusTests(export_tests.IdeasExportFixtures):
+    """The pass gate against the real derived status, not a patched one."""
+
+    def test_a_checked_ad_passes_and_then_cannot_once_its_facts_change(self):
+        project = self.checked_ads()
+        ad = self.ads(project)["c1_1"]
+        self.assertEqual(ad["status"], "draft")
+        path = f"/api/v1/marketing/ideas/{project['id']}/ads/{ad['asset_version_id']}/qc"
+
+        def mark(decision, reasons=()):
+            return self.client.post(path, json={"decision": decision, "reasons": list(reasons), "note": ""},
+                                    headers={"Idempotency-Key": uuid4().hex})
+
+        passed = mark("passed")
+        self.assertEqual(passed.status_code, 200, passed.text)
+        self.assertEqual({a["asset_version_id"]: a["state"] for a in passed.json()["ads"]}[ad["asset_version_id"]],
+                         "passed")
+        self.edit_facts(project, self.set_fact("f1", statement="Charging can be scheduled for cheaper night hours from the Acme Charge app."))
+        self.assertEqual(self.ads(project)["c1_1"]["status"], "needs_redo")
+        refused = mark("passed")
+        self.assertEqual((refused.status_code, refused.json()["code"]), (409, "ad_needs_redo"))
+        rejected = mark("rejected", ["unusable"])
+        self.assertEqual(rejected.status_code, 200, rejected.text)

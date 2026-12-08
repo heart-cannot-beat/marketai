@@ -1170,7 +1170,7 @@
   },
   "record_marketing_ad_qc": {
     "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas/:project_id/ads/:asset_version_id/qc",
-    "maxRequestBytes": 2048,
+    "maxRequestBytes": 4096,
     "maxResponseBytes": 524288,
     "forwardConditionalHeaders": false
   },

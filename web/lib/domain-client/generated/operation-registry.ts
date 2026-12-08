@@ -6599,7 +6599,7 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
       queryParams: [],
       requestMediaTypes: ['application/json'],
       requiresIdempotency: true,
-      maxRequestBytes: 2048,
+      maxRequestBytes: 4096,
       maxResponseBytes: 524288,
       responses: {
         ...COMMON_ERROR_RESPONSES,

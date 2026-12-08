@@ -3852,7 +3852,7 @@ export const DOMAIN_ALLOWLIST = [
     querySchema: null,
     requestBodyValidator: REQUEST_VALIDATORS.record_marketing_ad_qc,
     requestMediaTypes: ['application/json'],
-    maxRequestBytes: 2048,
+    maxRequestBytes: 4096,
     maxResponseBytes: 524288,
     requiresIdempotency: true,
     forwardConditionalHeaders: false,
