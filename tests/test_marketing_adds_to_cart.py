@@ -228,6 +228,20 @@ class AddsToCartReportTests(AddsToCartRoundFixtures):
         preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7), adds="")
         self.assertEqual(({(i["field"], i["code"]) for i in preview["issues"]}, confirmed),
                          ({("adds_to_cart", "missing_value")}, 409))
+    def test_an_adds_round_is_evaluated_by_cost_per_add_to_cart(self):
+        test_id, row = self.adds_round()
+        preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7))
+        self.assertEqual((preview["issues"], confirmed), ([], 200))
+        self.evaluate(row["id"])
+        evaluation = self.round_row(row["id"])["evaluation"]
+        self.assertEqual((evaluation["metric"], evaluation["qualified_asset_version_ids"], evaluation["all_assets_failed"]),
+                         ("cost_per_add_to_cart", [], False))
+        groups = [r for r in evaluation["results"] if r["kind"] == "group"]
+        self.assertTrue(groups)
+        for group in groups:
+            self.assertEqual(Decimal(group["totals"]["adds_to_cart"]), 28 * len(group["entry_ids"]))
+            self.assertEqual(Decimal(group["estimate"]), Decimal("3.25"))
+
 
 def twin(metric, field, **config):
     """Seven days, spend 10..16 and 4 or 5 of ``field`` a day: 91 spent for 31."""
@@ -255,20 +269,6 @@ def adds_inputs(adds=None):
 
 def by_id(result):
     return {r["id"]: r for r in result["results"]}
-
-    def test_an_adds_round_is_evaluated_by_cost_per_add_to_cart(self):
-        test_id, row = self.adds_round()
-        preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7))
-        self.assertEqual((preview["issues"], confirmed), ([], 200))
-        self.evaluate(row["id"])
-        evaluation = self.round_row(row["id"])["evaluation"]
-        self.assertEqual((evaluation["metric"], evaluation["qualified_asset_version_ids"], evaluation["all_assets_failed"]),
-                         ("cost_per_add_to_cart", [], False))
-        groups = [r for r in evaluation["results"] if r["kind"] == "group"]
-        self.assertTrue(groups)
-        for group in groups:
-            self.assertEqual(Decimal(group["totals"]["adds_to_cart"]), 28 * len(group["entry_ids"]))
-            self.assertEqual(Decimal(group["estimate"]), Decimal("3.25"))
 
 
 class AddsToCartJudgeTests(unittest.TestCase):
