@@ -40,3 +40,5 @@ ADR 0018 让新产品先有广告：用户读完产品就能看到广告草稿�
 ## 落地
 
 分块和依赖见 #245，逐步计划见[第 2 步实施计划](../superpowers/plans/2026-11-21-ads-first-step-2.md)。新画面在开关 `NEXT_PUBLIC_MARKETAI_ADS_FIRST` 后面。
+
+第 1、2 条之后由 [ADR 0020](0020-test-one-layer-at-a-time-and-qc-only.md) 修订，只对梯子测试：比什么不再由留下的广告决定，方案也由“开下一轮”按模板写一版；分块和依赖见 #313。
