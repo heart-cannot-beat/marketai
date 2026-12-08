@@ -1362,6 +1362,7 @@
   "error-fact_source_missing": "每条事实都必须引用原始来源。请先把新信息补充到产品详情中。",
   "error-fact_claim_unsupported": "认证、规格和价格类声明需要相关的来源证据，仅有产品名称是不够的。",
   "error-plan_evidence_invalid": "有角度引用了不存在的事实或推测。",
+  "error-metric_not_available": "每次加购成本只用在从广告想法开始的测试里，请改选每单成本、ROAS 或点击率。",
   "error-understanding_required": "请先起草或补全产品理解。",
   "error-facts_unconfirmed": "请确认产品事实及其来源。",
   "error-plan_not_ready": "请先确认产品理解并起草测试方案。",

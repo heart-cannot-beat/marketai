@@ -7639,7 +7639,7 @@ export interface components {
     };
     'DecisionRules-Input': {
       /** @enum {string} */
-      business_metric: 'cpa' | 'roas' | 'ctr';
+      business_metric: 'cpa' | 'roas' | 'ctr' | 'cost_per_add_to_cart';
       threshold: number | string;
       business_goal: string;
       evidence_requirements: string;
@@ -7649,7 +7649,7 @@ export interface components {
     };
     'DecisionRules-Output': {
       /** @enum {string} */
-      business_metric: 'cpa' | 'roas' | 'ctr';
+      business_metric: 'cpa' | 'roas' | 'ctr' | 'cost_per_add_to_cart';
       threshold: string;
       business_goal: string;
       evidence_requirements: string;
@@ -8146,6 +8146,7 @@ export interface components {
       min_clicks: number;
       /** @default 20 */
       min_purchases: number;
+      min_adds_to_cart?: number | null;
       /** @default 20 */
       min_spend: number | string;
       /** @default 0.05 */
@@ -8179,6 +8180,7 @@ export interface components {
       min_clicks: number;
       /** @default 20 */
       min_purchases: number;
+      min_adds_to_cart?: number | null;
       /** @default 20 */
       min_spend: string;
       /** @default 0.05 */

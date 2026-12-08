@@ -1,9 +1,20 @@
 import unittest
 from datetime import date
+from decimal import Decimal
 from types import SimpleNamespace
 
-from app.marketing import metrics
+from pydantic import ValidationError
+
+from app.adapters.persistence.database import tenant_session
+from app.marketing import ad_test_plans, metrics, planner, service, workflow
+from app.marketing.contracts import TestPlan as MarketingTestPlan  # as tests/test_marketing_test_quote.py does
 from app.marketing.service import digest  # sha256 of sorted-key JSON, as used for the digests below
+from app.marketing.workflow_contracts import EvaluationProtocol, MIN_ADDS_TO_CART, min_adds_to_cart
+from app.marketing.workflow_models import MarketingAdBindingRecord, MarketingRoundRecord
+from tests.test_marketing_test_progress import ProgressFixtures
+from tests.test_marketing_test_quote import ANSWERS, conditions, ideas_row, kept
+from tests.test_marketing_test_schedule import days
+from tests.test_marketing_workflow import MarketingWorkflowFixtures
 
 ATC = metrics.META_EXPORT["adds_to_cart"]
 SETTING = metrics.META_EXPORT["attribution_column"]
@@ -95,6 +106,125 @@ class AddsToCartReadingTests(unittest.TestCase):
         self.assertEqual((rows[0]["adds_to_cart"], mapping["adds_to_cart"], issues), ("4", "ATC (website)", []))
         issues = read(ADDS, upload(text, field_mapping={"add_to_carts": "ATC (website)"}))[2]
         self.assertIn({"row": 1, "field": "headers", "code": "unknown_mapping_field"}, issues)
+
+
+V1 = {"version": "marketing-eval-v1", "min_days": 7, "min_impressions": 1000, "min_clicks": 20, "min_purchases": 20,
+      "min_spend": "20", "alpha": "0.05", "attribution_lag_days": 8, "allocation": "equal_budget",
+      "max_spend_ratio": "2", "checkpoint": "end_of_window"}
+
+
+def adds_plan():
+    plan = ad_test_plans.build_plan(ideas_row(), kept("c1", "c3"), ANSWERS, conditions())
+    return plan.model_copy(update={"rules": plan.rules.model_copy(
+        update={"business_metric": "cost_per_add_to_cart", "threshold": Decimal("2.5")})})
+
+
+class AddsToCartRulesTests(unittest.TestCase):
+    def test_a_protocol_without_the_key_reads_and_dumps_as_before(self):
+        self.assertEqual(EvaluationProtocol().model_dump(mode="json"), V1)
+        read = EvaluationProtocol.model_validate(V1)
+        self.assertEqual((read.min_adds_to_cart, read.model_dump(mode="json"), min_adds_to_cart(V1)), (None, V1, 20))
+        self.assertEqual(MIN_ADDS_TO_CART, 20)
+
+    def test_min_adds_to_cart_is_kept_once_set(self):
+        self.assertEqual(EvaluationProtocol(min_adds_to_cart=30).model_dump(mode="json"), {**V1, "min_adds_to_cart": 30})
+        self.assertEqual(min_adds_to_cart({**V1, "min_adds_to_cart": 30}), 30)
+        for bad in (4, 1000001):
+            with self.assertRaises(ValidationError):
+                EvaluationProtocol(min_adds_to_cart=bad)
+
+    def test_a_plan_first_plan_is_refused_and_a_test_plan_is_not(self):
+        plan = adds_plan()
+        self.assertEqual(MarketingTestPlan.model_validate(plan.model_dump(mode="json")).rules.business_metric,
+                         "cost_per_add_to_cart")
+        row = SimpleNamespace(understanding_json=ad_test_plans.understanding(ideas_row()))
+        for confirming in (False, True):
+            with self.assertRaises(service.MarketingError) as caught:
+                service.validate_plan(row, plan, confirming=confirming)
+            self.assertEqual((caught.exception.code, caught.exception.status), ("metric_not_available", 422))
+        ad_test_plans.check_plan(ideas_row(), plan)  # a test project's plan may use it
+
+    def test_the_planner_is_still_offered_three_metrics(self):
+        for competitor in (False, True):
+            schema = planner.planner_plan_schema(competitor=competitor)
+            self.assertEqual(schema["$defs"]["DecisionRules"]["properties"]["business_metric"]["enum"],
+                             ["cpa", "roas", "ctr"])
+
+
+class AddsToCartPlanFirstTests(MarketingWorkflowFixtures):
+    def test_a_plan_first_project_cannot_save_or_confirm_the_metric(self):
+        project = self.drafted()
+        plan = {**project["plan"], "rules": {**project["plan"]["rules"], "business_metric": "cost_per_add_to_cart"}}
+        for command in ("save_plan", "confirm_plan"):
+            response = self.edit(project, command, plan=plan)
+            self.assertEqual((response.status_code, response.json().get("code")), (422, "metric_not_available"),
+                             response.text)
+        self.assertEqual(self.read(project)["revision"], project["revision"])
+
+    def test_a_round_frozen_without_the_key_replays_and_reads_as_before(self):
+        project = self.confirmed()
+        row = self.start_round(project)
+        self.assertNotIn("min_adds_to_cart", row["snapshot"]["protocol"])
+        self.assertEqual(self.start_round(project)["id"], row["id"])
+        response = self.client.post(f"/api/v1/marketing/projects/{project['id']}/rounds",
+                                    headers=self.headers(project["revision"]), json={
+            "start_date": "2025-01-01", "end_date": "2025-01-07", "account_timezone": "UTC", "execution_mode": "mock",
+            "protocol": {"min_days": 7, "min_impressions": 1000, "min_clicks": 20, "min_purchases": 20,
+                         "min_spend": "20", "min_adds_to_cart": 30}})
+        self.assertEqual((response.status_code, response.json().get("code")), (409, "round_already_frozen"), response.text)
+
+
+class AddsToCartRoundFixtures(ProgressFixtures):
+    def adds_round(self) -> tuple[str, dict]:
+        """bound_test()'s round with its snapshot judging by cost per add to cart: threshold "7.5", "1d_click"."""
+        test_id, row = self.bound_test()
+        with tenant_session(self.context) as session:
+            record = session.get(MarketingRoundRecord, row["id"])
+            snapshot = {**record.snapshot_json, "attribution_window": "1d_click"}
+            plan = {**snapshot["plan"], "rules": {**snapshot["plan"]["rules"], "business_metric": "cost_per_add_to_cart",
+                                                  "threshold": "7.5"}}
+            record.snapshot_json = {**snapshot, "plan": plan, "plan_hash": digest(plan)}
+        return test_id, self.round_row(row["id"])
+
+    def adds_report(self, test_id, round_id, report_days, adds="4", *, adds_column="Adds to cart",
+                    attribution="1-day click") -> tuple[dict, int]:
+        """One row per day and bound Meta ad (spend 10 + the day's index), then the test's own report preview and
+        confirm with attribution_window "1d_click" and a customer file; (the preview's JSON, confirm's status)."""
+        row = self.round_row(round_id)
+        header = "Day,Ad ID,Amount spent (USD),Impressions,Link clicks" + (f",{adds_column}" if adds_column else "")
+        header += f",{SETTING}" if attribution is not None else ""
+        text = header + "\n" + "".join(
+            f"{day},{b['ad_id']},{10 + index},10000,100" + (f",{adds}" if adds_column else "")
+            + (f",{attribution}" if attribution is not None else "") + "\n"
+            for index, day in enumerate(report_days) for b in row["bindings"])
+        body = self.csv(row, csv_text=text, attribution_window="1d_click")
+        path = f"/api/v1/marketing/tests/{test_id}/rounds/{round_id}/report"
+        preview = self.client.post(f"{path}/preview", headers=self.headers(row["revision"]),
+                                   json={**body, "source_mode": "customer_file"})
+        self.assertEqual(preview.status_code, 201, preview.text)
+        confirmed = self.client.post(f"{path}/confirm", headers=self.headers(int(preview.headers["etag"].strip('"'))),
+                                     json={"batch_id": preview.json()["id"]})
+        return preview.json(), confirmed.status_code
+
+
+class AddsToCartReportTests(AddsToCartRoundFixtures):
+    def test_a_seven_day_export_is_refused_on_an_adds_round(self):
+        test_id, row = self.adds_round()
+        preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7),
+                                              attribution="7-day click or 1-day view")
+        self.assertEqual(({i["code"] for i in preview["issues"]}, preview["issues"][0]["params"], confirmed),
+                         ({"row_attribution_mismatch"}, {"expected": "1-day click", "found": "7-day click or 1-day view"}, 409))
+        preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7))
+        self.assertEqual((preview["issues"], confirmed), ([], 200))
+
+    def test_a_report_without_adds_or_with_an_empty_cell_is_refused(self):
+        test_id, row = self.adds_round()
+        preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7), adds_column=None)
+        self.assertEqual(({k: preview["issues"][0][k] for k in ("row", "field", "code")}, confirmed),
+                         ({"row": 1, "field": "adds_to_cart", "code": "required_column_missing"}, 409))
+        preview, confirmed = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7), adds="")
+        self.assertEqual(({(i["field"], i["code"]) for i in preview["issues"]}, confirmed),
+                         ({("adds_to_cart", "missing_value")}, 409))
 
 
 if __name__ == "__main__":

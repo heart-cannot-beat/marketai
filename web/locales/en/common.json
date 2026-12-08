@@ -1362,6 +1362,7 @@
   "error-fact_source_missing": "Each fact must cite the original source. Add new information to the product details first.",
   "error-fact_claim_unsupported": "Certification, specification and price claims need relevant source evidence; the product name alone is insufficient.",
   "error-plan_evidence_invalid": "An angle cites a fact or inference that does not exist.",
+  "error-metric_not_available": "Cost per add to cart is only used in tests started from ad ideas. Choose cost per purchase, ROAS or CTR.",
   "error-understanding_required": "Draft or complete the product understanding first.",
   "error-facts_unconfirmed": "Confirm the product facts and their sources.",
   "error-plan_not_ready": "Confirm the product understanding and draft a test plan first.",

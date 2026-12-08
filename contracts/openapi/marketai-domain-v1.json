@@ -28167,7 +28167,8 @@
             "enum": [
               "cpa",
               "roas",
-              "ctr"
+              "ctr",
+              "cost_per_add_to_cart"
             ]
           },
           "threshold": {
@@ -28226,7 +28227,8 @@
             "enum": [
               "cpa",
               "roas",
-              "ctr"
+              "ctr",
+              "cost_per_add_to_cart"
             ]
           },
           "threshold": {
@@ -30256,6 +30258,18 @@
             "minimum": 5.0,
             "default": 20
           },
+          "min_adds_to_cart": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "min_spend": {
             "anyOf": [
               {
@@ -30348,6 +30362,18 @@
             "maximum": 1000000.0,
             "minimum": 5.0,
             "default": 20
+          },
+          "min_adds_to_cart": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "min_spend": {
             "type": "string",
