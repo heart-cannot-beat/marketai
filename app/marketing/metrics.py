@@ -11,6 +11,14 @@ from .workflow import scoped, active_batches, audit, round_bindings
 from .workflow_models import MarketingMetricBatchRecord as Batch
 from app.adapters.persistence.models import new_id
 
+#: Meta's own export strings for the add-to-cart rounds (#316), in this one place. Checked against a real
+#: export header kept outside the repository (``data/``); change them only here.
+META_EXPORT = {
+    "adds_to_cart": ("Adds to cart", "Website adds to cart"),
+    "attribution_column": "Attribution setting",
+    "attribution_values": {"1d_click": ("1-day click",), "7d_click_1d_view": ("7-day click or 1-day view",)},
+}
+
 ALIASES = {
     "date": ("date", "Day", "Reporting starts"),
     "ad_id": ("ad_id", "Ad ID"),
@@ -19,6 +27,7 @@ ALIASES = {
     "clicks": ("clicks", "Link clicks"),
     "purchases": ("purchases", "Website purchases", "Purchases"),
     "purchase_value": ("purchase_value", "Website purchases conversion value", "Purchases conversion value"),
+    "adds_to_cart": ("adds_to_cart", *META_EXPORT["adds_to_cart"]),
 }
 
 #: Every preflight issue code and the params it carries (#255). An issue is
@@ -62,7 +71,7 @@ ISSUE_PARAMS = {
 }
 #: The ``field`` an issue points at: a metric key or one of the file-level parts.
 ISSUE_FIELDS = ("date", "ad_id", "spend", "impressions", "clicks", "purchases", "purchase_value",
-                "context", "source_mode", "ad_account_id", "headers", "file", "row", "currency",
+                "adds_to_cart", "context", "source_mode", "ad_account_id", "headers", "file", "row", "currency",
                 "attribution_window", "replacement")
 MAX_DAILY_ROWS = 5000
 
@@ -144,7 +153,13 @@ def read_rows(row, body, bindings, issue):
         if not fields or len(set(fields)) != len(fields) or len(fields) > 100:
             issue(1, "headers", "invalid_headers")
         mapping = {}
+        metric = row.snapshot_json["plan"]["rules"]["business_metric"]
+        # Only an add-to-cart round reads the add-to-cart column and Meta's attribution setting (#316).
+        adds_round = metric == "cost_per_add_to_cart"
+        known = ALIASES.keys() if adds_round else ALIASES.keys() - {"adds_to_cart"}
         for key, aliases in ALIASES.items():
+            if key not in known:
+                continue
             if key == 'spend':
                 aliases = ('spend', 'Amount spent', f'Amount spent ({body.currency})')
             candidates = [f for f in fields if f in aliases]
@@ -157,7 +172,7 @@ def read_rows(row, body, bindings, issue):
                 mapping[key] = candidates[0]
             elif len(candidates) > 1:
                 issue(1, key, "ambiguous_column_mapping", columns=candidates)
-        if set(body.field_mapping) - ALIASES.keys():
+        if set(body.field_mapping) - known:
             issue(1, "headers", "unknown_mapping_field")
         if len(set(mapping.values())) != len(mapping):
             issue(1, "headers", "reused_column_mapping")
@@ -165,8 +180,12 @@ def read_rows(row, body, bindings, issue):
             currency_suffix = re.search(r'\(([A-Z]{3})\)$', mapping.get(key, ''))
             if currency_suffix and currency_suffix.group(1) != body.currency:
                 issue(1, key, 'column_currency_mismatch', expected=body.currency, found=currency_suffix.group(1))
-        metric = row.snapshot_json["plan"]["rules"]["business_metric"]
         required = {"date", "ad_id", "spend", "impressions", "clicks"}
+        if adds_round:
+            required.add("adds_to_cart")
+            window = row.snapshot_json["attribution_window"]
+            expected_setting = META_EXPORT["attribution_values"].get(window, (window,))
+            accepted_settings = {v.lower() for v in expected_setting}
         if metric in ("cpa", "roas"):
             required.add("purchases")
         if metric == "roas":
@@ -188,6 +207,11 @@ def read_rows(row, body, bindings, issue):
             reported_attribution = record.get('attribution_window', '').strip()
             if reported_attribution and reported_attribution != body.attribution_window:
                 issue(number, 'attribution_window', 'row_attribution_mismatch', expected=body.attribution_window, found=reported_attribution)
+            if adds_round:
+                found_setting = str(record.get(META_EXPORT["attribution_column"], "")).strip()
+                if found_setting and found_setting.lower() not in accepted_settings:
+                    issue(number, 'attribution_window', 'row_attribution_mismatch',
+                          expected=expected_setting[0], found=found_setting)
             ad = values.get("ad_id", "")
             if ad not in bindings:
                 issue(number, "ad_id", "unbound_ad")
@@ -205,7 +229,7 @@ def read_rows(row, body, bindings, issue):
                 issue(number, "ad_id", "duplicate_ad_day")
             seen.add(key)
             item = {"date": str(day), "ad_id": ad, "entry_id": bindings[ad].entry_id if ad in bindings else None}
-            for field in ("spend", "impressions", "clicks", "purchases", "purchase_value"):
+            for field in ("spend", "impressions", "clicks", "purchases", "purchase_value") + (("adds_to_cart",) if adds_round else ()):
                 value = values.get(field, "")
                 if not value:
                     item[field] = None

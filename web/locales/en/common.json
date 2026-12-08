@@ -850,6 +850,7 @@
   "marketing-issue-field-clicks": "Link clicks",
   "marketing-issue-field-purchases": "Purchases",
   "marketing-issue-field-purchase_value": "Purchase value",
+  "marketing-issue-field-adds_to_cart": "Adds to cart",
   "marketing-issue-field-context": "Reporting context",
   "marketing-issue-field-source_mode": "Data source",
   "marketing-issue-field-ad_account_id": "Ad account",

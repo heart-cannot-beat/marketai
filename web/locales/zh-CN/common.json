@@ -850,6 +850,7 @@
   "marketing-issue-field-clicks": "链接点击量",
   "marketing-issue-field-purchases": "购买次数",
   "marketing-issue-field-purchase_value": "购买金额",
+  "marketing-issue-field-adds_to_cart": "加购",
   "marketing-issue-field-context": "报表设置",
   "marketing-issue-field-source_mode": "数据来源",
   "marketing-issue-field-ad_account_id": "广告账户",
