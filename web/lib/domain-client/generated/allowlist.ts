@@ -3187,6 +3187,20 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: false,
   },
   {
+    operationId: 'list_marketing_ideas_qc',
+    method: 'GET',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/ideas/:project_id/qc',
+    fastapiPathTemplate: '/api/v1/marketing/ideas/{project_id}/qc',
+    pathParams: ['project_id'],
+    querySchema: null,
+    requestBodyValidator: null,
+    requestMediaTypes: [],
+    maxRequestBytes: 0,
+    maxResponseBytes: 524288,
+    requiresIdempotency: false,
+    forwardConditionalHeaders: false,
+  },
+  {
     operationId: 'list_marketing_projects',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/projects',
@@ -3825,6 +3839,22 @@ export const DOMAIN_ALLOWLIST = [
     maxRequestBytes: 0,
     maxResponseBytes: 131072,
     requiresIdempotency: false,
+    forwardConditionalHeaders: false,
+  },
+  {
+    operationId: 'record_marketing_ad_qc',
+    method: 'POST',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/ideas/:project_id/ads/:asset_version_id/qc',
+    fastapiPathTemplate:
+      '/api/v1/marketing/ideas/{project_id}/ads/{asset_version_id}/qc',
+    pathParams: ['project_id', 'asset_version_id'],
+    querySchema: null,
+    requestBodyValidator: REQUEST_VALIDATORS.record_marketing_ad_qc,
+    requestMediaTypes: ['application/json'],
+    maxRequestBytes: 2048,
+    maxResponseBytes: 524288,
+    requiresIdempotency: true,
     forwardConditionalHeaders: false,
   },
   {

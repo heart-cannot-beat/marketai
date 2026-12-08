@@ -2610,6 +2610,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/ideas/{project_id}/ads/{asset_version_id}/qc': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Record Ad Qc
+     * @description Pass an ad, or reject it with reasons; each record is appended and audited.
+     */
+    post: operations['record_marketing_ad_qc'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/ideas/{project_id}/checks': {
     parameters: {
       query?: never;
@@ -2868,6 +2888,26 @@ export interface paths {
      * @description Draft the product understanding, or the ideas from it; no fact needs checking first (ADR 0018, #190).
      */
     post: operations['start_marketing_ideas_planning'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/marketing/ideas/{project_id}/qc': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Ideas Qc
+     * @description Each ad of these ideas with its latest QC state, and the counts.
+     */
+    get: operations['list_marketing_ideas_qc'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -9628,6 +9668,23 @@ export interface components {
       updated_at: string;
       first_batch?: components['schemas']['FirstBatchSummary'] | null;
     };
+    IdeasQc: {
+      project_id: string;
+      ads: components['schemas']['IdeasQcAd'][];
+      passed_count: number;
+      rejected_count: number;
+      unchecked_count: number;
+      passed_claim_count: number;
+    };
+    IdeasQcAd: {
+      asset_version_id: string;
+      /** @enum {string} */
+      state: 'unchecked' | 'passed' | 'rejected';
+      reasons: string[];
+      note: string;
+      actor_id?: string | null;
+      recorded_at?: string | null;
+    };
     /**
      * @description The product understanding of ads-first ideas: the plan-first ``Understanding`` and the claims the AI
      *     read without a source (#224). The plan-first document is unchanged; this list is optional, so an
@@ -12079,6 +12136,14 @@ export interface components {
       uncertain_targets?: string[];
       /** @default  */
       operator_note: string;
+    };
+    /** @description One QC decision on an ad: passed, or rejected with reasons. Records are append-only (#315). */
+    RecordAdQc: {
+      /** @enum {string} */
+      decision: 'passed' | 'rejected';
+      reasons: string[];
+      /** @default  */
+      note: string;
     };
     /**
      * @description Something that ran differently from the plan for these ads of the round's package (design §5.7).
@@ -18995,6 +19060,44 @@ export interface operations {
       };
     };
   };
+  record_marketing_ad_qc: {
+    parameters: {
+      query?: never;
+      header: {
+        'Idempotency-Key': string;
+      };
+      path: {
+        project_id: string;
+        asset_version_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RecordAdQc'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['IdeasQc'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
   start_marketing_ideas_checks: {
     parameters: {
       query?: never;
@@ -19423,6 +19526,37 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['IdeasCallSummary'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  list_marketing_ideas_qc: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['IdeasQc'];
         };
       };
       /** @description Validation Error */

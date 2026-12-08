@@ -5529,6 +5529,33 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
+    'list_marketing_ideas_qc',
+    {
+      operationId: 'list_marketing_ideas_qc',
+      method: 'GET',
+      pathTemplate: '/api/v1/marketing/ideas/{project_id}/qc',
+      pathParams: ['project_id'],
+      queryParams: [],
+      requestMediaTypes: [],
+      requiresIdempotency: false,
+      maxRequestBytes: 0,
+      maxResponseBytes: 524288,
+      responses: {
+        ...COMMON_ERROR_RESPONSES,
+        200: {
+          mediaTypes: ['application/json'],
+          body: { validatorId: 'list_marketing_ideas_qc_200' },
+          locationShapes: [],
+        },
+        422: {
+          mediaTypes: ['application/problem+json'],
+          body: { validatorId: 'problem_details' },
+          locationShapes: [],
+        },
+      },
+    },
+  ],
+  [
     'list_marketing_projects',
     {
       operationId: 'list_marketing_projects',
@@ -6551,6 +6578,34 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
         200: {
           mediaTypes: ['application/json'],
           body: { validatorId: 'reconcile_library_command_outcome_200' },
+          locationShapes: [],
+        },
+        422: {
+          mediaTypes: ['application/problem+json'],
+          body: { validatorId: 'problem_details' },
+          locationShapes: [],
+        },
+      },
+    },
+  ],
+  [
+    'record_marketing_ad_qc',
+    {
+      operationId: 'record_marketing_ad_qc',
+      method: 'POST',
+      pathTemplate:
+        '/api/v1/marketing/ideas/{project_id}/ads/{asset_version_id}/qc',
+      pathParams: ['project_id', 'asset_version_id'],
+      queryParams: [],
+      requestMediaTypes: ['application/json'],
+      requiresIdempotency: true,
+      maxRequestBytes: 2048,
+      maxResponseBytes: 524288,
+      responses: {
+        ...COMMON_ERROR_RESPONSES,
+        200: {
+          mediaTypes: ['application/json'],
+          body: { validatorId: 'record_marketing_ad_qc_200' },
           locationShapes: [],
         },
         422: {

@@ -1475,6 +1475,13 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: false,
   },
   {
+    operationId: 'list_marketing_ideas_qc',
+    method: 'GET',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/ideas/:project_id/qc',
+    pathParams: ['project_id'],
+    requiresIdempotency: false,
+  },
+  {
     operationId: 'list_marketing_projects',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/projects',
@@ -1757,6 +1764,14 @@ export const BFF_ROUTES: readonly BffRoute[] = [
       '/api/domain/v1/w/:slug/library/command-outcomes/:command_identity/reconcile',
     pathParams: ['command_identity'],
     requiresIdempotency: false,
+  },
+  {
+    operationId: 'record_marketing_ad_qc',
+    method: 'POST',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/ideas/:project_id/ads/:asset_version_id/qc',
+    pathParams: ['project_id', 'asset_version_id'],
+    requiresIdempotency: true,
   },
   {
     operationId: 'record_marketing_test_deviation',

@@ -1406,6 +1406,12 @@ export type DomainOperationMap = {
     requestBody: never;
     successResponses: { 200: components['schemas']['IdeasProjectPage'] };
   };
+  list_marketing_ideas_qc: {
+    pathParams: { project_id: string };
+    queryParams: Record<string, never>;
+    requestBody: never;
+    successResponses: { 200: components['schemas']['IdeasQc'] };
+  };
   list_marketing_projects: {
     pathParams: Record<string, never>;
     queryParams: { limit?: string; cursor?: string; q?: string };
@@ -1673,6 +1679,12 @@ export type DomainOperationMap = {
         | components['schemas']['LibraryCommandReconciliationRequired']
         | components['schemas']['LibraryCommandNotApplied'];
     };
+  };
+  record_marketing_ad_qc: {
+    pathParams: { project_id: string; asset_version_id: string };
+    queryParams: Record<string, never>;
+    requestBody: components['schemas']['RecordAdQc'];
+    successResponses: { 200: components['schemas']['IdeasQc'] };
   };
   record_marketing_test_deviation: {
     pathParams: { test_id: string; round_id: string };

@@ -137,6 +137,8 @@ describe('DomainGateway operation coverage', () => {
     // `suggest_marketing_test_bindings`, `confirm_marketing_test_bindings` (#252).
     // 279 -> 281: after the checks, the kept ads' reviews and ad package, or cancelling the test
     // `complete_marketing_test_start`, `cancel_marketing_test` (#250).
-    expect(DOMAIN_ALLOWLIST.length).toBe(281);
+    // 281 -> 283: ad QC marks
+    // `list_marketing_ideas_qc`, `record_marketing_ad_qc` (#315).
+    expect(DOMAIN_ALLOWLIST.length).toBe(283);
   });
 });

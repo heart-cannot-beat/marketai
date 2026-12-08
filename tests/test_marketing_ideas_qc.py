@@ -195,3 +195,65 @@ class IdeasQcServiceTests(IdeasQcFixtures):
             shown = ideas_qc.qc_dict(session, self.context, row)
             # Three passed ads over two claims; the third claim has no passed ad.
             self.assertEqual((shown["passed_count"], shown["passed_claim_count"]), (3, 2))
+
+
+class IdeasQcApiTests(IdeasQcFixtures):
+    def qc(self, project_id, ad, decision, reasons=(), note="", key=None):
+        return self.client.post(f"/api/v1/marketing/ideas/{project_id}/ads/{ad}/qc",
+            json={"decision": decision, "reasons": list(reasons), "note": note},
+            headers={"Idempotency-Key": key or uuid4().hex})
+
+    def test_marking_returns_the_qc_list(self):
+        body = self.ideas_create().json()
+        ad = self.plant_ad(body["id"])
+        marked = self.qc(body["id"], ad, "rejected", ["text_wrong"])
+        self.assertEqual(marked.status_code, 200, marked.text)
+        self.assertEqual([(a["asset_version_id"], a["state"], a["reasons"]) for a in marked.json()["ads"]],
+                         [(ad, "rejected", ["text_wrong"])])
+        self.assertIn("ETag", marked.headers)
+        self.assertNotIn("Location", marked.headers)
+        read = self.client.get(f"/api/v1/marketing/ideas/{body['id']}/qc")
+        self.assertEqual(read.json()["rejected_count"], 1)
+        self.assertIn("ETag", read.headers)
+        self.assertNotIn("Location", read.headers)
+
+    def test_the_ideas_response_is_unchanged(self):
+        body = self.ideas_create().json()
+        ad = self.plant_ad(body["id"])
+        self.assertEqual(self.qc(body["id"], ad, "rejected", ["unusable"]).status_code, 200)
+        shown = self.client.get(f"/api/v1/marketing/ideas/{body['id']}").json()
+        self.assertEqual(len(shown["ads"]), 1)
+        for key in shown["ads"][0]:
+            self.assertNotIn("qc", key)
+        for key in shown:
+            self.assertNotIn("qc", key)
+
+    @mock.patch("app.marketing.ideas_export.ad_status", return_value=DRAFT)
+    def test_replaying_an_old_mark_does_not_undo_a_later_one(self, _status):
+        body = self.ideas_create().json()
+        ad = self.plant_ad(body["id"])
+        first = uuid4().hex
+        self.assertEqual(self.qc(body["id"], ad, "passed", key=first).status_code, 200)
+        self.assertEqual(self.qc(body["id"], ad, "rejected", ["unusable"]).status_code, 200)
+        replayed = self.qc(body["id"], ad, "passed", key=first)
+        self.assertEqual(replayed.status_code, 200, replayed.text)
+        self.assertEqual([a["state"] for a in replayed.json()["ads"]], ["rejected"])
+        with tenant_session(self.context) as session:
+            events = session.scalars(select(AuditEventRecord).where(
+                AuditEventRecord.event_type == "marketing.ad_qc_recorded",
+                AuditEventRecord.resource_id == body["id"])).all()
+            self.assertEqual(len(events), 2)
+
+    def test_another_workspace_cannot_read_or_mark(self):
+        body = self.ideas_create().json()
+        ad = self.plant_ad(body["id"])
+        mine = self.context
+        self.context = self._make_context()
+        read = self.client.get(f"/api/v1/marketing/ideas/{body['id']}/qc")
+        self.assertEqual((read.status_code, read.json()["code"]), (404, "marketing_project_not_found"))
+        refused = self.qc(body["id"], ad, "rejected", ["unusable"])
+        self.assertEqual((refused.status_code, refused.json()["code"]), (404, "marketing_project_not_found"))
+        self.context = mine
+        with tenant_session(self.context) as session:
+            self.assertEqual(session.scalars(select(MarketingAdQcMarkRecord).where(
+                MarketingAdQcMarkRecord.project_id == body["id"])).all(), [])

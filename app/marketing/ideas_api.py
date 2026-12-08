@@ -15,11 +15,11 @@ from app.platform.etag import extract_if_match, set_etag
 from app.platform.http_identity import request_tenant_context
 from app.platform.pagination import InvalidCursorError, decode_cursor, encode_cursor
 from app.platform.tenancy import TenantContext
-from . import ideas, service
+from . import ideas, ideas_qc, service
 from .ideas_contracts import (AddIdeasPhoto, CreateIdeas, CreateIdeasImageEdit, DownloadIdeas, EditIdeasClaim,
                               EditIdeasCopy, EditIdeasUnderstanding, IdeasCallSummary, IdeasChecksQuote, IdeasDownload, IdeasFeedbackDraft,
-                              IdeasGenerationDrafts, IdeasPhotoDownloadGrant, IdeasProjectDetail, IdeasProjectPage,
-                              PlaceIdeasUpload, PrepareIdeasFeedback, PrepareIdeasGeneration, SetKept, StartIdeasChecks,
+                              IdeasGenerationDrafts, IdeasPhotoDownloadGrant, IdeasProjectDetail, IdeasProjectPage, IdeasQc,
+                              PlaceIdeasUpload, PrepareIdeasFeedback, PrepareIdeasGeneration, RecordAdQc, SetKept, StartIdeasChecks,
                               StartIdeasPlanning, VerifyIdeas)
 from .models import MarketingProjectRecord, PlanningCallRecord
 
@@ -86,6 +86,31 @@ def set_ad_kept(project_id: str, asset_version_id: str, body: SetKept, request: 
                                 lambda s, resource: ideas.get_ideas_project(s, ctx, resource))
         set_etag(response, row.revision)
         return ideas.ideas_dict(session, ctx, row)
+
+
+@router.get("/{project_id}/qc", operation_id="list_marketing_ideas_qc", response_model=IdeasQc)
+def list_ideas_qc(project_id: str, response: Response, ctx: TenantContext = Depends(request_tenant_context)):
+    """Each ad of these ideas with its latest QC state, and the counts."""
+    with tenant_session(ctx) as session:
+        row = ideas.get_ideas_project(session, ctx, project_id)
+        set_etag(response, row.revision)
+        return ideas_qc.qc_dict(session, ctx, row)
+
+
+@router.post("/{project_id}/ads/{asset_version_id}/qc", operation_id="record_marketing_ad_qc", response_model=IdeasQc,
+             openapi_extra={"x-marketai-idempotent": True})
+def record_ad_qc(project_id: str, asset_version_id: str, body: RecordAdQc, request: Request, response: Response,
+                 ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key)):
+    """Pass an ad, or reject it with reasons; each record is appended and audited."""
+    def record(s):
+        row = ideas.get_ideas_project(s, ctx, project_id)
+        ideas_qc.record(s, ctx, row, asset_version_id, body.decision, body.reasons, body.note)
+        return row
+    with tenant_session(ctx) as session:
+        row = _resource_command(session, ctx, request, key, "marketing.ideas.qc", body.model_dump(mode="json"), record,
+                                lambda s, resource: ideas.get_ideas_project(s, ctx, resource))
+        set_etag(response, row.revision)
+        return ideas_qc.qc_dict(session, ctx, row)
 
 
 @router.post("/{project_id}/planning", operation_id="start_marketing_ideas_planning", response_model=IdeasCallSummary,
