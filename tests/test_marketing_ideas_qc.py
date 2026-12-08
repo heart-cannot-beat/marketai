@@ -217,16 +217,30 @@ class IdeasQcApiTests(IdeasQcFixtures):
         self.assertIn("ETag", read.headers)
         self.assertNotIn("Location", read.headers)
 
+    TOP_KEYS = {"ad_language", "ads", "audience_confirmed", "first_batch", "id", "ideas", "image_edits", "latest_call",
+                "logos", "market", "pending", "photos", "product_id", "revision", "state", "understanding"}
+    AD_KEYS = {"angle_id", "appearance_confirmed", "asset_version_id", "check", "cited_fact_ids", "combination_id",
+               "created_at", "expression_id", "kept", "origin", "photo_ids", "reasons", "source_asset_version_id",
+               "status", "used_product_photo"}
+
     def test_the_ideas_response_is_unchanged(self):
         body = self.ideas_create().json()
         ad = self.plant_ad(body["id"])
+        path = f"/api/v1/marketing/ideas/{body['id']}"
+        before = self.client.get(path).json()
+        self.assertEqual(set(before), self.TOP_KEYS)
+        self.assertEqual(set(before["ads"][0]), self.AD_KEYS)
         self.assertEqual(self.qc(body["id"], ad, "rejected", ["unusable"]).status_code, 200)
-        shown = self.client.get(f"/api/v1/marketing/ideas/{body['id']}").json()
-        self.assertEqual(len(shown["ads"]), 1)
-        for key in shown["ads"][0]:
-            self.assertNotIn("qc", key)
-        for key in shown:
-            self.assertNotIn("qc", key)
+        after = self.client.get(path).json()
+        self.assertEqual(set(after), self.TOP_KEYS)
+        self.assertEqual(set(after["ads"][0]), self.AD_KEYS)
+        self.assertEqual(after, before)
+
+    def test_a_rejection_without_a_reason_is_refused_with_its_code(self):
+        body = self.ideas_create().json()
+        ad = self.plant_ad(body["id"])
+        refused = self.qc(body["id"], ad, "rejected")
+        self.assertEqual((refused.status_code, refused.json()["code"]), (422, "qc_reasons_required"))
 
     @mock.patch("app.marketing.ideas_export.ad_status", return_value=DRAFT)
     def test_replaying_an_old_mark_does_not_undo_a_later_one(self, _status):
