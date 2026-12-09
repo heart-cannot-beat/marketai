@@ -283,3 +283,42 @@ def outcomes(inputs: dict, result: dict) -> dict | None:
             "why_not_separated": why_not_separated(protocol, result["relative_status"], found),
             "limitations": result["limitations"], "groups": groups,
             "top_two": [g["id"].removeprefix("group:") for g in estimated[:2]]}
+
+
+def next_steps(latest: dict) -> tuple[list[str], str | None]:
+    """What may follow the latest round, and which step is recommended."""
+    if latest["state"] == "closed":
+        return [], None
+    if latest["result"] is None or not latest["current"]:
+        return ["end"], None
+    compares = latest["compares"]
+    if compares == "elements":
+        return ["elements", "end"], None
+    if latest["result"] == "winner":
+        step = {"claims": "expressions", "expressions": "elements"}[compares]
+        return [step, "end"], step
+    steps = []
+    if len(latest["top_two"]) == 2:
+        steps.append("rerun_top_two")
+    if compares == "claims":
+        steps.append("new_claims")
+    steps.append("end")
+    return steps, None
+
+
+def standing(rounds: list[dict]) -> dict:
+    """What the whole test has found so far: orders-passed groups, else the latest winner's groups."""
+    def stamped(row: dict, group: dict) -> dict:
+        return {**group, "round_id": row["id"], "ordinal": row["ordinal"]}
+
+    passed = [stamped(row, g) for row in rounds if row["compares"] == "elements" and row["result"] is not None
+              for g in row["groups"] if g["goal"] == "meets_goal"]
+    if passed:
+        passed.sort(key=lambda g: (Decimal(g["estimate"]), g["ordinal"]))
+        return {"kind": "passed_by_orders", "metric": "cpa", "groups": passed}
+    winners = [row for row in rounds if row["compares"] in ("claims", "expressions") and row["result"] == "winner"]
+    if winners:
+        row = max(winners, key=lambda r: r["ordinal"])
+        return {"kind": "leading", "metric": row["metric"],
+                "groups": [stamped(row, g) for g in row["groups"] if g["outcome"] == "won"]}
+    return {"kind": "none", "metric": None, "groups": []}

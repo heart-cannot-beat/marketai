@@ -357,3 +357,61 @@ class LadderOutcomeTests(unittest.TestCase):
                           ("c", "not_yet", "not_clear", "8", 12)])
         self.assertEqual(found["result"], "passed")
         self.assertEqual(orders("uncertain")["result"], "none_passed")
+
+
+def judged_round(ordinal, compares, result, *, top_two=("g1", "g2"), current=True, state="evaluated", groups=(),
+                 metric="cost_per_add_to_cart"):
+    return {"id": f"r{ordinal}", "ordinal": ordinal, "state": state, "compares": compares, "metric": metric,
+            "result": result, "current": current, "top_two": list(top_two), "groups": list(groups)}
+
+
+def card(gid, outcome, *, goal=None, estimate="1.0"):
+    return {"id": gid, "outcome": outcome, "goal": goal, "estimate": estimate}
+
+
+class LadderNextStepTests(unittest.TestCase):
+    def test_what_can_follow_a_round(self):
+        for latest, expected in (
+                (judged_round(1, "claims", "winner"), (["expressions", "end"], "expressions")),
+                (judged_round(2, "expressions", "winner"), (["elements", "end"], "elements")),
+                (judged_round(1, "claims", "no_conclusion"), (["rerun_top_two", "new_claims", "end"], None)),
+                (judged_round(2, "expressions", "no_conclusion"), (["rerun_top_two", "end"], None)),
+                (judged_round(3, "elements", "passed", metric="cpa"), (["elements", "end"], None)),
+                (judged_round(3, "elements", "none_passed", metric="cpa"), (["elements", "end"], None)),
+                (judged_round(1, "claims", "no_conclusion", top_two=["g1"]), (["new_claims", "end"], None)),
+                (judged_round(1, "claims", None, top_two=[]), (["end"], None)),
+                (judged_round(1, "claims", "winner", current=False), (["end"], None)),
+                (judged_round(1, "claims", "winner", state="closed"), ([], None))):
+            with self.subTest(latest=latest):
+                self.assertEqual(ladder.next_steps(latest), expected)
+
+    def test_groups_passed_by_orders_in_any_elements_round_stand_cheapest_first(self):
+        rounds = [judged_round(1, "claims", "winner", groups=[card("g1", "won")]),
+                  judged_round(2, "expressions", "winner", groups=[card("e1", "won")]),
+                  judged_round(3, "elements", "passed", metric="cpa", groups=[
+                      card("x1", "retry_later", goal="meets_goal", estimate="35.0"),
+                      card("x2", "retry_later", goal="misses_goal", estimate="20.0")]),
+                  judged_round(4, "elements", "passed", metric="cpa", groups=[
+                      card("y1", "retry_later", goal="meets_goal", estimate="30.0")])]
+        found = ladder.standing(rounds)
+        self.assertEqual((found["kind"], found["metric"]), ("passed_by_orders", "cpa"))
+        self.assertEqual([(g["id"], g["round_id"], g["ordinal"]) for g in found["groups"]],
+                         [("y1", "r4", 4), ("x1", "r3", 3)])
+
+    def test_without_orders_the_latest_winner_by_adds_leads(self):
+        def rounds(second):
+            return [judged_round(1, "claims", "winner", groups=[card("g1", "won"), card("g2", "lost")]),
+                    judged_round(2, "expressions", second, groups=[card("e1", "lost"), card("e2", "won")]),
+                    judged_round(3, "elements", "none_passed", metric="cpa",
+                                 groups=[card("x1", "retry_later", goal="misses_goal")])]
+        found = ladder.standing(rounds("winner"))
+        self.assertEqual((found["kind"], found["metric"], [(g["id"], g["ordinal"]) for g in found["groups"]]),
+                         ("leading", "cost_per_add_to_cart", [("e2", 2)]))
+        found = ladder.standing(rounds("no_conclusion"))
+        self.assertEqual([g["id"] for g in found["groups"]], ["g1"])
+
+    def test_no_winner_and_no_orders_stand_for_nothing(self):
+        nothing = {"kind": "none", "metric": None, "groups": []}
+        self.assertEqual(ladder.standing([judged_round(1, "claims", "no_conclusion", groups=[card("g1", "retry_later")])]),
+                         nothing)
+        self.assertEqual(ladder.standing([judged_round(1, "claims", None, groups=[])]), nothing)
