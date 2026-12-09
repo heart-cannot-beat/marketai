@@ -127,6 +127,15 @@ class MarketingTestResult(Document):
     comparisons: list[MarketingTestComparisonResult]
 
 
+def _known_timezone(value):
+    if value is not None:
+        try:
+            ZoneInfo(value)
+        except (KeyError, ValueError) as exc:
+            raise PydanticCustomError("marketing_timezone_invalid", "无效的广告账户时区") from exc
+    return value
+
+
 class MarketingTestAnswers(Document):
     """What taking kept ads to a test asks (design §5.2): three answers, the landing page when the product has
     no link, and any default the user changed. Read from the quote's query; the start command (#249) sends the
@@ -156,12 +165,7 @@ class MarketingTestAnswers(Document):
     @field_validator("account_timezone")
     @classmethod
     def known_timezone(cls, value):
-        if value is not None:
-            try:
-                ZoneInfo(value)
-            except (KeyError, ValueError) as exc:
-                raise PydanticCustomError("marketing_timezone_invalid", "无效的广告账户时区") from exc
-        return value
+        return _known_timezone(value)
 
 
 class StartMarketingTest(Document):
@@ -236,6 +240,123 @@ class MarketingTestQuote(Document):
     start_date: date
     end_date: date
     #: The day the result is due: the last day plus the attribution wait, plus one.
+    conclusion_date: date
+    account_timezone: str
+    attribution_window: AttributionWindow
+    attribution_lag_days: int
+    landing_page: str | None
+    landing_page_source: Literal["product_link", "answer"] | None
+    checks: MarketingTestChecks
+    quote_hash: str
+
+
+class MarketingLadderAnswers(Document):
+    """What taking passed ads to a ladder test asks (#318): the answers of ``MarketingTestAnswers`` less the
+    attribution window, which each round fixes itself (ADR 0020), plus whether the store records adds to cart.
+    Read from the quote's query; the start command sends the same answers with the quote hash it confirms."""
+    #: The cost per order the third round judges by; the first two rounds use it to estimate the money.
+    target_cost: Decimal = Field(gt=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
+    #: The first round's budget, split evenly across the claims.
+    round_budget: Decimal = Field(gt=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
+    #: At least the protocol's ``min_days`` (7).
+    duration_days: int = Field(ge=7, le=90)
+    #: Whether Meta records adds to cart for the store. It decides whether the first two rounds are judged by
+    #: cost per add to cart or by link click-through rate, and cannot be changed once the test has started.
+    adds_to_cart_tracked: bool
+    #: Where the ads send people; the product link when omitted. Required when the product has none.
+    landing_page: str | None = Field(default=None, max_length=2000, pattern=r"^https?://\S+$")
+    audience: Text | None = None
+    offer: Text | None = None
+    placement: Text | None = None
+    currency: MediaCurrency | None = None
+    #: The ad account's time zone (the browser's); UTC when omitted.
+    account_timezone: str | None = Field(default=None, max_length=64)
+    #: Tomorrow in the ad account's time zone when omitted.
+    start_date: date | None = None
+    #: The whole test's limits: at most this many rounds (3) and this budget (the three rounds' estimate).
+    max_small_rounds: int | None = Field(default=None, ge=1, le=20)
+    media_budget: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
+
+    @field_validator("account_timezone")
+    @classmethod
+    def known_timezone(cls, value):
+        return _known_timezone(value)
+
+
+class StartMarketingLadder(Document):
+    """The ladder start command: what the user saw on the quote -- the answers, its hash and the passed ads."""
+    answers: MarketingLadderAnswers
+    quote_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    #: The passed ads the page showed, in any order.
+    asset_version_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(max_length=200)
+
+
+class MarketingLadderSubject(Document):
+    """One claim of the first round, with all its passed ads."""
+    angle_id: str
+    #: The claim, in the ideas' strategy language.
+    title: str
+    combination_ids: list[str]
+    asset_version_ids: list[str]
+    #: Its equal share of the first round's budget.
+    budget: str
+    #: Adds to cart that share buys at the estimated cost, rounded down.
+    expected_adds_to_cart: int
+
+
+class MarketingLadderRoundEstimate(Document):
+    """What one of the three rounds is estimated to cost and when its result is due."""
+    ordinal: int
+    compares: Literal["claims", "expressions", "elements"]
+    groups: int
+    metric: Literal["cost_per_add_to_cart", "ctr", "cpa"]
+    attribution_window: AttributionWindow
+    budget: str
+    days_to_result: int
+
+
+class MarketingLadderQuote(Document):
+    """The claims round of a ladder test before it starts: what it compares, whether the money is enough, what
+    the three rounds are estimated to cost and what starting costs at most. Read-only (``available`` false names
+    why in ``unavailable_reason``; a plan the confirming checks refuse names their code in ``plan_error``)."""
+    available: bool
+    unavailable_reason: Literal["ideas_not_ready", "no_passed_ads", "claims_too_few", "ads_not_exportable",
+                                "passed_ads_execution_mixed", "start_date_past", "landing_page_required",
+                                "plan_invalid", "checks_unavailable"] | None
+    plan_error: str | None
+    #: The passed ads that may not be exported yet, with why.
+    not_exportable: list[MarketingTestRefusedAd]
+    ideas_revision: int
+    execution_mode: Literal["byok", "mock"] | None
+    #: The round's question, in the ideas' strategy language.
+    question: str | None
+    #: The plan's limits, as written in the plan.
+    limitations: list[str]
+    subjects: list[MarketingLadderSubject]
+    target_cost: str
+    round_budget: str
+    currency: MediaCurrency
+    duration_days: int
+    adds_to_cart_tracked: bool
+    #: What the first round judges by: cost per add to cart, or link click-through rate when not recorded.
+    metric: Literal["cost_per_add_to_cart", "ctr"]
+    #: Adds to cart each claim needs for a verdict; ``None`` when judged by click-through rate.
+    min_adds_to_cart: int | None
+    #: Target cost divided by the adds to cart an order costs.
+    estimated_cost_per_add_to_cart: str
+    #: Enough for a verdict, a direction only, or a rough read only.
+    tier: Literal["enough", "direction", "rough"] | None
+    needed_budget: str | None
+    suggested_subjects: int | None
+    #: The three rounds' estimate.
+    rounds: list[MarketingLadderRoundEstimate]
+    #: The whole test's budget cap in effect, and the default (the three rounds' estimate) it started from.
+    media_budget: str
+    default_media_budget: str
+    max_small_rounds: int
+    start_date: date
+    end_date: date
+    #: The day the first round's result is due: the last day plus the attribution wait, plus one.
     conclusion_date: date
     account_timezone: str
     attribution_window: AttributionWindow

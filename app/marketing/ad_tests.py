@@ -154,15 +154,35 @@ def quote(session, ctx, ideas_row, answers) -> dict:
     return _quoted(session, ctx, ideas_row, answers)[0]
 
 
+def _delivery(session, ctx, ideas_row, answers, protocol):
+    """What a test quote and a ladder quote work out the same way from the answers: the ad account's time zone and
+    today, the round's dates under ``protocol``, the landing page (the answer, else the product link) and the
+    delivery conditions after the defaults."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+    from app.adapters.persistence.models import utcnow
+    from . import ad_test_plans as plans, ideas_export
+    timezone = answers.account_timezone or plans.ACCOUNT_TIMEZONE
+    today = utcnow().astimezone(ZoneInfo(timezone)).date()
+    start, end, conclusion = plans.schedule(answers.start_date or today + timedelta(days=1), answers.duration_days, protocol)
+    landing = answers.landing_page or product_link(session, ctx, ideas_row)
+    conditions = plans.Conditions(
+        audience=answers.audience or ideas_export.confirmed_audience(session, ctx, ideas_row)
+        or (ideas_row.understanding_json or {}).get("audience") or "",
+        landing_page=landing or "", offer=answers.offer, placement=answers.placement,
+        currency=answers.currency or plans.CURRENCY, max_small_rounds=answers.max_small_rounds or plans.MAX_SMALL_ROUNDS,
+        media_budget=answers.media_budget)
+    return SimpleNamespace(timezone=timezone, today=today, start=start, end=end, conclusion=conclusion,
+                           landing=landing, conditions=conditions)
+
+
 def _quoted(session, ctx, ideas_row, answers):
     """The quote, and what starting the test takes from it: the kept ads with their images and recipes, the plan
     and the round to freeze. The start command (#249) runs this same computation, so the hash it confirms
     covers exactly what it starts."""
-    from datetime import timedelta
     from types import SimpleNamespace
-    from zoneinfo import ZoneInfo
     from pydantic import ValidationError
-    from app.adapters.persistence.models import utcnow
     from . import ad_test_plans as plans, ideas_export
     from .ideas_contracts import Ideas
     from .workflow_contracts import EvaluationProtocol, FreezeRound
@@ -186,22 +206,13 @@ def _quoted(session, ctx, ideas_row, answers):
         reason = "ads_execution_mixed"
     mode = next(iter(modes)) if len(modes) == 1 else None
 
-    timezone = answers.account_timezone or plans.ACCOUNT_TIMEZONE
-    today = utcnow().astimezone(ZoneInfo(timezone)).date()
-    start, end, conclusion = plans.schedule(answers.start_date or today + timedelta(days=1), answers.duration_days, protocol)
-    if reason is None and mode == "byok" and start < today:  # a real round's rules are set before it starts
+    delivery = _delivery(session, ctx, ideas_row, answers, protocol)
+    timezone, start, end, conclusion = delivery.timezone, delivery.start, delivery.end, delivery.conclusion
+    if reason is None and mode == "byok" and start < delivery.today:  # a real round's rules are set before it starts
         reason = "start_date_past"
-    link = product_link(session, ctx, ideas_row)
-    landing = answers.landing_page or link
+    landing, conditions, currency = delivery.landing, delivery.conditions, delivery.conditions.currency
     if reason is None and not landing:
         reason = "landing_page_required"
-    currency = answers.currency or plans.CURRENCY
-    max_rounds = answers.max_small_rounds or plans.MAX_SMALL_ROUNDS
-    conditions = plans.Conditions(
-        audience=answers.audience or ideas_export.confirmed_audience(session, ctx, ideas_row)
-        or (ideas_row.understanding_json or {}).get("audience") or "",
-        landing_page=landing or "", offer=answers.offer, placement=answers.placement, currency=currency,
-        max_small_rounds=max_rounds, media_budget=answers.media_budget)
 
     try:
         doc = Ideas.model_validate(ideas_row.ideas_json) if kept else None

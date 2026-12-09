@@ -1157,6 +1157,12 @@ export interface DomainGateway {
     projectId: string;
     query: DomainOperationMap['get_marketing_test_quote']['queryParams'];
   }): Promise<DomainResultFor<'get_marketing_test_quote'>>;
+  /** What the claims round of a ladder test of the passed ads compares, what the three rounds cost and what starting costs at most (#318). */
+  getMarketingLadderQuote(params: {
+    workspaceSlug: string;
+    projectId: string;
+    query: DomainOperationMap['get_marketing_ladder_quote']['queryParams'];
+  }): Promise<DomainResultFor<'get_marketing_ladder_quote'>>;
   /** Start a test of the kept ads with the quote the page shows: its plan, round, ads and "look together" checks (#249). */
   startMarketingTest(params: {
     workspaceSlug: string;
@@ -5409,6 +5415,19 @@ export class DefaultDomainGateway implements DomainGateway {
         slug: params.workspaceSlug,
         project_id: params.projectId,
       }) + this.buildQuery({ execution_mode: params.executionMode })
+    );
+  }
+
+  async getMarketingLadderQuote(params: {
+    workspaceSlug: string;
+    projectId: string;
+    query: DomainOperationMap['get_marketing_ladder_quote']['queryParams'];
+  }): Promise<DomainResultFor<'get_marketing_ladder_quote'>> {
+    return this.sendSafe<'get_marketing_ladder_quote'>(
+      buildBffPath('get_marketing_ladder_quote', {
+        slug: params.workspaceSlug,
+        project_id: params.projectId,
+      }) + this.buildQuery(params.query)
     );
   }
 

@@ -946,6 +946,26 @@ export type DomainOperationMap = {
     requestBody: never;
     successResponses: { 200: components['schemas']['IdeasChecksQuote'] };
   };
+  get_marketing_ladder_quote: {
+    pathParams: { project_id: string };
+    queryParams: {
+      target_cost: string;
+      round_budget: string;
+      duration_days: string;
+      adds_to_cart_tracked: string;
+      landing_page?: string;
+      audience?: string;
+      offer?: string;
+      placement?: string;
+      currency?: string;
+      account_timezone?: string;
+      start_date?: string;
+      max_small_rounds?: string;
+      media_budget?: string;
+    };
+    requestBody: never;
+    successResponses: { 200: components['schemas']['MarketingLadderQuote'] };
+  };
   get_marketing_project: {
     pathParams: { project_id: string };
     queryParams: {

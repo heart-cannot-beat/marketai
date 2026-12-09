@@ -9,8 +9,11 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.marketing import ladder
+from app.marketing import ad_test_plans, ladder, languages
+from app.marketing.ad_tests_contracts import MarketingLadderAnswers
+from app.marketing.service import digest
 from app.marketing.workflow_contracts import EvaluationProtocol
+from tests.test_marketing_test_quote import ANSWERS, conditions, ideas_row, kept
 
 #: ladder.estimate(2, Decimal("40"), 7, adds_to_cart_tracked=True)["rounds"]; Tasks 3.2 and 3.3 assert it too.
 ROUNDS = [
@@ -60,6 +63,51 @@ class LadderRulesTests(unittest.TestCase):
     def test_by_orders_reads_the_frozen_metric(self):
         for metric, expected in (("cpa", True), ("cost_per_add_to_cart", False), ("ctr", False)):
             self.assertIs(ladder.by_orders({"plan": {"rules": {"business_metric": metric}}}), expected)
+
+#: digest(build_plan(ideas_row(language), kept(*ads), ANSWERS, conditions()).model_dump(mode="json")), on main cf412c9.
+BUILT_BEFORE_L3 = {
+    ("en-US", ("c1", "c3")): "38b049325f71ed2e2c1b7efc5c3c6d5aa483311483620bb766c69292600f4f11",
+    ("en-US", ("c1", "c2")): "06da905c276cfb22037710a61a9e54a029b6f4d372dbda341c0e8d09a61fb6bd",
+    ("en-US", ("c1",)): "a1e0aa4318a4636d75b7b4f8d63239c582cb6d3706a251efa72d81cb46fe7982",
+    ("zh-CN", ("c1", "c3")): "3705bfc94d7b08bfd117c6e31d2a9c8b7b782756ec9b6e3d5b37420c78fa5d79",
+    ("zh-CN", ("c1", "c2")): "e137d07ff77484514bed8c1b6690b4a516eac8f3c0f70a984d10afb24a8b6e88",
+    ("zh-CN", ("c1",)): "ef59c2c83ca6dcdd803a8bf8826388643a0455e38aac734033e143e192004ea5"}
+
+
+def claims_plan(ads, *, tracked=True, language="en-US"):
+    answers = MarketingLadderAnswers(target_cost=Decimal("40"), round_budget=Decimal("400"), duration_days=7,
+                                     adds_to_cart_tracked=tracked)
+    rules = ladder.round_rules("screen_angles", adds_to_cart_tracked=tracked, target_cost=Decimal("40"))
+    return ad_test_plans.build_claims_round_plan(ideas_row(language), kept(*ads), answers,
+                                                 conditions(media_budget=Decimal("3600")), rules)
+
+
+class ClaimsRoundPlanTests(unittest.TestCase):
+    def test_the_step_two_plan_is_byte_for_byte_as_before(self):
+        for (language, ads), expected in BUILT_BEFORE_L3.items():
+            plan = ad_test_plans.build_plan(ideas_row(language), kept(*ads), ANSWERS, conditions())
+            self.assertEqual(digest(plan.model_dump(mode="json")), expected, (language, ads))
+
+    def test_one_group_per_claim_with_all_its_passed_ads(self):
+        plan = claims_plan(("c1", "c2", "c3"))  # a2 is told one way only
+        self.assertEqual((plan.stage, plan.comparison_kind, plan.limited_expression_coverage),
+                         ("screen_angles", "whole_combinations", True))
+        self.assertEqual([g.combination_ids for g in plan.groups], [["c1", "c2"], ["c3"]])
+        self.assertEqual((plan.rules.business_metric, plan.rules.threshold, plan.small_round_budget, plan.media_budget),
+                         ("cost_per_add_to_cart", Decimal("10"), Decimal("400"), Decimal("3600")))
+        ad_test_plans.check_plan(ideas_row(), plan)
+
+    def test_untracked_adds_give_a_ctr_plan_that_states_its_limit(self):
+        plan = claims_plan(("c1", "c2", "c3"), tracked=False)
+        self.assertEqual((plan.rules.business_metric, plan.rules.threshold), ("ctr", Decimal("0.01")))
+        self.assertIn(ad_test_plans.LADDER_TEXT["en-US"]["ctr_limit"], plan.limitations)
+        ad_test_plans.check_plan(ideas_row(), plan)
+
+    def test_the_plan_speaks_the_ideas_language(self):
+        for language, expected in (("zh-CN", True), ("en-US", False)):
+            plan = claims_plan(("c1", "c2", "c3"), language=language)
+            for text in (plan.question, plan.rules.business_goal, plan.rules.evidence_requirements):
+                self.assertIs(bool(languages.CJK.search(text)), expected, text)
 
 
 class LadderMigrationDowngradeTests(unittest.TestCase):

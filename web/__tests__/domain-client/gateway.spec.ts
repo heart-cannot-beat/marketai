@@ -864,3 +864,32 @@ test('the numbers so far ask for adds to cart only when told to (#316)', async (
   expect(url.searchParams.get('include_adds_to_cart')).toBe('true');
   expect(fetchMock.mock.calls[1][0]).not.toContain('?');
 });
+
+test('the ladder quote sends the four answers as the query, "false" included (#318)', async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  await gateway.getMarketingLadderQuote({
+    workspaceSlug: 'acme',
+    projectId: 'mp_ideas',
+    query: {
+      target_cost: '40',
+      round_budget: '400',
+      duration_days: '7',
+      adds_to_cart_tracked: 'false',
+    },
+  });
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit?];
+  const url = new URL(path, 'https://local.test');
+  expect(init?.method ?? 'GET').toBe('GET');
+  expect(url.pathname).toBe(
+    '/api/domain/v1/w/acme/marketing/ideas/mp_ideas/ladder-quote'
+  );
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    target_cost: '40',
+    round_budget: '400',
+    duration_days: '7',
+    adds_to_cart_tracked: 'false',
+  });
+});

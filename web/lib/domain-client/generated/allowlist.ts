@@ -993,11 +993,66 @@ export const DOMAIN_ALLOWLIST = [
     pathParams: [],
     querySchema: z
       .object({
-        include_languages: z.coerce.boolean().optional().default(false),
-        include_plan_review: z.coerce.boolean().optional().default(false),
-        include_brand_style: z.coerce.boolean().optional().default(false),
-        include_execution_plan: z.coerce.boolean().optional().default(false),
-        include_competitor_review: z.coerce.boolean().optional().default(false),
+        include_languages: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_plan_review: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_brand_style: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_execution_plan: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_competitor_review: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
       })
       .strict(),
     requestBodyValidator: REQUEST_VALIDATORS.create_marketing_project,
@@ -1450,11 +1505,66 @@ export const DOMAIN_ALLOWLIST = [
     pathParams: ['project_id'],
     querySchema: z
       .object({
-        include_languages: z.coerce.boolean().optional().default(false),
-        include_plan_review: z.coerce.boolean().optional().default(false),
-        include_brand_style: z.coerce.boolean().optional().default(false),
-        include_execution_plan: z.coerce.boolean().optional().default(false),
-        include_competitor_review: z.coerce.boolean().optional().default(false),
+        include_languages: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_plan_review: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_brand_style: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_execution_plan: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_competitor_review: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
       })
       .strict(),
     requestBodyValidator: REQUEST_VALIDATORS.edit_marketing_project,
@@ -2090,7 +2200,18 @@ export const DOMAIN_ALLOWLIST = [
     pathParams: [],
     querySchema: z
       .object({
-        include_reporting: z.coerce.boolean().optional().default(false),
+        include_reporting: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
       })
       .strict(),
     requestBodyValidator: null,
@@ -2181,6 +2302,45 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: false,
   },
   {
+    operationId: 'get_marketing_ladder_quote',
+    method: 'GET',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/ideas/:project_id/ladder-quote',
+    fastapiPathTemplate: '/api/v1/marketing/ideas/{project_id}/ladder-quote',
+    pathParams: ['project_id'],
+    querySchema: z
+      .object({
+        target_cost: z.string(),
+        round_budget: z.string(),
+        duration_days: z.coerce.number().int().min(7).max(90),
+        adds_to_cart_tracked: z.preprocess(
+          (v) =>
+            v === 'true' || v === '1'
+              ? true
+              : v === 'false' || v === '0'
+                ? false
+                : v,
+          z.boolean()
+        ),
+        landing_page: z.string().optional(),
+        audience: z.string().optional(),
+        offer: z.string().optional(),
+        placement: z.string().optional(),
+        currency: z.string().optional(),
+        account_timezone: z.string().optional(),
+        start_date: z.string().optional(),
+        max_small_rounds: z.string().optional(),
+        media_budget: z.string().optional(),
+      })
+      .strict(),
+    requestBodyValidator: null,
+    requestMediaTypes: [],
+    maxRequestBytes: 0,
+    maxResponseBytes: 131072,
+    requiresIdempotency: false,
+    forwardConditionalHeaders: false,
+  },
+  {
     operationId: 'get_marketing_project',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/projects/:project_id',
@@ -2188,12 +2348,78 @@ export const DOMAIN_ALLOWLIST = [
     pathParams: ['project_id'],
     querySchema: z
       .object({
-        include_recovery: z.coerce.boolean().optional().default(false),
-        include_languages: z.coerce.boolean().optional().default(false),
-        include_plan_review: z.coerce.boolean().optional().default(false),
-        include_brand_style: z.coerce.boolean().optional().default(false),
-        include_execution_plan: z.coerce.boolean().optional().default(false),
-        include_competitor_review: z.coerce.boolean().optional().default(false),
+        include_recovery: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_languages: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_plan_review: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_brand_style: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_execution_plan: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_competitor_review: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
       })
       .strict(),
     requestBodyValidator: null,
@@ -2211,18 +2437,150 @@ export const DOMAIN_ALLOWLIST = [
     pathParams: ['round_id'],
     querySchema: z
       .object({
-        include_image_edits: z.coerce.boolean().optional().default(false),
-        include_version_history: z.coerce.boolean().optional().default(false),
-        include_languages: z.coerce.boolean().optional().default(false),
-        include_plan_review: z.coerce.boolean().optional().default(false),
-        include_board: z.coerce.boolean().optional().default(false),
-        include_brand_style: z.coerce.boolean().optional().default(false),
-        include_execution_plan: z.coerce.boolean().optional().default(false),
-        include_qc_kinds: z.coerce.boolean().optional().default(false),
-        include_board_thumbnails: z.coerce.boolean().optional().default(false),
-        include_text_language: z.coerce.boolean().optional().default(false),
-        include_qc_evidence: z.coerce.boolean().optional().default(false),
-        include_reuse_lineage: z.coerce.boolean().optional().default(false),
+        include_image_edits: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_version_history: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_languages: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_plan_review: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_board: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_brand_style: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_execution_plan: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_qc_kinds: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_board_thumbnails: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_text_language: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_qc_evidence: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_reuse_lineage: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
       })
       .strict(),
     requestBodyValidator: null,
@@ -2256,7 +2614,18 @@ export const DOMAIN_ALLOWLIST = [
     pathParams: ['test_id', 'round_id'],
     querySchema: z
       .object({
-        include_adds_to_cart: z.coerce.boolean().optional().default(false),
+        include_adds_to_cart: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
       })
       .strict(),
     requestBodyValidator: null,
@@ -2321,19 +2690,162 @@ export const DOMAIN_ALLOWLIST = [
     pathParams: ['project_id'],
     querySchema: z
       .object({
-        include_polling: z.coerce.boolean().optional().default(false),
-        include_image_edits: z.coerce.boolean().optional().default(false),
-        include_version_history: z.coerce.boolean().optional().default(false),
-        include_languages: z.coerce.boolean().optional().default(false),
-        include_plan_review: z.coerce.boolean().optional().default(false),
-        include_board: z.coerce.boolean().optional().default(false),
-        include_brand_style: z.coerce.boolean().optional().default(false),
-        include_execution_plan: z.coerce.boolean().optional().default(false),
-        include_qc_kinds: z.coerce.boolean().optional().default(false),
-        include_board_thumbnails: z.coerce.boolean().optional().default(false),
-        include_text_language: z.coerce.boolean().optional().default(false),
-        include_qc_evidence: z.coerce.boolean().optional().default(false),
-        include_reuse_lineage: z.coerce.boolean().optional().default(false),
+        include_polling: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_image_edits: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_version_history: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_languages: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_plan_review: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_board: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_brand_style: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_execution_plan: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_qc_kinds: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_board_thumbnails: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_text_language: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_qc_evidence: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_reuse_lineage: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
       })
       .strict(),
     requestBodyValidator: null,
@@ -3017,7 +3529,18 @@ export const DOMAIN_ALLOWLIST = [
     querySchema: z
       .object({
         entry_type: z.string().optional(),
-        include_archived: z.coerce.boolean().optional().default(false),
+        include_archived: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
         cursor: z.string().optional(),
         limit: z.coerce.number().int().min(1).max(100).optional().default(50),
       })
@@ -3538,11 +4061,66 @@ export const DOMAIN_ALLOWLIST = [
     pathParams: ['project_id'],
     querySchema: z
       .object({
-        include_languages: z.coerce.boolean().optional().default(false),
-        include_plan_review: z.coerce.boolean().optional().default(false),
-        include_brand_style: z.coerce.boolean().optional().default(false),
-        include_execution_plan: z.coerce.boolean().optional().default(false),
-        include_competitor_review: z.coerce.boolean().optional().default(false),
+        include_languages: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_plan_review: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_brand_style: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_execution_plan: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
+        include_competitor_review: z
+          .preprocess(
+            (v) =>
+              v === 'true' || v === '1'
+                ? true
+                : v === 'false' || v === '0'
+                  ? false
+                  : v,
+            z.boolean()
+          )
+          .optional()
+          .default(false),
       })
       .strict(),
     requestBodyValidator: REQUEST_VALIDATORS.prepare_marketing_generation,

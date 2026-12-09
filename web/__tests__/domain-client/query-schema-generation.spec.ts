@@ -55,25 +55,47 @@ describe('generated query schemas', () => {
     expect(result.success).toBe(false);
   });
 
-  test('boolean coercion accepts "true"/"false" string values', () => {
+  test('boolean params parse "true"/"1" to true and "false"/"0" to false', () => {
     const schema = listEntries!.querySchema!;
-    expect(schema.safeParse({ include_archived: 'true' }).success).toBe(true);
-    expect(schema.safeParse({ include_archived: 'false' }).success).toBe(true);
+    const parsed = (value: string) => {
+      const result = schema.safeParse({ include_archived: value });
+      return result.success
+        ? (result.data as { include_archived: boolean }).include_archived
+        : 'invalid';
+    };
+    expect(parsed('true')).toBe(true);
+    expect(parsed('1')).toBe(true);
+    expect(parsed('false')).toBe(false);
+    expect(parsed('0')).toBe(false);
   });
 
-  test('boolean coercion treats any non-empty string as true (z.coerce.boolean semantics)', () => {
-    // z.coerce.boolean() runs JS `Boolean(value)`, so any non-empty string —
-    // including "maybe" — coerces to `true`; only "" coerces to `false`.
-    // This documents the actual (permissive) generated behavior rather than
-    // asserting rejection, which z.coerce.boolean() does not provide.
+  test('boolean params reject anything else instead of treating it as true', () => {
+    // z.coerce.boolean() is JS `Boolean(value)`: "false" would arrive as true. The generator parses strictly.
     const schema = listEntries!.querySchema!;
-    const result = schema.safeParse({ include_archived: 'maybe' });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(
-        (result.data as { include_archived: boolean }).include_archived
-      ).toBe(true);
+    for (const value of ['yes', 'maybe', 'FALSE', '']) {
+      expect(schema.safeParse({ include_archived: value }).success).toBe(false);
     }
+  });
+
+  test('a required boolean query param keeps "false" (get_marketing_ladder_quote)', () => {
+    const quote = DOMAIN_ALLOWLIST.find(
+      (e) => e.operationId === 'get_marketing_ladder_quote'
+    );
+    expect(quote).toBeDefined();
+    const schema = quote!.querySchema!;
+    const base = { target_cost: '40', round_budget: '400', duration_days: '7' };
+    const parsed = (value: string) => {
+      const result = schema.safeParse({ ...base, adds_to_cart_tracked: value });
+      return result.success
+        ? (result.data as { adds_to_cart_tracked: boolean })
+            .adds_to_cart_tracked
+        : 'invalid';
+    };
+    expect(parsed('false')).toBe(false);
+    expect(parsed('true')).toBe(true);
+    expect(parsed('yes')).toBe('invalid');
+    // The fourth answer is required: leaving it out is not "false".
+    expect(schema.safeParse(base).success).toBe(false);
   });
 
   test('limit defaults to 50 when omitted', () => {

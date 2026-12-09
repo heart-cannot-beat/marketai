@@ -13,9 +13,9 @@ from app.generation.v1_router import _idempotency_key, _resource_command
 from app.platform.etag import extract_if_match, set_etag
 from app.platform.http_identity import request_tenant_context
 from app.platform.tenancy import TenantContext
-from . import ad_test_schedule, ad_tests, ideas, workflow
-from .ad_tests_contracts import (EndMarketingTestRoundEarly, MarketingTestAnswers, MarketingTestDetail,
-    MarketingTestHistory, MarketingTestQuote, MarketingTestResult, MarketingTestRoundSchedule, MoveMarketingTestStart,
+from . import ad_test_schedule, ad_tests, ideas, ladder, workflow
+from .ad_tests_contracts import (EndMarketingTestRoundEarly, MarketingLadderAnswers, MarketingLadderQuote,
+    MarketingTestAnswers, MarketingTestDetail, MarketingTestHistory, MarketingTestQuote, MarketingTestResult, MarketingTestRoundSchedule, MoveMarketingTestStart,
     StartMarketingTest)
 from .service import MarketingError
 
@@ -106,6 +106,16 @@ def get_test_quote(project_id: str, answers: Annotated[MarketingTestAnswers, Que
     when the result is due and what starting costs at most. Reads only; the start command confirms its hash."""
     with tenant_session(ctx) as session:
         return ad_tests.quote(session, ctx, ideas.get_ideas_project(session, ctx, project_id), answers)
+
+
+@ideas_router.get("/{project_id}/ladder-quote", operation_id="get_marketing_ladder_quote",
+                  response_model=MarketingLadderQuote)
+def get_ladder_quote(project_id: str, answers: Annotated[MarketingLadderAnswers, Query()],
+                     ctx: TenantContext = Depends(request_tenant_context)):
+    """What the claims round of a ladder test of these ideas' passed ads would compare, whether the round's
+    budget is enough, what the three rounds are estimated to cost and what starting costs at most. Reads only."""
+    with tenant_session(ctx) as session:
+        return ladder.quote(session, ctx, ideas.get_ideas_project(session, ctx, project_id), answers)
 
 
 @ideas_router.post("/{project_id}/tests", operation_id="start_marketing_test", response_model=MarketingTestDetail,

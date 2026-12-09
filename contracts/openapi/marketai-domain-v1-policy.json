@@ -1198,6 +1198,12 @@
     "maxResponseBytes": 131072,
     "forwardConditionalHeaders": false
   },
+  "get_marketing_ladder_quote": {
+    "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas/:project_id/ladder-quote",
+    "maxRequestBytes": 0,
+    "maxResponseBytes": 131072,
+    "forwardConditionalHeaders": false
+  },
   "start_marketing_test": {
     "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas/:project_id/tests",
     "maxRequestBytes": 65536,

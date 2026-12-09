@@ -3972,6 +3972,47 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
+    'get_marketing_ladder_quote',
+    {
+      operationId: 'get_marketing_ladder_quote',
+      method: 'GET',
+      pathTemplate: '/api/v1/marketing/ideas/{project_id}/ladder-quote',
+      pathParams: ['project_id'],
+      queryParams: [
+        'target_cost',
+        'round_budget',
+        'duration_days',
+        'adds_to_cart_tracked',
+        'landing_page',
+        'audience',
+        'offer',
+        'placement',
+        'currency',
+        'account_timezone',
+        'start_date',
+        'max_small_rounds',
+        'media_budget',
+      ],
+      requestMediaTypes: [],
+      requiresIdempotency: false,
+      maxRequestBytes: 0,
+      maxResponseBytes: 131072,
+      responses: {
+        ...COMMON_ERROR_RESPONSES,
+        200: {
+          mediaTypes: ['application/json'],
+          body: { validatorId: 'get_marketing_ladder_quote_200' },
+          locationShapes: [],
+        },
+        422: {
+          mediaTypes: ['application/problem+json'],
+          body: { validatorId: 'problem_details' },
+          locationShapes: [],
+        },
+      },
+    },
+  ],
+  [
     'get_marketing_project',
     {
       operationId: 'get_marketing_project',
