@@ -102,7 +102,7 @@
   - **前两名再比一轮**：上一轮按点估计排在前两名的组，图不变，阶段和上一轮相同。
   - **换新主张重测**：还没进过任何一轮的新主张，加上上一轮比主张时排在前两名的主张。
   - 每一轮至少 2 组。所有图都必须是通过质检、并且可导出的，否则拒绝并列出是哪几张（`ads_not_exportable` 或 `ads_not_passed`）。
-- **E7 输赢分类**（L4，`ladder.outcomes(evaluation_result, metric) -> dict`）。只读现有评估的 `results`、`relative_status`、`relative_group_ids` 和 `limitations`，不改 `evaluation.py` 的算法（`relative_group_ids` 里的编号带 `group:` 前缀，比对时照 `results` 里的 `id`）：
+- **E7 输赢分类**（L4，`ladder.outcomes(inputs, result) -> dict | None`：协议的最少次数和“条目 → 图”的对应在评估的输入里，指标在结果里）。只读现有评估的 `results`、`relative_status`、`relative_group_ids` 和 `limitations`，不改 `evaluation.py` 的算法（`relative_group_ids` 里的编号带 `group:` 前缀，比对时照 `results` 里的 `id`）：
   - **还看不出来**：数据没凑够的组（不到最少加购次数 20，订单轮是不到最少订单数），带还差多少次加购或多少单。卡片标签是“第 N 轮还看不出来”。
   - **评估比成了才分赢和输。** “比成了”指评估的 `relative_status` 不是 `"insufficient"`、`"not_compared"`（评估里的条件：所有组都够数据、区间没有退化、花费比不超过 `max_spend_ratio`、不是观察性）。比成了才有：
     - **赢了**：在 `relative_group_ids` 里，也就是现有“分开了”的组；
@@ -156,6 +156,8 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 - 测试覆盖 Review Focus 3、4、5，以及“没有赢家时不能开比讲法”“比元素要求上一轮是比讲法并且有赢家，或者上一轮是比元素（换一种元素再比）”“`plan_first` 的结束接口不接受 `next_round`”“`new_claims` 只在比主张的一轮之后可用，比讲法、比元素的轮次拒绝”“有一组按订单达标（哪怕不是最近一轮）时先到这里以 `asset_only` 结束，没有时以 `user_stopped` 结束，单张广告达标而组没达标不算”“非梯子测试的 `asset_only` 判法不变”。
 - 梯子里按订单比的轮次（比元素，7 天点击或 1 天浏览）也要查 Meta 归因设置列（`row_attribution_mismatch`），和加购轮自 L2 起一样：设计 §5.4 说每一轮都要切换这个设置，第 3 轮的订单表停在“1 天点击”同样很可能是弄错了。这个检查要读 `ladder_json`，所以 L2 没有做。
 - 开工前先把 `ladder.quoted` 和 `ad_tests._quoted` 共有的报价核心（拒绝的图、方案和冻结、检查、resolved）抽成一处，加购成本和需要的次数经 `RoundRules` 传入；L3 时 `ladder.quoted` 重复了约 40 行并调用了私有的 `ad_tests._delivery`（L3 终审 #4）。
+- 开下一轮的检查用一个轻的函数（最近一次评估、`outcomes`、`current`），不要调 `round_view`（它还会算改过的图和质检列表）；写新的方案或轮次时把测试的修订号加 1，`get_marketing_ladder` 的 ETag 才能拿来做 If-Match（L4 终审）。
+- 一轮里有点估计的组少于两个时，`rerun_top_two` 不给，这一轮只能“先到这里”（比主张还能“换新主张重测”）。L5 决定要不要让还没凑够数据的组按“花费 ÷ 加购”排名后再比一轮，还是接受这个死路（L4 终审 #7）。
 
 **L6 比讲法的出图。**
 - Files：`app/marketing/ideas_claims.py` 或 `app/marketing/planner.py` 里追加讲法的那一支（按代码实际位置）、`app/marketing/ideas_contracts.py`（`addition` 的 `count`、`executions`）、`app/marketing/ladder.py`（`generation_quote`）、API。
@@ -181,6 +183,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 - 传报表的页面：某个问题的 `field == "adds_to_cart"` 时，给“导出时加上加购这一列”的提示。
 - `row_attribution_mismatch` 的参数 `expected`、`found` 是直接显示的字（Meta 的写法；认不出 Meta 的写法时是归因代码），不是翻译键。同一行可能重复报，显示时合并。
 - 加购轮的进行中页面不显示 `target_cost`、`min_purchases`、`remaining_purchases`（它们的意思是按订单算的）。“还差 N 次加购”需要后端补一小处，由 F3 负责：在现有的 `include_adds_to_cart` 开关下，每个比较对象多返回 `remaining_adds_to_cart`，顶层多返回 `min_adds_to_cart`；不加新接口。
+- 读 `get_marketing_ladder` 时：订单轮按 `goal` 写“达标 / 没达标”，`outcome` 只说分没分开；`not_yet` 的组 `remaining` 为 0 时按 `reason_codes` 写原因，不写“还差 0 次”；`current` 为假，或者过了出结果的日期还没有评估时，给“重新评估”（`evaluate_marketing_round`），不要只剩“先到这里”（L4 终审）。
 
 **F4 下一轮。**
 - Files：新建 `web/components/tests/LadderNextRound.tsx`：
@@ -1281,7 +1284,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
    - “还差多少次加购 / 多少单”要用冻结协议里的最少次数；
    - 每张图的数字要用“条目 → 图”的对应。
 
-   指标本来就在结果里（`result["metric"]`）。所以 L4 改成 `ladder.outcomes(inputs, result)`，同意后把 E7 的签名一并改过来。
+   指标本来就在结果里（`result["metric"]`）。所以 L4 改成 `ladder.outcomes(inputs, result)`，同意后把 E7 的签名一并改过来（已同意，E7 已改）。
 2. **评估的局限说明讲不清为什么没比成。** E7 要页面“带上评估的局限说明，讲清为什么没比成或为什么分不开”，但评估的 `limitations` 做不到：
    - 它是几句固定的英文，不说这一轮为什么没比成，也没有中文；
    - 花费差太多（超过 `max_spend_ratio`）时，评估连原因代码都没有：每组都够数据、`reason_codes` 为空，`relative_status` 却是 `"insufficient"`。

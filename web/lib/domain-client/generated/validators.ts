@@ -10365,7 +10365,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'ads',
     ],
     description:
-      "A compared group in a round's latest evaluation. ``adds_to_cart`` is set on adds-to-cart rounds,\n``purchases`` and ``goal`` on orders rounds; ``remaining`` counts what the group is still short of.",
+      "A compared group in a round's latest evaluation. ``adds_to_cart`` is set on adds-to-cart rounds,\n``purchases`` and ``goal`` on orders rounds.\n\n``outcome`` is the round's verdict for the group on add and CTR rounds; on order rounds it only says whether the\ngroup separated from the others, so read ``goal`` for whether it met the cost per order (the two can differ,\ne.g. ``retry_later`` with ``meets_goal``).\n\n``remaining`` is how many more adds (add rounds) or orders (order rounds) the group needs; None on CTR rounds.\nA ``not_yet`` group can have ``remaining`` 0 when the evaluation held it back for a data problem (e.g. missing\nday rows, changed delivery conditions): ``reason_codes`` then says why.",
   },
   MarketingLadderQcChange: {
     properties: {

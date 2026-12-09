@@ -40,7 +40,7 @@ class LadderReadTests(LadderReadFixtures):
         [first] = found["rounds"]
         self.assertEqual((first["compares"], first["metric"], first["attribution_window"], first["result"],
                           first["why_not_separated"], first["current"], first["top_two"]),
-                         ("claims", "cost_per_add_to_cart", "1d_click", "winner", None, True, ["g1", "g2"]))
+                         ("claims", "cost_per_add_to_cart", "1d_click", "winner", None, True, ["g1"]))
         self.assertEqual([(g["id"], g["outcome"], g["spend"], g["adds_to_cart"], g["estimate"], len(g["ads"]))
                           for g in first["groups"]],
                          [("g1", "won", "182.00", "280", "0.650000000000", 2),

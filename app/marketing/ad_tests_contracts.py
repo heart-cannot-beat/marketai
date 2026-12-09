@@ -503,7 +503,15 @@ class MarketingLadderAdNumbers(Document):
 
 class MarketingLadderGroup(Document):
     """A compared group in a round's latest evaluation. ``adds_to_cart`` is set on adds-to-cart rounds,
-    ``purchases`` and ``goal`` on orders rounds; ``remaining`` counts what the group is still short of."""
+    ``purchases`` and ``goal`` on orders rounds.
+
+    ``outcome`` is the round's verdict for the group on add and CTR rounds; on order rounds it only says whether the
+    group separated from the others, so read ``goal`` for whether it met the cost per order (the two can differ,
+    e.g. ``retry_later`` with ``meets_goal``).
+
+    ``remaining`` is how many more adds (add rounds) or orders (order rounds) the group needs; None on CTR rounds.
+    A ``not_yet`` group can have ``remaining`` 0 when the evaluation held it back for a data problem (e.g. missing
+    day rows, changed delivery conditions): ``reason_codes`` then says why."""
     id: str
     label: str
     combination_ids: list[str]

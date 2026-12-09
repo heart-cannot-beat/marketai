@@ -237,12 +237,12 @@ def outcomes(inputs: dict, result: dict) -> dict | None:
             return "not_yet"
         if compared and g["id"] in result["relative_group_ids"]:
             return "won"
-        if compared and g is not best and best is not None and None not in (
-                g["interval_low"], g["interval_high"], best["interval_low"], best["interval_high"]):
-            worse = (Decimal(g["interval_low"]) > Decimal(best["interval_high"]) if lower
-                     else Decimal(g["interval_high"]) < Decimal(best["interval_low"]))
-            if worse:
-                return "lost"
+        if compared and g is not best and best is not None:
+            bounds = (g["interval_low"], best["interval_high"]) if lower else (g["interval_high"], best["interval_low"])
+            if None not in bounds:
+                worse = Decimal(bounds[0]) > Decimal(bounds[1]) if lower else Decimal(bounds[0]) < Decimal(bounds[1])
+                if worse:
+                    return "lost"
         return "retry_later"
 
     adds_round = metric == "cost_per_add_to_cart"
@@ -282,7 +282,8 @@ def outcomes(inputs: dict, result: dict) -> dict | None:
     return {"result": outcome_of, "relative_status": result["relative_status"],
             "why_not_separated": why_not_separated(protocol, result["relative_status"], found),
             "limitations": result["limitations"], "groups": groups,
-            "top_two": [g["id"].removeprefix("group:") for g in estimated[:2]]}
+            "top_two": [g["id"].removeprefix("group:") for g in estimated
+                       if outcome(g) != "lost"][:2]}
 
 
 def next_steps(latest: dict) -> tuple[list[str], str | None]:

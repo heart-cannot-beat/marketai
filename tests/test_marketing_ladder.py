@@ -286,7 +286,7 @@ class LadderOutcomeTests(unittest.TestCase):
         inputs = adds_inputs()
         found = ladder.outcomes(inputs, evaluation.evaluate_snapshot(inputs))
         self.assertEqual((found["result"], found["relative_status"], found["why_not_separated"], found["top_two"]),
-                         ("winner", "separated_under_observed_conditions", None, ["g1", "g2"]))
+                         ("winner", "separated_under_observed_conditions", None, ["g1"]))
         self.assertEqual(picked(found, "outcome", "goal", "spend", "adds_to_cart", "purchases", "estimate",
                                 "interval_low", "interval_high", "remaining"),
                          [("g1", "won", None, "182.00", "280", None, "0.650000000000", "0.542857142857",
@@ -312,6 +312,23 @@ class LadderOutcomeTests(unittest.TestCase):
         unbounded = judged("cost_per_add_to_cart", "no_clear_difference", [
             group("a", "passes", "2.0", "1.5", None, adds="50"), group("c", "passes", "5.0", "4.0", "6.0", adds="20")])
         self.assertEqual(picked(unbounded, "outcome"), [("a", "retry_later"), ("c", "retry_later")])
+
+    def test_a_lost_group_never_makes_the_top_two(self):
+        found = judged("cost_per_add_to_cart", "no_clear_difference", [
+            group("a", "passes", "2.0", "1.5", "2.6", adds="50"), group("b", "passes", "5.0", "1.0", "10.0", adds="30"),
+            group("c", "passes", "3.0", "2.7", "3.5", adds="40")])
+        self.assertEqual(picked(found, "outcome"), [("a", "retry_later"), ("b", "retry_later"), ("c", "lost")])
+        self.assertEqual(found["top_two"], ["a", "b"])
+        latest = judged_round(1, "claims", found["result"], top_two=found["top_two"])
+        self.assertIn("rerun_top_two", ladder.next_steps(latest)[0])
+
+    def test_a_group_is_lost_when_only_the_two_compared_bounds_are_known(self):
+        found = judged("cost_per_add_to_cart", "no_clear_difference", [
+            group("a", "passes", "2.0", "1.5", "2.6", adds="50"), group("c", "passes", "4.0", "4.0", None, adds="20")])
+        self.assertEqual(picked(found, "outcome"), [("a", "retry_later"), ("c", "lost")])
+        ctr = judged("ctr", "no_clear_difference", [
+            group("a", "passes", "0.030", "0.025", "0.035"), group("c", "passes", "0.012", None, "0.016")])
+        self.assertEqual(picked(ctr, "outcome"), [("a", "retry_later"), ("c", "lost")])
 
     def test_a_group_short_of_adds_is_not_yet_and_says_how_many_are_missing(self):
         found = judged("cost_per_add_to_cart", "insufficient", [
@@ -343,7 +360,7 @@ class LadderOutcomeTests(unittest.TestCase):
             group("c", "passes", "0.012", "0.008", "0.016")], relative=["b"])
         self.assertEqual(picked(found, "outcome", "remaining", "adds_to_cart"),
                          [("a", "lost", None, None), ("b", "won", None, None), ("c", "lost", None, None)])
-        self.assertEqual((found["result"], found["top_two"]), ("winner", ["b", "a"]))
+        self.assertEqual((found["result"], found["top_two"]), ("winner", ["b"]))
 
     def test_an_orders_round_passes_by_group_and_counts_missing_orders(self):
         def orders(a_status):
