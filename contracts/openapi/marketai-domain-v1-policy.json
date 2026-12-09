@@ -1210,6 +1210,12 @@
     "maxResponseBytes": 131072,
     "forwardConditionalHeaders": false
   },
+  "list_marketing_claim_results": {
+    "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas/:project_id/claim-results",
+    "maxRequestBytes": 0,
+    "maxResponseBytes": 65536,
+    "forwardConditionalHeaders": false
+  },
   "start_marketing_ladder": {
     "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas/:project_id/ladder",
     "maxRequestBytes": 65536,

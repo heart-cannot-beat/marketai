@@ -3695,6 +3695,21 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: false,
   },
   {
+    operationId: 'list_marketing_claim_results',
+    method: 'GET',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/ideas/:project_id/claim-results',
+    fastapiPathTemplate: '/api/v1/marketing/ideas/{project_id}/claim-results',
+    pathParams: ['project_id'],
+    querySchema: null,
+    requestBodyValidator: null,
+    requestMediaTypes: [],
+    maxRequestBytes: 0,
+    maxResponseBytes: 65536,
+    requiresIdempotency: false,
+    forwardConditionalHeaders: false,
+  },
+  {
     operationId: 'list_marketing_first_batches',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/first-batch',

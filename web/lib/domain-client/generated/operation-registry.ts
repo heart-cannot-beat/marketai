@@ -5548,6 +5548,33 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
+    'list_marketing_claim_results',
+    {
+      operationId: 'list_marketing_claim_results',
+      method: 'GET',
+      pathTemplate: '/api/v1/marketing/ideas/{project_id}/claim-results',
+      pathParams: ['project_id'],
+      queryParams: [],
+      requestMediaTypes: [],
+      requiresIdempotency: false,
+      maxRequestBytes: 0,
+      maxResponseBytes: 65536,
+      responses: {
+        ...COMMON_ERROR_RESPONSES,
+        200: {
+          mediaTypes: ['application/json'],
+          body: { validatorId: 'list_marketing_claim_results_200' },
+          locationShapes: [],
+        },
+        422: {
+          mediaTypes: ['application/problem+json'],
+          body: { validatorId: 'problem_details' },
+          locationShapes: [],
+        },
+      },
+    },
+  ],
+  [
     'list_marketing_first_batches',
     {
       operationId: 'list_marketing_first_batches',

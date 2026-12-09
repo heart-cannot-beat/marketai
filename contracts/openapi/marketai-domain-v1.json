@@ -8928,6 +8928,45 @@
         }
       }
     },
+    "/api/v1/marketing/ideas/{project_id}/claim-results": {
+      "get": {
+        "operationId": "list_marketing_claim_results",
+        "summary": "List Claim Results",
+        "description": "Which claims-round of a ladder test each claim of these ideas reached and how it did (#319). Reads only.",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketingClaimResults"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketing/ideas/{project_id}/claims/{angle_id}": {
       "patch": {
         "operationId": "edit_marketing_ideas_claim",
@@ -40537,6 +40576,82 @@
           "matrix",
           "product_appearance"
         ]
+      },
+      "MarketingClaimResult": {
+        "properties": {
+          "angle_id": {
+            "type": "string"
+          },
+          "rounds": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingClaimRound"
+            },
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "angle_id",
+          "rounds"
+        ]
+      },
+      "MarketingClaimResults": {
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingClaimResult"
+            },
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "claims"
+        ],
+        "description": "``list_marketing_claim_results``: the claims rounds each claim of these ideas reached, newest first."
+      },
+      "MarketingClaimRound": {
+        "properties": {
+          "test_id": {
+            "type": "string"
+          },
+          "round_id": {
+            "type": "string"
+          },
+          "ordinal": {
+            "type": "integer"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "won",
+                  "lost",
+                  "retry_later",
+                  "not_yet"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "test_id",
+          "round_id",
+          "ordinal"
+        ],
+        "description": "A claims round of a ladder test that included the claim; ``outcome`` is None until the round has a result."
       },
       "MarketingEarlierTest": {
         "properties": {

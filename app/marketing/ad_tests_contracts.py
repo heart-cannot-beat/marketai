@@ -596,3 +596,22 @@ class MarketingLadder(Document):
     recommended_step: LadderStep | None = None
     cap: MarketingLadderCap
     standing: MarketingLadderStanding
+
+
+class MarketingClaimRound(Document):
+    """A claims round of a ladder test that included the claim; ``outcome`` is None until the round has a result."""
+    test_id: str
+    round_id: str
+    ordinal: int
+    outcome: LadderOutcome | None = None
+
+
+class MarketingClaimResult(Document):
+    angle_id: str
+    rounds: list[MarketingClaimRound]
+
+
+class MarketingClaimResults(Document):
+    """``list_marketing_claim_results``: the claims rounds each claim of these ideas reached, newest first."""
+    project_id: str
+    claims: list[MarketingClaimResult]

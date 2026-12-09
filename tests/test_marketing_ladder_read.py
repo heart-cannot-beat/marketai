@@ -2,8 +2,11 @@
 import json
 from datetime import date, timedelta
 
+from app.adapters.persistence.database import tenant_session
 from app.adapters.persistence.models import new_id
-from app.marketing.ad_tests_contracts import MarketingLadder
+from app.marketing.ad_tests_contracts import MarketingClaimResults, MarketingLadder
+from app.marketing.models import MarketingProjectRecord
+from app.marketing.workflow_models import MarketingRoundRecord
 from tests.test_marketing_ladder_start import LadderFixtures, LadderRoundFixtures
 from tests.test_marketing_test_schedule import days
 
@@ -136,3 +139,58 @@ class LadderReadAccessTests(LadderReadFixtures):
         self.assertEqual(theirs[:2], (404, "marketing_test_not_found"))
         self.use(self.context)
         self.assertEqual(self.ladder_status(self.confirmed()["id"])[:2], (404, "marketing_test_not_found"))
+
+
+class ClaimResultsTests(LadderReadFixtures):
+    def claim_results(self, project_id) -> dict:
+        response = self.client.get(f"/api/v1/marketing/ideas/{project_id}/claim-results")
+        self.assertEqual(response.status_code, 200, response.text)
+        MarketingClaimResults.model_validate(response.json())
+        return response.json()
+
+    def source_of(self, test_id) -> str:
+        with tenant_session(self.context) as session:
+            return session.get(MarketingProjectRecord, test_id).source_project_id
+
+    def test_each_claim_says_how_it_did_and_the_newest_test_comes_first(self):
+        test_id, row = self.evaluated_ladder({"g1": "20"})
+        ideas_id = self.source_of(test_id)
+        self.assertEqual(self.claim_results(ideas_id), {"project_id": ideas_id, "claims": [
+            {"angle_id": "a1", "rounds": [{"test_id": test_id, "round_id": row["id"], "ordinal": 1, "outcome": "won"}]},
+            {"angle_id": "a2", "rounds": [{"test_id": test_id, "round_id": row["id"], "ordinal": 1, "outcome": "lost"}]}]})
+        later, later_round = self.make_test(source=ideas_id)
+        self.make_ladder(later)
+        [a1, _] = self.claim_results(ideas_id)["claims"]
+        self.assertEqual([(r["test_id"], r["round_id"], r["outcome"]) for r in a1["rounds"]],
+                         [(later, later_round, None), (test_id, row["id"], "won")])
+
+    def test_tests_of_kept_ads_and_rounds_that_do_not_compare_claims_are_not_listed(self):
+        test_id, row = self.bound_test()
+        ideas_id = self.source_of(test_id)
+        self.assertEqual(self.claim_results(ideas_id)["claims"], [])
+        self.make_ladder(test_id)
+        with tenant_session(self.context) as session:
+            record = session.get(MarketingRoundRecord, row["id"])
+            snapshot = record.snapshot_json
+            record.snapshot_json = {**snapshot, "plan": {**snapshot["plan"], "stage": "match_expressions"}}
+        self.assertEqual(self.claim_results(ideas_id)["claims"], [])
+
+
+class ClaimResultsAccessTests(LadderReadFixtures):
+    def claim_status(self, project_id):
+        response = self.client.get(f"/api/v1/marketing/ideas/{project_id}/claim-results")
+        body = response.json()
+        return response.status_code, body.get("code"), body.get("detail")
+
+    def test_another_workspace_and_other_projects_read_as_missing_ideas(self):
+        test_id, _ = self.evaluated_ladder({"g1": "20"})
+        with tenant_session(self.context) as session:
+            ideas_id = session.get(MarketingProjectRecord, test_id).source_project_id
+        other = self._make_context()
+        self.use(other)
+        theirs, missing = self.claim_status(ideas_id), self.claim_status(new_id("mp"))
+        self.assertEqual(theirs, missing)
+        self.assertEqual(theirs[:2], (404, "marketing_project_not_found"))
+        self.use(self.context)
+        self.assertEqual(self.claim_status(test_id), missing)
+        self.assertEqual(self.claim_status(self.confirmed()["id"]), missing)

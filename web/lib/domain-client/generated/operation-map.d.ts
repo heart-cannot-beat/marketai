@@ -1420,6 +1420,12 @@ export type DomainOperationMap = {
     requestBody: never;
     successResponses: { 200: components['schemas']['BrandKitList'] };
   };
+  list_marketing_claim_results: {
+    pathParams: { project_id: string };
+    queryParams: Record<string, never>;
+    requestBody: never;
+    successResponses: { 200: components['schemas']['MarketingClaimResults'] };
+  };
   list_marketing_first_batches: {
     pathParams: Record<string, never>;
     queryParams: Record<string, never>;

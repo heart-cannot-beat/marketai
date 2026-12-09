@@ -2673,6 +2673,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/ideas/{project_id}/claim-results': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Claim Results
+     * @description Which claims-round of a ladder test each claim of these ideas reached and how it did (#319). Reads only.
+     */
+    get: operations['list_marketing_claim_results'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/ideas/{project_id}/claims/{angle_id}': {
     parameters: {
       query?: never;
@@ -10645,6 +10665,22 @@ export interface components {
       tree: components['schemas']['BoardTree'];
       matrix: components['schemas']['BoardMatrix'];
       product_appearance: components['schemas']['BoardAppearanceSummary'];
+    };
+    MarketingClaimResult: {
+      angle_id: string;
+      rounds: components['schemas']['MarketingClaimRound'][];
+    };
+    /** @description ``list_marketing_claim_results``: the claims rounds each claim of these ideas reached, newest first. */
+    MarketingClaimResults: {
+      project_id: string;
+      claims: components['schemas']['MarketingClaimResult'][];
+    };
+    /** @description A claims round of a ladder test that included the claim; ``outcome`` is None until the round has a result. */
+    MarketingClaimRound: {
+      test_id: string;
+      round_id: string;
+      ordinal: number;
+      outcome?: ('won' | 'lost' | 'retry_later' | 'not_yet') | null;
     };
     /** @description A test made the earlier way (plan first) that stands for the product, with each round's reports. */
     MarketingEarlierTest: {
@@ -19579,6 +19615,37 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['IdeasChecksQuote'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  list_marketing_claim_results: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingClaimResults'];
         };
       };
       /** @description Validation Error */

@@ -1114,6 +1114,11 @@ export interface DomainGateway {
     workspaceSlug: string;
     projectId: string;
   }): Promise<DomainResultFor<'list_marketing_ideas_qc'>>;
+  /** Which claims round each claim of these ideas reached and how it did (#319). */
+  listMarketingClaimResults(params: {
+    workspaceSlug: string;
+    projectId: string;
+  }): Promise<DomainResultFor<'list_marketing_claim_results'>>;
   /** Pass an ad, or reject it with reasons; `note` is always sent (#315). */
   recordMarketingAdQc(params: {
     workspaceSlug: string;
@@ -5341,6 +5346,18 @@ export class DefaultDomainGateway implements DomainGateway {
   }): Promise<DomainResultFor<'list_marketing_ideas_qc'>> {
     return this.sendSafe<'list_marketing_ideas_qc'>(
       buildBffPath('list_marketing_ideas_qc', {
+        slug: params.workspaceSlug,
+        project_id: params.projectId,
+      })
+    );
+  }
+
+  async listMarketingClaimResults(params: {
+    workspaceSlug: string;
+    projectId: string;
+  }): Promise<DomainResultFor<'list_marketing_claim_results'>> {
+    return this.sendSafe<'list_marketing_claim_results'>(
+      buildBffPath('list_marketing_claim_results', {
         slug: params.workspaceSlug,
         project_id: params.projectId,
       })

@@ -10023,6 +10023,50 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'product_appearance',
     ],
   },
+  MarketingClaimResult: {
+    properties: {
+      angle_id: { type: 'string' },
+      rounds: {
+        items: { $ref: '#/components/schemas/MarketingClaimRound' },
+        type: 'array',
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['angle_id', 'rounds'],
+  },
+  MarketingClaimResults: {
+    properties: {
+      project_id: { type: 'string' },
+      claims: {
+        items: { $ref: '#/components/schemas/MarketingClaimResult' },
+        type: 'array',
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['project_id', 'claims'],
+    description:
+      '``list_marketing_claim_results``: the claims rounds each claim of these ideas reached, newest first.',
+  },
+  MarketingClaimRound: {
+    properties: {
+      test_id: { type: 'string' },
+      round_id: { type: 'string' },
+      ordinal: { type: 'integer' },
+      outcome: {
+        anyOf: [
+          { type: 'string', enum: ['won', 'lost', 'retry_later', 'not_yet'] },
+          { type: 'null' },
+        ],
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['test_id', 'round_id', 'ordinal'],
+    description:
+      'A claims round of a ladder test that included the claim; ``outcome`` is None until the round has a result.',
+  },
   MarketingEarlierTest: {
     properties: {
       id: { type: 'string' },
@@ -24179,6 +24223,20 @@ const SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['items'],
   },
+  list_marketing_claim_results_200: {
+    properties: {
+      project_id: { type: 'string' },
+      claims: {
+        items: { $ref: '#/components/schemas/MarketingClaimResult' },
+        type: 'array',
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['project_id', 'claims'],
+    description:
+      '``list_marketing_claim_results``: the claims rounds each claim of these ideas reached, newest first.',
+  },
   list_marketing_first_batches_200: {
     properties: {
       items: {
@@ -28678,6 +28736,10 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
     [
       'list_marketing_brand_kits_200',
       VALIDATOR_FUNCTIONS['list_marketing_brand_kits_200'],
+    ],
+    [
+      'list_marketing_claim_results_200',
+      VALIDATOR_FUNCTIONS['list_marketing_claim_results_200'],
     ],
     [
       'list_marketing_first_batches_200',

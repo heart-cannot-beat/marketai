@@ -410,3 +410,32 @@ def ladder_dict(session, ctx, test) -> dict:
             "rounds": views, "current_round_id": latest.id, "ended": latest.state == "closed",
             "next_steps": steps[0], "recommended_step": steps[1], "cap": cap(session, ctx, test, rows),
             "standing": standing(views)}
+
+
+def claim_results(session, ctx, ideas_row) -> dict:
+    """``MarketingClaimResults``: for each claim of these ideas, the claims rounds of its ladder tests that included
+    it, newest test first, and each round's outcome (None while it has none). A claims round's group is one claim,
+    named by the angle of the group's first combination."""
+    from sqlalchemy import select
+    from .ad_tests import FLOW
+    from .models import MarketingProjectRecord
+    from .workflow import scoped
+    from .workflow_models import MarketingRoundRecord
+    tests = session.scalars(select(MarketingProjectRecord).where(
+        MarketingProjectRecord.workspace_id == ctx.workspace_id, MarketingProjectRecord.flow == FLOW,
+        MarketingProjectRecord.source_project_id == ideas_row.id, MarketingProjectRecord.ladder_json.is_not(None))
+        .order_by(MarketingProjectRecord.created_at.desc(), MarketingProjectRecord.id.desc())).all()
+    claims: dict[str, list[dict]] = {}
+    for test in tests:
+        for row in sorted(scoped(session, ctx, MarketingRoundRecord, project_id=test.id), key=lambda r: -r.ordinal):
+            plan = row.snapshot_json["plan"]
+            if plan["stage"] != "screen_angles":
+                continue
+            angle_of = {c["id"]: c["angle_id"] for c in plan["combinations"]}
+            _, read = evaluated(session, ctx, row)
+            outcome_of = {g["id"]: g["outcome"] for g in read["groups"]} if read else {}
+            for group in plan["groups"]:
+                claims.setdefault(angle_of[group["combination_ids"][0]], []).append(
+                    {"test_id": test.id, "round_id": row.id, "ordinal": row.ordinal,
+                     "outcome": outcome_of.get(group["id"])})
+    return {"project_id": ideas_row.id, "claims": [{"angle_id": angle, "rounds": claims[angle]} for angle in sorted(claims)]}
