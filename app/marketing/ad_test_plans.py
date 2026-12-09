@@ -170,6 +170,13 @@ LADDER_TEXT = {
             "rough": "At the estimated cost the budget buys about {adds} adds to cart per claim, under half the {need} a verdict needs: this round gives a rough read only.",
         },
         "ctr_limit": "Judged by link click-through rate because the store doesn't record adds to cart in Meta. Curious or exaggerated claims tend to get more clicks.",
+        "baseline": {
+            "cost_per_add_to_cart": "No baseline: each group is judged by its cost per add to cart.",
+            "ctr": "No baseline: each group is judged by its link click-through rate.",
+        },
+        "coverage": 'The claim "{claim}" is tried with one way of telling it only; if its ads do worse, that does not show the claim itself does not work.',
+        "group": "The passed ads that make this claim.",
+        "style": "Hold the visual look the passed ads were made with; nothing about the style is tested.",
     },
     "zh-CN": {
         "question": {
@@ -190,6 +197,13 @@ LADDER_TEXT = {
             "rough": "按估计的成本，这笔预算每个主张约能带来 {adds} 次加购，不到下结论需要的 {need} 次的一半：这一轮只能看个大概。",
         },
         "ctr_limit": "店铺没在 Meta 里记录加购，这一轮按链接点击率判。猎奇、夸张的说法容易被点。",
+        "baseline": {
+            "cost_per_add_to_cart": "没有基准：每组按每次加购成本判断。",
+            "ctr": "没有基准：每组按链接点击率判断。",
+        },
+        "coverage": "主张“{claim}”只试了一种讲法，它的广告表现差也不能说明这个主张不行。",
+        "group": "讲这个主张、通过质检的广告。",
+        "style": "沿用通过质检的广告原有的画面风格；这一轮不测风格。",
     },
 }
 
@@ -336,14 +350,19 @@ def build_claims_round_plan(ideas_row, passed_ads, answers, conditions: Conditio
                           spend=money(protocol.min_spend), currency=currency, days=protocol.min_days),
                       "evaluation_schedule": text["schedule"].format(days=answers.duration_days, lag=protocol.attribution_lag_days)}
     return _write_plan(ideas_row, doc, passed_ads, "claims", items, answers, conditions,
-                       text["question"][metric].format(n=len(items)), document_rules, tail)
+                       text["question"][metric].format(n=len(items)), document_rules, tail,
+                       words={"baseline": text["baseline"][metric], "coverage": text["coverage"],
+                              "group": {"claims": text["group"]}, "style": text["style"]})
 
 
 def _write_plan(ideas_row, doc: Ideas, kept_ads, comparison: Comparison, items: list[dict], answers,
-                conditions: Conditions, question_text: str, rules: dict, tail: list[str]) -> TestPlan:
+                conditions: Conditions, question_text: str, rules: dict, tail: list[str],
+                words: dict | None = None) -> TestPlan:
     """What ``build_plan`` and ``build_claims_round_plan`` share: the plan's body around the round's question and
-    judging ``rules`` (business metric, threshold and the three texts), and the limitations after the common ones."""
-    text = TEXT[doc.strategy_language]
+    judging ``rules`` (business metric, threshold and the three texts), and the limitations after the common ones.
+    ``words`` replaces the step-2 template's own wording (baseline, coverage, group, style) where a round says it
+    differently."""
+    text = {**TEXT[doc.strategy_language], **(words or {})}
     currency = conditions.currency
     used = {cid for item in items for cid in item["combination_ids"]}
     combos = [c for c in doc.combinations if c.id in used]

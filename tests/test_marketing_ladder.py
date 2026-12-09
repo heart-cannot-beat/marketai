@@ -1,4 +1,5 @@
 """Ladder rules (#318, ADR 0020): how each round is judged and what three rounds are estimated to cost."""
+import json
 import os
 import sqlite3
 import subprocess
@@ -108,6 +109,19 @@ class ClaimsRoundPlanTests(unittest.TestCase):
             plan = claims_plan(("c1", "c2", "c3"), language=language)
             for text in (plan.question, plan.rules.business_goal, plan.rules.evidence_requirements):
                 self.assertIs(bool(languages.CJK.search(text)), expected, text)
+
+    def test_the_plan_says_nothing_of_orders_or_kept_ads(self):
+        baselines = {"en-US": {True: "No baseline: each group is judged by its cost per add to cart.",
+                               False: "No baseline: each group is judged by its link click-through rate."},
+                     "zh-CN": {True: "没有基准：每组按每次加购成本判断。", False: "没有基准：每组按链接点击率判断。"}}
+        for language in ("en-US", "zh-CN"):
+            for tracked in (True, False):
+                plan = claims_plan(("c1", "c3"), tracked=tracked, language=language)  # one way of telling each
+                self.assertTrue(plan.limited_expression_coverage)
+                dump = json.dumps(plan.model_dump(mode="json"), ensure_ascii=False)
+                for word in ("达标", "每单", "留下", "kept", "cost per order"):
+                    self.assertNotIn(word, dump, (language, tracked, word))
+                self.assertEqual(plan.baseline, baselines[language][tracked])
 
 
 class LadderMigrationDowngradeTests(unittest.TestCase):
