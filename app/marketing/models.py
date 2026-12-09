@@ -20,6 +20,7 @@ class MarketingProjectRecord(Base):
                              ondelete="RESTRICT", name="fk_marketing_project_source"),
         Index("ix_marketing_projects_source", "workspace_id", "source_project_id"),
         CheckConstraint("flow <> 'ads_test' OR source_project_id IS NOT NULL", name="test_project_source"),
+        CheckConstraint("ladder_json IS NULL OR flow = 'ads_test'", name="ladder_test_only"),
     )
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), nullable=False, index=True)
@@ -38,6 +39,8 @@ class MarketingProjectRecord(Base):
     ideas_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # A test project's ads-first ideas; null for every other project (#247).
     source_project_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # A ladder test's terms (design E1): set when the test starts, never changed; null for every other project (#318).
+    ladder_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 

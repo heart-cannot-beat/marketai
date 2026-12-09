@@ -163,7 +163,8 @@ class Gate0MigrationTests(unittest.TestCase):
         # zzv254a1b2c3 (a test round's recorded deviations, #254),
         # zzv252a1b2c3 (a test round's Meta ad matches changed by a new record, #252) and
         # zzx315a1b2c3 (ad QC marks, #315) follows zzw250a1b2c3 (a test round's review record without a shared review, #250).
-        self.assertEqual(revision, "zzx315a1b2c3")
+        # zzy318a1b2c3 (ladder tests, #318) follows zzx315a1b2c3 (ad QC marks, #315).
+        self.assertEqual(revision, "zzy318a1b2c3")
 
     def test_new_tables_exist_at_head(self) -> None:
         with sqlite3.connect(self.database) as conn:
