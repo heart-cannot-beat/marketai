@@ -322,3 +322,91 @@ def standing(rounds: list[dict]) -> dict:
         return {"kind": "leading", "metric": row["metric"],
                 "groups": [stamped(row, g) for g in row["groups"] if g["outcome"] == "won"]}
     return {"kind": "none", "metric": None, "groups": []}
+
+
+def evaluated(session, ctx, row):
+    """A round's latest evaluation and what it says (``outcomes``); ``(None, None)`` without one, and the outcomes
+    are None while the evaluation is not mature."""
+    from .workflow import latest_evaluation
+    evaluation = latest_evaluation(session, ctx, row)
+    if evaluation is None:
+        return None, None
+    return evaluation, outcomes(evaluation.input_json, evaluation.result_json)
+
+
+def cap(session, ctx, test, rounds) -> dict:
+    """What the test may spend and how many rounds it may use, read from its first round's plan, and what is left."""
+    from .workflow import project_spend
+    first = min(rounds, key=lambda r: r.ordinal).snapshot_json["plan"]
+    budget, spent = Decimal(first["media_budget"]), project_spend(session, ctx, rounds)
+    limit = first["rules"]["max_small_rounds"]
+    return {"media_budget": money(budget), "max_small_rounds": limit, "spent": money(spent),
+            "remaining_budget": money(max(Decimal(0), budget - spent)), "rounds_used": len(rounds),
+            "remaining_rounds": max(0, limit - len(rounds))}
+
+
+def qc_changed_after_start(session, ctx, test, row) -> list[dict]:
+    """The round's ads from ads-first ideas that the quality check rejects now. They all passed when the round
+    started, so a rejection now is one after the start; passing again takes the ad off the list."""
+    from sqlalchemy import select
+    from . import ideas, ideas_qc
+    from .ad_test_progress import IDEAS_REUSE
+    from .models import MarketingProjectRecord
+    from .workflow_models import MarketingCreativeReuseRecord as Reuse
+    links = [link for link in session.scalars(select(Reuse).where(
+        Reuse.workspace_id == ctx.workspace_id, Reuse.round_id == row.id).order_by(Reuse.created_at, Reuse.id)).all()
+        if (link.source_json or {}).get("kind") == IDEAS_REUSE]
+    marks = {}
+    for ideas_id in {link.source_json.get("ideas_project_id") or test.source_project_id for link in links}:
+        ideas_row = session.scalar(select(MarketingProjectRecord).where(
+            MarketingProjectRecord.workspace_id == ctx.workspace_id, MarketingProjectRecord.id == ideas_id,
+            MarketingProjectRecord.flow == ideas.FLOW))
+        marks[ideas_id] = ideas_qc.current(session, ctx, ideas_row) if ideas_row is not None else {}
+    found = []
+    for link in links:
+        mark = marks[link.source_json.get("ideas_project_id") or test.source_project_id].get(link.asset_version_id)
+        if mark is not None and mark.decision == "rejected":
+            found.append({"asset_version_id": link.asset_version_id, "reasons": list(mark.reasons_json),
+                          "recorded_at": mark.created_at.isoformat()})
+    return found
+
+
+def round_view(session, ctx, test, row) -> dict:
+    """``MarketingLadderRound``: one round with the outcome of its latest evaluation, if that is mature."""
+    from . import ad_test_progress, ad_test_schedule
+    from .workflow import evaluation_current
+    snapshot = row.snapshot_json
+    dates = ad_test_schedule.schedule(session, ctx, test, row)
+    evaluation, read = evaluated(session, ctx, row)
+    read = read or {"result": None, "relative_status": None, "why_not_separated": None, "limitations": [],
+                    "groups": [], "top_two": []}
+    return {"id": row.id, "ordinal": row.ordinal, "state": row.state,
+            "compares": COMPARES[snapshot["plan"]["stage"]], "metric": snapshot["plan"]["rules"]["business_metric"],
+            "attribution_window": snapshot["attribution_window"],
+            **{key: dates[key] for key in ("start_date", "end_date", "effective_start_date", "effective_end_date",
+                                           "result_date")},
+            "evaluation_id": evaluation.id if evaluation else None,
+            "evaluated_at": evaluation.created_at.isoformat() if evaluation else None,
+            "current": bool(evaluation) and evaluation_current(session, ctx, row, evaluation), **read,
+            "qc_changed_after_start": qc_changed_after_start(session, ctx, test, row),
+            "changed_ads": ad_test_progress.changed_ads(session, ctx, test, row)}
+
+
+def ladder_dict(session, ctx, test) -> dict:
+    """``MarketingLadder``: a ladder test with each round's outcome, what may follow the latest, the cap and the
+    standing. A test that is not a ladder test is ``marketing_ladder_not_found``."""
+    from .service import MarketingError
+    from .workflow import scoped
+    from .workflow_models import MarketingRoundRecord
+    if not is_ladder(test):
+        raise MarketingError("marketing_ladder_not_found", "这个测试不是按主张、讲法、元素一层一层往下比的测试。", 404)
+    rows = sorted(scoped(session, ctx, MarketingRoundRecord, project_id=test.id), key=lambda r: r.ordinal)
+    views = [round_view(session, ctx, test, row) for row in rows]
+    latest, steps = rows[-1], next_steps(views[-1])
+    return {"test_id": test.id, "revision": test.revision, "product_id": test.product_id,
+            "source_project_id": test.source_project_id, "execution_mode": latest.execution_mode,
+            "adds_to_cart_tracked": test.ladder_json["adds_to_cart_tracked"],
+            "target_cost": test.ladder_json["target_cost"], "currency": rows[0].snapshot_json["plan"]["currency"],
+            "rounds": views, "current_round_id": latest.id, "ended": latest.state == "closed",
+            "next_steps": steps[0], "recommended_step": steps[1], "cap": cap(session, ctx, test, rows),
+            "standing": standing(views)}

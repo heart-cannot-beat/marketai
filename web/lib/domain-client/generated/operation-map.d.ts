@@ -946,6 +946,12 @@ export type DomainOperationMap = {
     requestBody: never;
     successResponses: { 200: components['schemas']['IdeasChecksQuote'] };
   };
+  get_marketing_ladder: {
+    pathParams: { test_id: string };
+    queryParams: Record<string, never>;
+    requestBody: never;
+    successResponses: { 200: components['schemas']['MarketingLadder'] };
+  };
   get_marketing_ladder_quote: {
     pathParams: { project_id: string };
     queryParams: {

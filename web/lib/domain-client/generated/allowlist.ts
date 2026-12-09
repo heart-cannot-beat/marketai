@@ -2302,6 +2302,20 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: false,
   },
   {
+    operationId: 'get_marketing_ladder',
+    method: 'GET',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder',
+    fastapiPathTemplate: '/api/v1/marketing/tests/{test_id}/ladder',
+    pathParams: ['test_id'],
+    querySchema: null,
+    requestBodyValidator: null,
+    requestMediaTypes: [],
+    maxRequestBytes: 0,
+    maxResponseBytes: 262144,
+    requiresIdempotency: false,
+    forwardConditionalHeaders: true,
+  },
+  {
     operationId: 'get_marketing_ladder_quote',
     method: 'GET',
     bffPattern:

@@ -3596,6 +3596,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/tests/{test_id}/ladder': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Ladder
+     * @description Each round's outcome, what may follow it, the test's cap and the ads rejected after a round started. A test
+     *     that is not a ladder test is a 404 (``marketing_ladder_not_found``).
+     */
+    get: operations['get_marketing_ladder'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/tests/{test_id}/package': {
     parameters: {
       query?: never;
@@ -10640,6 +10661,71 @@ export interface components {
       created_at: string;
     };
     /**
+     * @description ``get_marketing_ladder``: every round's outcome, what may follow, the cap and what the test has found.
+     *     ``execution_mode`` ``mock`` rounds are example data; the page says so.
+     */
+    MarketingLadder: {
+      test_id: string;
+      revision: number;
+      product_id: string;
+      source_project_id: string;
+      /** @enum {string} */
+      execution_mode: 'byok' | 'mock';
+      adds_to_cart_tracked: boolean;
+      target_cost: string;
+      /** @enum {string} */
+      currency:
+        | 'AED'
+        | 'AUD'
+        | 'BRL'
+        | 'CAD'
+        | 'CHF'
+        | 'CNY'
+        | 'EUR'
+        | 'GBP'
+        | 'HKD'
+        | 'IDR'
+        | 'INR'
+        | 'JPY'
+        | 'KRW'
+        | 'MXN'
+        | 'MYR'
+        | 'NZD'
+        | 'PHP'
+        | 'PLN'
+        | 'SAR'
+        | 'SEK'
+        | 'SGD'
+        | 'THB'
+        | 'TWD'
+        | 'USD'
+        | 'VND'
+        | 'ZAR';
+      rounds: components['schemas']['MarketingLadderRound'][];
+      current_round_id: string;
+      ended: boolean;
+      next_steps: (
+        | 'expressions'
+        | 'elements'
+        | 'rerun_top_two'
+        | 'new_claims'
+        | 'end'
+      )[];
+      recommended_step?:
+        | ('expressions' | 'elements' | 'rerun_top_two' | 'new_claims' | 'end')
+        | null;
+      cap: components['schemas']['MarketingLadderCap'];
+      standing: components['schemas']['MarketingLadderStanding'];
+    };
+    /** @description One ad's numbers in a group, for reference only: they take no part in the group's outcome. */
+    MarketingLadderAdNumbers: {
+      asset_version_id: string;
+      spend: string;
+      adds_to_cart?: string | null;
+      purchases?: string | null;
+      estimate?: string | null;
+    };
+    /**
      * @description What taking passed ads to a ladder test asks (#318): the answers of ``MarketingTestAnswers`` less the
      *     attribution window, which each round fixes itself (ADR 0020), plus whether the store records adds to cart.
      *     Read from the quote's query; the start command sends the same answers with the quote hash it confirms.
@@ -10687,6 +10773,42 @@ export interface components {
       start_date?: string | null;
       max_small_rounds?: number | null;
       media_budget?: number | string | null;
+    };
+    /** @description The test's money and rounds: what it may spend and use, what it has and what is left. */
+    MarketingLadderCap: {
+      media_budget: string;
+      max_small_rounds: number;
+      spent: string;
+      remaining_budget: string;
+      rounds_used: number;
+      remaining_rounds: number;
+    };
+    /**
+     * @description A compared group in a round's latest evaluation. ``adds_to_cart`` is set on adds-to-cart rounds,
+     *     ``purchases`` and ``goal`` on orders rounds; ``remaining`` counts what the group is still short of.
+     */
+    MarketingLadderGroup: {
+      id: string;
+      label: string;
+      combination_ids: string[];
+      /** @enum {string} */
+      outcome: 'won' | 'lost' | 'retry_later' | 'not_yet';
+      goal?: ('meets_goal' | 'misses_goal' | 'not_clear') | null;
+      spend: string;
+      adds_to_cart?: string | null;
+      purchases?: string | null;
+      estimate?: string | null;
+      interval_low?: string | null;
+      interval_high?: string | null;
+      remaining?: number | null;
+      reason_codes: string[];
+      ads: components['schemas']['MarketingLadderAdNumbers'][];
+    };
+    /** @description An ad of the round that the ideas' quality check rejected after the round started. */
+    MarketingLadderQcChange: {
+      asset_version_id: string;
+      reasons: string[];
+      recorded_at: string;
     };
     /**
      * @description The claims round of a ladder test before it starts: what it compares, whether the money is enough, what
@@ -10778,6 +10900,60 @@ export interface components {
       checks: components['schemas']['MarketingTestChecks'];
       quote_hash: string;
     };
+    /** @description One round of a ladder test as read now: its latest evaluation's outcome, or none until it is mature. */
+    MarketingLadderRound: {
+      id: string;
+      ordinal: number;
+      /** @enum {string} */
+      state: 'reviewing' | 'handoff' | 'awaiting_data' | 'evaluated' | 'closed';
+      /** @enum {string} */
+      compares: 'claims' | 'expressions' | 'elements';
+      /** @enum {string} */
+      metric: 'cost_per_add_to_cart' | 'ctr' | 'cpa';
+      /** @enum {string} */
+      attribution_window:
+        | '1d_click'
+        | '7d_click'
+        | '1d_view'
+        | '1d_click_1d_view'
+        | '7d_click_1d_view';
+      /** Format: date */
+      start_date: string;
+      /** Format: date */
+      end_date: string;
+      /** Format: date */
+      effective_start_date: string;
+      /** Format: date */
+      effective_end_date: string;
+      /** Format: date */
+      result_date: string;
+      evaluation_id?: string | null;
+      evaluated_at?: string | null;
+      current: boolean;
+      result?: ('winner' | 'no_conclusion' | 'passed' | 'none_passed') | null;
+      relative_status?:
+        | (
+            | 'not_compared'
+            | 'insufficient'
+            | 'no_clear_difference'
+            | 'separated_under_observed_conditions'
+          )
+        | null;
+      why_not_separated?:
+        | (
+            | 'short_of_data'
+            | 'unsteady_daily_numbers'
+            | 'uneven_spend'
+            | 'observational'
+            | 'overlapping'
+          )
+        | null;
+      limitations: string[];
+      groups: components['schemas']['MarketingLadderGroup'][];
+      top_two: string[];
+      qc_changed_after_start: components['schemas']['MarketingLadderQcChange'][];
+      changed_ads: components['schemas']['MarketingTestChangedAd'][];
+    };
     /** @description What one of the three rounds is estimated to cost and when its result is due. */
     MarketingLadderRoundEstimate: {
       ordinal: number;
@@ -10795,6 +10971,32 @@ export interface components {
         | '7d_click_1d_view';
       budget: string;
       days_to_result: number;
+    };
+    /** @description What the whole test has found so far: groups that passed by orders, else the latest winner's groups. */
+    MarketingLadderStanding: {
+      /** @enum {string} */
+      kind: 'passed_by_orders' | 'leading' | 'none';
+      metric?: ('cost_per_add_to_cart' | 'ctr' | 'cpa') | null;
+      groups: components['schemas']['MarketingLadderStandingGroup'][];
+    };
+    MarketingLadderStandingGroup: {
+      id: string;
+      label: string;
+      combination_ids: string[];
+      /** @enum {string} */
+      outcome: 'won' | 'lost' | 'retry_later' | 'not_yet';
+      goal?: ('meets_goal' | 'misses_goal' | 'not_clear') | null;
+      spend: string;
+      adds_to_cart?: string | null;
+      purchases?: string | null;
+      estimate?: string | null;
+      interval_low?: string | null;
+      interval_high?: string | null;
+      remaining?: number | null;
+      reason_codes: string[];
+      ads: components['schemas']['MarketingLadderAdNumbers'][];
+      round_id: string;
+      ordinal: number;
     };
     /** @description One claim of the first round, with all its passed ads. */
     MarketingLadderSubject: {
@@ -21351,6 +21553,37 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MarketingTestDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  get_marketing_ladder: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        test_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingLadder'];
         };
       };
       /** @description Validation Error */

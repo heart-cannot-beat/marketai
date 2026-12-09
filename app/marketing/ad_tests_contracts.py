@@ -14,6 +14,7 @@ from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
 
 from .contracts import Document, Text
+from .ad_test_progress_contracts import MarketingTestChangedAd
 from .ideas_contracts import AdReason
 from .reporting import AttributionWindow, MediaCurrency
 
@@ -484,3 +485,114 @@ class CancelMarketingTest(Document):
     """Cancel a test before its ad package is made: its round ends as stopped by the user, kept as it is."""
     #: Why, e.g. an ad to swap or leave out; the round's close note (a short default without one).
     note: Text | None = None
+
+
+LadderOutcome = Literal["won", "lost", "retry_later", "not_yet"]
+LadderStep = Literal["expressions", "elements", "rerun_top_two", "new_claims", "end"]
+LadderMetric = Literal["cost_per_add_to_cart", "ctr", "cpa"]
+
+
+class MarketingLadderAdNumbers(Document):
+    """One ad's numbers in a group, for reference only: they take no part in the group's outcome."""
+    asset_version_id: str
+    spend: str
+    adds_to_cart: str | None = None
+    purchases: str | None = None
+    estimate: str | None = None
+
+
+class MarketingLadderGroup(Document):
+    """A compared group in a round's latest evaluation. ``adds_to_cart`` is set on adds-to-cart rounds,
+    ``purchases`` and ``goal`` on orders rounds; ``remaining`` counts what the group is still short of."""
+    id: str
+    label: str
+    combination_ids: list[str]
+    outcome: LadderOutcome
+    goal: Literal["meets_goal", "misses_goal", "not_clear"] | None = None
+    spend: str
+    adds_to_cart: str | None = None
+    purchases: str | None = None
+    estimate: str | None = None
+    interval_low: str | None = None
+    interval_high: str | None = None
+    remaining: int | None = None
+    reason_codes: list[str]
+    ads: list[MarketingLadderAdNumbers]
+
+
+class MarketingLadderQcChange(Document):
+    """An ad of the round that the ideas' quality check rejected after the round started."""
+    asset_version_id: str
+    reasons: list[str]
+    recorded_at: str
+
+
+class MarketingLadderRound(Document):
+    """One round of a ladder test as read now: its latest evaluation's outcome, or none until it is mature."""
+    id: str
+    ordinal: int
+    state: Literal["reviewing", "handoff", "awaiting_data", "evaluated", "closed"]
+    compares: Literal["claims", "expressions", "elements"]
+    metric: LadderMetric
+    attribution_window: AttributionWindow
+    start_date: date
+    end_date: date
+    effective_start_date: date
+    effective_end_date: date
+    result_date: date
+    evaluation_id: str | None = None
+    evaluated_at: str | None = None
+    #: Whether the evaluation still reads the round's latest report; a stale one only shows, it cannot be built on.
+    current: bool
+    result: Literal["winner", "no_conclusion", "passed", "none_passed"] | None = None
+    relative_status: Literal["not_compared", "insufficient", "no_clear_difference",
+                             "separated_under_observed_conditions"] | None = None
+    why_not_separated: Literal["short_of_data", "unsteady_daily_numbers", "uneven_spend", "observational",
+                               "overlapping"] | None = None
+    limitations: list[str]
+    groups: list[MarketingLadderGroup]
+    top_two: list[str]
+    qc_changed_after_start: list[MarketingLadderQcChange]
+    changed_ads: list[MarketingTestChangedAd]
+
+
+class MarketingLadderCap(Document):
+    """The test's money and rounds: what it may spend and use, what it has and what is left."""
+    media_budget: str
+    max_small_rounds: int
+    spent: str
+    remaining_budget: str
+    rounds_used: int
+    remaining_rounds: int
+
+
+class MarketingLadderStandingGroup(MarketingLadderGroup):
+    round_id: str
+    ordinal: int
+
+
+class MarketingLadderStanding(Document):
+    """What the whole test has found so far: groups that passed by orders, else the latest winner's groups."""
+    kind: Literal["passed_by_orders", "leading", "none"]
+    metric: LadderMetric | None = None
+    groups: list[MarketingLadderStandingGroup]
+
+
+class MarketingLadder(Document):
+    """``get_marketing_ladder``: every round's outcome, what may follow, the cap and what the test has found.
+    ``execution_mode`` ``mock`` rounds are example data; the page says so."""
+    test_id: str
+    revision: int
+    product_id: str
+    source_project_id: str
+    execution_mode: Literal["byok", "mock"]
+    adds_to_cart_tracked: bool
+    target_cost: str
+    currency: MediaCurrency
+    rounds: list[MarketingLadderRound]
+    current_round_id: str
+    ended: bool
+    next_steps: list[LadderStep]
+    recommended_step: LadderStep | None = None
+    cap: MarketingLadderCap
+    standing: MarketingLadderStanding
