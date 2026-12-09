@@ -119,7 +119,7 @@ _ADDS_README = {"en": "Add the Adds to cart column when you export the daily rep
 
 def metrics_template_columns(manifest):
     """The daily report template's columns: a round judged by cost per add to cart also reads adds to cart."""
-    if manifest.get("ladder", {}).get("metric") == "cost_per_add_to_cart":
+    if (manifest.get("ladder") or {}).get("metric") == "cost_per_add_to_cart":
         return [*METRICS_TEMPLATE_COLUMNS, "adds_to_cart"]
     return METRICS_TEMPLATE_COLUMNS
 

@@ -119,9 +119,33 @@ class ClaimsRoundPlanTests(unittest.TestCase):
                 plan = claims_plan(("c1", "c3"), tracked=tracked, language=language)  # one way of telling each
                 self.assertTrue(plan.limited_expression_coverage)
                 dump = json.dumps(plan.model_dump(mode="json"), ensure_ascii=False)
-                for word in ("达标", "每单", "留下", "kept", "cost per order"):
+                for word in ("达标", "每单", "留下", "kept", "cost per order", "or less", "or more", "不高于", "不低于"):
                     self.assertNotIn(word, dump, (language, tracked, word))
                 self.assertEqual(plan.baseline, baselines[language][tracked])
+
+    def test_the_goal_only_compares_the_groups(self):
+        goals = {("en-US", True): "Compare the groups' cost per add to cart; this round sets no target.",
+                 ("en-US", False): "Compare the groups' link click-through rate; this round sets no target.",
+                 ("zh-CN", True): "比较各组的每次加购成本；这一轮不设目标。",
+                 ("zh-CN", False): "比较各组的链接点击率；这一轮不设目标。"}
+        for (language, tracked), goal in goals.items():
+            self.assertEqual(claims_plan(("c1", "c3"), tracked=tracked, language=language).rules.business_goal, goal)
+
+    def test_only_an_adds_round_says_the_budget_is_short_of_the_adds_a_verdict_needs(self):
+        def limitations(tracked, budget):
+            answers = MarketingLadderAnswers(target_cost=Decimal("40"), round_budget=budget, duration_days=7,
+                                             adds_to_cart_tracked=tracked)
+            rules = ladder.round_rules("screen_angles", adds_to_cart_tracked=tracked, target_cost=Decimal("40"))
+            plan = ad_test_plans.build_claims_round_plan(ideas_row("en-US"), kept("c1", "c2", "c3"), answers,
+                                                         conditions(media_budget=Decimal("3600")), rules)
+            return plan.limitations
+        tiers = ad_test_plans.LADDER_TEXT["en-US"]["tier"]
+        short = [t[:40] for t in tiers.values()]
+        adds = limitations(True, Decimal("100"))
+        self.assertTrue(any(t.startswith(prefix) for t in adds for prefix in short), adds)
+        untracked = limitations(False, Decimal("100"))
+        self.assertFalse(any(t.startswith(prefix) for t in untracked for prefix in short), untracked)
+        self.assertIn(ad_test_plans.LADDER_TEXT["en-US"]["ctr_limit"], untracked)
 
 
 MANIFEST = {"currency": "USD", "attribution_window": "7d_click_1d_view", "execution_mode": "byok",
@@ -205,6 +229,27 @@ class LadderMigrationDowngradeTests(unittest.TestCase):
         self.assertNotEqual(downgraded.returncode, 0)
         self.assertIn("ladder tests exist", downgraded.stderr)
         self.assertIn("ladder_json", self.columns())
+
+    def test_downgrade_succeeds_with_only_step_two_tests_made_through_the_models(self):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+        from app.adapters.persistence.models import WorkspaceRecord
+        from app.marketing.models import MarketingProjectRecord
+        engine = create_engine(f"sqlite:///{self.database}")
+        with Session(engine) as session:
+            session.add(WorkspaceRecord(id="ws_1", name="Acme Charge"))
+            session.flush()
+            session.add(MarketingProjectRecord(id="mp_1", workspace_id="ws_1", source_text="Acme Charge", flow="ads_first"))
+            session.flush()
+            session.add(MarketingProjectRecord(id="mp_2", workspace_id="ws_1", source_text="Acme Charge", flow="ads_test",
+                                               source_project_id="mp_1", ladder_json=None))
+            session.commit()
+        engine.dispose()
+        with sqlite3.connect(self.database) as connection:
+            self.assertEqual(connection.execute("SELECT ladder_json IS NULL FROM marketing_projects WHERE id = 'mp_2'")
+                             .fetchone(), (1,))
+        downgraded = self.alembic("downgrade", "zzx315a1b2c3")
+        self.assertEqual(downgraded.returncode, 0, downgraded.stderr)
 
     def test_only_a_test_project_may_be_a_ladder(self):
         with sqlite3.connect(self.database) as connection:

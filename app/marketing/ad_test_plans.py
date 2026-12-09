@@ -155,8 +155,8 @@ LADDER_TEXT = {
             "ctr": "Which of these {n} claims gets the highest link click-through rate?",
         },
         "goal": {
-            "cost_per_add_to_cart": "A cost per add to cart of {threshold} {currency} or less.",
-            "ctr": "A link click-through rate of {threshold} or more.",
+            "cost_per_add_to_cart": "Compare the groups' cost per add to cart; this round sets no target.",
+            "ctr": "Compare the groups' link click-through rate; this round sets no target.",
         },
         "evidence": {
             "cost_per_add_to_cart": ("Before a verdict each claim needs at least {adds} adds to cart, {clicks} clicks, {impressions} "
@@ -184,8 +184,8 @@ LADDER_TEXT = {
             "ctr": "这 {n} 个主张里，哪个的链接点击率最高？",
         },
         "goal": {
-            "cost_per_add_to_cart": "每次加购成本不高于 {threshold} {currency}。",
-            "ctr": "链接点击率不低于 {threshold}。",
+            "cost_per_add_to_cart": "比较各组的每次加购成本；这一轮不设目标。",
+            "ctr": "比较各组的链接点击率；这一轮不设目标。",
         },
         "evidence": {
             "cost_per_add_to_cart": "下结论之前，每个主张至少要有 {adds} 次加购、{clicks} 次点击、{impressions} 次展示、{spend} {currency} 花费，并投满 {days} 天。",
@@ -338,7 +338,7 @@ def build_claims_round_plan(ideas_row, passed_ads, answers, conditions: Conditio
     share = estimate(len(items), answers.round_budget, answers.target_cost / ladder.ADDS_PER_ORDER, protocol,
                      need=MIN_ADDS_TO_CART)
     tail = []
-    if share["tier"] != "enough":
+    if metric != "ctr" and share["tier"] != "enough":
         tail.append(text["tier"][share["tier"]].format(adds=share["expected_orders"], need=MIN_ADDS_TO_CART))
     if metric == "ctr":
         tail.append(text["ctr_limit"])

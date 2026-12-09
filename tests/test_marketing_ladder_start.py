@@ -8,10 +8,10 @@ from datetime import date, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.adapters.persistence.database import tenant_session
-from app.adapters.persistence.models import new_id
+from app.adapters.persistence.models import AssetVersionRecord, new_id
 from app.marketing import ad_test_plans, ladder
 from app.platform.blob_store import CommittedBlobRef
 from app.marketing.ad_tests_contracts import MarketingLadderQuote, MarketingTestDetail
@@ -385,6 +385,22 @@ class LadderStartRefusalTests(LadderFixtures):
         self.assertEqual(self.start_ladder(project, expect=409)["code"], "no_passed_ads")
         self.nothing_started(project)
 
+    def mix_modes(self, project, combination_id):
+        """Make one passed ad a real one while the rest stay Controlled Mock examples."""
+        version_id = self.ads(project)[combination_id]["asset_version_id"]
+        with tenant_session(self.context) as session:
+            session.get(AssetVersionRecord, version_id).execution_mode = "byok"
+
+    def test_passed_ads_of_both_modes_are_not_quoted_and_start_nothing(self):
+        project = self.exportable()
+        self.pass_ads(project, "c1_1", "c2_1")
+        self.mix_modes(project, "c2_1")
+        quote = self.ladder_quote(project)
+        self.assertEqual((quote["available"], quote["unavailable_reason"]), (False, "passed_ads_execution_mixed"))
+        refused = self.start_ladder(project, quote, expect=409)
+        self.assertEqual(refused["code"], "passed_ads_execution_mixed")
+        self.nothing_started(project)
+
 
 class LadderStartAccessTests(LadderFixtures):
     def test_another_workspace_cannot_start_a_ladder_of_these_ideas(self):
@@ -403,6 +419,14 @@ class LadderStartAccessTests(LadderFixtures):
         self.assertEqual((theirs.json()["code"], theirs.json()["detail"]), (missing.json()["code"], missing.json()["detail"]))
         self.use(self.context)
         self.nothing_started(project)
+
+    def test_a_step_two_start_stores_no_ladder_not_a_json_null(self):  # E1
+        project = self.exportable()
+        test = self.take_to_test(project, "c1_1", "c2_1")
+        with tenant_session(self.context) as session:
+            stored = session.execute(text("SELECT ladder_json IS NULL FROM marketing_projects WHERE id = :id"),
+                                     {"id": test["id"]}).scalar_one()
+        self.assertEqual(stored, 1)
 
 
 class LadderPackageTests(LadderFixtures):

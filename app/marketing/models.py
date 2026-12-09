@@ -40,7 +40,7 @@ class MarketingProjectRecord(Base):
     # A test project's ads-first ideas; null for every other project (#247).
     source_project_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # A ladder test's terms (design E1): set when the test starts, never changed; null for every other project (#318).
-    ladder_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    ladder_json: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
