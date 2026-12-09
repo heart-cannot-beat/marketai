@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-07-test-ladder-design.md`](../specs/2026-12-07-test-ladder-design.md)（上位设计：[新开头设计](../specs/2026-11-16-ads-first-opening-design.md)、[第 2 步设计](../specs/2026-11-21-ads-first-step-2-take-to-test-design.md)、ADR 0018、ADR 0019）
 
-**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0、L1 和 L2 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
+**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L3 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
 
 ## Global Constraints
 
@@ -149,13 +149,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 
 ---
 
-## 各块说明（L3 起开工时再写逐步计划）
-
-**L3 第 1 轮。**
-- Files：新建 `app/marketing/ladder.py`；改 `app/marketing/ad_test_plans.py`（`build_claims_round_plan`）、`app/marketing/ad_tests.py`（`start_ladder`，复用 `_attach_kept` 和 `_admit_checks`）、`app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`、`app/marketing/export_text.py`（每组一个广告组、相同预算、不用广告系列预算优化；这一轮用哪种归因）；新迁移（`ladder_json`）。
-- 四个回答：目标每单成本、第 1 轮预算、天数、`adds_to_cart_tracked`。落地页照第 2 步。
-- 报价返回三轮估算和默认总预算（E12），以及报价 hash，算法照第 2 步的 E8，再加上通过质检的图。
-- 加购轮出现以后，现有的结果接口（`get_marketing_test_result`，`ad_test_schedule.result`）不能把 `business_status` 变成“达标”（`meets_goal`）：它背后的门槛是目标 ÷ 4，是 E5 说不给用户看的参考值。同一个返回里的 `remaining_purchases` 是按订单算的，加购轮也不返回。加购轮只返回组与组之间的比较（E7）。测试：加购轮的结果里没有 `meets_goal`，也没有 `remaining_purchases`（写进 L3 的测试清单）。
+## 各块说明（L4 起开工时再写逐步计划）
 
 **L4 读模型。**
 - Files：`app/marketing/ladder.py`（`outcomes`、`ladder_dict`、`claim_results`）、`app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`。
@@ -876,4 +870,411 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   ```bash
   git add app contracts web tests/test_marketing_adds_to_cart.py
   git commit -m "每次加购成本：目前的数字可以带上加购次数和每次加购成本"
+  ```
+
+---
+
+## L3：后端：比主张的第 1 轮
+
+**Files:**
+- Create: `app/marketing/ladder.py`、`migrations/versions/zzy318a1b2c3_marketing_ladder.py`（`down_revision = "zzx315a1b2c3"`）
+- Modify: `app/marketing/models.py:12-42`（`ladder_json`、检查约束 `ladder_test_only`）、`app/marketing/ad_test_plans.py`（`estimate` 第 191–205 行、`build_plan` 第 234–298 行；新函数 `build_claims_round_plan`、文案 `LADDER_TEXT`）
+- Modify: `app/marketing/ad_tests.py`（`plan_summary` 第 61–64 行、`detail` 第 75–83 行、`start` 第 258–316 行、`_refuse` 第 319–341 行、`complete_start` 第 484 行、`history` 第 716 行；新函数 `start_ladder`）
+- Modify: `app/marketing/ad_tests_api.py`（两个路由）、`app/marketing/ad_tests_contracts.py`（五个新类）、`app/marketing/ad_test_schedule.py:165-187`（`result`）、`app/marketing/workflow.py:464-537`（`create_handoff`）、`app/marketing/export_text.py:74-125`、`app/marketing/handoff_worker.py:55`
+- Modify（迁移头）：`tests/test_library_migration.py:151-152,266-267`、`tests/test_library_ui_gate0_migration.py:165-166`、`tests/test_localization_migration.py:137-138`、`tests/test_usage_event_checks.py:65-69`
+- Modify: `contracts/openapi/marketai-domain-v1-policy.json`、`web/lib/domain-client/gateway.ts`、`web/__tests__/domain-client/gateway.spec.ts`、`web/__tests__/domain-client/gateway-operations.spec.ts`、`web/locales/en/common.json`、`web/locales/zh-CN/common.json`；重新生成 `contracts/openapi/marketai-domain-v1.json`、`web/lib/domain-client/generated/`
+- Test: `tests/test_marketing_ladder.py`（新建，不走接口）、`tests/test_marketing_ladder_start.py`（新建，走接口）
+- 迁移 `zzy318a1b2c3_marketing_ladder`；接口 283 → 285。
+
+**Interfaces:**
+- Consumes：
+  - L1：`ideas_qc.passed_ads(session, ctx, row) -> list[tuple]`；测试用质检接口 `POST /marketing/ideas/{project_id}/ads/{asset_version_id}/qc` 标通过、打回。
+  - L2：`ad_test_plans.check_plan`（已允许加购指标）、`EvaluationProtocol.min_adds_to_cart`、`workflow_contracts.MIN_ADDS_TO_CART`、`min_adds_to_cart`、模板列键 `adds_to_cart`；夹具 `tests.test_marketing_adds_to_cart.AddsToCartRoundFixtures`（`adds_round`、`adds_report`）。
+  - 第 2 步：`ad_tests` 的 `kept_ad`、`checks_quote`、`product_link`、`in_progress`、`_quoted`、`_attach_kept`（读 `made.pairs`、`made.kept`）、`_admit_checks`、`complete_start`；`ad_test_plans` 的 `KeptAd`、`Conditions`、`subjects`、`schedule`、`money`、`as_dict`；`ideas_export.statuses`、`confirmed_audience`。夹具：`tests.test_marketing_test_quote`（`ideas_row`、`kept`、`ANSWERS`、`conditions`）、`tests.test_marketing_test_start.TestStartFixtures`、`tests.test_marketing_test_package.PackageCommands`、`tests.test_marketing_test_schedule.days`。
+- Produces（L4、L5、F2、F3 用这些名字）：
+  - `ladder.is_ladder(test) -> bool`：`flow == "ads_test"` 并且 `ladder_json is not None`。
+  - `MarketingProjectRecord.ladder_json`：`{"version": 1, "adds_to_cart_tracked": bool, "target_cost": "40.00", "estimate": <ladder.estimate 的返回>}`，开始时写，之后不改。
+  - 常量：`ADDS_PER_ORDER = 4`、`ROUND_TWO_EXPRESSIONS = 4`、`ROUND_THREE_VERSIONS = 3`、`CTR_REFERENCE = Decimal("0.01")`、`QUOTE_VERSION = "marketing-ladder-quote-v1"`、`COMPARES = {"screen_angles": "claims", "match_expressions": "expressions", "optimize_elements": "elements"}`。
+  - `ladder.RoundRules`（frozen dataclass：`metric: str`、`threshold: Decimal`、`attribution_window: str`、`protocol: EvaluationProtocol`）；`ladder.round_rules(stage: str, *, adds_to_cart_tracked: bool, target_cost: Decimal) -> RoundRules`，E5 的三行都在，别的 `stage` 是 `ValueError`，L5 开下一轮用它；`ladder.by_orders(snapshot: dict) -> bool`：冻结方案的指标是 `cpa`。
+  - `ladder.estimate(claims: int, target_cost: Decimal, duration_days: int, *, adds_to_cart_tracked: bool) -> dict`：`{"cost_per_add_to_cart": str, "rounds": [三个 {"ordinal", "compares", "groups", "metric", "attribution_window", "budget", "days_to_result"}], "media_budget": str}`。
+  - `ladder.quote(session, ctx, ideas_row, answers) -> dict`；`ladder.quoted(...) -> tuple[dict, SimpleNamespace]`，后者带 `pairs`、`kept`（通过的图，`KeptAd`）、`plan`、`freeze`、`estimate`。
+  - `ladder.package_terms(snapshot: dict) -> dict`：`{"compares", "groups", "metric", "attribution_window"}`，是梯子轮次广告包 manifest 的 `"ladder"` 键。
+  - `ad_test_plans.build_claims_round_plan(ideas_row, passed_ads: list[KeptAd], answers: MarketingLadderAnswers, conditions: Conditions, rules: ladder.RoundRules) -> TestPlan`。
+  - `ad_tests.start_ladder(session, ctx, ideas_row, revision: int, body: StartMarketingLadder) -> MarketingProjectRecord`，审计事件 `marketing.ladder_started`；`ad_tests.plan_summary(plan: dict, ladder_json: dict | None = None) -> dict`。
+  - 合同：`MarketingLadderAnswers`、`StartMarketingLadder`、`MarketingLadderSubject`、`MarketingLadderRoundEstimate`、`MarketingLadderQuote`（字段见 Task 3.2）。开始的回应沿用 `MarketingTestDetail`：201，ETag `"1"`，没有 `Location`。
+  - 接口：`get_marketing_ladder_quote` `GET /marketing/ideas/{project_id}/ladder-quote`，查询参数就是 `MarketingLadderAnswers`；`start_marketing_ladder` `POST /marketing/ideas/{project_id}/ladder`，幂等，If-Match 广告想法的修订号。网页：`gateway.getMarketingLadderQuote({workspaceSlug, projectId, query})`、`gateway.startMarketingLadder({workspaceSlug, actionInstanceId, projectId, expectedRevision?, body})`。
+  - 新错误代码：`no_passed_ads`、`claims_too_few`、`passed_ads_execution_mixed`、`ladder_quote_changed`、`passed_ad_review_rejected`。
+
+**这一块定下的：**
+- 梯子的规则、估算和报价放 `ladder.py`，L4、L5 接着往里加。开始梯子放 `ad_tests.py`，和第 2 步的开始共用锁、检查、建项目、冻结、挂图、受理检查的代码。`build_claims_round_plan` 和 `build_plan` 共用从 `build_plan` 抽出的组装部分，`build_plan` 的输出由六个摘要守住。
+- 比主张是固定的：每个有通过图的主张一组。通过的图只落在 1 个主张里时报 `claims_too_few`，不退回比讲法或单张检查，第 2 步的 `comparison_of` 不用。
+- 梯子的回答没有 `attribution_window`：每轮的归因由 E5 定，用户不能改。`adds_to_cart_tracked` 必填，页面默认“记录”。
+- 不记录加购的测试，估算和“够不够”照样按加购算（每组 20 次 × 估计的加购成本），因为设计 §5.9 只给了这一种估法。点击率的局限写进方案的局限（设计 §5.3），报价原样返回方案的 `limitations`。
+- 估计的加购成本 = 目标 ÷ 4，算的时候不取整，只在输出时 `money()`。`ladder_json["target_cost"]` 是 `money(target_cost)`。总预算默认 = 三轮估算之和（E12）；第 1 轮预算超过它、用户又没改上限时，方案过不了 `TestPlan`，报价给 `plan_invalid`，`plan_error = "small_round_budget_exceeds_media_budget"`。
+- 不能开始的原因按这个顺序取第一个，开始时按同一个原因拒绝：`ideas_not_ready` → `no_passed_ads` → `claims_too_few` → `ads_not_exportable` → `passed_ads_execution_mixed` → `start_date_past` → `landing_page_required` → `plan_invalid` → `checks_unavailable`。
+- 新错误代码只用在梯子上，文案说“通过质检”。沿用的代码（`ads_not_exportable`、`test_in_progress`、`stale_marketing_revision`、`plan_invalid`、`checks_unavailable`、`start_date_past`、`landing_page_required`、`ideas_not_ready`）文案本来就不提“留下”。检查之后生成广告包的 `complete_start` 不分梯子，它少见的 `no_kept_ads`、`ad_review_rejected` 仍说“留下”，这一块不改。
+- 一个产品同时只有一个进行中的测试：`ad_tests.in_progress` 按 `flow` 查，梯子和第 2 步的测试互相挡住，不用改。
+- 加购轮方案的 `threshold` 是目标 ÷ 4，所以详情和历史里的 `plan_summary.target_cost`，梯子测试改读 `ladder_json["target_cost"]`：只改值，不加字段。进行中页面（`ad_test_progress`）的 `target_cost` 在加购轮仍是参考值，这里不改，F3 不显示它。
+- 广告包：梯子轮次的 manifest 多一个键 `"ladder"`，README 按它在末尾加几行，加购轮的日报模板多一列 `adds_to_cart`。没有这个键的广告包（第 2 步、`plan_first`）README 和模板一字不变，由摘要守住。manifest 的顶层键不在任何接口的回应里，`manifest_hash` 只在梯子轮次变。
+- 迁移：`marketing_projects` 加可空 JSON 列 `ladder_json` 和检查 `ladder_json IS NULL OR flow = 'ads_test'`。这张表已强制 RLS、整张表授权给三种角色，不改授权，也不改 `domain-tenant-roles.sql`。有梯子测试时降级拒绝（删掉这一列，梯子测试就成了“留下”的测试）。
+- 不加 `ReadOperationId`、`CommandOperationId`：F2 的 hooks 照第 2 步直接调网关。Review Focus 1–5 都不在 L3。
+- **加购轮的结果接口（待确认）。** L2 留给这一块的要求是：`get_marketing_test_result`（`ad_test_schedule.result`）在加购轮不说“达标”（`meets_goal`）、不返回 `remaining_purchases`，只返回组与组之间的比较（E7）。最后半句做不到：`MarketingTestComparisonResult.status` 只有 `meets_goal | misses_goal | not_clear`，`remaining_purchases` 是必填的整数，不加字段、不改类型就放不进 E7 的分类。建议：梯子测试里不按订单判的轮次（加购轮、点击率轮），`comparisons` 返回空列表，其余字段照旧；组与组之间的比较由 L4 的 `get_marketing_ladder` 给，F3 的结果页读 L4。按订单判的轮次和第 2 步的测试不变。
+
+### Task 3.1：梯子测试的标记和每轮的判法，加购轮的结果不说达标
+
+**Files:** 新建 `app/marketing/ladder.py`、迁移、两个测试文件；改 `app/marketing/models.py`、`app/marketing/ad_test_schedule.py`、四个迁移头测试。
+**Interfaces:** 产出常量、`is_ladder`、`RoundRules`、`round_rules`、`by_orders`、`estimate`，以及 `ladder_json` 这一列。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ladder.py`：类 `LadderRulesTests`、`LadderMigrationDowngradeTests`，都是 `unittest.TestCase`；`tests/test_marketing_ladder_start.py`：类 `LadderResultTests(AddsToCartRoundFixtures)`。E1、E5、E12 和结果接口的证据）
+
+  ```python
+  #: ladder.estimate(2, Decimal("40"), 7, adds_to_cart_tracked=True)["rounds"]; Tasks 3.2 and 3.3 assert it too.
+  ROUNDS = [
+      {"ordinal": 1, "compares": "claims", "groups": 2, "metric": "cost_per_add_to_cart",
+       "attribution_window": "1d_click", "budget": "400.00", "days_to_result": 10},
+      {"ordinal": 2, "compares": "expressions", "groups": 4, "metric": "cost_per_add_to_cart",
+       "attribution_window": "1d_click", "budget": "800.00", "days_to_result": 10},
+      {"ordinal": 3, "compares": "elements", "groups": 3, "metric": "cpa",
+       "attribution_window": "7d_click_1d_view", "budget": "2400.00", "days_to_result": 16}]
+  V1 = EvaluationProtocol().model_dump(mode="json")
+
+  class LadderRulesTests(unittest.TestCase):
+      def test_only_a_test_project_with_ladder_json_is_a_ladder(self):
+          for flow, ladder_json, expected in (("ads_test", {"version": 1}, True), ("ads_test", None, False),
+                                              ("plan_first", {"version": 1}, False)):
+              self.assertIs(ladder.is_ladder(SimpleNamespace(flow=flow, ladder_json=ladder_json)), expected)
+
+      def test_claims_and_expressions_rounds_judge_adds_by_one_day_click(self):
+          for stage in ("screen_angles", "match_expressions"):
+              adds = ladder.round_rules(stage, adds_to_cart_tracked=True, target_cost=Decimal("40"))
+              ctr = ladder.round_rules(stage, adds_to_cart_tracked=False, target_cost=Decimal("40"))
+              self.assertEqual([(r.metric, r.threshold, r.attribution_window) for r in (adds, ctr)],
+                               [("cost_per_add_to_cart", Decimal("10"), "1d_click"), ("ctr", Decimal("0.01"), "1d_click")])
+              self.assertEqual(adds.protocol.model_dump(mode="json"), {**V1, "attribution_lag_days": 2, "min_adds_to_cart": 20})
+              self.assertEqual(ctr.protocol.model_dump(mode="json"), {**V1, "attribution_lag_days": 2})
+
+      def test_three_rounds_are_estimated_at_four_adds_an_order(self):
+          self.assertEqual(ladder.estimate(2, Decimal("40"), 7, adds_to_cart_tracked=True),
+                           {"cost_per_add_to_cart": "10.00", "rounds": ROUNDS, "media_budget": "3600.00"})
+
+  class LadderResultTests(AddsToCartRoundFixtures):
+      def make_ladder(self, test_id):
+          with tenant_session(self.context) as session:
+              session.get(MarketingProjectRecord, test_id).ladder_json = {
+                  "version": 1, "adds_to_cart_tracked": True, "target_cost": "30.00",
+                  "estimate": ladder.estimate(2, Decimal("30"), 7, adds_to_cart_tracked=True)}
+
+      def test_an_adds_round_of_a_ladder_lists_no_goal_and_no_orders_left(self):
+          test_id, row = self.adds_round()  # threshold 7.5: without the guard every group "meets the goal"
+          self.make_ladder(test_id)
+          self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7))
+          self.evaluate(row["id"])
+          result = self.result(test_id, row["id"])
+          self.assertIsNotNone(result["evaluation_id"])
+          self.assertEqual((result["comparisons"], result["min_purchases"]), ([], 20))
+          self.assertNotIn("meets_goal", json.dumps(result))
+          self.assertNotIn("remaining_purchases", json.dumps(result))
+  ```
+
+  另外七条照下面写全：
+  - `test_the_elements_round_judges_orders_as_before`：记录和不记录加购都是 `("cpa", Decimal("40"), "7d_click_1d_view")`，协议 dump 等于 `V1`；`round_rules("confirm_combination", ...)` 是 `ValueError`。
+  - `test_the_add_cost_is_not_rounded_before_it_is_multiplied`：`estimate(3, Decimal("10.01"), 14, adds_to_cart_tracked=False)` 的 `cost_per_add_to_cart == "2.50"`、`media_budget == "950.95"`，`[(r["metric"], r["budget"], r["days_to_result"]) for r in rounds] == [("ctr", "150.15", 17), ("ctr", "200.20", 17), ("cpa", "600.60", 23)]`。
+  - `test_by_orders_reads_the_frozen_metric`：`by_orders({"plan": {"rules": {"business_metric": m}}})` 只在 `"cpa"` 时为真，`"cost_per_add_to_cart"`、`"ctr"` 时为假。
+  - `LadderMigrationDowngradeTests` 照 `tests/test_marketing_tests.py:290-330`（临时 SQLite 上 `alembic upgrade head`）写三条：`test_downgrade_without_ladders_drops_the_column`（降到 `zzx315a1b2c3` 成功，`PRAGMA table_info(marketing_projects)` 里没有 `ladder_json`）；`test_downgrade_refuses_while_a_ladder_exists`（插一条 `ads_first` 和一条 `ladder_json = '{"version": 1}'` 的 `ads_test`，降级失败，stderr 含 `ladder tests exist`，列还在）；`test_only_a_test_project_may_be_a_ladder`（带 `ladder_json` 的 `ads_first` 插不进去，`sqlite3.IntegrityError`）。
+  - `LadderResultTests.test_an_orders_round_reads_the_same_with_or_without_ladder_json`：`bound_test()`，`self.upload(row["id"], days(date(2025, 1, 1), 7), purchases=10)`，`self.evaluate(row["id"])`；`before = self.result(...)` 的 `comparisons` 不为空，`make_ladder` 之后结果 `== before`。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py tests/test_marketing_ladder_start.py -v`
+  Expected: FAIL，收集时 `ImportError: cannot import name 'ladder' from 'app.marketing'`
+
+- [ ] **Step 3: 加 `ladder.py`、这一列和迁移**
+
+  - `ladder.py`：Produces 里的常量、`RoundRules`、`is_ladder`、`round_rules`、`by_orders`、`estimate`。
+    - `round_rules`：加购轮 `EvaluationProtocol(attribution_lag_days=2, min_adds_to_cart=MIN_ADDS_TO_CART)`、`threshold = target_cost / ADDS_PER_ORDER`；点击率轮 `EvaluationProtocol(attribution_lag_days=2)`、`CTR_REFERENCE`；订单轮 `EvaluationProtocol()`、`target_cost`。
+    - `estimate`：每轮 `budget = money(组数 × 20 × 成本)`，前两轮的成本是 `target_cost / ADDS_PER_ORDER`，第 3 轮是 `target_cost`（20 取自 `MIN_ADDS_TO_CART` 和 `EvaluationProtocol().min_purchases`）；`days_to_result = duration_days + attribution_lag_days + 1`；`media_budget` 是三轮没取整的和再 `money()`。
+  - `models.py`：`ladder_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)`，注释指向 E1；`__table_args__` 加 `CheckConstraint("ladder_json IS NULL OR flow = 'ads_test'", name="ladder_test_only")`。
+  - 迁移照 `zzt247a1b2c3_marketing_test_projects.py` 写。docstring 写清这一列、检查、为什么不改授权、旧版本照常运行（不读这一列）、降级的条件。`upgrade` 用 `batch_alter_table` 加列和 `op.f("ck_marketing_projects_ladder_test_only")`。`downgrade` 在 PostgreSQL 上先 `set_config('row_security', 'off', true)`，有 `ladder_json IS NOT NULL` 的行就 `raise RuntimeError("ladder tests exist; dropping ladder_json would turn them into tests of kept ads")`。
+  - 四个迁移头测试改成 `zzy318a1b2c3`，照现有注释加 `zzy318a1b2c3 (ladder tests, #318) follows zzx315a1b2c3 (ad QC marks, #315).`。
+  - `ad_test_schedule.result`：`ladder.is_ladder(test_row) and not ladder.by_orders(row.snapshot_json)` 时不列组，`comparisons = []`。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py tests/test_marketing_ladder_start.py tests/test_marketing_tests.py tests/test_marketing_test_schedule.py tests/test_marketing_adds_to_cart.py tests/test_library_migration.py tests/test_library_ui_gate0_migration.py tests/test_localization_migration.py tests/test_usage_event_checks.py -q`，再 `make verify`
+  Expected: PASS；退出码 0（PostgreSQL 的迁移和 RLS 检查也过）
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app/marketing/ladder.py app/marketing/models.py app/marketing/ad_test_schedule.py migrations/versions/zzy318a1b2c3_marketing_ladder.py tests
+  git commit -m "一层一层往下测：梯子测试的标记和每轮的判法，加购轮的结果不说达标"
+  ```
+
+### Task 3.2：比主张第 1 轮的方案和报价
+
+**Files:** 改 `app/marketing/ad_test_plans.py`、`app/marketing/ladder.py`、`app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`（`app/marketing/ad_tests.py` 只在抽共用部分时）、策略文件、`gateway.ts`、两个网关测试；重新生成；两个测试文件。
+**Interfaces:** 用 Task 3.1 的 `round_rules`、`estimate`、常量；产出 `build_claims_round_plan`、`quoted`、`quote`、五个合同类、`get_marketing_ladder_quote`。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ladder.py` 新类 `ClaimsRoundPlanTests(unittest.TestCase)`；`tests/test_marketing_ladder_start.py` 新类 `LadderQuoteTests`、`LadderQuoteAccessTests`。E3、E6、E12 和另一个工作区的证据）
+
+  `tests/test_marketing_ladder_start.py` 的夹具 `LadderFixtures(PackageCommands, TestStartFixtures)`：`pass_ads(project, *combination_ids, decision="passed")` 走 L1 的质检接口，打回时原因是 `"unusable"`；`ladder_quote(project, expect=200, **params)` 默认 40、400、7 天、记录加购（`params` 用 Python 值），200 时用 `MarketingLadderQuote` 校验；`start_ladder(project, quote=None, expect=201, key=None, revision=None, **params)` 照 `start_test`，201 时用 `MarketingTestDetail` 校验，ETag 是 `"1"`，没有 `Location`；`ladder_of(test_id)` 读出测试项目这一行。
+
+  ```python
+  #: digest(build_plan(ideas_row(language), kept(*ads), ANSWERS, conditions()).model_dump(mode="json")), on main cf412c9.
+  BUILT_BEFORE_L3 = {
+      ("en-US", ("c1", "c3")): "38b049325f71ed2e2c1b7efc5c3c6d5aa483311483620bb766c69292600f4f11",
+      ("en-US", ("c1", "c2")): "06da905c276cfb22037710a61a9e54a029b6f4d372dbda341c0e8d09a61fb6bd",
+      ("en-US", ("c1",)): "a1e0aa4318a4636d75b7b4f8d63239c582cb6d3706a251efa72d81cb46fe7982",
+      ("zh-CN", ("c1", "c3")): "3705bfc94d7b08bfd117c6e31d2a9c8b7b782756ec9b6e3d5b37420c78fa5d79",
+      ("zh-CN", ("c1", "c2")): "e137d07ff77484514bed8c1b6690b4a516eac8f3c0f70a984d10afb24a8b6e88",
+      ("zh-CN", ("c1",)): "ef59c2c83ca6dcdd803a8bf8826388643a0455e38aac734033e143e192004ea5"}
+
+  def claims_plan(ads, *, tracked=True, language="en-US"):
+      answers = MarketingLadderAnswers(target_cost=Decimal("40"), round_budget=Decimal("400"), duration_days=7,
+                                       adds_to_cart_tracked=tracked)
+      rules = ladder.round_rules("screen_angles", adds_to_cart_tracked=tracked, target_cost=Decimal("40"))
+      return ad_test_plans.build_claims_round_plan(ideas_row(language), kept(*ads), answers,
+                                                   conditions(media_budget=Decimal("3600")), rules)
+
+  class ClaimsRoundPlanTests(unittest.TestCase):
+      def test_the_step_two_plan_is_byte_for_byte_as_before(self):
+          for (language, ads), expected in BUILT_BEFORE_L3.items():
+              plan = ad_test_plans.build_plan(ideas_row(language), kept(*ads), ANSWERS, conditions())
+              self.assertEqual(digest(plan.model_dump(mode="json")), expected, (language, ads))
+
+      def test_one_group_per_claim_with_all_its_passed_ads(self):
+          plan = claims_plan(("c1", "c2", "c3"))  # a2 is told one way only
+          self.assertEqual((plan.stage, plan.comparison_kind, plan.limited_expression_coverage),
+                           ("screen_angles", "whole_combinations", True))
+          self.assertEqual([g.combination_ids for g in plan.groups], [["c1", "c2"], ["c3"]])
+          self.assertEqual((plan.rules.business_metric, plan.rules.threshold, plan.small_round_budget, plan.media_budget),
+                           ("cost_per_add_to_cart", Decimal("10"), Decimal("400"), Decimal("3600")))
+          ad_test_plans.check_plan(ideas_row(), plan)
+
+  class LadderQuoteTests(LadderFixtures):
+      def test_passed_ads_of_two_claims_are_quoted_as_the_claims_round(self):
+          project = self.exportable()
+          self.pass_ads(project, "c1_1", "c1_2", "c2_1")
+          quote, ads = self.ladder_quote(project), self.ads(project)
+          self.assertEqual((quote["available"], quote["unavailable_reason"], quote["not_exportable"]), (True, None, []))
+          self.assertEqual([(s["angle_id"], s["combination_ids"], s["budget"], s["expected_adds_to_cart"])
+                            for s in quote["subjects"]], [("a1", ["c1_1", "c1_2"], "200.00", 20), ("a2", ["c2_1"], "200.00", 20)])
+          self.assertEqual(quote["subjects"][1]["asset_version_ids"], [ads["c2_1"]["asset_version_id"]])
+          self.assertEqual((quote["metric"], quote["attribution_window"], quote["attribution_lag_days"], quote["min_adds_to_cart"],
+                            quote["estimated_cost_per_add_to_cart"], quote["tier"], quote["needed_budget"]),
+                           ("cost_per_add_to_cart", "1d_click", 2, 20, "10.00", "enough", "400.00"))
+          self.assertEqual((quote["rounds"], quote["default_media_budget"], quote["media_budget"], quote["max_small_rounds"]),
+                           (ROUNDS, "3600.00", "3600.00", 3))
+          self.assertEqual(date.fromisoformat(quote["conclusion_date"]) - date.fromisoformat(quote["end_date"]), timedelta(days=3))
+          self.assertEqual(quote["checks"], {"available": True, "unavailable_reason": None, "quantity": 3,
+                                             "maximum_cost": "0", "currency": "USD"})
+  ```
+
+  另外十条照下面写全：
+  - `ClaimsRoundPlanTests.test_untracked_adds_give_a_ctr_plan_that_states_its_limit`：`tracked=False` 时 `(business_metric, threshold) == ("ctr", Decimal("0.01"))`，`LADDER_TEXT["en-US"]["ctr_limit"] in plan.limitations`，也过 `check_plan`。
+  - `ClaimsRoundPlanTests.test_the_plan_speaks_the_ideas_language`：`zh-CN` 的 `question`、`rules.business_goal`、`rules.evidence_requirements` 都有 `languages.CJK` 匹配，`en-US` 的都没有。
+  - `test_untracked_adds_are_quoted_by_ctr`：`adds_to_cart_tracked=False` 时 `(metric, min_adds_to_cart, attribution_lag_days) == ("ctr", None, 2)`，`[r["metric"] for r in rounds] == ["ctr", "ctr", "cpa"]`，`limitations` 含 `ctr_limit` 那一句，`quote_hash` 和记录加购时不同。
+  - `test_passed_ads_are_not_filtered_by_export_and_each_is_named`（E3）：`self.checked_ads()`（每张都是草稿），通过 `c1_1`、`c2_1`：`(available, unavailable_reason) == (False, "ads_not_exportable")`，`not_exportable` 正好是这两张，`status` 都是 `"draft"`。
+  - `test_only_current_passes_are_in_the_round`：通过 `c1_1`、`c2_1`、`c3_1` 再打回 `c3_1`，`c2_2` 只“留下”（`self.keep`）不质检：`subjects` 的 `angle_id` 是 `["a1", "a2"]`，图只有 `c1_1`、`c2_1`。
+  - `test_one_claim_or_nothing_passed_is_no_claims_round`：只通过 `c1_1`、`c1_2` 是 `claims_too_few`；只留下 `c1_1`、`c2_1`、什么都没通过是 `no_passed_ads`；两次都 `available is False`。
+  - `test_a_round_budget_over_the_whole_test_is_refused_until_the_cap_is_raised`：`round_budget="3600.01"` 时 `(available, unavailable_reason, plan_error) == (False, "plan_invalid", "small_round_budget_exceeds_media_budget")`；再加 `media_budget="5000"` 就可以开始，`(media_budget, default_media_budget) == ("5000.00", "3600.00")`。
+  - `test_the_hash_covers_the_passed_ads_and_the_fourth_answer`：同样的报价两次 hash 相同；再通过 `c2_2`，不同；打回 `c2_2`，回到第一次的 hash；`adds_to_cart_tracked=False`，不同。
+  - `test_quoting_writes_nothing`：照 `tests/test_marketing_test_quote.py:408`。
+  - `LadderQuoteAccessTests.test_another_workspace_and_other_flows_are_not_found`：照 `TestQuoteAccessTests` 的第一条。`plan_first` 项目、测试项目、`mp_missing` 都是 `(404, "marketing_project_not_found")`；另一个工作区读到的 `code`、`detail` 和不存在的项目一样。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py tests/test_marketing_ladder_start.py -v`
+  Expected: FAIL，收集时 `ImportError: cannot import name 'MarketingLadderAnswers'`。六个摘要是在 cf412c9 上算的：加上合同之后、改 `build_plan` 之前，`test_the_step_two_plan_is_byte_for_byte_as_before` 就通过。
+
+- [ ] **Step 3: 合同、方案和报价**
+
+  - `ad_tests_contracts.py`：
+    - `MarketingLadderAnswers`：照 `MarketingTestAnswers` 的字段和校验，去掉 `attribution_window`；`duration_days` 后面加 `adds_to_cart_tracked: bool`，注释写明它决定前两轮按加购还是按链接点击率判、开始后不能换；`target_cost` 的注释改成“第 3 轮按它判，前两轮用它估钱”。时区校验两个类共用一个函数。
+    - `StartMarketingLadder`：`answers: MarketingLadderAnswers`，`quote_hash`、`asset_version_ids` 同 `StartMarketingTest`。`MarketingLadderSubject`：`angle_id`、`title`、`combination_ids`、`asset_version_ids`、`budget: str`、`expected_adds_to_cart: int`。
+    - `MarketingLadderRoundEstimate`：`ordinal: int`、`compares: Literal["claims", "expressions", "elements"]`、`groups: int`、`metric: Literal["cost_per_add_to_cart", "ctr", "cpa"]`、`attribution_window: AttributionWindow`、`budget: str`、`days_to_result: int`。
+    - `MarketingLadderQuote`：照 `MarketingTestQuote`，去掉 `comparison`、`min_purchases`；`unavailable_reason` 是“这一块定下的”里那九个，`subjects: list[MarketingLadderSubject]`；另加 `limitations: list[str]`、`adds_to_cart_tracked: bool`、`metric: Literal["cost_per_add_to_cart", "ctr"]`、`min_adds_to_cart: int | None`、`estimated_cost_per_add_to_cart: str`、`rounds: list[MarketingLadderRoundEstimate]`、`media_budget: str`、`default_media_budget: str`、`max_small_rounds: int`。
+  - `ad_test_plans.py`：
+    - `estimate` 加 `need: int | None = None`，为 `None` 时用 `protocol.min_purchases`；返回的键不变，梯子把 `expected_orders` 当加购次数用。
+    - 把 `build_plan` 写 document 的部分抽成私有函数，两个函数都调它。`build_claims_round_plan` 和 `comparison = "claims"` 时的 `build_plan` 只差：`question`、`business_goal`、`evidence_requirements`、`evaluation_schedule` 用 `LADDER_TEXT`（最少次数取 `min_adds_to_cart(rules.protocol.model_dump())`，等待天数取 `rules.protocol.attribution_lag_days`）；`business_metric`、`threshold` 取自 `rules`；够不够按 `estimate(..., target_cost / ladder.ADDS_PER_ORDER, protocol, need=MIN_ADDS_TO_CART)`，局限的说法用 `LADDER_TEXT[lang]["tier"]`；点击率轮多一条局限 `ctr_limit`；`media_budget` 就是 `conditions.media_budget`（报价已经放进默认值）。
+    - `LADDER_TEXT` 有 `en-US`、`zh-CN` 两套，键是 `question`（按指标）、`goal`（按指标）、`evidence`（按指标）、`schedule`、`tier`（`direction`、`rough`）、`ctr_limit`。用 §5.11 的词，不出现“达标”。定死的三句：
+      - 加购的 `question`：`"Which of these {n} claims gets adds to cart at the lowest cost?"` / `"这 {n} 个主张里，哪个的每次加购成本最低？"`
+      - 点击率的 `question`：`"Which of these {n} claims gets the highest link click-through rate?"` / `"这 {n} 个主张里，哪个的链接点击率最高？"`
+      - `ctr_limit`：`"Judged by link click-through rate because the store doesn't record adds to cart in Meta. Curious or exaggerated claims tend to get more clicks."` / `"店铺没在 Meta 里记录加购，这一轮按链接点击率判。猎奇、夸张的说法容易被点。"`
+  - `ladder.py`：
+    - `quoted` 照 `ad_tests._quoted` 写。不同的是：图来自 `ideas_qc.passed_ads`，用 `ad_tests.kept_ad` 转成 `KeptAd`；原因按“这一块定下的”的顺序取；分组固定是 `subjects(doc, passed, "claims")`；日期按 `round_rules("screen_angles", ...)` 的协议排，`FreezeRound` 的归因用它的 `attribution_window`；`Conditions.media_budget = answers.media_budget or Decimal(estimate(len(subjects), ...)["media_budget"])`；方案用 `build_claims_round_plan` 再 `check_plan`；`limitations` 是方案的局限，没有方案时是 `[]`。可以把 `_quoted` 里算日期、落地页、`Conditions` 的一段抽出来两边共用。
+    - `quote_hash(ideas_revision, passed, answers, conditions: dict, checks: dict, protocol, plan, estimate: dict) -> str` 是 `service.digest([QUOTE_VERSION, ideas_revision, sorted([ad.asset_version_id, ad.intent_hash] for ad in passed), answers.model_dump(mode="json"), conditions, checks, protocol.model_dump(mode="json"), plan, estimate])`。`quote` 返回 `quoted(...)[0]`，只读。
+  - `ad_tests_api.py`：照 `get_test_quote` 加 `@ideas_router.get("/{project_id}/ladder-quote", operation_id="get_marketing_ladder_quote", response_model=MarketingLadderQuote)`，查询参数是 `Annotated[MarketingLadderAnswers, Query()]`。
+  - 新接口的六步：`python scripts/generate_openapi.py`；策略文件照 `get_marketing_test_quote` 加 `get_marketing_ladder_quote`（`/api/domain/v1/w/:slug/marketing/ideas/:project_id/ladder-quote`，`0 / 131072 / false`）；`bash scripts/generate_all.sh`；`gateway.ts` 照 `getMarketingTestQuote` 加 `getMarketingLadderQuote`；`gateway-operations.spec.ts` 改成 284，注释 ``// 283 -> 284: quoting the claims round of a ladder test `get_marketing_ladder_quote` (#318).``；`gateway.spec.ts` 加一条：路径是 `/api/domain/v1/w/acme/marketing/ideas/mp_ideas/ladder-quote`，查询里有 `adds_to_cart_tracked=true`。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py tests/test_marketing_ladder_start.py tests/test_marketing_test_quote.py tests/test_marketing_test_start.py tests/test_openapi_generation.py -q`，再 `make verify` 和 `make web-verify`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_ladder.py tests/test_marketing_ladder_start.py
+  git commit -m "一层一层往下测：比主张第 1 轮的方案和报价"
+  ```
+
+### Task 3.3：开始梯子
+
+**Files:** 改 `app/marketing/ad_tests.py`、`app/marketing/ad_tests_api.py`、策略文件、`gateway.ts`、两个网关测试、两套文案；重新生成；`tests/test_marketing_ladder_start.py`。
+**Interfaces:** 用 Task 3.2 的 `ladder.quoted`、`StartMarketingLadder`；产出 `start_ladder`、`plan_summary(plan, ladder_json)`、`start_marketing_ladder`、五个新错误代码。
+
+- [ ] **Step 1: 写失败的测试**（同一文件，新类 `LadderStartTests`、`LadderStartRefusalTests`、`LadderStartAccessTests`，都继承 `LadderFixtures`。E1、E3、E5、E6、E12，一个产品一个进行中的测试，另一个工作区的证据）
+
+  ```python
+  class LadderStartTests(LadderFixtures):
+      def test_one_start_opens_a_ladder_with_its_claims_round_frozen(self):
+          project = self.exportable()
+          self.pass_ads(project, "c1_1", "c1_2", "c2_1")
+          started = self.start_ladder(project, self.ladder_quote(project))
+          test = self.ladder_of(started["id"])
+          self.assertEqual((test.flow, test.state, test.source_project_id), ("ads_test", "plan_confirmed", project["id"]))
+          self.assertEqual(test.ladder_json, {"version": 1, "adds_to_cart_tracked": True, "target_cost": "40.00",
+              "estimate": {"cost_per_add_to_cart": "10.00", "rounds": ROUNDS, "media_budget": "3600.00"}})
+          self.assertEqual((started["comparison"], started["plan_summary"]["target_cost"]), ("claims", "40.00"))
+          with tenant_session(self.context) as session:
+              snapshot = session.get(MarketingRoundRecord, started["current_round_id"]).snapshot_json
+          rules, protocol = snapshot["plan"]["rules"], snapshot["protocol"]
+          self.assertEqual((snapshot["plan"]["stage"], rules["business_metric"], Decimal(rules["threshold"]),
+                            snapshot["attribution_window"], protocol["attribution_lag_days"], protocol["min_adds_to_cart"]),
+                           ("screen_angles", "cost_per_add_to_cart", Decimal("10"), "1d_click", 2, 20))
+          self.assertEqual([g["combination_ids"] for g in snapshot["plan"]["groups"]], [["c1_1", "c1_2"], ["c2_1"]])
+          self.assertEqual(len(self.paired_calls(started["current_round_id"])), 3)
+          self.assertEqual(self.events(test.id), ["marketing.confirm_plan", "marketing.ladder_started"])
+  ```
+
+  另外十条照下面写全：
+  - `test_untracked_adds_freeze_a_ctr_round`：`adds_to_cart_tracked=False` 时 `ladder_json["adds_to_cart_tracked"] is False`；规则是 `("ctr", Decimal("0.01"))`，`"min_adds_to_cart" not in snapshot["protocol"]`，等待 2 天，归因 `"1d_click"`。
+  - `test_the_same_key_replays_the_same_ladder`：同一个 key 开两次，回应相同；只有一个测试，3 个检查调用。
+  - `test_one_product_has_one_test_in_progress_either_way`：先 `take_to_test(project, "c1_1", "c2_1")`，再通过三张开梯子，是 `(409, "test_in_progress")`，`params["test_id"]` 是第 2 步的测试；`self.close(...)` 关上它，梯子能开；这时 `start_test` 是 `test_in_progress`，`params["test_id"]` 是梯子。
+  - `test_two_starts_at_once_open_one_ladder`：照 `tests/test_marketing_test_start.py:193`，结果是 `[(201, None), (409, "test_in_progress")]`，一个测试、一轮、3 个检查调用。
+  - `test_detail_and_history_show_the_cost_per_order`：`GET /api/v1/marketing/tests/{id}` 和 `GET /api/v1/marketing/tests?product_id=...` 里梯子的 `plan_summary["target_cost"]` 都是 `"40.00"`；关上梯子那一轮后用 `take_to_test` 开的第 2 步测试仍是 `"10"`。
+  - `LadderStartRefusalTests.test_a_pass_since_the_quote_is_refused_and_a_reject_restores_it`：报价后通过 `c3_1`，开始是 `(409, "ladder_quote_changed")`，`nothing_started`；再打回 `c3_1`，同一个报价能开始。
+  - `LadderStartRefusalTests.test_ads_that_may_not_be_exported_are_refused_and_named`（E3）：`checked_ads()`，通过 `c1_1`、`c2_1`：`code == "ads_not_exportable"`，`params["ads"]` 正好是这两张，`nothing_started`。
+  - `LadderStartRefusalTests.test_an_ad_rejected_on_the_shared_review_chain_cannot_be_tested`：照 `tests/test_marketing_test_start.py:293`，`c2_1` 在共享审核里是 `rejected`，结果是 `("passed_ad_review_rejected", [它的 id])`。
+  - `LadderStartRefusalTests.test_the_ideas_revision_must_match_and_too_few_claims_start_nothing`：修订号 +1 是 `stale_marketing_revision`；没有 If-Match 是 428；只通过 `c1_1`、`c1_2` 是 `claims_too_few`；什么都没通过是 `no_passed_ads`。每次之后都 `nothing_started`。
+  - `LadderStartAccessTests.test_another_workspace_cannot_start_a_ladder_of_these_ideas`：照 `StartAccessTests` 的第一条，404 `marketing_project_not_found`，`detail` 和不存在的项目一样，`nothing_started`。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder_start.py -k "Start" -v`
+  Expected: FAIL，`AssertionError: 404 != 201`（还没有这个路由）
+
+- [ ] **Step 3: 开始梯子**
+
+  - `ad_tests.py`：
+    - 把 `start` 从锁开始的部分抽成私有函数，`start` 和 `start_ladder` 共用：锁、修订号、进行中、报价比对、拒绝、共享审核、建项目、确认方案、冻结、挂图、受理检查、审计。两者只差：报价函数；两个错误代码（`test_quote_changed` 对 `ladder_quote_changed`，`ad_review_rejected` 对 `passed_ad_review_rejected`）；`ladder_json`；审计事件名。
+    - `start_ladder` 写 `ladder_json = {"version": 1, "adds_to_cart_tracked": body.answers.adds_to_cart_tracked, "target_cost": money(body.answers.target_cost), "estimate": made.estimate}`；`marketing.ladder_started` 的 details 照 `marketing.test_started`，多 `adds_to_cart_tracked`。
+    - `_refuse` 加三支，都是 409：`no_passed_ads`、`claims_too_few`、`passed_ads_execution_mixed`。
+    - `plan_summary(plan, ladder_json=None)`：`ladder_json` 不为空时 `target_cost = ladder_json["target_cost"]`；`detail`、`history` 传 `row.ladder_json`。
+  - `ad_tests_api.py`：照 `start_test` 加 `@ideas_router.post("/{project_id}/ladder", operation_id="start_marketing_ladder", response_model=MarketingTestDetail, status_code=201, openapi_extra={"x-marketai-idempotent": True})`，命令类型 `"marketing.ladder.start"`。
+  - 六步：`python scripts/generate_openapi.py`；策略文件照 `start_marketing_test` 加 `start_marketing_ladder`（`/api/domain/v1/w/:slug/marketing/ideas/:project_id/ladder`，`65536 / 65536 / true`）；`bash scripts/generate_all.sh`；`gateway.ts` 照 `startMarketingTest` 加 `startMarketingLadder`；计数改成 285，注释 ``// 284 -> 285: starting a ladder test `start_marketing_ladder` (#318).``；`gateway.spec.ts` 加一条：POST 到 `.../marketing/ideas/mp_ideas/ladder`，`If-Match` 是 `"3"`。
+  - 五个错误代码。后端的说明用下面的中文，两套文案加 `error-<code>`：
+    - `no_passed_ads`：`"No ad has passed QC yet. Pass the ads you want to test on the ideas page first."` / `"还没有通过质检的广告。请先在广告想法页把要测试的广告标为通过。"`
+    - `claims_too_few`：`"Comparing claims needs passed ads of at least two claims."` / `"比主张至少要有两个主张各有一张通过质检的广告。"`
+    - `passed_ads_execution_mixed`：`"The passed ads mix example ads and real ones, which can't be in one test."` / `"通过质检的广告里既有示例广告又有真实广告，不能放在同一个测试里。"`
+    - `ladder_quote_changed`：`"The passed ads or the quote changed since you looked. Check the page again, then start."` / `"通过质检的广告或报价有变化，请看一眼再开始。"`
+    - `passed_ad_review_rejected`：`"One of the passed ads was judged not good enough elsewhere, so it can't be tested. Reject it or swap it."` / `"有通过质检的广告在别处已被判为不通过，不能拿去测试。请打回它或换一张。"`
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: `python -m pytest tests/test_marketing_ladder_start.py tests/test_marketing_test_start.py tests/test_marketing_test_history.py tests/test_marketing_tests.py -q`，`cd web && npm test -- __tests__/locales __tests__/domain-client`，再 `make verify` 和 `make web-verify`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_ladder_start.py
+  git commit -m "一层一层往下测：开始梯子，冻结比主张的第 1 轮"
+  ```
+
+### Task 3.4：广告包写明怎么建广告组、用哪种归因
+
+**Files:** 改 `app/marketing/ladder.py`、`app/marketing/ad_tests.py`（`complete_start`）、`app/marketing/workflow.py`（`create_handoff`）、`app/marketing/export_text.py`、`app/marketing/handoff_worker.py`；两个测试文件。
+**Interfaces:** 用 Task 3.3 开出来的梯子；产出 `ladder.package_terms`、`workflow.create_handoff(session, ctx, row, body, *, ladder_terms: dict | None = None)`、`export_text.metrics_template_columns(manifest: dict) -> list[str]`。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ladder.py` 新类 `LadderPackageTextTests(unittest.TestCase)`；`tests/test_marketing_ladder_start.py` 新类 `LadderPackageTests(LadderFixtures)`）
+
+  ```python
+  MANIFEST = {"currency": "USD", "attribution_window": "7d_click_1d_view", "execution_mode": "byok",
+              "account_timezone": "UTC", "start_date": "2026-12-10", "end_date": "2026-12-16",
+              "snapshot": {"currency": "USD", "attribution_window": "7d_click_1d_view"}}
+  #: digest(export_text.readme(MANIFEST, language)), on main cf412c9.
+  README_BEFORE_L3 = {"en": "88747221871381ebbeecef4337438246fcf59b73be821d82151a4043fed801c0",
+                      "zh-CN": "e68a1e863482a51b0a315b03852d0bf5250c85c0c7e6095f299373709370bc89"}
+  CLAIMS = {"compares": "claims", "groups": 2, "metric": "cost_per_add_to_cart", "attribution_window": "1d_click"}
+  ADDS_MANIFEST = {**MANIFEST, "attribution_window": "1d_click", "ladder": CLAIMS}
+
+  class LadderPackageTextTests(unittest.TestCase):
+      def test_a_package_without_ladder_terms_reads_as_before(self):
+          for language, expected in README_BEFORE_L3.items():
+              self.assertEqual(digest(export_text.readme(MANIFEST, language)), expected, language)
+          self.assertEqual(export_text.metrics_template_columns(MANIFEST), export_text.METRICS_TEMPLATE_COLUMNS)
+
+      def test_a_claims_round_says_one_ad_set_each_the_same_budget_no_campaign_budget_and_its_attribution(self):
+          readme = {language: export_text.readme(ADDS_MANIFEST, language) for language in ("en", "zh-CN")}
+          for language, text in (("en", "create one ad set per group in Meta (2 ad sets), each with the same budget"),
+                                 ("en", "Don't use campaign budget optimization (Advantage+ campaign budget)"),
+                                 ("en", "Set the attribution setting to 1-day click in Meta for this round"),
+                                 ("en", "Add the Adds to cart column"),
+                                 ("zh-CN", "每组在 Meta 里建一个广告组（共 2 个），各自设相同的预算"),
+                                 ("zh-CN", "不要用广告系列预算优化（Advantage+ 自动分配）"),
+                                 ("zh-CN", "把归因设置改成点击后 1 天"), ("zh-CN", "加入购物车次数")):
+              self.assertIn(text, readme[language])
+          self.assertEqual(export_text.metrics_template_columns(ADDS_MANIFEST),
+                           [*export_text.METRICS_TEMPLATE_COLUMNS, "adds_to_cart"])
+
+  class LadderPackageTests(LadderFixtures):
+      def test_the_claims_rounds_package_says_how_to_set_it_up_in_meta(self):
+          project = self.exportable()
+          self.pass_ads(project, "c1_1", "c1_2", "c2_1")
+          test = self.start_ladder(project)
+          self.answer_checks(test)
+          self.package_test(test)
+          [handoff_id] = self.handoff_ids(test["current_round_id"])
+          with tenant_session(self.context) as session:
+              self.assertEqual(session.get(MarketingHandoffRecord, handoff_id).manifest_json["ladder"], CLAIMS)
+          files = self.exported(handoff_id)
+          self.assertIn("create one ad set per group in Meta (2 ad sets)", files["README.txt"].decode())
+          self.assertEqual(files["daily-metrics-template.csv"].decode("utf-8-sig").splitlines()[0],
+                           "date,ad_id,spend,impressions,clicks,purchases,purchase_value,adds_to_cart")
+  ```
+
+  另外三条照下面写全：
+  - `LadderPackageTextTests.test_a_ctr_round_needs_no_adds_column`：`ladder` 的 `metric` 改成 `"ctr"`，README 没有 `"Adds to cart"` 那一句，模板列等于 `METRICS_TEMPLATE_COLUMNS`。
+  - `LadderPackageTextTests.test_package_terms_of_a_frozen_round`：`package_terms({"plan": {"stage": "screen_angles", "groups": [{}, {}], "rules": {"business_metric": "ctr"}}, "attribution_window": "1d_click"})` 等于 `{**CLAIMS, "metric": "ctr"}`。
+  - `LadderPackageTests.test_a_step_two_package_has_no_ladder_terms`：`take_to_test(project, "c1_1", "c2_1")`，检查、打包之后 manifest 没有 `"ladder"` 键，README 没有 `"ad set per group"`。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py tests/test_marketing_ladder_start.py -k "Package" -v`
+  Expected: FAIL。不走接口的是 `AttributeError: module 'app.marketing.export_text' has no attribute 'metrics_template_columns'`（README 的两个摘要在改代码之前就对得上），走接口的是 `KeyError: 'ladder'`
+
+- [ ] **Step 3: 写进 manifest、README 和模板**
+
+  - `ladder.package_terms(snapshot)`：`{"compares": COMPARES[plan["stage"]], "groups": len(plan["groups"]), "metric": plan["rules"]["business_metric"], "attribution_window": snapshot["attribution_window"]}`。
+  - `workflow.create_handoff` 加 `ladder_terms`，给了才把 `"ladder": ladder_terms` 放进 manifest；`ad_tests.complete_start` 在 `ladder.is_ladder(test)` 时传 `ladder.package_terms(row.snapshot_json)`。
+  - `export_text.readme`：manifest 有 `"ladder"` 时，在原文末尾按语言加下面几行。`{label}` 英文用 `attribution_label`，中文用 `_ATTRIBUTION_ZH`；`{compares}` 英文是 `claims` / `ways of telling` / `elements`，中文是 `主张` / `讲法` / `元素`。
+    - `"This round compares {compares}: create one ad set per group in Meta ({groups} ad sets), each with the same budget.\n"` / `"这一轮比的是{compares}：每组在 Meta 里建一个广告组（共 {groups} 个），各自设相同的预算。\n"`
+    - `"Don't use campaign budget optimization (Advantage+ campaign budget): it moves the money to a few ads and the groups can't be compared.\n"` / `"不要用广告系列预算优化（Advantage+ 自动分配）：钱会集中到少数几条广告上，组和组之间就比不出来了。\n"`
+    - `"Set the attribution setting to {label} in Meta for this round, and export the report with it.\n"` / `"这一轮在 Meta 里把归因设置改成{label}，导出报表时也用它。\n"`
+    - 只在 `metric == "cost_per_add_to_cart"` 时：`"Add the Adds to cart column when you export the daily report.\n"` / `"导出日报时加上“加入购物车次数”这一列。\n"`
+  - `export_text.metrics_template_columns(manifest)`：加购轮是 `[*METRICS_TEMPLATE_COLUMNS, "adds_to_cart"]`，其余是 `METRICS_TEMPLATE_COLUMNS`；`handoff_worker.py:55` 改用它。
+  - `LadderFixtures` 加 `exported(handoff_id) -> dict[str, bytes]`：`asyncio.run(execute_export(self.context, handoff_id, self.blobs))`，再照 `tests/test_marketing_export_language.py` 的 `package`、`files` 读出压缩包里的文件。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py tests/test_marketing_ladder_start.py tests/test_marketing_test_package.py tests/test_marketing_export_language.py tests/test_marketing_workflow.py -q`，再 `make verify`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app tests/test_marketing_ladder.py tests/test_marketing_ladder_start.py
+  git commit -m "一层一层往下测：第 1 轮的广告包写明每组一个广告组、相同预算、不用广告系列预算优化和归因"
   ```
