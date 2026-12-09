@@ -52,7 +52,7 @@ async def package_bytes(manifest, blob_store):
     export_manifest = {**manifest, "language": language, "entries": exported}
     files["manifest.json"] = json.dumps(export_manifest, ensure_ascii=False, sort_keys=True, indent=2).encode()
     files["ads.csv"] = csv_bytes(*export_text.ads_rows(exported, language))
-    files["daily-metrics-template.csv"] = csv_bytes(export_text.METRICS_TEMPLATE_COLUMNS, [])
+    files["daily-metrics-template.csv"] = csv_bytes(export_text.metrics_template_columns(manifest), [])
     files["README.txt"] = export_text.readme(manifest, language).encode()
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:

@@ -185,3 +185,10 @@ def quoted(session, ctx, ideas_row, answers):
             "landing_page_source": ("answer" if answers.landing_page else "product_link") if delivery.landing else None,
             "checks": {key: checks[key] for key in ("available", "unavailable_reason", "quantity", "maximum_cost", "currency")},
             "quote_hash": digest}, made
+
+
+def package_terms(snapshot: dict) -> dict:
+    """What a ladder round's ad package says about setting it up in Meta (the manifest's ``ladder`` key)."""
+    plan = snapshot["plan"]
+    return {"compares": COMPARES[plan["stage"]], "groups": len(plan["groups"]),
+            "metric": plan["rules"]["business_metric"], "attribution_window": snapshot["attribution_window"]}

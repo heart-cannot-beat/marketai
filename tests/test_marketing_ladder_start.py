@@ -1,6 +1,9 @@
 """Ladder tests through the interfaces (#318): the result of a ladder round."""
+import asyncio
+import io
 import json
 import threading
+import zipfile
 from datetime import date, timedelta
 from decimal import Decimal
 from uuid import uuid4
@@ -10,13 +13,15 @@ from sqlalchemy import func, select
 from app.adapters.persistence.database import tenant_session
 from app.adapters.persistence.models import new_id
 from app.marketing import ad_test_plans, ladder
+from app.platform.blob_store import CommittedBlobRef
 from app.marketing.ad_tests_contracts import MarketingLadderQuote, MarketingTestDetail
+from app.marketing.handoff_worker import execute_export
 from app.marketing.models import MarketingProjectRecord, MarketingRevisionRecord
 from app.marketing.service import digest
-from app.marketing.workflow_models import MarketingRoundRecord
+from app.marketing.workflow_models import MarketingHandoffRecord, MarketingRoundRecord
 from app.generation.review import create_review
 from tests.test_marketing_adds_to_cart import AddsToCartRoundFixtures
-from tests.test_marketing_ladder import ROUNDS
+from tests.test_marketing_ladder import CLAIMS, ROUNDS
 from tests.test_marketing_test_package import PackageCommands
 from tests.test_marketing_test_schedule import days
 from tests.test_marketing_test_start import TestStartFixtures
@@ -97,6 +102,14 @@ class LadderFixtures(PackageCommands, TestStartFixtures):
             self.assertEqual(response.headers["etag"], '"1"')
             self.assertNotIn("location", response.headers)
         return response.json()
+
+    def exported(self, handoff_id):
+        asyncio.run(execute_export(self.context, handoff_id, self.blobs))
+        with tenant_session(self.context) as session:
+            ref = CommittedBlobRef(**session.get(MarketingHandoffRecord, handoff_id).blob_json)
+        content = asyncio.run(self.blobs.read_committed(ref, 10_000_000))
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            return {name: archive.read(name) for name in archive.namelist()}
 
     def ladder_of(self, test_id):
         with tenant_session(self.context) as session:
@@ -390,3 +403,29 @@ class LadderStartAccessTests(LadderFixtures):
         self.assertEqual((theirs.json()["code"], theirs.json()["detail"]), (missing.json()["code"], missing.json()["detail"]))
         self.use(self.context)
         self.nothing_started(project)
+
+
+class LadderPackageTests(LadderFixtures):
+    def test_the_claims_rounds_package_says_how_to_set_it_up_in_meta(self):
+        project = self.exportable()
+        self.pass_ads(project, "c1_1", "c1_2", "c2_1")
+        test = self.start_ladder(project)
+        self.answer_checks(test)
+        self.package_test(test)
+        [handoff_id] = self.handoff_ids(test["current_round_id"])
+        with tenant_session(self.context) as session:
+            self.assertEqual(session.get(MarketingHandoffRecord, handoff_id).manifest_json["ladder"], CLAIMS)
+        files = self.exported(handoff_id)
+        self.assertIn("create one ad set per group in Meta (2 ad sets)", files["README.txt"].decode())
+        self.assertEqual(files["daily-metrics-template.csv"].decode("utf-8-sig").splitlines()[0],
+                         "date,ad_id,spend,impressions,clicks,purchases,purchase_value,adds_to_cart")
+
+    def test_a_step_two_package_has_no_ladder_terms(self):
+        project = self.exportable()
+        test = self.take_to_test(project, "c1_1", "c2_1")
+        self.answer_checks(test)
+        self.package_test(test)
+        [handoff_id] = self.handoff_ids(test["current_round_id"])
+        with tenant_session(self.context) as session:
+            self.assertNotIn("ladder", session.get(MarketingHandoffRecord, handoff_id).manifest_json)
+        self.assertNotIn("ad set per group", self.exported(handoff_id)["README.txt"].decode())

@@ -506,7 +506,7 @@ def complete_start(session, ctx, test, revision: int, body) -> Round:
     (``check_evidence_missing``); a check did not pass and the user did not accept it (``check_findings_open``)."""
     from app.generation.review import project_effective_review
     from app.platform.audit import append_event
-    from . import workflow
+    from . import ladder, workflow
     from .workflow_contracts import CreateHandoff
     service.ensure_active(session, ctx)
     row = current_round(session, ctx, test)
@@ -538,7 +538,8 @@ def complete_start(session, ctx, test, revision: int, body) -> Round:
         workflow.audit(session, row, "creative_reviewed", {
             "review_id": record.id, "asset_version_id": asset_id, "quality": "approved", "source": workflow.TEST_REVIEW,
             "accepted_findings": [{"check_id": a["check_id"], "finding_id": a["finding_id"]} for a in review["accepted_findings"]]})
-    workflow.create_handoff(session, ctx, row, CreateHandoff(asset_version_ids=ids))
+    terms = ladder.package_terms(row.snapshot_json) if ladder.is_ladder(test) else None
+    workflow.create_handoff(session, ctx, row, CreateHandoff(asset_version_ids=ids), ladder_terms=terms)
     handoff = workflow.scoped(session, ctx, workflow.Handoff, round_id=row.id)[0]
     append_event(session, event_type="marketing.test_package_requested", resource_type="marketing_project",
                  resource_id=test.id, details={"round_id": row.id, "handoff_id": handoff.id, "asset_version_ids": ids})

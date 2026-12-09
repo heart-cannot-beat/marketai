@@ -10,7 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.marketing import ad_test_plans, ladder, languages
+from app.marketing import ad_test_plans, export_text, ladder, languages
 from app.marketing.ad_tests_contracts import MarketingLadderAnswers
 from app.marketing.service import digest
 from app.marketing.workflow_contracts import EvaluationProtocol
@@ -122,6 +122,47 @@ class ClaimsRoundPlanTests(unittest.TestCase):
                 for word in ("达标", "每单", "留下", "kept", "cost per order"):
                     self.assertNotIn(word, dump, (language, tracked, word))
                 self.assertEqual(plan.baseline, baselines[language][tracked])
+
+
+MANIFEST = {"currency": "USD", "attribution_window": "7d_click_1d_view", "execution_mode": "byok",
+            "account_timezone": "UTC", "start_date": "2026-12-10", "end_date": "2026-12-16",
+            "snapshot": {"currency": "USD", "attribution_window": "7d_click_1d_view"}}
+#: digest(export_text.readme(MANIFEST, language)), on main cf412c9.
+README_BEFORE_L3 = {"en": "88747221871381ebbeecef4337438246fcf59b73be821d82151a4043fed801c0",
+                    "zh-CN": "e68a1e863482a51b0a315b03852d0bf5250c85c0c7e6095f299373709370bc89"}
+CLAIMS = {"compares": "claims", "groups": 2, "metric": "cost_per_add_to_cart", "attribution_window": "1d_click"}
+ADDS_MANIFEST = {**MANIFEST, "attribution_window": "1d_click", "ladder": CLAIMS}
+
+
+class LadderPackageTextTests(unittest.TestCase):
+    def test_a_package_without_ladder_terms_reads_as_before(self):
+        for language, expected in README_BEFORE_L3.items():
+            self.assertEqual(digest(export_text.readme(MANIFEST, language)), expected, language)
+        self.assertEqual(export_text.metrics_template_columns(MANIFEST), export_text.METRICS_TEMPLATE_COLUMNS)
+
+    def test_a_claims_round_says_one_ad_set_each_the_same_budget_no_campaign_budget_and_its_attribution(self):
+        readme = {language: export_text.readme(ADDS_MANIFEST, language) for language in ("en", "zh-CN")}
+        for language, text in (("en", "create one ad set per group in Meta (2 ad sets), each with the same budget"),
+                               ("en", "Don't use campaign budget optimization (Advantage+ campaign budget)"),
+                               ("en", "Set the attribution setting to 1-day click in Meta for this round"),
+                               ("en", "Add the Adds to cart column"),
+                               ("zh-CN", "每组在 Meta 里建一个广告组（共 2 个），各自设相同的预算"),
+                               ("zh-CN", "不要用广告系列预算优化（Advantage+ 自动分配）"),
+                               ("zh-CN", "把归因设置改成点击后 1 天"), ("zh-CN", "加入购物车次数")):
+            self.assertIn(text, readme[language])
+        self.assertEqual(export_text.metrics_template_columns(ADDS_MANIFEST),
+                         [*export_text.METRICS_TEMPLATE_COLUMNS, "adds_to_cart"])
+
+    def test_a_ctr_round_needs_no_adds_column(self):
+        manifest = {**ADDS_MANIFEST, "ladder": {**CLAIMS, "metric": "ctr"}}
+        for language in ("en", "zh-CN"):
+            self.assertNotIn("Adds to cart" if language == "en" else "加入购物车次数", export_text.readme(manifest, language))
+        self.assertEqual(export_text.metrics_template_columns(manifest), export_text.METRICS_TEMPLATE_COLUMNS)
+
+    def test_package_terms_of_a_frozen_round(self):
+        snapshot = {"plan": {"stage": "screen_angles", "groups": [{}, {}], "rules": {"business_metric": "ctr"}},
+                    "attribution_window": "1d_click"}
+        self.assertEqual(ladder.package_terms(snapshot), {**CLAIMS, "metric": "ctr"})
 
 
 class LadderMigrationDowngradeTests(unittest.TestCase):
