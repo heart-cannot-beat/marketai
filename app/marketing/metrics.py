@@ -11,11 +11,13 @@ from .workflow import scoped, active_batches, audit, round_bindings
 from .workflow_models import MarketingMetricBatchRecord as Batch
 from app.adapters.persistence.models import new_id
 
-#: Meta's own export strings for the add-to-cart rounds (#316), in this one place. Checked against a real
-#: export header kept outside the repository (``data/``); change them only here. ``attribution_column`` lists the
-#: accepted header names (matched ignoring case and surrounding spaces); the first one found is read.
+#: Meta's own export strings for the add-to-cart rounds (#316), in this one place; change them only here.
+#: "加入购物车次数" is the column's name in Ads Manager's Chinese interface. The English strings and the attribution
+#: values still await a real export with data (#329). Only the English attribution column is listed: its Chinese
+#: values are not known yet, and an unknown value would flag every row. ``attribution_column`` lists the accepted
+#: header names (matched ignoring case and surrounding spaces); the first one found is read.
 META_EXPORT = {
-    "adds_to_cart": ("Adds to cart", "Website adds to cart"),
+    "adds_to_cart": ("Adds to cart", "Website adds to cart", "加入购物车次数"),
     "attribution_column": ("Attribution setting",),
     "attribution_values": {"1d_click": ("1-day click",), "7d_click_1d_view": ("7-day click or 1-day view",)},
 }

@@ -100,9 +100,17 @@ class AddsToCartReadingTests(unittest.TestCase):
     def test_website_adds_to_cart_reads_and_both_columns_are_ambiguous(self):
         only = ("Day,Ad ID,Amount spent (USD),Impressions,Link clicks," + ATC[1] + "\n2025-01-01,9001,12.50,1000,30,4\n")
         self.assertEqual(read(ADDS, upload(only))[1]["adds_to_cart"], ATC[1])
-        both = ("Day,Ad ID,Amount spent (USD),Impressions,Link clicks," + ",".join(ATC) + "\n2025-01-01,9001,12.50,1000,30,4,4\n")
+        both = ("Day,Ad ID,Amount spent (USD),Impressions,Link clicks," + ",".join(ATC[:2]) + "\n2025-01-01,9001,12.50,1000,30,4,4\n")
         self.assertIn({"row": 1, "field": "adds_to_cart", "code": "ambiguous_column_mapping",
-                       "params": {"columns": list(ATC)}}, read(ADDS, upload(both))[2])
+                       "params": {"columns": list(ATC[:2])}}, read(ADDS, upload(both))[2])
+
+    def test_the_chinese_interface_name_of_the_adds_column_reads(self):
+        text = ("Day,Ad ID,Amount spent (USD),Impressions,Link clicks,加入购物车次数\n"
+                "2025-01-01,9001,12.50,1000,30,4\n")
+        rows, mapping, issues = read(ADDS, upload(text))
+        self.assertEqual((rows[0]["adds_to_cart"], mapping["adds_to_cart"], issues), ("4", "加入购物车次数", []))
+        self.assertIn("加入购物车次数", ATC)
+        self.assertNotIn("归因设置", metrics.META_EXPORT["attribution_column"])
 
     def test_the_adds_column_can_be_mapped_by_hand(self):
         text = "Day,Ad ID,Amount spent (USD),Impressions,Link clicks,ATC (website)\n2025-01-01,9001,12.50,1000,30,4\n"
