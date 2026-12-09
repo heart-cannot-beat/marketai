@@ -1076,6 +1076,14 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: false,
   },
   {
+    operationId: 'get_marketing_ladder_quote',
+    method: 'GET',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/ideas/:project_id/ladder-quote',
+    pathParams: ['project_id'],
+    requiresIdempotency: false,
+  },
+  {
     operationId: 'get_marketing_project',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/projects/:project_id',
@@ -1987,6 +1995,13 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     operationId: 'start_marketing_ideas_planning',
     method: 'POST',
     bffPattern: '/api/domain/v1/w/:slug/marketing/ideas/:project_id/planning',
+    pathParams: ['project_id'],
+    requiresIdempotency: true,
+  },
+  {
+    operationId: 'start_marketing_ladder',
+    method: 'POST',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/ideas/:project_id/ladder',
     pathParams: ['project_id'],
     requiresIdempotency: true,
   },

@@ -23,6 +23,7 @@ from sqlalchemy import select
 
 from app.adapters.persistence.models import new_id, utcnow
 from app.platform.audit import append_event
+from . import ladder
 from .ad_tests import FLOW
 from .models import MarketingProjectRecord
 from .service import MarketingError
@@ -169,7 +170,9 @@ def result(session, ctx, test_row, row) -> dict:
     min_purchases = row.snapshot_json["protocol"]["min_purchases"]
     evaluation = latest_evaluation(session, ctx, row)
     comparisons = []
-    if evaluation:
+    # A ladder round judged by adds to cart or clicks has no goal in orders to meet or miss; its groups are compared
+    # by the ladder read (#318), so none are listed here.
+    if evaluation and not (ladder.is_ladder(test_row) and not ladder.by_orders(row.snapshot_json)):
         versions = {e["entry_id"]: e["asset_version_id"] for e in evaluation.input_json["entries"]}
         for item in evaluation.result_json["results"]:
             if item["kind"] != "group":

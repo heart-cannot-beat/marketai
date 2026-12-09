@@ -461,7 +461,7 @@ def review(session, ctx, row, body):
     audit(session, row, "creative_reviewed", {"review_id": record.id, "asset_version_id": version.id, "quality": body.quality})
 
 
-def create_handoff(session, ctx, row, body):
+def create_handoff(session, ctx, row, body, *, ladder_terms: dict | None = None):
     if scoped(session, ctx, Handoff, round_id=row.id):
         raise MarketingError("handoff_exists", "本轮已有冻结导出包，请查看其状态。", 409)
     ids = body.asset_version_ids
@@ -527,7 +527,7 @@ def create_handoff(session, ctx, row, body):
             "round_id": row.id, "execution_mode": row.execution_mode, "snapshot": row.snapshot_json,
             "start_date": str(row.start_date), "end_date": str(row.end_date), "account_timezone": row.timezone,
             'currency': row.snapshot_json['currency'], 'attribution_window': row.snapshot_json['attribution_window'],
-            "entries": entries})
+            **({"ladder": ladder_terms} if ladder_terms else {}), "entries": entries})
     session.add(record)
     session.flush()
     enqueue_in_session(session, context=ctx, job_type="marketing.export", payload={"handoff_id": record.id},

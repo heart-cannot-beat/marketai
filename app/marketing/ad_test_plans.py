@@ -24,12 +24,15 @@ from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from decimal import ROUND_DOWN, ROUND_FLOOR, Decimal
 from types import SimpleNamespace
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from . import service
 from .contracts import TestPlan, Understanding
 from .ideas_contracts import Ideas
 from .plan_review import STYLE_LABEL
+
+if TYPE_CHECKING:  # ``ladder`` imports ``money`` from here, so it is imported inside the function that needs it
+    from .ladder import RoundRules
 
 #: Bumped whenever what a quote covers or how its plan is written changes: an old quote then no longer starts a test.
 QUOTE_VERSION = "marketing-test-quote-v1"
@@ -143,6 +146,67 @@ TEXT = {
     },
 }
 
+#: The claims round of a ladder test (#318), in the ideas' strategy language. Most keys are by metric:
+#: ``cost_per_add_to_cart`` or ``ctr``.
+LADDER_TEXT = {
+    "en-US": {
+        "question": {
+            "cost_per_add_to_cart": "Which of these {n} claims gets adds to cart at the lowest cost?",
+            "ctr": "Which of these {n} claims gets the highest link click-through rate?",
+        },
+        "goal": {
+            "cost_per_add_to_cart": "Compare the groups' cost per add to cart; this round sets no target.",
+            "ctr": "Compare the groups' link click-through rate; this round sets no target.",
+        },
+        "evidence": {
+            "cost_per_add_to_cart": ("Before a verdict each claim needs at least {adds} adds to cart, {clicks} clicks, {impressions} "
+                                     "impressions and {spend} {currency} of spend over at least {days} full days."),
+            "ctr": ("Before a verdict each claim needs at least {clicks} clicks, {impressions} impressions and {spend} {currency} "
+                    "of spend over at least {days} full days."),
+        },
+        "schedule": "Run for {days} days from the start date, then wait {lag} days for attribution; the result is read the day after.",
+        "tier": {
+            "direction": "At the estimated cost the budget buys about {adds} adds to cart per claim, fewer than the {need} a verdict needs: this round can show a direction only.",
+            "rough": "At the estimated cost the budget buys about {adds} adds to cart per claim, under half the {need} a verdict needs: this round gives a rough read only.",
+        },
+        "ctr_limit": "Judged by link click-through rate because the store doesn't record adds to cart in Meta. Curious or exaggerated claims tend to get more clicks.",
+        "baseline": {
+            "cost_per_add_to_cart": "No baseline: each group is judged by its cost per add to cart.",
+            "ctr": "No baseline: each group is judged by its link click-through rate.",
+        },
+        "coverage": 'The claim "{claim}" is tried with one way of telling it only; if its ads do worse, that does not show the claim itself does not work.',
+        "group": "The passed ads that make this claim.",
+        "style": "Hold the visual look the passed ads were made with; nothing about the style is tested.",
+    },
+    "zh-CN": {
+        "question": {
+            "cost_per_add_to_cart": "这 {n} 个主张里，哪个的每次加购成本最低？",
+            "ctr": "这 {n} 个主张里，哪个的链接点击率最高？",
+        },
+        "goal": {
+            "cost_per_add_to_cart": "比较各组的每次加购成本；这一轮不设目标。",
+            "ctr": "比较各组的链接点击率；这一轮不设目标。",
+        },
+        "evidence": {
+            "cost_per_add_to_cart": "下结论之前，每个主张至少要有 {adds} 次加购、{clicks} 次点击、{impressions} 次展示、{spend} {currency} 花费，并投满 {days} 天。",
+            "ctr": "下结论之前，每个主张至少要有 {clicks} 次点击、{impressions} 次展示、{spend} {currency} 花费，并投满 {days} 天。",
+        },
+        "schedule": "从开始日期起投放 {days} 天，之后等 {lag} 天归因期，第二天出结论。",
+        "tier": {
+            "direction": "按估计的成本，这笔预算每个主张约能带来 {adds} 次加购，不到下结论需要的 {need} 次：这一轮只能看出方向。",
+            "rough": "按估计的成本，这笔预算每个主张约能带来 {adds} 次加购，不到下结论需要的 {need} 次的一半：这一轮只能看个大概。",
+        },
+        "ctr_limit": "店铺没在 Meta 里记录加购，这一轮按链接点击率判。猎奇、夸张的说法容易被点。",
+        "baseline": {
+            "cost_per_add_to_cart": "没有基准：每组按每次加购成本判断。",
+            "ctr": "没有基准：每组按链接点击率判断。",
+        },
+        "coverage": "主张“{claim}”只试了一种讲法，它的广告表现差也不能说明这个主张不行。",
+        "group": "讲这个主张、通过质检的广告。",
+        "style": "沿用通过质检的广告原有的画面风格；这一轮不测风格。",
+    },
+}
+
 
 def money(value: Decimal) -> str:
     return format(Decimal(value).quantize(CENT), "f")
@@ -188,14 +252,15 @@ def question(doc: Ideas, comparison: Comparison, items: list[dict], target: Deci
         n=len(items), claim=claim[:300], target=money(target), currency=currency)
 
 
-def estimate(count: int, round_budget: Decimal, target_cost: Decimal, protocol) -> dict:
+def estimate(count: int, round_budget: Decimal, target_cost: Decimal, protocol, need: int | None = None) -> dict:
     """What ``count`` compared objects sharing ``round_budget`` can show at exactly the target cost (design §5.6).
 
     Each gets an equal share; the orders it buys decide the tier: at least ``min_purchases`` is enough for a
     verdict, at least half of it shows a direction, less gives a rough read only. Short of enough, the money a
     verdict needs, and how many objects this budget would carry to enough (``None`` when not fewer than now, or
-    not even one)."""
-    need = protocol.min_purchases
+    not even one). ``need`` is what a verdict takes of whatever the cost is for: the protocol's orders unless a
+    ladder round counts adds to cart (the result's ``expected_orders`` is then that count)."""
+    need = protocol.min_purchases if need is None else need
     exact = round_budget / count / target_cost
     tier = "enough" if exact >= need else "direction" if exact * 2 >= need else "rough"
     fits = int((round_budget / (need * target_cost)).to_integral_value(rounding=ROUND_FLOOR))
@@ -241,6 +306,64 @@ def build_plan(ideas_row, kept_ads, answers, conditions: Conditions, protocol=No
     comparison = comparison_of(kept_ads)
     items = subjects(doc, kept_ads, comparison)
     currency = conditions.currency
+    subject = text["subject"][comparison]
+    share = estimate(len(items), answers.round_budget, answers.target_cost, protocol)
+    tail = []
+    if share["tier"] != "enough":
+        tail.append(text["tier"][share["tier"]].format(orders=share["expected_orders"], subject=subject,
+                                                       need=protocol.min_purchases))
+    target = money(answers.target_cost)
+    rules = {"business_metric": "cpa", "threshold": answers.target_cost,
+             "business_goal": text["goal"].format(target=target, currency=currency),
+             "evidence_requirements": text["evidence"].format(
+                 subject=subject, purchases=protocol.min_purchases, clicks=protocol.min_clicks,
+                 impressions=protocol.min_impressions, spend=money(protocol.min_spend), currency=currency,
+                 days=protocol.min_days),
+             "evaluation_schedule": text["schedule"].format(days=answers.duration_days, lag=protocol.attribution_lag_days)}
+    return _write_plan(ideas_row, doc, kept_ads, comparison, items, answers, conditions,
+                       question(doc, comparison, items, answers.target_cost, currency), rules, tail)
+
+
+def build_claims_round_plan(ideas_row, passed_ads, answers, conditions: Conditions, rules: RoundRules) -> TestPlan:
+    """The plan of the first round of a ladder test (#318): one group per claim with all its passed ads, judged
+    by ``rules`` (cost per add to cart, or link click-through rate when adds to cart are not recorded).
+    ``answers`` is a ``MarketingLadderAnswers``; ``conditions.media_budget`` is the whole test's budget."""
+    from . import ladder
+    from .workflow_contracts import MIN_ADDS_TO_CART, min_adds_to_cart
+    doc = Ideas.model_validate(ideas_row.ideas_json)
+    text = LADDER_TEXT[doc.strategy_language]
+    items = subjects(doc, passed_ads, "claims")
+    currency, protocol, metric = conditions.currency, rules.protocol, rules.metric
+    adds = min_adds_to_cart(protocol.model_dump())
+    share = estimate(len(items), answers.round_budget, answers.target_cost / ladder.ADDS_PER_ORDER, protocol,
+                     need=MIN_ADDS_TO_CART)
+    tail = []
+    if metric != "ctr" and share["tier"] != "enough":
+        tail.append(text["tier"][share["tier"]].format(adds=share["expected_orders"], need=MIN_ADDS_TO_CART))
+    if metric == "ctr":
+        tail.append(text["ctr_limit"])
+    threshold = f"{rules.threshold * 100:f}%" if metric == "ctr" else money(rules.threshold)
+    document_rules = {"business_metric": metric, "threshold": rules.threshold,
+                      "business_goal": text["goal"][metric].format(threshold=threshold, currency=currency),
+                      "evidence_requirements": text["evidence"][metric].format(
+                          adds=adds, clicks=protocol.min_clicks, impressions=protocol.min_impressions,
+                          spend=money(protocol.min_spend), currency=currency, days=protocol.min_days),
+                      "evaluation_schedule": text["schedule"].format(days=answers.duration_days, lag=protocol.attribution_lag_days)}
+    return _write_plan(ideas_row, doc, passed_ads, "claims", items, answers, conditions,
+                       text["question"][metric].format(n=len(items)), document_rules, tail,
+                       words={"baseline": text["baseline"][metric], "coverage": text["coverage"],
+                              "group": {"claims": text["group"]}, "style": text["style"]})
+
+
+def _write_plan(ideas_row, doc: Ideas, kept_ads, comparison: Comparison, items: list[dict], answers,
+                conditions: Conditions, question_text: str, rules: dict, tail: list[str],
+                words: dict | None = None) -> TestPlan:
+    """What ``build_plan`` and ``build_claims_round_plan`` share: the plan's body around the round's question and
+    judging ``rules`` (business metric, threshold and the three texts), and the limitations after the common ones.
+    ``words`` replaces the step-2 template's own wording (baseline, coverage, group, style) where a round says it
+    differently."""
+    text = {**TEXT[doc.strategy_language], **(words or {})}
+    currency = conditions.currency
     used = {cid for item in items for cid in item["combination_ids"]}
     combos = [c for c in doc.combinations if c.id in used]
     pairs = {(c.angle_id, c.expression_id) for c in combos}
@@ -252,17 +375,11 @@ def build_plan(ideas_row, kept_ads, answers, conditions: Conditions, protocol=No
                            "expressions": [e.model_dump(mode="json") for e in expressions]})
     # Comparing claims, a claim tried one way only is the plan's stated limit (#248).
     limited = [a for a in angles if len(a["expressions"]) < 2] if comparison == "claims" else []
-    subject = text["subject"][comparison]
-    share = estimate(len(items), answers.round_budget, answers.target_cost, protocol)
     limitations = [text["scope"].format(n=len(kept_ads)),
-                   *(text["coverage"].format(claim=a["proposition"][:300]) for a in limited)]
-    if share["tier"] != "enough":
-        limitations.append(text["tier"][share["tier"]].format(orders=share["expected_orders"], subject=subject,
-                                                               need=protocol.min_purchases))
-    target = money(answers.target_cost)
+                   *(text["coverage"].format(claim=a["proposition"][:300]) for a in limited), *tail]
     split = len(items) > 1
     document = {
-        "stage": STAGES[comparison], "question": question(doc, comparison, items, answers.target_cost, currency),
+        "stage": STAGES[comparison], "question": question_text,
         "comparison_kind": "business_retest" if comparison == "single" else "whole_combinations",
         "changed": [text["changed"][comparison]],
         "allowed_changes": [text["allowed"][comparison]] if comparison in text["allowed"] else [],
@@ -276,14 +393,7 @@ def build_plan(ideas_row, kept_ads, answers, conditions: Conditions, protocol=No
         "media_budget": conditions.media_budget or answers.round_budget * conditions.max_small_rounds,
         "small_round_budget": answers.round_budget, "duration_days": answers.duration_days,
         "allocation": text["allocation"]["split" if split else "single"],
-        "rules": {"business_metric": "cpa", "threshold": answers.target_cost,
-                  "business_goal": text["goal"].format(target=target, currency=currency),
-                  "evidence_requirements": text["evidence"].format(
-                      subject=subject, purchases=protocol.min_purchases, clicks=protocol.min_clicks,
-                      impressions=protocol.min_impressions, spend=money(protocol.min_spend), currency=currency,
-                      days=protocol.min_days),
-                  "evaluation_schedule": text["schedule"].format(days=answers.duration_days, lag=protocol.attribution_lag_days),
-                  "stop_rule": text["stop"].format(days=answers.duration_days),
+        "rules": {**rules, "stop_rule": text["stop"].format(days=answers.duration_days),
                   "max_small_rounds": conditions.max_small_rounds},
         # A test makes no image: one planned execution per combination, so no slot waits for a generation.
         "executions_per_combination": 1,

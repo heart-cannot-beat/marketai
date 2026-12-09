@@ -2826,6 +2826,50 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/ideas/{project_id}/ladder': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Ladder
+     * @description Start a ladder test of these ideas' passed ads with the quote the page shows (#318): the test project and
+     *     its confirmed plan, its frozen claims round with every passed ad in it as it is, and the "look together"
+     *     check of each ad -- at most the quote's maximum. ``If-Match`` names the ideas' revision; the ideas themselves
+     *     do not change. Replaying the same key returns the same test.
+     */
+    post: operations['start_marketing_ladder'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/marketing/ideas/{project_id}/ladder-quote': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Ladder Quote
+     * @description What the claims round of a ladder test of these ideas' passed ads would compare, whether the round's
+     *     budget is enough, what the three rounds are estimated to cost and what starting costs at most. Reads only.
+     */
+    get: operations['get_marketing_ladder_quote'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/ideas/{project_id}/photos': {
     parameters: {
       query?: never;
@@ -10595,6 +10639,172 @@ export interface components {
       rounds: components['schemas']['MarketingTestHistoryRound'][];
       created_at: string;
     };
+    /**
+     * @description What taking passed ads to a ladder test asks (#318): the answers of ``MarketingTestAnswers`` less the
+     *     attribution window, which each round fixes itself (ADR 0020), plus whether the store records adds to cart.
+     *     Read from the quote's query; the start command sends the same answers with the quote hash it confirms.
+     */
+    MarketingLadderAnswers: {
+      target_cost: number | string;
+      round_budget: number | string;
+      duration_days: number;
+      adds_to_cart_tracked: boolean;
+      landing_page?: string | null;
+      audience?: string | null;
+      offer?: string | null;
+      placement?: string | null;
+      currency?:
+        | (
+            | 'AED'
+            | 'AUD'
+            | 'BRL'
+            | 'CAD'
+            | 'CHF'
+            | 'CNY'
+            | 'EUR'
+            | 'GBP'
+            | 'HKD'
+            | 'IDR'
+            | 'INR'
+            | 'JPY'
+            | 'KRW'
+            | 'MXN'
+            | 'MYR'
+            | 'NZD'
+            | 'PHP'
+            | 'PLN'
+            | 'SAR'
+            | 'SEK'
+            | 'SGD'
+            | 'THB'
+            | 'TWD'
+            | 'USD'
+            | 'VND'
+            | 'ZAR'
+          )
+        | null;
+      account_timezone?: string | null;
+      start_date?: string | null;
+      max_small_rounds?: number | null;
+      media_budget?: number | string | null;
+    };
+    /**
+     * @description The claims round of a ladder test before it starts: what it compares, whether the money is enough, what
+     *     the three rounds are estimated to cost and what starting costs at most. Read-only (``available`` false names
+     *     why in ``unavailable_reason``; a plan the confirming checks refuse names their code in ``plan_error``).
+     */
+    MarketingLadderQuote: {
+      available: boolean;
+      unavailable_reason:
+        | (
+            | 'ideas_not_ready'
+            | 'no_passed_ads'
+            | 'passed_claims_too_few'
+            | 'ads_not_exportable'
+            | 'passed_ads_execution_mixed'
+            | 'start_date_past'
+            | 'landing_page_required'
+            | 'plan_invalid'
+            | 'checks_unavailable'
+          )
+        | null;
+      plan_error: string | null;
+      not_exportable: components['schemas']['MarketingTestRefusedAd'][];
+      ideas_revision: number;
+      execution_mode: ('byok' | 'mock') | null;
+      question: string | null;
+      limitations: string[];
+      subjects: components['schemas']['MarketingLadderSubject'][];
+      target_cost: string;
+      round_budget: string;
+      /** @enum {string} */
+      currency:
+        | 'AED'
+        | 'AUD'
+        | 'BRL'
+        | 'CAD'
+        | 'CHF'
+        | 'CNY'
+        | 'EUR'
+        | 'GBP'
+        | 'HKD'
+        | 'IDR'
+        | 'INR'
+        | 'JPY'
+        | 'KRW'
+        | 'MXN'
+        | 'MYR'
+        | 'NZD'
+        | 'PHP'
+        | 'PLN'
+        | 'SAR'
+        | 'SEK'
+        | 'SGD'
+        | 'THB'
+        | 'TWD'
+        | 'USD'
+        | 'VND'
+        | 'ZAR';
+      duration_days: number;
+      adds_to_cart_tracked: boolean;
+      /** @enum {string} */
+      metric: 'cost_per_add_to_cart' | 'ctr';
+      min_adds_to_cart: number | null;
+      estimated_cost_per_add_to_cart: string;
+      tier: ('enough' | 'direction' | 'rough') | null;
+      needed_budget: string | null;
+      suggested_subjects: number | null;
+      rounds: components['schemas']['MarketingLadderRoundEstimate'][];
+      media_budget: string;
+      default_media_budget: string;
+      max_small_rounds: number;
+      /** Format: date */
+      start_date: string;
+      /** Format: date */
+      end_date: string;
+      /** Format: date */
+      conclusion_date: string;
+      account_timezone: string;
+      /** @enum {string} */
+      attribution_window:
+        | '1d_click'
+        | '7d_click'
+        | '1d_view'
+        | '1d_click_1d_view'
+        | '7d_click_1d_view';
+      attribution_lag_days: number;
+      landing_page: string | null;
+      landing_page_source: ('product_link' | 'answer') | null;
+      checks: components['schemas']['MarketingTestChecks'];
+      quote_hash: string;
+    };
+    /** @description What one of the three rounds is estimated to cost and when its result is due. */
+    MarketingLadderRoundEstimate: {
+      ordinal: number;
+      /** @enum {string} */
+      compares: 'claims' | 'expressions' | 'elements';
+      groups: number;
+      /** @enum {string} */
+      metric: 'cost_per_add_to_cart' | 'ctr' | 'cpa';
+      /** @enum {string} */
+      attribution_window:
+        | '1d_click'
+        | '7d_click'
+        | '1d_view'
+        | '1d_click_1d_view'
+        | '7d_click_1d_view';
+      budget: string;
+      days_to_result: number;
+    };
+    /** @description One claim of the first round, with all its passed ads. */
+    MarketingLadderSubject: {
+      angle_id: string;
+      title: string;
+      combination_ids: string[];
+      asset_version_ids: string[];
+      budget: string;
+      expected_adds_to_cart: number;
+    };
     MarketingProjectDetail: {
       id: string;
       revision: number;
@@ -12856,6 +13066,12 @@ export interface components {
       /** @default  */
       quote_hash: string;
       addition?: components['schemas']['IdeasAddition'] | null;
+    };
+    /** @description The ladder start command: what the user saw on the quote -- the answers, its hash and the passed ads. */
+    StartMarketingLadder: {
+      answers: components['schemas']['MarketingLadderAnswers'];
+      quote_hash: string;
+      asset_version_ids: string[];
     };
     /**
      * @description The start command (#249): what the user saw on the quote -- the answers it was read with, its hash and the
@@ -19423,6 +19639,118 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['IdeasProjectDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  start_marketing_ladder: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match'?: string | null;
+        'Idempotency-Key': string;
+      };
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StartMarketingLadder'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingTestDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  get_marketing_ladder_quote: {
+    parameters: {
+      query: {
+        target_cost: number | string;
+        round_budget: number | string;
+        duration_days: number;
+        adds_to_cart_tracked: boolean;
+        landing_page?: string | null;
+        audience?: string | null;
+        offer?: string | null;
+        placement?: string | null;
+        currency?:
+          | (
+              | 'AED'
+              | 'AUD'
+              | 'BRL'
+              | 'CAD'
+              | 'CHF'
+              | 'CNY'
+              | 'EUR'
+              | 'GBP'
+              | 'HKD'
+              | 'IDR'
+              | 'INR'
+              | 'JPY'
+              | 'KRW'
+              | 'MXN'
+              | 'MYR'
+              | 'NZD'
+              | 'PHP'
+              | 'PLN'
+              | 'SAR'
+              | 'SEK'
+              | 'SGD'
+              | 'THB'
+              | 'TWD'
+              | 'USD'
+              | 'VND'
+              | 'ZAR'
+            )
+          | null;
+        account_timezone?: string | null;
+        start_date?: string | null;
+        max_small_rounds?: number | null;
+        media_budget?: number | string | null;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingLadderQuote'];
         };
       };
       /** @description Validation Error */

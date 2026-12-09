@@ -58,9 +58,13 @@ def comparison(plan: dict) -> str:
     return "claims" if len(compared) > 1 else "expressions"
 
 
-def plan_summary(plan: dict) -> dict:
-    """The three answers and two defaults the user sees: cost per order, this round's budget, days, currency, landing page."""
-    return {"target_cost": str(plan["rules"]["threshold"]), "round_budget": str(plan["small_round_budget"]),
+def plan_summary(plan: dict, ladder_json: dict | None = None) -> dict:
+    """The three answers and two defaults the user sees: cost per order, this round's budget, days, currency, landing page.
+
+    A ladder test's first rounds are judged by cost per add to cart, so its plan's threshold is a quarter of the
+    cost per order the user gave: the ladder's own record of that cost is what it shows."""
+    target = ladder_json["target_cost"] if ladder_json else str(plan["rules"]["threshold"])
+    return {"target_cost": target, "round_budget": str(plan["small_round_budget"]),
             "duration_days": plan["duration_days"], "currency": plan["currency"], "landing_page": plan["landing_page"]}
 
 
@@ -79,7 +83,7 @@ def detail(session, ctx, row) -> dict:
     current = next((r for r in reversed(rounds) if r.state != "closed"), None)
     return {"id": row.id, "revision": row.revision, "product_id": row.product_id,
             "source_project_id": row.source_project_id, "comparison": comparison(row.plan_json),
-            "plan_summary": plan_summary(row.plan_json), "rounds": [round_summary(session, ctx, r) for r in rounds],
+            "plan_summary": plan_summary(row.plan_json, row.ladder_json), "rounds": [round_summary(session, ctx, r) for r in rounds],
             "current_round_id": current.id if current else None, "created_at": row.created_at.isoformat()}
 
 
@@ -154,15 +158,35 @@ def quote(session, ctx, ideas_row, answers) -> dict:
     return _quoted(session, ctx, ideas_row, answers)[0]
 
 
+def _delivery(session, ctx, ideas_row, answers, protocol):
+    """What a test quote and a ladder quote work out the same way from the answers: the ad account's time zone and
+    today, the round's dates under ``protocol``, the landing page (the answer, else the product link) and the
+    delivery conditions after the defaults."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+    from app.adapters.persistence.models import utcnow
+    from . import ad_test_plans as plans, ideas_export
+    timezone = answers.account_timezone or plans.ACCOUNT_TIMEZONE
+    today = utcnow().astimezone(ZoneInfo(timezone)).date()
+    start, end, conclusion = plans.schedule(answers.start_date or today + timedelta(days=1), answers.duration_days, protocol)
+    landing = answers.landing_page or product_link(session, ctx, ideas_row)
+    conditions = plans.Conditions(
+        audience=answers.audience or ideas_export.confirmed_audience(session, ctx, ideas_row)
+        or (ideas_row.understanding_json or {}).get("audience") or "",
+        landing_page=landing or "", offer=answers.offer, placement=answers.placement,
+        currency=answers.currency or plans.CURRENCY, max_small_rounds=answers.max_small_rounds or plans.MAX_SMALL_ROUNDS,
+        media_budget=answers.media_budget)
+    return SimpleNamespace(timezone=timezone, today=today, start=start, end=end, conclusion=conclusion,
+                           landing=landing, conditions=conditions)
+
+
 def _quoted(session, ctx, ideas_row, answers):
     """The quote, and what starting the test takes from it: the kept ads with their images and recipes, the plan
     and the round to freeze. The start command (#249) runs this same computation, so the hash it confirms
     covers exactly what it starts."""
-    from datetime import timedelta
     from types import SimpleNamespace
-    from zoneinfo import ZoneInfo
     from pydantic import ValidationError
-    from app.adapters.persistence.models import utcnow
     from . import ad_test_plans as plans, ideas_export
     from .ideas_contracts import Ideas
     from .workflow_contracts import EvaluationProtocol, FreezeRound
@@ -186,22 +210,13 @@ def _quoted(session, ctx, ideas_row, answers):
         reason = "ads_execution_mixed"
     mode = next(iter(modes)) if len(modes) == 1 else None
 
-    timezone = answers.account_timezone or plans.ACCOUNT_TIMEZONE
-    today = utcnow().astimezone(ZoneInfo(timezone)).date()
-    start, end, conclusion = plans.schedule(answers.start_date or today + timedelta(days=1), answers.duration_days, protocol)
-    if reason is None and mode == "byok" and start < today:  # a real round's rules are set before it starts
+    delivery = _delivery(session, ctx, ideas_row, answers, protocol)
+    timezone, start, end, conclusion = delivery.timezone, delivery.start, delivery.end, delivery.conclusion
+    if reason is None and mode == "byok" and start < delivery.today:  # a real round's rules are set before it starts
         reason = "start_date_past"
-    link = product_link(session, ctx, ideas_row)
-    landing = answers.landing_page or link
+    landing, conditions, currency = delivery.landing, delivery.conditions, delivery.conditions.currency
     if reason is None and not landing:
         reason = "landing_page_required"
-    currency = answers.currency or plans.CURRENCY
-    max_rounds = answers.max_small_rounds or plans.MAX_SMALL_ROUNDS
-    conditions = plans.Conditions(
-        audience=answers.audience or ideas_export.confirmed_audience(session, ctx, ideas_row)
-        or (ideas_row.understanding_json or {}).get("audience") or "",
-        landing_page=landing or "", offer=answers.offer, placement=answers.placement, currency=currency,
-        max_small_rounds=max_rounds, media_budget=answers.media_budget)
 
     try:
         doc = Ideas.model_validate(ideas_row.ideas_json) if kept else None
@@ -268,6 +283,42 @@ def start(session, ctx, ideas_row, revision: int, body) -> MarketingProjectRecor
     a kept ad, what it was made from, an answer, a default, the check maximum (``test_quote_changed``, plan E8);
     the quote cannot start a test (its ``unavailable_reason``, ``ads_not_exportable`` naming each ad); a kept ad
     is not passed on the Workspace's shared review chain (``ad_review_rejected``, plan E5)."""
+    return _start(session, ctx, ideas_row, revision, body, quoted_by=_quoted,
+                  changed=lambda: service.MarketingError("test_quote_changed", "留下的广告或报价有变化，请看一眼再开始。", 409),
+                  rejected=lambda ids: service.MarketingError(
+                      "ad_review_rejected", "有留下的广告在别处已被判为不通过，不能拿去测试：换一张或去掉它。", 409,
+                      params={"asset_version_ids": ids}),
+                  event="marketing.test_started")
+
+
+def start_ladder(session, ctx, ideas_row, revision: int, body) -> MarketingProjectRecord:
+    """Start a ladder test of these ideas' passed ads (#318, test-ladder design): the same one command, one
+    transaction as ``start``, with the claims round frozen from the ladder's quote. The test records the ladder
+    (its fourth answer, the target cost and the three rounds' estimate) and never changes it.
+
+    Refused with 409, writing nothing, for the same reasons as ``start`` -- named ``ladder_quote_changed`` and
+    ``passed_ad_review_rejected`` here -- and for the quote's own: ``no_passed_ads``, ``passed_claims_too_few``,
+    ``passed_ads_execution_mixed``."""
+    from . import ladder
+
+    def ladder_json(made):
+        return {"version": 1, "adds_to_cart_tracked": body.answers.adds_to_cart_tracked,
+                "target_cost": ladder.money(body.answers.target_cost), "estimate": made.estimate}
+    return _start(session, ctx, ideas_row, revision, body, quoted_by=ladder.quoted,
+                  changed=lambda: service.MarketingError("ladder_quote_changed", "通过质检的广告或报价有变化，请看一眼再开始。", 409),
+                  rejected=lambda ids: service.MarketingError(
+                      "passed_ad_review_rejected", "有通过质检的广告在别处已被判为不通过，不能拿去测试。请打回它或换一张。", 409,
+                      params={"asset_version_ids": ids}),
+                  event="marketing.ladder_started", ladder_json=ladder_json,
+                  details={"adds_to_cart_tracked": body.answers.adds_to_cart_tracked})
+
+
+def _start(session, ctx, ideas_row, revision: int, body, *, quoted_by, changed, rejected, event: str,
+           ladder_json=None, details=None) -> MarketingProjectRecord:
+    """What ``start`` and ``start_ladder`` share: the locks, the revision, the test in progress, the quote and
+    its refusals, the project with its confirmed plan, the frozen round, the ads in it, the checks and the audit.
+    They differ in the quote (``quoted_by``), the refusals (``changed``, ``rejected``: each builds its own error
+    with its own code and words), the ladder record (``ladder_json`` of the quote) and the audit event with its extra details."""
     from app.generation.review import project_effective_review
     from . import workflow
     from .ad_test_plans import understanding
@@ -285,33 +336,33 @@ def start(session, ctx, ideas_row, revision: int, body) -> MarketingProjectRecor
     if running is not None:
         raise service.MarketingError("test_in_progress", "这个产品已有一个进行中的测试：结束或取消它之后，才能开始下一个。",
                                      409, params={"test_id": running.id})
-    quoted, made = _quoted(session, ctx, ideas_row, body.answers)
+    quoted, made = quoted_by(session, ctx, ideas_row, body.answers)
     if quoted["quote_hash"] != body.quote_hash or sorted(set(body.asset_version_ids)) != sorted(
             ad.asset_version_id for ad in made.kept):
-        raise service.MarketingError("test_quote_changed", "留下的广告或报价有变化，请看一眼再开始。", 409)
+        raise changed()
     if not quoted["available"]:
         _refuse(quoted)
-    rejected = sorted(ad.asset_version_id for ad in made.kept
-                      if project_effective_review(session, ctx, ad.asset_version_id) in NOT_PASSED)
-    if rejected:
-        raise service.MarketingError("ad_review_rejected", "有留下的广告在别处已被判为不通过，不能拿去测试：换一张或去掉它。",
-                                     409, params={"asset_version_ids": rejected})
+    not_passed = sorted(ad.asset_version_id for ad in made.kept
+                        if project_effective_review(session, ctx, ad.asset_version_id) in NOT_PASSED)
+    if not_passed:
+        raise rejected(not_passed)
 
     row = MarketingProjectRecord(id=new_id("mp"), workspace_id=ctx.workspace_id, product_id=ideas_row.product_id,
         flow=FLOW, state="plan_confirmed", revision=1, source_text=ideas_row.source_text,
         understanding_json=understanding(ideas_row), plan_json=stored_plan(made.plan, None),
-        market=ideas_row.market, ad_language=ideas_row.ad_language, source_project_id=ideas_row.id)
+        market=ideas_row.market, ad_language=ideas_row.ad_language, source_project_id=ideas_row.id,
+        ladder_json=ladder_json(made) if ladder_json else None)
     session.add(row)
     session.flush()
     service.checkpoint(session, ctx, row, "confirm_plan")
     frozen = workflow.freeze(session, ctx, row, row.revision, made.freeze)
     _attach_kept(session, ctx, ideas_row, frozen, made)
     calls, maximum = _admit_checks(session, ctx, frozen, quoted)
-    append_event(session, event_type="marketing.test_started", resource_type="marketing_project", resource_id=row.id,
+    append_event(session, event_type=event, resource_type="marketing_project", resource_id=row.id,
                  details={"source_project_id": ideas_row.id, "ideas_revision": ideas_row.revision,
                           "quote_hash": quoted["quote_hash"], "round_id": frozen.id,
                           "asset_version_ids": sorted(ad.asset_version_id for ad in made.kept),
-                          "check_ids": [call.id for call in calls], "maximum_cost": maximum})
+                          "check_ids": [call.id for call in calls], "maximum_cost": maximum, **(details or {})})
     session.flush()
     return row
 
@@ -330,6 +381,12 @@ def _refuse(quoted) -> None:
                                      params={"plan_error": quoted["plan_error"]})
     if reason == "ideas_not_ready":
         raise service.MarketingError("ideas_not_ready", "广告想法还没准备好。", 409)
+    if reason == "no_passed_ads":
+        raise service.MarketingError("no_passed_ads", "还没有通过质检的广告。请先在广告想法页把要测试的广告标为通过。", 409)
+    if reason == "passed_claims_too_few":
+        raise service.MarketingError("passed_claims_too_few", "比主张至少要有两个主张各有一张通过质检的广告。", 409)
+    if reason == "passed_ads_execution_mixed":
+        raise service.MarketingError("passed_ads_execution_mixed", "通过质检的广告里既有示例广告又有真实广告，不能放在同一个测试里。", 409)
     if reason == "no_kept_ads":
         raise service.MarketingError("no_kept_ads", "还没有留下的广告：先在广告想法页留下要测试的广告。", 409)
     if reason == "ads_execution_mixed":
@@ -449,7 +506,7 @@ def complete_start(session, ctx, test, revision: int, body) -> Round:
     (``check_evidence_missing``); a check did not pass and the user did not accept it (``check_findings_open``)."""
     from app.generation.review import project_effective_review
     from app.platform.audit import append_event
-    from . import workflow
+    from . import ladder, workflow
     from .workflow_contracts import CreateHandoff
     service.ensure_active(session, ctx)
     row = current_round(session, ctx, test)
@@ -481,7 +538,8 @@ def complete_start(session, ctx, test, revision: int, body) -> Round:
         workflow.audit(session, row, "creative_reviewed", {
             "review_id": record.id, "asset_version_id": asset_id, "quality": "approved", "source": workflow.TEST_REVIEW,
             "accepted_findings": [{"check_id": a["check_id"], "finding_id": a["finding_id"]} for a in review["accepted_findings"]]})
-    workflow.create_handoff(session, ctx, row, CreateHandoff(asset_version_ids=ids))
+    terms = ladder.package_terms(row.snapshot_json) if ladder.is_ladder(test) else None
+    workflow.create_handoff(session, ctx, row, CreateHandoff(asset_version_ids=ids), ladder_terms=terms)
     handoff = workflow.scoped(session, ctx, workflow.Handoff, round_id=row.id)[0]
     append_event(session, event_type="marketing.test_package_requested", resource_type="marketing_project",
                  resource_id=test.id, details={"round_id": row.id, "handoff_id": handoff.id, "asset_version_ids": ids})
@@ -713,7 +771,7 @@ def history(session, ctx, product_id: str) -> dict:
     return {
         "product_id": product,
         "tests": [{"id": row.id, "source_project_id": row.source_project_id, "comparison": comparison(row.plan_json),
-                   "plan_summary": plan_summary(row.plan_json), "rounds": history_rounds(row),
+                   "plan_summary": plan_summary(row.plan_json, row.ladder_json), "rounds": history_rounds(row),
                    "current_round_id": next((r.id for r in reversed(rounds.get(row.id, [])) if r.state != "closed"), None),
                    "created_at": row.created_at.isoformat()} for row in tests],
         "earlier_tests": [{"id": row.id, "state": row.state,

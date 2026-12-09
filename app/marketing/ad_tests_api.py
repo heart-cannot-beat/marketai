@@ -13,10 +13,10 @@ from app.generation.v1_router import _idempotency_key, _resource_command
 from app.platform.etag import extract_if_match, set_etag
 from app.platform.http_identity import request_tenant_context
 from app.platform.tenancy import TenantContext
-from . import ad_test_schedule, ad_tests, ideas, workflow
-from .ad_tests_contracts import (EndMarketingTestRoundEarly, MarketingTestAnswers, MarketingTestDetail,
-    MarketingTestHistory, MarketingTestQuote, MarketingTestResult, MarketingTestRoundSchedule, MoveMarketingTestStart,
-    StartMarketingTest)
+from . import ad_test_schedule, ad_tests, ideas, ladder, workflow
+from .ad_tests_contracts import (EndMarketingTestRoundEarly, MarketingLadderAnswers, MarketingLadderQuote,
+    MarketingTestAnswers, MarketingTestDetail, MarketingTestHistory, MarketingTestQuote, MarketingTestResult, MarketingTestRoundSchedule, MoveMarketingTestStart,
+    StartMarketingLadder, StartMarketingTest)
 from .service import MarketingError
 
 router = APIRouter(prefix="/marketing/tests", tags=["marketing"])
@@ -108,6 +108,16 @@ def get_test_quote(project_id: str, answers: Annotated[MarketingTestAnswers, Que
         return ad_tests.quote(session, ctx, ideas.get_ideas_project(session, ctx, project_id), answers)
 
 
+@ideas_router.get("/{project_id}/ladder-quote", operation_id="get_marketing_ladder_quote",
+                  response_model=MarketingLadderQuote)
+def get_ladder_quote(project_id: str, answers: Annotated[MarketingLadderAnswers, Query()],
+                     ctx: TenantContext = Depends(request_tenant_context)):
+    """What the claims round of a ladder test of these ideas' passed ads would compare, whether the round's
+    budget is enough, what the three rounds are estimated to cost and what starting costs at most. Reads only."""
+    with tenant_session(ctx) as session:
+        return ladder.quote(session, ctx, ideas.get_ideas_project(session, ctx, project_id), answers)
+
+
 @ideas_router.post("/{project_id}/tests", operation_id="start_marketing_test", response_model=MarketingTestDetail,
                    status_code=201, openapi_extra={"x-marketai-idempotent": True})
 def start_test(project_id: str, body: StartMarketingTest, request: Request, response: Response,
@@ -121,6 +131,24 @@ def start_test(project_id: str, body: StartMarketingTest, request: Request, resp
     with tenant_session(ctx) as session:
         row = _resource_command(session, ctx, request, key, "marketing.test.start", body.model_dump(mode="json"),
             lambda s: ad_tests.start(s, ctx, ideas.get_ideas_project(s, ctx, project_id), revision, body),
+            lambda s, resource: ad_tests.get_test(s, ctx, resource))
+        set_etag(response, row.revision)
+        return ad_tests.detail(session, ctx, row)
+
+
+@ideas_router.post("/{project_id}/ladder", operation_id="start_marketing_ladder", response_model=MarketingTestDetail,
+                   status_code=201, openapi_extra={"x-marketai-idempotent": True})
+def start_ladder(project_id: str, body: StartMarketingLadder, request: Request, response: Response,
+                 ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key),
+                 if_match: str | None = Header(default=None, alias="If-Match")):
+    """Start a ladder test of these ideas' passed ads with the quote the page shows (#318): the test project and
+    its confirmed plan, its frozen claims round with every passed ad in it as it is, and the "look together"
+    check of each ad -- at most the quote's maximum. ``If-Match`` names the ideas' revision; the ideas themselves
+    do not change. Replaying the same key returns the same test."""
+    revision = extract_if_match(request)
+    with tenant_session(ctx) as session:
+        row = _resource_command(session, ctx, request, key, "marketing.ladder.start", body.model_dump(mode="json"),
+            lambda s: ad_tests.start_ladder(s, ctx, ideas.get_ideas_project(s, ctx, project_id), revision, body),
             lambda s, resource: ad_tests.get_test(s, ctx, resource))
         set_etag(response, row.revision)
         return ad_tests.detail(session, ctx, row)

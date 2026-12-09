@@ -10049,6 +10049,314 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     description:
       "A test made the earlier way (plan first) that stands for the product, with each round's reports.",
   },
+  MarketingLadderAnswers: {
+    properties: {
+      target_cost: {
+        anyOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }],
+      },
+      round_budget: {
+        anyOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }],
+      },
+      duration_days: { type: 'integer', maximum: 90, minimum: 7 },
+      adds_to_cart_tracked: { type: 'boolean' },
+      landing_page: {
+        anyOf: [
+          { type: 'string', maxLength: 2000, pattern: '^https?://\\S+$' },
+          { type: 'null' },
+        ],
+      },
+      audience: {
+        anyOf: [
+          { type: 'string', maxLength: 2000, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
+      offer: {
+        anyOf: [
+          { type: 'string', maxLength: 2000, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
+      placement: {
+        anyOf: [
+          { type: 'string', maxLength: 2000, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
+      currency: {
+        anyOf: [
+          {
+            type: 'string',
+            enum: [
+              'AED',
+              'AUD',
+              'BRL',
+              'CAD',
+              'CHF',
+              'CNY',
+              'EUR',
+              'GBP',
+              'HKD',
+              'IDR',
+              'INR',
+              'JPY',
+              'KRW',
+              'MXN',
+              'MYR',
+              'NZD',
+              'PHP',
+              'PLN',
+              'SAR',
+              'SEK',
+              'SGD',
+              'THB',
+              'TWD',
+              'USD',
+              'VND',
+              'ZAR',
+            ],
+          },
+          { type: 'null' },
+        ],
+      },
+      account_timezone: {
+        anyOf: [{ type: 'string', maxLength: 64 }, { type: 'null' }],
+      },
+      start_date: {
+        anyOf: [{ type: 'string', format: 'date' }, { type: 'null' }],
+      },
+      max_small_rounds: {
+        anyOf: [{ type: 'integer', maximum: 20, minimum: 1 }, { type: 'null' }],
+      },
+      media_budget: {
+        anyOf: [
+          { type: 'number', exclusiveMinimum: 0 },
+          { type: 'string' },
+          { type: 'null' },
+        ],
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'target_cost',
+      'round_budget',
+      'duration_days',
+      'adds_to_cart_tracked',
+    ],
+    description:
+      "What taking passed ads to a ladder test asks (#318): the answers of ``MarketingTestAnswers`` less the\nattribution window, which each round fixes itself (ADR 0020), plus whether the store records adds to cart.\nRead from the quote's query; the start command sends the same answers with the quote hash it confirms.",
+  },
+  MarketingLadderQuote: {
+    properties: {
+      available: { type: 'boolean' },
+      unavailable_reason: {
+        anyOf: [
+          {
+            type: 'string',
+            enum: [
+              'ideas_not_ready',
+              'no_passed_ads',
+              'passed_claims_too_few',
+              'ads_not_exportable',
+              'passed_ads_execution_mixed',
+              'start_date_past',
+              'landing_page_required',
+              'plan_invalid',
+              'checks_unavailable',
+            ],
+          },
+          { type: 'null' },
+        ],
+      },
+      plan_error: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      not_exportable: {
+        items: { $ref: '#/components/schemas/MarketingTestRefusedAd' },
+        type: 'array',
+      },
+      ideas_revision: { type: 'integer' },
+      execution_mode: {
+        anyOf: [{ type: 'string', enum: ['byok', 'mock'] }, { type: 'null' }],
+      },
+      question: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      limitations: { items: { type: 'string' }, type: 'array' },
+      subjects: {
+        items: { $ref: '#/components/schemas/MarketingLadderSubject' },
+        type: 'array',
+      },
+      target_cost: { type: 'string' },
+      round_budget: { type: 'string' },
+      currency: {
+        type: 'string',
+        enum: [
+          'AED',
+          'AUD',
+          'BRL',
+          'CAD',
+          'CHF',
+          'CNY',
+          'EUR',
+          'GBP',
+          'HKD',
+          'IDR',
+          'INR',
+          'JPY',
+          'KRW',
+          'MXN',
+          'MYR',
+          'NZD',
+          'PHP',
+          'PLN',
+          'SAR',
+          'SEK',
+          'SGD',
+          'THB',
+          'TWD',
+          'USD',
+          'VND',
+          'ZAR',
+        ],
+      },
+      duration_days: { type: 'integer' },
+      adds_to_cart_tracked: { type: 'boolean' },
+      metric: { type: 'string', enum: ['cost_per_add_to_cart', 'ctr'] },
+      min_adds_to_cart: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
+      estimated_cost_per_add_to_cart: { type: 'string' },
+      tier: {
+        anyOf: [
+          { type: 'string', enum: ['enough', 'direction', 'rough'] },
+          { type: 'null' },
+        ],
+      },
+      needed_budget: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      suggested_subjects: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
+      rounds: {
+        items: { $ref: '#/components/schemas/MarketingLadderRoundEstimate' },
+        type: 'array',
+      },
+      media_budget: { type: 'string' },
+      default_media_budget: { type: 'string' },
+      max_small_rounds: { type: 'integer' },
+      start_date: { type: 'string', format: 'date' },
+      end_date: { type: 'string', format: 'date' },
+      conclusion_date: { type: 'string', format: 'date' },
+      account_timezone: { type: 'string' },
+      attribution_window: {
+        type: 'string',
+        enum: [
+          '1d_click',
+          '7d_click',
+          '1d_view',
+          '1d_click_1d_view',
+          '7d_click_1d_view',
+        ],
+      },
+      attribution_lag_days: { type: 'integer' },
+      landing_page: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      landing_page_source: {
+        anyOf: [
+          { type: 'string', enum: ['product_link', 'answer'] },
+          { type: 'null' },
+        ],
+      },
+      checks: { $ref: '#/components/schemas/MarketingTestChecks' },
+      quote_hash: { type: 'string' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'available',
+      'unavailable_reason',
+      'plan_error',
+      'not_exportable',
+      'ideas_revision',
+      'execution_mode',
+      'question',
+      'limitations',
+      'subjects',
+      'target_cost',
+      'round_budget',
+      'currency',
+      'duration_days',
+      'adds_to_cart_tracked',
+      'metric',
+      'min_adds_to_cart',
+      'estimated_cost_per_add_to_cart',
+      'tier',
+      'needed_budget',
+      'suggested_subjects',
+      'rounds',
+      'media_budget',
+      'default_media_budget',
+      'max_small_rounds',
+      'start_date',
+      'end_date',
+      'conclusion_date',
+      'account_timezone',
+      'attribution_window',
+      'attribution_lag_days',
+      'landing_page',
+      'landing_page_source',
+      'checks',
+      'quote_hash',
+    ],
+    description:
+      'The claims round of a ladder test before it starts: what it compares, whether the money is enough, what\nthe three rounds are estimated to cost and what starting costs at most. Read-only (``available`` false names\nwhy in ``unavailable_reason``; a plan the confirming checks refuse names their code in ``plan_error``).',
+  },
+  MarketingLadderRoundEstimate: {
+    properties: {
+      ordinal: { type: 'integer' },
+      compares: { type: 'string', enum: ['claims', 'expressions', 'elements'] },
+      groups: { type: 'integer' },
+      metric: { type: 'string', enum: ['cost_per_add_to_cart', 'ctr', 'cpa'] },
+      attribution_window: {
+        type: 'string',
+        enum: [
+          '1d_click',
+          '7d_click',
+          '1d_view',
+          '1d_click_1d_view',
+          '7d_click_1d_view',
+        ],
+      },
+      budget: { type: 'string' },
+      days_to_result: { type: 'integer' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'ordinal',
+      'compares',
+      'groups',
+      'metric',
+      'attribution_window',
+      'budget',
+      'days_to_result',
+    ],
+    description:
+      'What one of the three rounds is estimated to cost and when its result is due.',
+  },
+  MarketingLadderSubject: {
+    properties: {
+      angle_id: { type: 'string' },
+      title: { type: 'string' },
+      combination_ids: { items: { type: 'string' }, type: 'array' },
+      asset_version_ids: { items: { type: 'string' }, type: 'array' },
+      budget: { type: 'string' },
+      expected_adds_to_cart: { type: 'integer' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'angle_id',
+      'title',
+      'combination_ids',
+      'asset_version_ids',
+      'budget',
+      'expected_adds_to_cart',
+    ],
+    description: 'One claim of the first round, with all its passed ads.',
+  },
   MarketingProjectDetail: {
     properties: {
       id: { type: 'string' },
@@ -14011,6 +14319,22 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     required: ['kind', 'execution_mode'],
     description:
       'Draft the product understanding, or the ideas from it; no fact needs checking first (ADR 0018).\n\nWith ``addition`` (``kind = "ideas"`` only, #200) the call adds one claim or one way of telling to the\ndrafted ideas instead of drafting them again; it costs one planning call, quoted like any other.',
+  },
+  StartMarketingLadder: {
+    properties: {
+      answers: { $ref: '#/components/schemas/MarketingLadderAnswers' },
+      quote_hash: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+      asset_version_ids: {
+        items: { type: 'string', maxLength: 64, minLength: 1 },
+        type: 'array',
+        maxItems: 200,
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['answers', 'quote_hash', 'asset_version_ids'],
+    description:
+      'The ladder start command: what the user saw on the quote -- the answers, its hash and the passed ads.',
   },
   StartMarketingTest: {
     properties: {
@@ -21760,6 +22084,162 @@ const SCHEMAS: Record<string, object> = {
     description:
       "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again.",
   },
+  get_marketing_ladder_quote_200: {
+    properties: {
+      available: { type: 'boolean' },
+      unavailable_reason: {
+        anyOf: [
+          {
+            type: 'string',
+            enum: [
+              'ideas_not_ready',
+              'no_passed_ads',
+              'passed_claims_too_few',
+              'ads_not_exportable',
+              'passed_ads_execution_mixed',
+              'start_date_past',
+              'landing_page_required',
+              'plan_invalid',
+              'checks_unavailable',
+            ],
+          },
+          { type: 'null' },
+        ],
+      },
+      plan_error: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      not_exportable: {
+        items: { $ref: '#/components/schemas/MarketingTestRefusedAd' },
+        type: 'array',
+      },
+      ideas_revision: { type: 'integer' },
+      execution_mode: {
+        anyOf: [{ type: 'string', enum: ['byok', 'mock'] }, { type: 'null' }],
+      },
+      question: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      limitations: { items: { type: 'string' }, type: 'array' },
+      subjects: {
+        items: { $ref: '#/components/schemas/MarketingLadderSubject' },
+        type: 'array',
+      },
+      target_cost: { type: 'string' },
+      round_budget: { type: 'string' },
+      currency: {
+        type: 'string',
+        enum: [
+          'AED',
+          'AUD',
+          'BRL',
+          'CAD',
+          'CHF',
+          'CNY',
+          'EUR',
+          'GBP',
+          'HKD',
+          'IDR',
+          'INR',
+          'JPY',
+          'KRW',
+          'MXN',
+          'MYR',
+          'NZD',
+          'PHP',
+          'PLN',
+          'SAR',
+          'SEK',
+          'SGD',
+          'THB',
+          'TWD',
+          'USD',
+          'VND',
+          'ZAR',
+        ],
+      },
+      duration_days: { type: 'integer' },
+      adds_to_cart_tracked: { type: 'boolean' },
+      metric: { type: 'string', enum: ['cost_per_add_to_cart', 'ctr'] },
+      min_adds_to_cart: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
+      estimated_cost_per_add_to_cart: { type: 'string' },
+      tier: {
+        anyOf: [
+          { type: 'string', enum: ['enough', 'direction', 'rough'] },
+          { type: 'null' },
+        ],
+      },
+      needed_budget: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      suggested_subjects: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
+      rounds: {
+        items: { $ref: '#/components/schemas/MarketingLadderRoundEstimate' },
+        type: 'array',
+      },
+      media_budget: { type: 'string' },
+      default_media_budget: { type: 'string' },
+      max_small_rounds: { type: 'integer' },
+      start_date: { type: 'string', format: 'date' },
+      end_date: { type: 'string', format: 'date' },
+      conclusion_date: { type: 'string', format: 'date' },
+      account_timezone: { type: 'string' },
+      attribution_window: {
+        type: 'string',
+        enum: [
+          '1d_click',
+          '7d_click',
+          '1d_view',
+          '1d_click_1d_view',
+          '7d_click_1d_view',
+        ],
+      },
+      attribution_lag_days: { type: 'integer' },
+      landing_page: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      landing_page_source: {
+        anyOf: [
+          { type: 'string', enum: ['product_link', 'answer'] },
+          { type: 'null' },
+        ],
+      },
+      checks: { $ref: '#/components/schemas/MarketingTestChecks' },
+      quote_hash: { type: 'string' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'available',
+      'unavailable_reason',
+      'plan_error',
+      'not_exportable',
+      'ideas_revision',
+      'execution_mode',
+      'question',
+      'limitations',
+      'subjects',
+      'target_cost',
+      'round_budget',
+      'currency',
+      'duration_days',
+      'adds_to_cart_tracked',
+      'metric',
+      'min_adds_to_cart',
+      'estimated_cost_per_add_to_cart',
+      'tier',
+      'needed_budget',
+      'suggested_subjects',
+      'rounds',
+      'media_budget',
+      'default_media_budget',
+      'max_small_rounds',
+      'start_date',
+      'end_date',
+      'conclusion_date',
+      'account_timezone',
+      'attribution_window',
+      'attribution_lag_days',
+      'landing_page',
+      'landing_page_source',
+      'checks',
+      'quote_hash',
+    ],
+    description:
+      'The claims round of a ladder test before it starts: what it compares, whether the money is enough, what\nthe three rounds are estimated to cost and what starting costs at most. Read-only (``available`` false names\nwhy in ``unavailable_reason``; a plan the confirming checks refuse names their code in ``plan_error``).',
+  },
   get_marketing_project_200: {
     properties: {
       id: { type: 'string' },
@@ -25996,6 +26476,51 @@ const SCHEMAS: Record<string, object> = {
     description:
       'Draft the product understanding, or the ideas from it; no fact needs checking first (ADR 0018).\n\nWith ``addition`` (``kind = "ideas"`` only, #200) the call adds one claim or one way of telling to the\ndrafted ideas instead of drafting them again; it costs one planning call, quoted like any other.',
   },
+  start_marketing_ladder_201: {
+    properties: {
+      id: { type: 'string' },
+      revision: { type: 'integer' },
+      product_id: { type: 'string' },
+      source_project_id: { type: 'string' },
+      comparison: { type: 'string', enum: ['claims', 'expressions', 'single'] },
+      plan_summary: { $ref: '#/components/schemas/MarketingTestPlanSummary' },
+      rounds: {
+        items: { $ref: '#/components/schemas/MarketingTestRoundSummary' },
+        type: 'array',
+      },
+      current_round_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      created_at: { type: 'string' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'id',
+      'revision',
+      'product_id',
+      'source_project_id',
+      'comparison',
+      'plan_summary',
+      'rounds',
+      'current_round_id',
+      'created_at',
+    ],
+  },
+  start_marketing_ladder_request: {
+    properties: {
+      answers: { $ref: '#/components/schemas/MarketingLadderAnswers' },
+      quote_hash: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+      asset_version_ids: {
+        items: { type: 'string', maxLength: 64, minLength: 1 },
+        type: 'array',
+        maxItems: 200,
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['answers', 'quote_hash', 'asset_version_ids'],
+    description:
+      'The ladder start command: what the user saw on the quote -- the answers, its hash and the passed ads.',
+  },
   start_marketing_planning_202: {
     properties: {
       id: { type: 'string' },
@@ -27520,6 +28045,10 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['get_marketing_ideas_checks_quote_200'],
     ],
     [
+      'get_marketing_ladder_quote_200',
+      VALIDATOR_FUNCTIONS['get_marketing_ladder_quote_200'],
+    ],
+    [
       'get_marketing_project_200',
       VALIDATOR_FUNCTIONS['get_marketing_project_200'],
     ],
@@ -28101,6 +28630,14 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
     [
       'start_marketing_ideas_planning_request',
       VALIDATOR_FUNCTIONS['start_marketing_ideas_planning_request'],
+    ],
+    [
+      'start_marketing_ladder_201',
+      VALIDATOR_FUNCTIONS['start_marketing_ladder_201'],
+    ],
+    [
+      'start_marketing_ladder_request',
+      VALIDATOR_FUNCTIONS['start_marketing_ladder_request'],
     ],
     [
       'start_marketing_planning_202',
@@ -28855,6 +29392,11 @@ export const REQUEST_VALIDATORS = {
     'start_marketing_ideas_planning_request'
   ] as ValidateFunction<
     DomainOperationMap['start_marketing_ideas_planning']['requestBody']
+  >,
+  start_marketing_ladder: VALIDATOR_FUNCTIONS[
+    'start_marketing_ladder_request'
+  ] as ValidateFunction<
+    DomainOperationMap['start_marketing_ladder']['requestBody']
   >,
   start_marketing_planning: VALIDATOR_FUNCTIONS[
     'start_marketing_planning_request'

@@ -101,6 +101,29 @@ _README = {
 }
 
 
+_LADDER_COMPARES = {"en": {"claims": "claims", "expressions": "ways of telling", "elements": "elements"},
+                    "zh-CN": {"claims": "主张", "expressions": "讲法", "elements": "元素"}}
+_LADDER_README = {
+    "en": (
+        "This round compares {compares}: create one ad set per group in Meta ({groups} ad sets), each with the same budget.\n"
+        "Don't use campaign budget optimization (Advantage+ campaign budget): it moves the money to a few ads and the groups can't be compared.\n"
+        "Set the attribution setting to {label} in Meta for this round, and export the report with it.\n"),
+    "zh-CN": (
+        "这一轮比的是{compares}：每组在 Meta 里建一个广告组（共 {groups} 个），各自设相同的预算。\n"
+        "不要用广告系列预算优化（Advantage+ 自动分配）：钱会集中到少数几条广告上，组和组之间就比不出来了。\n"
+        "这一轮在 Meta 里把归因设置改成{label}，导出报表时也用它。\n"),
+}
+_ADDS_README = {"en": "Add the Adds to cart column when you export the daily report.\n",
+                "zh-CN": "导出日报时加上“加入购物车次数”这一列。\n"}
+
+
+def metrics_template_columns(manifest):
+    """The daily report template's columns: a round judged by cost per add to cart also reads adds to cart."""
+    if (manifest.get("ladder") or {}).get("metric") == "cost_per_add_to_cart":
+        return [*METRICS_TEMPLATE_COLUMNS, "adds_to_cart"]
+    return METRICS_TEMPLATE_COLUMNS
+
+
 def package_language(manifest):
     language = manifest.get("language", LEGACY_LANGUAGE)
     if language not in UI_LANGUAGES:
@@ -119,7 +142,15 @@ def readme(manifest, language):
     currency = manifest.get("currency", manifest["snapshot"]["currency"])
     attribution = manifest.get("attribution_window", manifest["snapshot"]["attribution_window"])
     mode = manifest["execution_mode"]
-    return _README[language].format(
+    label = _ATTRIBUTION_ZH[attribution] if language == "zh-CN" else attribution_label(attribution)
+    text = _README[language].format(
         currency=currency, timezone=manifest["account_timezone"], attribution=attribution,
-        attribution_label=_ATTRIBUTION_ZH[attribution] if language == "zh-CN" else attribution_label(attribution), start=manifest["start_date"], end=manifest["end_date"],
+        attribution_label=label, start=manifest["start_date"], end=manifest["end_date"],
         mode=_MODE.get(language, {}).get(mode, mode))
+    terms = manifest.get("ladder")
+    if terms:
+        text += _LADDER_README[language].format(
+            compares=_LADDER_COMPARES[language][terms["compares"]], groups=terms["groups"], label=label)
+        if terms["metric"] == "cost_per_add_to_cart":
+            text += _ADDS_README[language]
+    return text

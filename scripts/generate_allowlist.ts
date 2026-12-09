@@ -38,7 +38,10 @@ function buildQuerySchemaExpr(params: QueryParamDef[]): string {
         if (p.maximum !== undefined) zodType += `.max(${p.maximum})`;
         break;
       case "boolean":
-        zodType = "z.coerce.boolean()";
+        // z.coerce.boolean() is Boolean(value), so the string "false" would parse as true. Query strings carry
+        // exactly these four spellings; anything else is not a boolean and fails validation (invalid_query).
+        zodType =
+          'z.preprocess((v) => (v === "true" || v === "1" ? true : v === "false" || v === "0" ? false : v), z.boolean())';
         break;
       default:
         if (p.enum) {
