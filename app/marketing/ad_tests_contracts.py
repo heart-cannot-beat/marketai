@@ -320,7 +320,7 @@ class MarketingLadderQuote(Document):
     the three rounds are estimated to cost and what starting costs at most. Read-only (``available`` false names
     why in ``unavailable_reason``; a plan the confirming checks refuse names their code in ``plan_error``)."""
     available: bool
-    unavailable_reason: Literal["ideas_not_ready", "no_passed_ads", "claims_too_few", "ads_not_exportable",
+    unavailable_reason: Literal["ideas_not_ready", "no_passed_ads", "passed_claims_too_few", "ads_not_exportable",
                                 "passed_ads_execution_mixed", "start_date_past", "landing_page_required",
                                 "plan_invalid", "checks_unavailable"] | None
     plan_error: str | None

@@ -10699,7 +10699,7 @@ export interface components {
         | (
             | 'ideas_not_ready'
             | 'no_passed_ads'
-            | 'claims_too_few'
+            | 'passed_claims_too_few'
             | 'ads_not_exportable'
             | 'passed_ads_execution_mixed'
             | 'start_date_past'

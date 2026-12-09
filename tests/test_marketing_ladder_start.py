@@ -157,7 +157,7 @@ class LadderQuoteTests(LadderFixtures):
         self.pass_ads(project, "c1_1", "c1_2")
         one = self.ladder_quote(project)
         self.assertEqual((nothing["available"], nothing["unavailable_reason"]), (False, "no_passed_ads"))
-        self.assertEqual((one["available"], one["unavailable_reason"]), (False, "claims_too_few"))
+        self.assertEqual((one["available"], one["unavailable_reason"]), (False, "passed_claims_too_few"))
 
     def test_a_round_budget_over_the_whole_test_is_refused_until_the_cap_is_raised(self):
         project = self.exportable()
@@ -366,7 +366,7 @@ class LadderStartRefusalTests(LadderFixtures):
         self.nothing_started(project)
         self.pass_ads(project, "c2_1", decision="rejected")
         self.pass_ads(project, "c1_2")
-        self.assertEqual(self.start_ladder(project, expect=409)["code"], "claims_too_few")
+        self.assertEqual(self.start_ladder(project, expect=409)["code"], "passed_claims_too_few")
         self.nothing_started(project)
         self.pass_ads(project, "c1_1", "c1_2", decision="rejected")
         self.assertEqual(self.start_ladder(project, expect=409)["code"], "no_passed_ads")

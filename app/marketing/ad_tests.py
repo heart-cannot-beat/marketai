@@ -297,7 +297,7 @@ def start_ladder(session, ctx, ideas_row, revision: int, body) -> MarketingProje
     (its fourth answer, the target cost and the three rounds' estimate) and never changes it.
 
     Refused with 409, writing nothing, for the same reasons as ``start`` -- named ``ladder_quote_changed`` and
-    ``passed_ad_review_rejected`` here -- and for the quote's own: ``no_passed_ads``, ``claims_too_few``,
+    ``passed_ad_review_rejected`` here -- and for the quote's own: ``no_passed_ads``, ``passed_claims_too_few``,
     ``passed_ads_execution_mixed``."""
     from . import ladder
 
@@ -383,8 +383,8 @@ def _refuse(quoted) -> None:
         raise service.MarketingError("ideas_not_ready", "广告想法还没准备好。", 409)
     if reason == "no_passed_ads":
         raise service.MarketingError("no_passed_ads", "还没有通过质检的广告。请先在广告想法页把要测试的广告标为通过。", 409)
-    if reason == "claims_too_few":
-        raise service.MarketingError("claims_too_few", "比主张至少要有两个主张各有一张通过质检的广告。", 409)
+    if reason == "passed_claims_too_few":
+        raise service.MarketingError("passed_claims_too_few", "比主张至少要有两个主张各有一张通过质检的广告。", 409)
     if reason == "passed_ads_execution_mixed":
         raise service.MarketingError("passed_ads_execution_mixed", "通过质检的广告里既有示例广告又有真实广告，不能放在同一个测试里。", 409)
     if reason == "no_kept_ads":

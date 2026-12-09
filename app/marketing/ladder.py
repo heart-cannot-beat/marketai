@@ -85,7 +85,7 @@ def quote(session, ctx, ideas_row, answers) -> dict:
     enough, what the three rounds cost and when the first result is due. Reads only.
 
     ``available`` is false, with the first of these, when: the ideas are not ready (``ideas_not_ready``), no ad
-    has passed (``no_passed_ads``), the passed ads make one claim only (``claims_too_few``), a passed ad may not
+    has passed (``no_passed_ads``), the passed ads make one claim only (``passed_claims_too_few``), a passed ad may not
     be exported (``ads_not_exportable``, each named), passed ads mix Controlled Mock and real ones
     (``passed_ads_execution_mixed``), a real round would start in the past (``start_date_past``), there is no
     landing page (``landing_page_required``), the plan fails a confirming check (``plan_invalid``, named in
@@ -114,7 +114,7 @@ def quoted(session, ctx, ideas_row, answers):
     elif not passed:
         reason = "no_passed_ads"
     elif claims < 2:
-        reason = "claims_too_few"
+        reason = "passed_claims_too_few"
     else:
         statuses = ideas_export.statuses(session, ctx, ideas_row, pairs)
         refused = [{"asset_version_id": ad.asset_version_id, **{k: statuses[ad.asset_version_id][k] for k in ("status", "reasons")}}

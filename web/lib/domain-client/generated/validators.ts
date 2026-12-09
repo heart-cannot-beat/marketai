@@ -10157,7 +10157,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
             enum: [
               'ideas_not_ready',
               'no_passed_ads',
-              'claims_too_few',
+              'passed_claims_too_few',
               'ads_not_exportable',
               'passed_ads_execution_mixed',
               'start_date_past',
@@ -22094,7 +22094,7 @@ const SCHEMAS: Record<string, object> = {
             enum: [
               'ideas_not_ready',
               'no_passed_ads',
-              'claims_too_few',
+              'passed_claims_too_few',
               'ads_not_exportable',
               'passed_ads_execution_mixed',
               'start_date_past',

@@ -903,15 +903,15 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   - `ad_tests.start_ladder(session, ctx, ideas_row, revision: int, body: StartMarketingLadder) -> MarketingProjectRecord`，审计事件 `marketing.ladder_started`；`ad_tests.plan_summary(plan: dict, ladder_json: dict | None = None) -> dict`。
   - 合同：`MarketingLadderAnswers`、`StartMarketingLadder`、`MarketingLadderSubject`、`MarketingLadderRoundEstimate`、`MarketingLadderQuote`（字段见 Task 3.2）。开始的回应沿用 `MarketingTestDetail`：201，ETag `"1"`，没有 `Location`。
   - 接口：`get_marketing_ladder_quote` `GET /marketing/ideas/{project_id}/ladder-quote`，查询参数就是 `MarketingLadderAnswers`；`start_marketing_ladder` `POST /marketing/ideas/{project_id}/ladder`，幂等，If-Match 广告想法的修订号。网页：`gateway.getMarketingLadderQuote({workspaceSlug, projectId, query})`、`gateway.startMarketingLadder({workspaceSlug, actionInstanceId, projectId, expectedRevision?, body})`。
-  - 新错误代码：`no_passed_ads`、`claims_too_few`、`passed_ads_execution_mixed`、`ladder_quote_changed`、`passed_ad_review_rejected`。
+  - 新错误代码：`no_passed_ads`、`passed_claims_too_few`、`passed_ads_execution_mixed`、`ladder_quote_changed`、`passed_ad_review_rejected`。
 
 **这一块定下的：**
 - 梯子的规则、估算和报价放 `ladder.py`，L4、L5 接着往里加。开始梯子放 `ad_tests.py`，和第 2 步的开始共用锁、检查、建项目、冻结、挂图、受理检查的代码。`build_claims_round_plan` 和 `build_plan` 共用从 `build_plan` 抽出的组装部分，`build_plan` 的输出由六个摘要守住。
-- 比主张是固定的：每个有通过图的主张一组。通过的图只落在 1 个主张里时报 `claims_too_few`，不退回比讲法或单张检查，第 2 步的 `comparison_of` 不用。
+- 比主张是固定的：每个有通过图的主张一组。通过的图只落在 1 个主张里时报 `passed_claims_too_few`，不退回比讲法或单张检查，第 2 步的 `comparison_of` 不用。
 - 梯子的回答没有 `attribution_window`：每轮的归因由 E5 定，用户不能改。`adds_to_cart_tracked` 必填，页面默认“记录”。
 - 不记录加购的测试，估算和“够不够”照样按加购算（每组 20 次 × 估计的加购成本），因为设计 §5.9 只给了这一种估法。点击率的局限写进方案的局限（设计 §5.3），报价原样返回方案的 `limitations`。
 - 估计的加购成本 = 目标 ÷ 4，算的时候不取整，只在输出时 `money()`。`ladder_json["target_cost"]` 是 `money(target_cost)`。总预算默认 = 三轮估算之和（E12）；第 1 轮预算超过它、用户又没改上限时，方案过不了 `TestPlan`，报价给 `plan_invalid`，`plan_error = "small_round_budget_exceeds_media_budget"`。
-- 不能开始的原因按这个顺序取第一个，开始时按同一个原因拒绝：`ideas_not_ready` → `no_passed_ads` → `claims_too_few` → `ads_not_exportable` → `passed_ads_execution_mixed` → `start_date_past` → `landing_page_required` → `plan_invalid` → `checks_unavailable`。
+- 不能开始的原因按这个顺序取第一个，开始时按同一个原因拒绝：`ideas_not_ready` → `no_passed_ads` → `passed_claims_too_few` → `ads_not_exportable` → `passed_ads_execution_mixed` → `start_date_past` → `landing_page_required` → `plan_invalid` → `checks_unavailable`。
 - 新错误代码只用在梯子上，文案说“通过质检”。沿用的代码（`ads_not_exportable`、`test_in_progress`、`stale_marketing_revision`、`plan_invalid`、`checks_unavailable`、`start_date_past`、`landing_page_required`、`ideas_not_ready`）文案本来就不提“留下”。检查之后生成广告包的 `complete_start` 不分梯子，它少见的 `no_kept_ads`、`ad_review_rejected` 仍说“留下”，这一块不改。
 - 一个产品同时只有一个进行中的测试：`ad_tests.in_progress` 按 `flow` 查，梯子和第 2 步的测试互相挡住，不用改。
 - 加购轮方案的 `threshold` 是目标 ÷ 4，所以详情和历史里的 `plan_summary.target_cost`，梯子测试改读 `ladder_json["target_cost"]`：只改值，不加字段。进行中页面（`ad_test_progress`）的 `target_cost` 在加购轮仍是参考值，这里不改，F3 不显示它。
@@ -1076,7 +1076,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   - `test_untracked_adds_are_quoted_by_ctr`：`adds_to_cart_tracked=False` 时 `(metric, min_adds_to_cart, attribution_lag_days) == ("ctr", None, 2)`，`[r["metric"] for r in rounds] == ["ctr", "ctr", "cpa"]`，`limitations` 含 `ctr_limit` 那一句，`quote_hash` 和记录加购时不同。
   - `test_passed_ads_are_not_filtered_by_export_and_each_is_named`（E3）：`self.checked_ads()`（每张都是草稿），通过 `c1_1`、`c2_1`：`(available, unavailable_reason) == (False, "ads_not_exportable")`，`not_exportable` 正好是这两张，`status` 都是 `"draft"`。
   - `test_only_current_passes_are_in_the_round`：通过 `c1_1`、`c2_1`、`c3_1` 再打回 `c3_1`，`c2_2` 只“留下”（`self.keep`）不质检：`subjects` 的 `angle_id` 是 `["a1", "a2"]`，图只有 `c1_1`、`c2_1`。
-  - `test_one_claim_or_nothing_passed_is_no_claims_round`：只通过 `c1_1`、`c1_2` 是 `claims_too_few`；只留下 `c1_1`、`c2_1`、什么都没通过是 `no_passed_ads`；两次都 `available is False`。
+  - `test_one_claim_or_nothing_passed_is_no_claims_round`：只通过 `c1_1`、`c1_2` 是 `passed_claims_too_few`；只留下 `c1_1`、`c2_1`、什么都没通过是 `no_passed_ads`；两次都 `available is False`。
   - `test_a_round_budget_over_the_whole_test_is_refused_until_the_cap_is_raised`：`round_budget="3600.01"` 时 `(available, unavailable_reason, plan_error) == (False, "plan_invalid", "small_round_budget_exceeds_media_budget")`；再加 `media_budget="5000"` 就可以开始，`(media_budget, default_media_budget) == ("5000.00", "3600.00")`。
   - `test_the_hash_covers_the_passed_ads_and_the_fourth_answer`：同样的报价两次 hash 相同；再通过 `c2_2`，不同；打回 `c2_2`，回到第一次的 hash；`adds_to_cart_tracked=False`，不同。
   - `test_quoting_writes_nothing`：照 `tests/test_marketing_test_quote.py:408`。
@@ -1157,7 +1157,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   - `LadderStartRefusalTests.test_a_pass_since_the_quote_is_refused_and_a_reject_restores_it`：报价后通过 `c3_1`，开始是 `(409, "ladder_quote_changed")`，`nothing_started`；再打回 `c3_1`，同一个报价能开始。
   - `LadderStartRefusalTests.test_ads_that_may_not_be_exported_are_refused_and_named`（E3）：`checked_ads()`，通过 `c1_1`、`c2_1`：`code == "ads_not_exportable"`，`params["ads"]` 正好是这两张，`nothing_started`。
   - `LadderStartRefusalTests.test_an_ad_rejected_on_the_shared_review_chain_cannot_be_tested`：照 `tests/test_marketing_test_start.py:293`，`c2_1` 在共享审核里是 `rejected`，结果是 `("passed_ad_review_rejected", [它的 id])`。
-  - `LadderStartRefusalTests.test_the_ideas_revision_must_match_and_too_few_claims_start_nothing`：修订号 +1 是 `stale_marketing_revision`；没有 If-Match 是 428；只通过 `c1_1`、`c1_2` 是 `claims_too_few`；什么都没通过是 `no_passed_ads`。每次之后都 `nothing_started`。
+  - `LadderStartRefusalTests.test_the_ideas_revision_must_match_and_too_few_claims_start_nothing`：修订号 +1 是 `stale_marketing_revision`；没有 If-Match 是 428；只通过 `c1_1`、`c1_2` 是 `passed_claims_too_few`；什么都没通过是 `no_passed_ads`。每次之后都 `nothing_started`。
   - `LadderStartAccessTests.test_another_workspace_cannot_start_a_ladder_of_these_ideas`：照 `StartAccessTests` 的第一条，404 `marketing_project_not_found`，`detail` 和不存在的项目一样，`nothing_started`。
 
 - [ ] **Step 2: 跑测试，确认失败**
@@ -1170,13 +1170,13 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   - `ad_tests.py`：
     - 把 `start` 从锁开始的部分抽成私有函数，`start` 和 `start_ladder` 共用：锁、修订号、进行中、报价比对、拒绝、共享审核、建项目、确认方案、冻结、挂图、受理检查、审计。两者只差：报价函数；两个错误代码（`test_quote_changed` 对 `ladder_quote_changed`，`ad_review_rejected` 对 `passed_ad_review_rejected`）；`ladder_json`；审计事件名。
     - `start_ladder` 写 `ladder_json = {"version": 1, "adds_to_cart_tracked": body.answers.adds_to_cart_tracked, "target_cost": money(body.answers.target_cost), "estimate": made.estimate}`；`marketing.ladder_started` 的 details 照 `marketing.test_started`，多 `adds_to_cart_tracked`。
-    - `_refuse` 加三支，都是 409：`no_passed_ads`、`claims_too_few`、`passed_ads_execution_mixed`。
+    - `_refuse` 加三支，都是 409：`no_passed_ads`、`passed_claims_too_few`、`passed_ads_execution_mixed`。
     - `plan_summary(plan, ladder_json=None)`：`ladder_json` 不为空时 `target_cost = ladder_json["target_cost"]`；`detail`、`history` 传 `row.ladder_json`。
   - `ad_tests_api.py`：照 `start_test` 加 `@ideas_router.post("/{project_id}/ladder", operation_id="start_marketing_ladder", response_model=MarketingTestDetail, status_code=201, openapi_extra={"x-marketai-idempotent": True})`，命令类型 `"marketing.ladder.start"`。
   - 六步：`python scripts/generate_openapi.py`；策略文件照 `start_marketing_test` 加 `start_marketing_ladder`（`/api/domain/v1/w/:slug/marketing/ideas/:project_id/ladder`，`65536 / 65536 / true`）；`bash scripts/generate_all.sh`；`gateway.ts` 照 `startMarketingTest` 加 `startMarketingLadder`；计数改成 285，注释 ``// 284 -> 285: starting a ladder test `start_marketing_ladder` (#318).``；`gateway.spec.ts` 加一条：POST 到 `.../marketing/ideas/mp_ideas/ladder`，`If-Match` 是 `"3"`。
   - 五个错误代码。后端的说明用下面的中文，两套文案加 `error-<code>`：
     - `no_passed_ads`：`"No ad has passed QC yet. Pass the ads you want to test on the ideas page first."` / `"还没有通过质检的广告。请先在广告想法页把要测试的广告标为通过。"`
-    - `claims_too_few`：`"Comparing claims needs passed ads of at least two claims."` / `"比主张至少要有两个主张各有一张通过质检的广告。"`
+    - `passed_claims_too_few`：`"Comparing claims needs passed ads of at least two claims."` / `"比主张至少要有两个主张各有一张通过质检的广告。"`
     - `passed_ads_execution_mixed`：`"The passed ads mix example ads and real ones, which can't be in one test."` / `"通过质检的广告里既有示例广告又有真实广告，不能放在同一个测试里。"`
     - `ladder_quote_changed`：`"The passed ads or the quote changed since you looked. Check the page again, then start."` / `"通过质检的广告或报价有变化，请看一眼再开始。"`
     - `passed_ad_review_rejected`：`"One of the passed ads was judged not good enough elsewhere, so it can't be tested. Reject it or swap it."` / `"有通过质检的广告在别处已被判为不通过，不能拿去测试。请打回它或换一张。"`

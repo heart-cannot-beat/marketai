@@ -1348,6 +1348,7 @@
   "error-test_review_by_checks": "This ad is in a test: its review is recorded from its checks and the check before download. Handle it on the test's page.",
   "error-no_kept_ads": "No ads are kept yet. Keep the ads you want to test on the ideas page first.",
   "error-no_passed_ads": "No ad has passed QC yet. Pass the ads you want to test on the ideas page first.",
+  "error-passed_claims_too_few": "Comparing claims needs passed ads of at least two claims.",
   "error-passed_ads_execution_mixed": "The passed ads mix example ads and real ones, which can't be in one test.",
   "error-ladder_quote_changed": "The passed ads or the quote changed since you looked. Check the page again, then start.",
   "error-passed_ad_review_rejected": "One of the passed ads was judged not good enough elsewhere, so it can't be tested. Reject it or swap it.",
