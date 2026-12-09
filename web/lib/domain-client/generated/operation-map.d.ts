@@ -1880,6 +1880,12 @@ export type DomainOperationMap = {
     requestBody: components['schemas']['StartIdeasPlanning'];
     successResponses: { 202: components['schemas']['IdeasCallSummary'] };
   };
+  start_marketing_ladder: {
+    pathParams: { project_id: string };
+    queryParams: Record<string, never>;
+    requestBody: components['schemas']['StartMarketingLadder'];
+    successResponses: { 201: components['schemas']['MarketingTestDetail'] };
+  };
   start_marketing_planning: {
     pathParams: { project_id: string };
     queryParams: Record<string, never>;

@@ -2826,6 +2826,29 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/ideas/{project_id}/ladder': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Ladder
+     * @description Start a ladder test of these ideas' passed ads with the quote the page shows (#318): the test project and
+     *     its confirmed plan, its frozen claims round with every passed ad in it as it is, and the "look together"
+     *     check of each ad -- at most the quote's maximum. ``If-Match`` names the ideas' revision; the ideas themselves
+     *     do not change. Replaying the same key returns the same test.
+     */
+    post: operations['start_marketing_ladder'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/ideas/{project_id}/ladder-quote': {
     parameters: {
       query?: never;
@@ -10617,6 +10640,55 @@ export interface components {
       created_at: string;
     };
     /**
+     * @description What taking passed ads to a ladder test asks (#318): the answers of ``MarketingTestAnswers`` less the
+     *     attribution window, which each round fixes itself (ADR 0020), plus whether the store records adds to cart.
+     *     Read from the quote's query; the start command sends the same answers with the quote hash it confirms.
+     */
+    MarketingLadderAnswers: {
+      target_cost: number | string;
+      round_budget: number | string;
+      duration_days: number;
+      adds_to_cart_tracked: boolean;
+      landing_page?: string | null;
+      audience?: string | null;
+      offer?: string | null;
+      placement?: string | null;
+      currency?:
+        | (
+            | 'AED'
+            | 'AUD'
+            | 'BRL'
+            | 'CAD'
+            | 'CHF'
+            | 'CNY'
+            | 'EUR'
+            | 'GBP'
+            | 'HKD'
+            | 'IDR'
+            | 'INR'
+            | 'JPY'
+            | 'KRW'
+            | 'MXN'
+            | 'MYR'
+            | 'NZD'
+            | 'PHP'
+            | 'PLN'
+            | 'SAR'
+            | 'SEK'
+            | 'SGD'
+            | 'THB'
+            | 'TWD'
+            | 'USD'
+            | 'VND'
+            | 'ZAR'
+          )
+        | null;
+      account_timezone?: string | null;
+      start_date?: string | null;
+      max_small_rounds?: number | null;
+      media_budget?: number | string | null;
+    };
+    /**
      * @description The claims round of a ladder test before it starts: what it compares, whether the money is enough, what
      *     the three rounds are estimated to cost and what starting costs at most. Read-only (``available`` false names
      *     why in ``unavailable_reason``; a plan the confirming checks refuse names their code in ``plan_error``).
@@ -12994,6 +13066,12 @@ export interface components {
       /** @default  */
       quote_hash: string;
       addition?: components['schemas']['IdeasAddition'] | null;
+    };
+    /** @description The ladder start command: what the user saw on the quote -- the answers, its hash and the passed ads. */
+    StartMarketingLadder: {
+      answers: components['schemas']['MarketingLadderAnswers'];
+      quote_hash: string;
+      asset_version_ids: string[];
     };
     /**
      * @description The start command (#249): what the user saw on the quote -- the answers it was read with, its hash and the
@@ -19561,6 +19639,44 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['IdeasProjectDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  start_marketing_ladder: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match'?: string | null;
+        'Idempotency-Key': string;
+      };
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StartMarketingLadder'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingTestDetail'];
         };
       };
       /** @description Validation Error */

@@ -4867,6 +4867,20 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: true,
   },
   {
+    operationId: 'start_marketing_ladder',
+    method: 'POST',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/ideas/:project_id/ladder',
+    fastapiPathTemplate: '/api/v1/marketing/ideas/{project_id}/ladder',
+    pathParams: ['project_id'],
+    querySchema: null,
+    requestBodyValidator: REQUEST_VALIDATORS.start_marketing_ladder,
+    requestMediaTypes: ['application/json'],
+    maxRequestBytes: 65536,
+    maxResponseBytes: 65536,
+    requiresIdempotency: true,
+    forwardConditionalHeaders: true,
+  },
+  {
     operationId: 'start_marketing_planning',
     method: 'POST',
     bffPattern:

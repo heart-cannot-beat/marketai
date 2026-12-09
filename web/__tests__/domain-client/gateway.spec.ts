@@ -893,3 +893,33 @@ test('the ladder quote sends the four answers as the query, "false" included (#3
     adds_to_cart_tracked: 'false',
   });
 });
+
+test('starting a ladder test posts the quote to the ideas with their revision as If-Match (#318)', async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(201, {}));
+  const { gateway } = makeGateway(fetchMock);
+  await gateway.startMarketingLadder({
+    workspaceSlug: 'acme',
+    actionInstanceId: 'ladder:mp_ideas',
+    projectId: 'mp_ideas',
+    expectedRevision: 3,
+    body: {
+      answers: {
+        target_cost: '40',
+        round_budget: '400',
+        duration_days: 7,
+        adds_to_cart_tracked: true,
+      },
+      quote_hash: 'a'.repeat(64),
+      asset_version_ids: ['av_1', 'av_2'],
+    },
+  });
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(init.method).toBe('POST');
+  expect(path).toBe('/api/domain/v1/w/acme/marketing/ideas/mp_ideas/ladder');
+  expect((init.headers as Record<string, string>)['If-Match']).toBe('3');
+  expect(JSON.parse(init.body as string).answers.adds_to_cart_tracked).toBe(
+    true
+  );
+});

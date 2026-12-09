@@ -1,5 +1,6 @@
 """Ladder tests through the interfaces (#318): the result of a ladder round."""
 import json
+import threading
 from datetime import date, timedelta
 from decimal import Decimal
 from uuid import uuid4
@@ -11,6 +12,9 @@ from app.adapters.persistence.models import new_id
 from app.marketing import ad_test_plans, ladder
 from app.marketing.ad_tests_contracts import MarketingLadderQuote, MarketingTestDetail
 from app.marketing.models import MarketingProjectRecord, MarketingRevisionRecord
+from app.marketing.service import digest
+from app.marketing.workflow_models import MarketingRoundRecord
+from app.generation.review import create_review
 from tests.test_marketing_adds_to_cart import AddsToCartRoundFixtures
 from tests.test_marketing_ladder import ROUNDS
 from tests.test_marketing_test_package import PackageCommands
@@ -35,6 +39,21 @@ class LadderResultTests(AddsToCartRoundFixtures):
         self.assertEqual((result["comparisons"], result["min_purchases"]), ([], 20))
         self.assertNotIn("meets_goal", json.dumps(result))
         self.assertNotIn("remaining_purchases", json.dumps(result))
+
+    def test_a_ctr_round_of_a_ladder_lists_no_goal_either(self):
+        test_id, row = self.adds_round()
+        with tenant_session(self.context) as session:  # adds to cart not tracked: the round is judged by click-through rate
+            record = session.get(MarketingRoundRecord, row["id"])
+            snapshot = record.snapshot_json
+            plan = {**snapshot["plan"], "rules": {**snapshot["plan"]["rules"], "business_metric": "ctr", "threshold": "0.01"}}
+            record.snapshot_json = {**snapshot, "plan": plan, "plan_hash": digest(plan)}
+        self.make_ladder(test_id)
+        self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7))
+        self.evaluate(row["id"])
+        result = self.result(test_id, row["id"])
+        self.assertIsNotNone(result["evaluation_id"])
+        self.assertEqual(result["comparisons"], [])
+        self.assertNotIn("meets_goal", json.dumps(result))
 
     def test_an_orders_round_reads_the_same_with_or_without_ladder_json(self):
         test_id, row = self.bound_test()
@@ -197,3 +216,177 @@ class LadderQuoteAccessTests(LadderFixtures):
         self.assertEqual(theirs.status_code, 404)
         self.use(self.context)
         self.assertTrue(self.ladder_quote(project)["available"])
+
+
+class LadderStartTests(LadderFixtures):
+    def snapshot_of(self, round_id):
+        with tenant_session(self.context) as session:
+            return session.get(MarketingRoundRecord, round_id).snapshot_json
+
+    def test_one_start_opens_a_ladder_with_its_claims_round_frozen(self):
+        project = self.exportable()
+        self.pass_ads(project, "c1_1", "c1_2", "c2_1")
+        started = self.start_ladder(project, self.ladder_quote(project))
+        test = self.ladder_of(started["id"])
+        with tenant_session(self.context) as session:
+            row = session.get(MarketingProjectRecord, started["id"])
+            self.assertEqual((row.flow, row.state, row.source_project_id), ("ads_test", "plan_confirmed", project["id"]))
+        self.assertEqual(test, {"version": 1, "adds_to_cart_tracked": True, "target_cost": "40.00",
+            "estimate": {"cost_per_add_to_cart": "10.00", "rounds": ROUNDS, "media_budget": "3600.00"}})
+        self.assertEqual((started["comparison"], started["plan_summary"]["target_cost"]), ("claims", "40.00"))
+        snapshot = self.snapshot_of(started["current_round_id"])
+        rules, protocol = snapshot["plan"]["rules"], snapshot["protocol"]
+        self.assertEqual((snapshot["plan"]["stage"], rules["business_metric"], Decimal(rules["threshold"]),
+                          snapshot["attribution_window"], protocol["attribution_lag_days"], protocol["min_adds_to_cart"]),
+                         ("screen_angles", "cost_per_add_to_cart", Decimal("10"), "1d_click", 2, 20))
+        self.assertEqual([g["combination_ids"] for g in snapshot["plan"]["groups"]], [["c1_1", "c1_2"], ["c2_1"]])
+        self.assertEqual(len(self.paired_calls(started["current_round_id"])), 3)
+        self.assertEqual(self.events(started["id"]), ["marketing.confirm_plan", "marketing.ladder_started"])
+
+    def test_untracked_adds_freeze_a_ctr_round(self):
+        project = self.exportable()
+        self.pass_ads(project, "c1_1", "c2_1")
+        started = self.start_ladder(project, adds_to_cart_tracked=False)
+        self.assertIs(self.ladder_of(started["id"])["adds_to_cart_tracked"], False)
+        snapshot = self.snapshot_of(started["current_round_id"])
+        rules = snapshot["plan"]["rules"]
+        self.assertEqual((rules["business_metric"], Decimal(rules["threshold"])), ("ctr", Decimal("0.01")))
+        self.assertNotIn("min_adds_to_cart", snapshot["protocol"])
+        self.assertEqual((snapshot["protocol"]["attribution_lag_days"], snapshot["attribution_window"]), (2, "1d_click"))
+
+    def test_the_same_key_replays_the_same_ladder(self):
+        project = self.exportable()
+        self.pass_ads(project, "c1_1", "c1_2", "c2_1")
+        quote = self.ladder_quote(project)
+        first = self.start_ladder(project, quote, key="ladder-key-1")
+        again = self.start_ladder(project, quote, key="ladder-key-1")
+        self.assertEqual(again, first)
+        self.assertEqual(len(self.started_tests(project)), 1)
+        self.assertEqual(len(self.paired_calls(first["current_round_id"])), 3)
+
+    def test_one_product_has_one_test_in_progress_either_way(self):
+        project = self.exportable()
+        step_two = self.take_to_test(project, "c1_1", "c2_1")
+        self.pass_ads(project, "c1_1", "c1_2", "c2_1")
+        refused = self.start_ladder(project, expect=409)
+        self.assertEqual((refused["code"], refused["params"]["test_id"]), ("test_in_progress", step_two["id"]))
+        self.close(step_two["current_round_id"])
+        started = self.start_ladder(project)
+        again = self.start_test(project, expect=409)
+        self.assertEqual((again["code"], again["params"]["test_id"]), ("test_in_progress", started["id"]))
+
+    def test_two_starts_at_once_open_one_ladder(self):
+        project = self.exportable()
+        self.pass_ads(project, "c1_1", "c1_2", "c2_1")
+        quote = self.ladder_quote(project)
+        revision = self.read_ideas(project)["revision"]
+        barrier, results = threading.Barrier(2), []
+        body = {"answers": {"target_cost": "40", "round_budget": "400", "duration_days": 7, "adds_to_cart_tracked": True},
+                "quote_hash": quote["quote_hash"],
+                "asset_version_ids": sorted(i for s in quote["subjects"] for i in s["asset_version_ids"])}
+
+        def click():
+            barrier.wait(timeout=10)
+            response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ladder", json=body,
+                                        headers=self.headers(revision))
+            results.append((response.status_code, response.json().get("code")))
+        threads = [threading.Thread(target=click) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+            self.assertFalse(thread.is_alive(), "a start hung")
+        self.assertEqual(sorted(results, key=lambda r: r[0]), [(201, None), (409, "test_in_progress")])
+        [test] = self.started_tests(project)
+        with tenant_session(self.context) as session:
+            rounds = session.scalars(select(MarketingRoundRecord).where(
+                MarketingRoundRecord.workspace_id == self.context.workspace_id, MarketingRoundRecord.project_id == test.id)).all()
+        self.assertEqual(len(rounds), 1)
+        self.assertEqual(len(self.paired_calls(rounds[0].id)), 3)
+
+    def test_detail_and_history_show_the_cost_per_order(self):
+        project = self.exportable()
+        self.pass_ads(project, "c1_1", "c1_2", "c2_1")
+        started = self.start_ladder(project)
+        detail = self.client.get(f"/api/v1/marketing/tests/{started['id']}").json()
+        history = self.client.get("/api/v1/marketing/tests", params={"product_id": project["product_id"]}).json()
+        self.assertEqual(detail["plan_summary"]["target_cost"], "40.00")
+        self.assertEqual([t["plan_summary"]["target_cost"] for t in history["tests"]], ["40.00"])
+        self.close(started["current_round_id"])
+        step_two = self.take_to_test(project, "c1_1", "c2_1")
+        self.assertEqual(step_two["plan_summary"]["target_cost"], "10")
+        history = self.client.get("/api/v1/marketing/tests", params={"product_id": project["product_id"]}).json()
+        self.assertEqual(sorted(t["plan_summary"]["target_cost"] for t in history["tests"]), ["10", "40.00"])
+
+
+class LadderStartRefusalTests(LadderFixtures):
+    def test_a_pass_since_the_quote_is_refused_and_a_reject_restores_it(self):
+        project = self.exportable()
+        self.pass_ads(project, "c1_1", "c1_2", "c2_1")
+        quote = self.ladder_quote(project)
+        self.pass_ads(project, "c3_1")
+        refused = self.start_ladder(project, quote, expect=409)
+        self.assertEqual(refused["code"], "ladder_quote_changed")
+        self.nothing_started(project)
+        self.pass_ads(project, "c3_1", decision="rejected")
+        self.start_ladder(project, quote)
+
+    def test_ads_that_may_not_be_exported_are_refused_and_named(self):  # E3
+        project = self.checked_ads()
+        self.pass_ads(project, "c1_1", "c2_1")
+        refused = self.start_ladder(project, expect=409)
+        ads = self.ads(project)
+        self.assertEqual(refused["code"], "ads_not_exportable")
+        self.assertEqual(sorted(item["asset_version_id"] for item in refused["params"]["ads"]),
+                         sorted(ads[c]["asset_version_id"] for c in ("c1_1", "c2_1")))
+        self.nothing_started(project)
+
+    def test_an_ad_rejected_on_the_shared_review_chain_cannot_be_tested(self):
+        project = self.exportable()
+        self.pass_ads(project, "c1_1", "c2_1")
+        rejected = self.ads(project)["c2_1"]["asset_version_id"]
+        with tenant_session(self.context) as session:
+            create_review(session, self.context, rejected, "rejected", "The charger's port is drawn wrong.",
+                          self.context.initiator_id)
+        refused = self.start_ladder(project, expect=409)
+        self.assertEqual((refused["code"], refused["params"]["asset_version_ids"]), ("passed_ad_review_rejected", [rejected]))
+        self.nothing_started(project)
+
+    def test_the_ideas_revision_must_match_and_too_few_claims_start_nothing(self):
+        project = self.exportable()
+        self.pass_ads(project, "c1_1", "c2_1")
+        quote = self.ladder_quote(project)
+        stale = self.start_ladder(project, quote, expect=409, revision=self.read_ideas(project)["revision"] + 1)
+        self.assertEqual(stale["code"], "stale_marketing_revision")
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ladder", headers=self.headers(),
+                                    json={"answers": {"target_cost": "40", "round_budget": "400", "duration_days": 7,
+                                                      "adds_to_cart_tracked": True},
+                                          "quote_hash": quote["quote_hash"], "asset_version_ids": []})
+        self.assertEqual(response.status_code, 428, response.text)
+        self.nothing_started(project)
+        self.pass_ads(project, "c2_1", decision="rejected")
+        self.pass_ads(project, "c1_2")
+        self.assertEqual(self.start_ladder(project, expect=409)["code"], "claims_too_few")
+        self.nothing_started(project)
+        self.pass_ads(project, "c1_1", "c1_2", decision="rejected")
+        self.assertEqual(self.start_ladder(project, expect=409)["code"], "no_passed_ads")
+        self.nothing_started(project)
+
+
+class LadderStartAccessTests(LadderFixtures):
+    def test_another_workspace_cannot_start_a_ladder_of_these_ideas(self):
+        project = self.exportable()
+        self.pass_ads(project, "c1_1", "c2_1")
+        quote = self.ladder_quote(project)
+        revision = self.read_ideas(project)["revision"]
+        body = {"answers": {"target_cost": "40", "round_budget": "400", "duration_days": 7, "adds_to_cart_tracked": True},
+                "quote_hash": quote["quote_hash"],
+                "asset_version_ids": sorted(i for s in quote["subjects"] for i in s["asset_version_ids"])}
+        other = self._make_context()
+        self.use(other)
+        theirs = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ladder", headers=self.headers(revision), json=body)
+        missing = self.client.post(f"/api/v1/marketing/ideas/{new_id('mp')}/ladder", headers=self.headers(revision), json=body)
+        self.assertEqual((theirs.status_code, theirs.json()["code"]), (404, "marketing_project_not_found"))
+        self.assertEqual((theirs.json()["code"], theirs.json()["detail"]), (missing.json()["code"], missing.json()["detail"]))
+        self.use(self.context)
+        self.nothing_started(project)

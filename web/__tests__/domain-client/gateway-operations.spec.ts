@@ -141,6 +141,7 @@ describe('DomainGateway operation coverage', () => {
     // `list_marketing_ideas_qc`, `record_marketing_ad_qc` (#315).
     // 283 -> 284: quoting the claims round of a ladder test
     // `get_marketing_ladder_quote` (#318).
-    expect(DOMAIN_ALLOWLIST.length).toBe(284);
+    // 284 -> 285: starting a ladder test `start_marketing_ladder` (#318).
+    expect(DOMAIN_ALLOWLIST.length).toBe(285);
   });
 });
