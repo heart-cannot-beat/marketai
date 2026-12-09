@@ -6,13 +6,15 @@ each round is judged (E5) and what the three rounds are estimated to cost (E12).
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from types import SimpleNamespace
 
 from . import service
 from .ad_test_plans import money
-from .workflow_contracts import MIN_ADDS_TO_CART, EvaluationProtocol
+from .evaluation import LOWER_IS_BETTER
+from .workflow_contracts import MIN_ADDS_TO_CART, EvaluationProtocol, min_adds_to_cart
 
 #: An order costs about this many adds to cart; the first two rounds judge by the target cost divided by it.
 ADDS_PER_ORDER = 4
@@ -192,3 +194,92 @@ def package_terms(snapshot: dict) -> dict:
     plan = snapshot["plan"]
     return {"compares": COMPARES[plan["stage"]], "groups": len(plan["groups"]),
             "metric": plan["rules"]["business_metric"], "attribution_window": snapshot["attribution_window"]}
+
+
+def whole(value) -> str | None:
+    """A count with no trailing zeros, or None when the evaluation has none."""
+    return None if value is None else format(Decimal(value).normalize(), "f")
+
+
+def why_not_separated(protocol: dict, relative_status: str, groups: list[dict]) -> str | None:
+    """Why the groups were not told apart, in the order the evaluation itself checks."""
+    if relative_status == "no_clear_difference":
+        return "overlapping"
+    if relative_status != "insufficient":
+        return None
+    if any(g["business_status"] == "insufficient" for g in groups):
+        return "short_of_data"
+    if any("degenerate_daily_uncertainty" in g["reason_codes"] for g in groups):
+        return "unsteady_daily_numbers"
+    spends = [Decimal(g["totals"]["spend"]) for g in groups]
+    if spends and (min(spends) <= 0 or max(spends) / min(spends) > Decimal(str(protocol["max_spend_ratio"]))):
+        return "uneven_spend"
+    return "observational" if protocol["allocation"] == "observational" else None
+
+
+def outcomes(inputs: dict, result: dict) -> dict | None:
+    """Each group of a mature evaluation as won, lost, retry_later or not_yet, read from the evaluation only; None
+    until the evaluation is mature. Nothing is stored: a re-evaluated round is classified again."""
+    from .ad_test_schedule import STATUS, remaining_purchases
+    if not result["mature"]:
+        return None
+    metric, snapshot = result["metric"], inputs["snapshot"]
+    lower, protocol = metric in LOWER_IS_BETTER, snapshot["protocol"]
+    items = result["results"]
+    found = [g for g in items if g["kind"] == "group"]
+    compared = result["relative_status"] not in ("insufficient", "not_compared")
+    sign = 1 if lower else -1
+    estimated = sorted((g for g in found if g["estimate"] is not None), key=lambda g: sign * Decimal(g["estimate"]))
+    best = estimated[0] if estimated else None
+
+    def outcome(g: dict) -> str:
+        if g["business_status"] == "insufficient":
+            return "not_yet"
+        if compared and g["id"] in result["relative_group_ids"]:
+            return "won"
+        if compared and g is not best and best is not None and None not in (
+                g["interval_low"], g["interval_high"], best["interval_low"], best["interval_high"]):
+            worse = (Decimal(g["interval_low"]) > Decimal(best["interval_high"]) if lower
+                     else Decimal(g["interval_high"]) < Decimal(best["interval_low"]))
+            if worse:
+                return "lost"
+        return "retry_later"
+
+    adds_round = metric == "cost_per_add_to_cart"
+    orders_round = metric == "cpa"
+
+    def numbers(item: dict) -> dict:
+        totals = item["totals"]
+        return {"spend": money(Decimal(totals["spend"])),
+                "adds_to_cart": whole(totals.get("adds_to_cart")) if adds_round else None,
+                "purchases": whole(totals.get("purchases")) if orders_round else None,
+                "estimate": item["estimate"]}
+
+    def remaining(item: dict) -> int | None:
+        if adds_round:
+            return max(0, math.ceil(Decimal(min_adds_to_cart(protocol)) - Decimal(item["totals"].get("adds_to_cart") or 0)))
+        if orders_round:
+            return remaining_purchases(protocol["min_purchases"], item["totals"]["purchases"])
+        return None
+
+    versions = {e["entry_id"]: e["asset_version_id"] for e in inputs["entries"]}
+    assets = {tuple(i["entry_ids"]): i for i in items if i["kind"] == "asset"}
+    combinations = {g["id"]: g["combination_ids"] for g in snapshot["plan"]["groups"]}
+    groups = []
+    for g in found:
+        gid = g["id"].removeprefix("group:")
+        groups.append({
+            "id": gid, "label": g["label"], "combination_ids": combinations.get(gid, []), "outcome": outcome(g),
+            "goal": STATUS[g["business_status"]] if orders_round else None, **numbers(g),
+            "interval_low": g["interval_low"], "interval_high": g["interval_high"], "remaining": remaining(g),
+            "reason_codes": g["reason_codes"],
+            "ads": [{"asset_version_id": versions[entry], **numbers(assets[(entry,)])}
+                    for entry in g["entry_ids"] if (entry,) in assets]})
+    if orders_round:
+        outcome_of = "passed" if any(g["business_status"] == "passes" for g in found) else "none_passed"
+    else:
+        outcome_of = "winner" if any(g["outcome"] == "won" for g in groups) else "no_conclusion"
+    return {"result": outcome_of, "relative_status": result["relative_status"],
+            "why_not_separated": why_not_separated(protocol, result["relative_status"], found),
+            "limitations": result["limitations"], "groups": groups,
+            "top_two": [g["id"].removeprefix("group:") for g in estimated[:2]]}
