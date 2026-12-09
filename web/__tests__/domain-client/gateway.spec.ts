@@ -851,3 +851,16 @@ describe('DefaultDomainGateway — Owner credentials', () => {
     ).toEqual([undefined, undefined, undefined]);
   });
 });
+
+test('the numbers so far ask for adds to cart only when told to (#316)', async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  const ids = { workspaceSlug: 'acme', testId: 'mp_test', roundId: 'mround_1' };
+  await gateway.getMarketingTestProgress({ ...ids, includeAddsToCart: true });
+  await gateway.getMarketingTestProgress(ids);
+  const url = new URL(fetchMock.mock.calls[0][0], 'https://local.test');
+  expect(url.searchParams.get('include_adds_to_cart')).toBe('true');
+  expect(fetchMock.mock.calls[1][0]).not.toContain('?');
+});

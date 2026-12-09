@@ -297,7 +297,13 @@ def validate_understanding(row, understanding):
         raise MarketingError("fact_claim_unsupported", "认证、参数和价格声明必须有对应原文依据，不能仅引用产品名。")
 
 
-def validate_plan(row, plan, *, require_brief=True, confirming=False, basis=None, citation=None):
+#: The metrics a plan-first plan may judge by; cost per add to cart belongs to tests started from ad ideas.
+PLAN_FIRST_METRICS = ("cpa", "roas", "ctr")
+
+
+def validate_plan(row, plan, *, require_brief=True, confirming=False, basis=None, citation=None, allow_adds_to_cart=False):
+    if not allow_adds_to_cart and plan.rules.business_metric not in PLAN_FIRST_METRICS:
+        raise MarketingError("metric_not_available", "每次加购成本只用在从广告想法开始的测试里；请改选每单成本、ROAS 或点击率。")
     for combo in plan.combinations:
         if not all(script_matches(text, plan.ad_language) for text in (combo.headline, combo.body_copy)):
             raise MarketingError("copy_language_mismatch", "Ad headline and body copy must use the selected advertising language.")

@@ -13,12 +13,24 @@ from app.generation.response_models import AssetThumbnailLink
 from .reporting import MediaCurrency, AttributionWindow, MIN_ATTRIBUTION_LAG
 
 
+#: The adds to cart a cost-per-add-to-cart round needs before it can be judged, when its protocol names none.
+MIN_ADDS_TO_CART = 20
+
+
+def min_adds_to_cart(protocol: dict) -> int:
+    """The least adds to cart a frozen protocol asks for; protocols frozen without the rule use the default."""
+    value = protocol.get("min_adds_to_cart")
+    return MIN_ADDS_TO_CART if value is None else value
+
+
 class EvaluationProtocol(Document):
     version: Literal["marketing-eval-v1"] = "marketing-eval-v1"
     min_days: int = Field(default=7, ge=3, le=90)
     min_impressions: int = Field(default=1000, ge=100, le=100000000)
     min_clicks: int = Field(default=20, ge=1, le=10000000)
     min_purchases: int = Field(default=20, ge=5, le=1000000)
+    # Left out of the dump when unset, so a protocol frozen without it reads and hashes as before.
+    min_adds_to_cart: int | None = Field(default=None, ge=5, le=1000000, exclude_if=lambda v: v is None)
     min_spend: Decimal = Field(default=Decimal("20"), ge=1, le=10000000, allow_inf_nan=False)
     alpha: Decimal = Field(default=Decimal("0.05"), ge=Decimal("0.001"), le=Decimal("0.1"), allow_inf_nan=False)
     attribution_lag_days: int = Field(default=8, ge=2, le=30)
@@ -364,6 +376,7 @@ class MetricTotals(Document):
     spend: str
     purchases: str
     purchase_value: str
+    adds_to_cart: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class EvaluationResult(Document):
@@ -373,7 +386,7 @@ class EvaluationResult(Document):
     label: str
     entry_ids: list[str]
     entry_id: str | None
-    metric: Literal['cpa', 'roas', 'ctr']
+    metric: Literal['cpa', 'roas', 'ctr', 'cost_per_add_to_cart']
     estimate: str | None
     interval_low: str | None
     interval_high: str | None
@@ -396,7 +409,7 @@ class WorkflowEvaluation(Document):
     id: str
     input_hash: str
     algorithm_version: Literal['marketing-eval-v1']
-    metric: Literal['cpa', 'roas', 'ctr']
+    metric: Literal['cpa', 'roas', 'ctr', 'cost_per_add_to_cart']
     threshold: str
     currency: MediaCurrency
     attribution_window: AttributionWindow

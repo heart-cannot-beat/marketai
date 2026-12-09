@@ -278,7 +278,7 @@ class BrandKitList(Document):
 
 
 class DecisionRules(Document):
-    business_metric: Literal["cpa", "roas", "ctr"]
+    business_metric: Literal["cpa", "roas", "ctr", "cost_per_add_to_cart"]
     threshold: Decimal = Field(gt=0, allow_inf_nan=False, max_digits=14, decimal_places=6)
     business_goal: Text
     evidence_requirements: Text

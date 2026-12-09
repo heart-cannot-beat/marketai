@@ -2254,7 +2254,11 @@ export const DOMAIN_ALLOWLIST = [
     fastapiPathTemplate:
       '/api/v1/marketing/tests/{test_id}/rounds/{round_id}/progress',
     pathParams: ['test_id', 'round_id'],
-    querySchema: null,
+    querySchema: z
+      .object({
+        include_adds_to_cart: z.coerce.boolean().optional().default(false),
+      })
+      .strict(),
     requestBodyValidator: null,
     requestMediaTypes: [],
     maxRequestBytes: 0,

@@ -153,8 +153,11 @@ def _count(value: Decimal) -> str:
     return format(value.normalize(), "f")
 
 
-def progress(session, ctx, test_row, row) -> dict:
-    """``MarketingTestProgress``: each compared group's numbers so far, the deviations and the changed ads."""
+def progress(session, ctx, test_row, row, *, include_adds_to_cart: bool = False) -> dict:
+    """``MarketingTestProgress``: each compared group's numbers so far, the deviations and the changed ads.
+
+    With ``include_adds_to_cart`` each group also has its adds to cart and cost per add to cart (#316): the
+    numbers of a round that judges by that cost, ``None`` for any other round. Without it the keys are absent."""
     from .ad_test_schedule import remaining_purchases, schedule
     from .workflow import counted_report_rows, evaluation_bindings
     dates = schedule(session, ctx, test_row, row)
@@ -164,6 +167,7 @@ def progress(session, ctx, test_row, row) -> dict:
     rows = counted_report_rows(session, ctx, row)
     deviations = recorded(session, ctx, row)
     min_purchases = row.snapshot_json["protocol"]["min_purchases"]
+    adds_round = row.snapshot_json["plan"]["rules"]["business_metric"] == "cost_per_add_to_cart"
     comparisons = []
     for group, members in groups:
         versions = [e["asset_version_id"] for e in members]
@@ -179,6 +183,11 @@ def progress(session, ctx, test_row, row) -> dict:
             "remaining_purchases": remaining_purchases(min_purchases, purchases),
             "conditions_changed": any(not b.get("conditions_match", True) or b.get("deviations") for b in matched)
                 or any(version in d.asset_version_ids for d in deviations for version in versions)})
+        if include_adds_to_cart:
+            adds = sum((Decimal(str(r["adds_to_cart"])) for r in rows if r["ad_id"] in ads and r.get("adds_to_cart") is not None),
+                       Decimal("0"))
+            comparisons[-1].update(adds_to_cart=_count(adds) if adds_round else None,
+                                   cost_per_add_to_cart=_money(spend / adds) if adds_round and adds > 0 else None)
     return {"test_id": test_row.id, "round_id": row.id, "revision": row.revision, "provisional": True,
             "currency": row.snapshot_json["currency"], "target_cost": str(row.snapshot_json["plan"]["rules"]["threshold"]),
             "min_purchases": min_purchases, "effective_start_date": dates["effective_start_date"],

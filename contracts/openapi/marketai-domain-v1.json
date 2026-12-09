@@ -13111,7 +13111,7 @@
       "get": {
         "operationId": "get_marketing_test_progress",
         "summary": "Get Progress",
-        "description": "Each compared group's spend, orders, cost per order and missing orders so far -- not a conclusion --, the\nrecorded deviations and the ads the ideas changed since the test started. Reading it evaluates nothing.",
+        "description": "Each compared group's spend, orders, cost per order and missing orders so far -- not a conclusion --, the\nrecorded deviations and the ads the ideas changed since the test started. Reading it evaluates nothing.\n``include_adds_to_cart=true`` adds each group's adds to cart and cost per add to cart (#316).",
         "parameters": [
           {
             "name": "test_id",
@@ -13127,6 +13127,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "include_adds_to_cart",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           }
         ],
@@ -28167,7 +28176,8 @@
             "enum": [
               "cpa",
               "roas",
-              "ctr"
+              "ctr",
+              "cost_per_add_to_cart"
             ]
           },
           "threshold": {
@@ -28226,7 +28236,8 @@
             "enum": [
               "cpa",
               "roas",
-              "ctr"
+              "ctr",
+              "cost_per_add_to_cart"
             ]
           },
           "threshold": {
@@ -30256,6 +30267,18 @@
             "minimum": 5.0,
             "default": 20
           },
+          "min_adds_to_cart": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "min_spend": {
             "anyOf": [
               {
@@ -30349,6 +30372,18 @@
             "minimum": 5.0,
             "default": 20
           },
+          "min_adds_to_cart": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "min_spend": {
             "type": "string",
             "default": "20"
@@ -30424,7 +30459,8 @@
             "enum": [
               "cpa",
               "roas",
-              "ctr"
+              "ctr",
+              "cost_per_add_to_cart"
             ]
           },
           "estimate": {
@@ -41763,6 +41799,26 @@
           },
           "conditions_changed": {
             "type": "boolean"
+          },
+          "adds_to_cart": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost_per_add_to_cart": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -42798,6 +42854,16 @@
           },
           "purchase_value": {
             "type": "string"
+          },
+          "adds_to_cart": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -51665,7 +51731,8 @@
             "enum": [
               "cpa",
               "roas",
-              "ctr"
+              "ctr",
+              "cost_per_add_to_cart"
             ]
           },
           "threshold": {

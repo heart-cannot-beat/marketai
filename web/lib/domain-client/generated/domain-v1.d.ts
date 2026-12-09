@@ -3669,6 +3669,7 @@ export interface paths {
      * Get Progress
      * @description Each compared group's spend, orders, cost per order and missing orders so far -- not a conclusion --, the
      *     recorded deviations and the ads the ideas changed since the test started. Reading it evaluates nothing.
+     *     ``include_adds_to_cart=true`` adds each group's adds to cart and cost per add to cart (#316).
      */
     get: operations['get_marketing_test_progress'];
     put?: never;
@@ -7639,7 +7640,7 @@ export interface components {
     };
     'DecisionRules-Input': {
       /** @enum {string} */
-      business_metric: 'cpa' | 'roas' | 'ctr';
+      business_metric: 'cpa' | 'roas' | 'ctr' | 'cost_per_add_to_cart';
       threshold: number | string;
       business_goal: string;
       evidence_requirements: string;
@@ -7649,7 +7650,7 @@ export interface components {
     };
     'DecisionRules-Output': {
       /** @enum {string} */
-      business_metric: 'cpa' | 'roas' | 'ctr';
+      business_metric: 'cpa' | 'roas' | 'ctr' | 'cost_per_add_to_cart';
       threshold: string;
       business_goal: string;
       evidence_requirements: string;
@@ -8146,6 +8147,7 @@ export interface components {
       min_clicks: number;
       /** @default 20 */
       min_purchases: number;
+      min_adds_to_cart?: number | null;
       /** @default 20 */
       min_spend: number | string;
       /** @default 0.05 */
@@ -8179,6 +8181,7 @@ export interface components {
       min_clicks: number;
       /** @default 20 */
       min_purchases: number;
+      min_adds_to_cart?: number | null;
       /** @default 20 */
       min_spend: string;
       /** @default 0.05 */
@@ -8208,7 +8211,7 @@ export interface components {
       entry_ids: string[];
       entry_id: string | null;
       /** @enum {string} */
-      metric: 'cpa' | 'roas' | 'ctr';
+      metric: 'cpa' | 'roas' | 'ctr' | 'cost_per_add_to_cart';
       estimate: string | null;
       interval_low: string | null;
       interval_high: string | null;
@@ -11008,6 +11011,8 @@ export interface components {
       cost_per_purchase: string | null;
       remaining_purchases: number;
       conditions_changed: boolean;
+      adds_to_cart?: string | null;
+      cost_per_add_to_cart?: string | null;
     };
     /**
      * @description Whether the money answers the round's question, when the result is due and what starting costs at most.
@@ -11296,6 +11301,7 @@ export interface components {
       spend: string;
       purchases: string;
       purchase_value: string;
+      adds_to_cart?: string | null;
     };
     /** @description One preflight finding; the browser words it from ``code`` (#255). */
     MetricsIssue: {
@@ -13656,7 +13662,7 @@ export interface components {
       /** @constant */
       algorithm_version: 'marketing-eval-v1';
       /** @enum {string} */
-      metric: 'cpa' | 'roas' | 'ctr';
+      metric: 'cpa' | 'roas' | 'ctr' | 'cost_per_add_to_cart';
       threshold: string;
       /** @enum {string} */
       currency:
@@ -21223,7 +21229,9 @@ export interface operations {
   };
   get_marketing_test_progress: {
     parameters: {
-      query?: never;
+      query?: {
+        include_adds_to_cart?: boolean;
+      };
       header?: never;
       path: {
         test_id: string;

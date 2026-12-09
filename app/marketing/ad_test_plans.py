@@ -300,7 +300,8 @@ def build_plan(ideas_row, kept_ads, answers, conditions: Conditions, protocol=No
 
 def check_plan(ideas_row, plan: TestPlan) -> None:
     """The checks a plan-first plan passes when it is confirmed, unchanged; ``MarketingError`` when one refuses."""
-    service.validate_plan(SimpleNamespace(understanding_json=understanding(ideas_row)), plan, confirming=True)
+    service.validate_plan(SimpleNamespace(understanding_json=understanding(ideas_row)), plan, confirming=True,
+                           allow_adds_to_cart=True)
 
 
 def quote_hash(ideas_revision: int, kept_ads, answers, conditions: dict, checks: dict, protocol, plan) -> str:

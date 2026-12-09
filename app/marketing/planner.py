@@ -332,6 +332,7 @@ def planner_plan_schema(competitor=False):
     review["properties"].pop("observations")
     schema["$defs"].pop("ReviewObservation")
     review["properties"]["kind"]["enum"] = [k for k in review["properties"]["kind"]["enum"] if k not in COMPETITOR_KINDS]
+    schema["$defs"]["DecisionRules"]["properties"]["business_metric"]["enum"] = list(service.PLAN_FIRST_METRICS)
     if not competitor:
         schema["$defs"]["Angle"]["properties"].pop("competitor_overlap")
     return schema

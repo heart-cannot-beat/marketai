@@ -4080,7 +4080,7 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
       pathTemplate:
         '/api/v1/marketing/tests/{test_id}/rounds/{round_id}/progress',
       pathParams: ['test_id', 'round_id'],
-      queryParams: [],
+      queryParams: ['include_adds_to_cart'],
       requestMediaTypes: [],
       requiresIdempotency: false,
       maxRequestBytes: 0,
