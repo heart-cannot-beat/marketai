@@ -733,6 +733,13 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: true,
   },
   {
+    operationId: 'end_marketing_ladder',
+    method: 'POST',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/end',
+    pathParams: ['test_id'],
+    requiresIdempotency: true,
+  },
+  {
     operationId: 'end_marketing_test_round_early',
     method: 'POST',
     bffPattern:

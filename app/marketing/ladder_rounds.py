@@ -35,6 +35,8 @@ UNAVAILABLE = ("ladder_ended", "round_not_evaluated", "step_not_available", "ide
                "start_date_past", "ladder_rounds_used_up", "ladder_budget_short", "plan_invalid", "checks_unavailable")
 #: The note of a round closed because the next one starts, in its plan's strategy language (``n``: the new round's number).
 NEXT_ROUND_NOTE = {"en-US": "Closed to start round {n}.", "zh-CN": "开第 {n} 轮时关上这一轮。"}
+#: The note of the round a "stop here" closes when the user wrote none, in its plan's strategy language.
+END_NOTE = {"en-US": "Stopped here.", "zh-CN": "先到这里。"}
 
 
 def nothing() -> SimpleNamespace:
@@ -292,6 +294,43 @@ def raise_cap(session, ctx, test, revision: int, body) -> MarketingProjectRecord
                  resource_id=test.id,
                  details={"from_media_budget": ladder.money(budget), "media_budget": ladder.money(new_budget),
                           "from_max_small_rounds": limit, "max_small_rounds": new_limit, "revision": test.revision})
+    session.flush()
+    return test
+
+
+def end(session, ctx, test, revision: int, body) -> MarketingProjectRecord:
+    """Stop a ladder test here (design §5.5, E10): its latest round closes, whatever state it is in, and the test
+    ends. A round with its ad package is evaluated first, so its latest report counts. The round closes as
+    ``asset_only`` when the test ran with real delivery (BYOK) and a group of any of its elements rounds passed by
+    orders (``ladder.orders_passed``), else as ``user_stopped``; never ``completed``, and no combination is
+    confirmed as reusable. Its note is ``body.note``, or "Stopped here." in its plan's language. The test's
+    revision goes up by one.
+
+    ``revision`` is the test's (``get_marketing_ladder``'s ETag). Refused with 409, writing nothing:
+    ``stale_marketing_revision``; the test has ended already (``ladder_ended``). A test that is not a ladder test
+    is ``marketing_ladder_not_found`` (404)."""
+    service.ensure_active(session, ctx)
+    ladder.ensure_ladder(test)
+    workflow.serialize_workspace(session, ctx)
+    session.execute(select(MarketingProjectRecord.id).where(
+        MarketingProjectRecord.workspace_id == ctx.workspace_id, MarketingProjectRecord.id == test.id).with_for_update())
+    session.refresh(test)
+    if test.revision != revision:
+        raise service.MarketingError("stale_marketing_revision", "内容已更新，请刷新后重试。", 409)
+    row = ladder.latest(session, ctx, test).row
+    if row.state == "closed":
+        raise service.MarketingError("ladder_ended", "这个测试已经结束了。", 409)
+    workflow.mutate(session, ctx, row, row.revision)
+    if workflow.scoped(session, ctx, workflow.Handoff, round_id=row.id, state="ready"):
+        workflow.evaluate(session, ctx, row)
+    reason = "asset_only" if row.execution_mode == "byok" and ladder.orders_passed(session, ctx, test) else "user_stopped"
+    language = row.snapshot_json["plan"].get("strategy_language")
+    note = body.note or END_NOTE.get(language, END_NOTE["en-US"])
+    workflow.close(session, ctx, row, SimpleNamespace(reason=reason, note=note))
+    test.revision += 1
+    append_event(session, event_type="marketing.ladder_ended", resource_type="marketing_project", resource_id=test.id,
+                 details={"round_id": row.id, "reason": reason, "evaluation_id": row.close_json["evaluation_id"],
+                          "revision": test.revision})
     session.flush()
     return test
 

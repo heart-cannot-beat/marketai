@@ -582,6 +582,12 @@ class RaiseMarketingTestCap(Document):
     note: str = Field(default="", max_length=1000)
 
 
+class EndMarketingLadder(Document):
+    """Stopping a ladder test here (#320): the latest round closes and the test ends. ``note`` is what the closed
+    round says; left empty, it says "Stopped here." in the round's plan language."""
+    note: str = Field(default="", max_length=1000)
+
+
 class MarketingLadderStandingGroup(MarketingLadderGroup):
     round_id: str
     ordinal: int

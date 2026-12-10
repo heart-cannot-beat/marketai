@@ -5108,6 +5108,13 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'placement',
     ],
   },
+  EndMarketingLadder: {
+    properties: { note: { type: 'string', maxLength: 1000, default: '' } },
+    additionalProperties: false,
+    type: 'object',
+    description:
+      'Stopping a ladder test here (#320): the latest round closes and the test ends. ``note`` is what the closed\nround says; left empty, it says "Stopped here." in the round\'s plan language.',
+  },
   EndMarketingTestRoundEarly: {
     properties: {
       end_date: { type: 'string', format: 'date' },
@@ -20920,6 +20927,111 @@ const SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['command'],
   },
+  end_marketing_ladder_200: {
+    properties: {
+      test_id: { type: 'string' },
+      revision: { type: 'integer' },
+      product_id: { type: 'string' },
+      source_project_id: { type: 'string' },
+      execution_mode: { type: 'string', enum: ['byok', 'mock'] },
+      adds_to_cart_tracked: { type: 'boolean' },
+      target_cost: { type: 'string' },
+      currency: {
+        type: 'string',
+        enum: [
+          'AED',
+          'AUD',
+          'BRL',
+          'CAD',
+          'CHF',
+          'CNY',
+          'EUR',
+          'GBP',
+          'HKD',
+          'IDR',
+          'INR',
+          'JPY',
+          'KRW',
+          'MXN',
+          'MYR',
+          'NZD',
+          'PHP',
+          'PLN',
+          'SAR',
+          'SEK',
+          'SGD',
+          'THB',
+          'TWD',
+          'USD',
+          'VND',
+          'ZAR',
+        ],
+      },
+      rounds: {
+        items: { $ref: '#/components/schemas/MarketingLadderRound' },
+        type: 'array',
+      },
+      current_round_id: { type: 'string' },
+      ended: { type: 'boolean' },
+      next_steps: {
+        items: {
+          type: 'string',
+          enum: [
+            'expressions',
+            'elements',
+            'rerun_top_two',
+            'new_claims',
+            'end',
+          ],
+        },
+        type: 'array',
+      },
+      recommended_step: {
+        anyOf: [
+          {
+            type: 'string',
+            enum: [
+              'expressions',
+              'elements',
+              'rerun_top_two',
+              'new_claims',
+              'end',
+            ],
+          },
+          { type: 'null' },
+        ],
+      },
+      cap: { $ref: '#/components/schemas/MarketingLadderCap' },
+      standing: { $ref: '#/components/schemas/MarketingLadderStanding' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'test_id',
+      'revision',
+      'product_id',
+      'source_project_id',
+      'execution_mode',
+      'adds_to_cart_tracked',
+      'target_cost',
+      'currency',
+      'rounds',
+      'current_round_id',
+      'ended',
+      'next_steps',
+      'cap',
+      'standing',
+    ],
+    description:
+      "``get_marketing_ladder``: every round's outcome, what may follow, the cap and what the test has found.\n``execution_mode`` ``mock`` rounds are example data; the page says so.",
+  },
+  end_marketing_ladder_request: {
+    properties: { note: { type: 'string', maxLength: 1000, default: '' } },
+    additionalProperties: false,
+    type: 'object',
+    description:
+      'Stopping a ladder test here (#320): the latest round closes and the test ends. ``note`` is what the closed\nround says; left empty, it says "Stopped here." in the round\'s plan language.',
+  },
   end_marketing_test_round_early_200: {
     properties: {
       test_id: { type: 'string' },
@@ -28936,6 +29048,14 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['edit_marketing_project_request'],
     ],
     [
+      'end_marketing_ladder_200',
+      VALIDATOR_FUNCTIONS['end_marketing_ladder_200'],
+    ],
+    [
+      'end_marketing_ladder_request',
+      VALIDATOR_FUNCTIONS['end_marketing_ladder_request'],
+    ],
+    [
       'end_marketing_test_round_early_200',
       VALIDATOR_FUNCTIONS['end_marketing_test_round_early_200'],
     ],
@@ -30262,6 +30382,11 @@ export const REQUEST_VALIDATORS = {
     'edit_marketing_project_request'
   ] as ValidateFunction<
     DomainOperationMap['edit_marketing_project']['requestBody']
+  >,
+  end_marketing_ladder: VALIDATOR_FUNCTIONS[
+    'end_marketing_ladder_request'
+  ] as ValidateFunction<
+    DomainOperationMap['end_marketing_ladder']['requestBody']
   >,
   end_marketing_test_round_early: VALIDATOR_FUNCTIONS[
     'end_marketing_test_round_early_request'

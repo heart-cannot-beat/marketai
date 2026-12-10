@@ -358,6 +358,22 @@ def evaluated(session, ctx, row):
     return evaluation, outcomes(evaluation.input_json, evaluation.result_json)
 
 
+def orders_passed(session, ctx, test) -> bool:
+    """Whether a group of any elements round of this test passed by orders (design §5.5, E10): the latest
+    evaluation of each elements round, once mature, read as ``standing`` reads it (``outcomes``: ``passed`` when a
+    group's ``business_status`` is ``passes``). An ad that met the goal on its own while its group did not does
+    not count. Whether the numbers came from real delivery is the caller's to check."""
+    from .workflow import scoped
+    from .workflow_models import MarketingRoundRecord
+    for row in scoped(session, ctx, MarketingRoundRecord, project_id=test.id):
+        if COMPARES.get(row.snapshot_json["plan"]["stage"]) != "elements":
+            continue
+        _, read = evaluated(session, ctx, row)
+        if read is not None and read["result"] == "passed":
+            return True
+    return False
+
+
 def latest(session, ctx, test) -> SimpleNamespace:
     """The test's rounds oldest first (``rows``), the latest (``row``) with its latest evaluation and what it says
     (``evaluation``, ``read``: None until mature), whether that evaluation still reads the round's latest report

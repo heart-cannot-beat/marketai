@@ -643,6 +643,12 @@ export type DomainOperationMap = {
     requestBody: components['schemas']['EditProject'];
     successResponses: { 200: components['schemas']['MarketingProjectDetail'] };
   };
+  end_marketing_ladder: {
+    pathParams: { test_id: string };
+    queryParams: Record<string, never>;
+    requestBody: components['schemas']['EndMarketingLadder'];
+    successResponses: { 200: components['schemas']['MarketingLadder'] };
+  };
   end_marketing_test_round_early: {
     pathParams: { test_id: string; round_id: string };
     queryParams: Record<string, never>;

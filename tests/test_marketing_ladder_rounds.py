@@ -3,19 +3,24 @@
 Each ladder here runs through the real endpoints on the ads a Controlled Mock first batch made for Acme Charge
 Home (``tests.test_marketing_ideas_export``): claim a1 is told two ways (c1_1, c1_2), so are a2 (c2_1, c2_2) and
 a3 (c3_1, c3_2). Its first round starts on 2025-01-01 for 7 days, its package is made, each of its ads is matched
-to a Meta ad, a 7-day report is confirmed and the round is evaluated. No paid call is made.
+to a Meta ad, a 7-day report is confirmed and the round is evaluated. No paid call is made: a real (BYOK) ladder's
+ads, versions and checks answer from the fake models of the BYOK first batch, and each of its rounds starts on a
+day before its start date.
 """
 import threading
 import unittest
+from contextlib import contextmanager
 from copy import deepcopy
-from datetime import date
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
+from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import func, select
 
-from app.marketing.ad_tests_contracts import (MarketingLadder, MarketingLadderCap, MarketingLadderRoundAnswers,
-                                              MarketingLadderRoundQuote, RaiseMarketingTestCap,
-                                              StartMarketingLadderRound)
+from app import config
+from app.marketing.ad_tests_contracts import (EndMarketingLadder, MarketingLadder, MarketingLadderCap,
+                                              MarketingLadderRoundAnswers, MarketingLadderRoundQuote,
+                                              RaiseMarketingTestCap, StartMarketingLadderRound)
 from app.adapters.persistence.database import tenant_session
 from app.adapters.persistence.models import AuditEventRecord, new_id
 from app.entitlements.cost_models import SpendReservationRecord
@@ -28,6 +33,7 @@ from app.marketing.reuse import IDEAS
 from app.marketing.service import MarketingError
 from app.marketing.workflow_models import MarketingCreativeReuseRecord, MarketingHandoffRecord, MarketingRoundRecord
 from tests.test_marketing_adds_to_cart import SETTING, AddsToCartRoundFixtures
+from tests.test_marketing_first_batch import check_report
 from tests.test_marketing_ladder import ladder_row
 from tests.test_marketing_ladder_read import LadderReading
 from tests.test_marketing_ladder_start import LadderFixtures
@@ -50,7 +56,23 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
         """A ladder of the Acme Charge Home ads ``passed``, its first round from 2025-01-01 for 7 days."""
         project = self.exportable(mode)
         self.pass_ads(project, *passed)
-        return self.start_ladder(project, start_date="2025-01-01", **answers), project
+        with self.today(date(2024, 12, 20), mode):
+            return self.start_ladder(project, start_date="2025-01-01", **answers), project
+
+    @contextmanager
+    def today(self, day: date, mode: str):
+        """``day`` is today while a real (BYOK) round is quoted and frozen, so its start date is not in the past (as
+        ``test_byok_two_rounds_new_execution_can_confirm_reusable_combination`` does): the first round's quote, the
+        next round's quote and the freeze each read it. The round a start closes is evaluated then too, so ``day``
+        is after its attribution lag. Controlled Mock rounds keep today."""
+        if mode != "byok":
+            yield
+            return
+        now = datetime.combine(day, time(12), tzinfo=timezone.utc)
+        with patch("app.adapters.persistence.models.utcnow", return_value=now), \
+                patch("app.marketing.ladder_rounds.utcnow", return_value=now), \
+                patch("app.marketing.workflow.utcnow", return_value=now):
+            yield
 
     def play(self, test_id, daily) -> dict:
         """The test's current round played out: its checks answered and package made, each package entry matched
@@ -72,7 +94,8 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
         report_days = days(start, (end - start).days + 1)
         each = {ad: daily(e, group_of[e["combination_id"]]) for ad, e in entries.items()}
         if row["snapshot"]["plan"]["rules"]["business_metric"] == "cpa":
-            self.orders_report(test_id, row["id"], report_days, {ad: d.get("purchases", "1") for ad, d in each.items()})
+            self.orders_report(test_id, row["id"], report_days, {ad: d.get("purchases", "1") for ad, d in each.items()},
+                               {ad: d.get("spend_times", 1) for ad, d in each.items()})
         else:
             _, confirmed = self.adds_report(test_id, row["id"], report_days,
                                             {ad: d.get("adds_to_cart", "4") for ad, d in each.items()})
@@ -88,15 +111,17 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
     def round_result(self, test_id, by_group: dict[str, dict]) -> dict:
         """``play`` in which each Meta ad of a group does what ``by_group[its group id]`` says a day --
         ``{"adds_to_cart": "20"}`` on a claims or ways-of-telling round, ``{"purchases": "5"}`` on an elements
-        round --, and of a group not named adds to cart 4 times or buys once."""
+        round, where ``"spend_times"`` multiplies its spend --, and of a group not named adds to cart 4 times or
+        buys once."""
         return self.play(test_id, lambda _, group: by_group.get(group, {}))
 
-    def orders_report(self, test_id, round_id, report_days, purchases: dict[str, str]):
-        """A confirmed report of an orders round: one row per day and Meta ad (spend 10 + the day's index),
-        ``purchases[ad]`` orders a day, with Meta's 7-day click or 1-day view attribution setting."""
-        row = self.round_row(round_id)
+    def orders_report(self, test_id, round_id, report_days, purchases: dict[str, str], times: dict[str, int] | None = None):
+        """A confirmed report of an orders round: one row per day and Meta ad (spend 10 + the day's index, times
+        ``times[ad]`` when given), ``purchases[ad]`` orders a day, with Meta's 7-day click or 1-day view attribution
+        setting."""
+        row, times = self.round_row(round_id), times or {}
         text = f"date,ad_id,spend,impressions,clicks,purchases,purchase_value,{SETTING}\n" + "".join(
-            f"{day},{b['ad_id']},{10 + index},10000,100,{purchases[b['ad_id']]},300,{SEVEN_DAY}\n"
+            f"{day},{b['ad_id']},{(10 + index) * times.get(b['ad_id'], 1)},10000,100,{purchases[b['ad_id']]},300,{SEVEN_DAY}\n"
             for index, day in enumerate(report_days) for b in row["bindings"])
         path = f"/api/v1/marketing/tests/{test_id}/rounds/{round_id}/report"
         preview = self.client.post(f"{path}/preview", headers=self.headers(row["revision"]),
@@ -138,15 +163,34 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
             self.assertNotIn("location", response.headers)
         return response.json()
 
+    def end_ladder(self, test_id, expect=200, key=None, revision=None, note="") -> dict:
+        """POST "stop here" with the test's revision as ``If-Match`` (``revision`` instead when given)."""
+        body = {"note": note}
+        EndMarketingLadder.model_validate(body)
+        response = self.client.post(f"/api/v1/marketing/tests/{test_id}/ladder/end", json=body,
+                                    headers=self.headers(revision or self.revision_of(test_id), key))
+        self.assertEqual(response.status_code, expect, response.text)
+        if expect == 200:
+            MarketingLadder.model_validate(response.json())
+            self.assertEqual(response.headers["etag"], f'"{response.json()["revision"]}"')
+            self.assertNotIn("location", response.headers)
+        return response.json()
+
+    def audit_details(self, test_id, event_type) -> list[dict]:
+        with tenant_session(self.context) as session:
+            return session.scalars(select(AuditEventRecord.details_json).where(
+                AuditEventRecord.workspace_id == self.context.workspace_id, AuditEventRecord.resource_id == test_id,
+                AuditEventRecord.event_type == event_type)).all()
+
     def revision_of(self, test_id) -> int:
         with tenant_session(self.context) as session:
             return session.get(MarketingProjectRecord, test_id).revision
 
-    def add_version(self, project, base, element, value) -> str:
+    def add_version(self, project, base, element, value, mode="mock") -> str:
         """A version of combination ``base`` that changes one element to ``value`` (English: it reaches the image
-        model), with an exportable, passed image; its combination id. Making versions is a later step's (L6), so
-        the combination is written into the ideas here; its image is then made, checked, verified and passed
-        through the endpoints, as any ad of the ideas."""
+        model), with an exportable, passed image made in ``mode``; its combination id. Making versions is a later
+        step's (L6), so the combination is written into the ideas here; its image is then made, checked, verified
+        and passed through the endpoints, as any ad of the ideas."""
         with tenant_session(self.context) as session:
             row = session.get(MarketingProjectRecord, project["id"])
             ideas_json = deepcopy(row.ideas_json)
@@ -155,12 +199,18 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
             ideas_json["combinations"].append({**deepcopy(original), "id": combination_id, "elements": {element: value}})
             row.ideas_json = ideas_json
         current = self.read_ideas(project)
+        image = {"provider": "mock", "model": "mock-v1"} if mode == "mock" else {"provider": "openai",
+                                                                                 "model": config.OPENAI_IMAGE_MODEL}
         prepared = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/generation-drafts",
-                                    headers=self.headers(current["revision"]), json={"provider": "mock", "model": "mock-v1"})
+                                    headers=self.headers(current["revision"]), json=image)
         self.assertEqual(prepared.status_code, 201, prepared.text)
         self.run_drafts([d["draft_id"] for d in prepared.json()["drafts"] if d["combination_id"] == combination_id])
-        self.start_checks(project)
-        self.drain(job_types=("marketing.ai_qc",))
+        self.start_checks(project, mode)
+        if mode == "mock":
+            self.drain(job_types=("marketing.ai_qc",))
+        else:
+            self.run_checks(project, AsyncMock(side_effect=lambda provider, model, credential, inputs, images:
+                                               check_report(inputs)))
         self.verify(project, ads=[combination_id])
         self.pass_ads(project, combination_id)
         self.assertEqual(self.ads(project)[combination_id]["status"], "exportable")
@@ -200,6 +250,35 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
         self.deliver(test["id"], {c["id"]: adds_by_claim[c["angle_id"]] for c in plan["combinations"]
                                   if c["angle_id"] in adds_by_claim})
         return test, project
+
+    def elements_ladder(self, mode="mock", *, shared=False, **answers) -> tuple[dict, dict, dict]:
+        """A ladder whose claim a1 won, then its way of telling c1_1, and whose elements round (scene) has started on
+        2025-03-01, not yet played: the original against the driveway and garage versions of c1_1. With ``shared``
+        the driveway version is made before the ways-of-telling round, so it is in c1_1's group there and in the
+        original here, which then has two ads, against the garage version. The test, the ideas and the elements
+        round as read. ``answers`` change the ladder's."""
+        test, project = self.claims_round({"a1": "20"}, mode=mode, **answers)
+        if shared:
+            self.add_version(project, "c1_1", "scene", "driveway", mode)
+        with self.today(date(2025, 1, 20), mode):
+            self.start_round(test["id"])
+        ways = self.round_row(self.ladder(test["id"])["current_round_id"])
+        [won] = [g["id"] for g in ways["snapshot"]["plan"]["groups"] if "c1_1" in g["combination_ids"]]
+        self.round_result(test["id"], {won: {"adds_to_cart": "20"}})
+        for value in ("garage",) if shared else ("driveway", "garage"):
+            self.add_version(project, "c1_1", "scene", value, mode)
+        with self.today(date(2025, 2, 20), mode):
+            started = self.start_round(test["id"], kind="elements", element="scene", start_date="2025-03-01")
+        return test, project, self.round_row(started["current_round_id"])
+
+    def passed_alone(self) -> tuple[dict, dict, dict]:
+        """A real (BYOK) ladder's elements round in which c1_1's ad met the orders goal on its own and its group did
+        not: c1_1's ad buys 3 times a day, the driveway ad beside it in the original spends 15 times as much and
+        sells nothing, and the garage version sells nothing. The test, the ideas and the round as evaluated."""
+        test, project, row = self.elements_ladder("byok", shared=True)
+        [driveway] = [c for c in row["snapshot"]["plan"]["groups"][0]["combination_ids"] if c != "c1_1"]
+        daily = {"c1_1": {"purchases": "3"}, driveway: {"purchases": "0", "spend_times": 15}}
+        return test, project, self.play(test["id"], lambda entry, _: daily.get(entry["combination_id"], {"purchases": "0"}))
 
     def round_quote(self, test_id, expect=200, **answers) -> dict:
         query = {"kind": "expressions", "round_budget": "200", "duration_days": 7, "start_date": "2025-02-01", **answers}
@@ -429,12 +508,6 @@ class NextRoundQuoteAccessTests(NextRoundFixtures):
 
 
 class StartNextRoundTests(NextRoundFixtures):
-    def audit_details(self, test_id, event_type) -> list[dict]:
-        with tenant_session(self.context) as session:
-            return session.scalars(select(AuditEventRecord.details_json).where(
-                AuditEventRecord.workspace_id == self.context.workspace_id, AuditEventRecord.resource_id == test_id,
-                AuditEventRecord.event_type == event_type)).all()
-
     def test_one_command_closes_the_round_and_opens_the_next_in_the_same_test(self):
         test, project = self.claims_round({"a1": "20"})
         first_id = test["current_round_id"]
@@ -670,6 +743,153 @@ class StartNextRoundAccessTests(NextRoundFixtures):
         self.assertEqual(self.written(step_two, project["id"]), before)
         self.assertEqual(self.round_row(round_id)["state"], "reviewing")
         self.assertEqual(len(self.start_round(test["id"], quote)["rounds"]), 2)
+
+
+class EndLadderTests(NextRoundFixtures):
+    def test_ending_without_an_orders_pass_stops_the_test(self):
+        test, project = self.claims_round({"a1": "20"})
+        round_id, revision = test["current_round_id"], self.revision_of(test["id"])
+        ended = self.end_ladder(test["id"])
+        self.assertEqual((ended["revision"], ended["ended"], ended["next_steps"], ended["recommended_step"],
+                          ended["current_round_id"]), (revision + 1, True, [], None, round_id))
+        self.assertEqual(ended, self.ladder(test["id"]))
+        row = self.round_read(round_id)
+        note = {"en-US": "Stopped here.", "zh-CN": "先到这里。"}[self.language(project)]
+        self.assertEqual((row["state"], row["close"]["reason"], row["close"]["note"], row["close"]["evaluation_id"]),
+                         ("closed", "user_stopped", note, row["evaluation"]["id"]))
+        [details] = self.audit_details(test["id"], "marketing.ladder_ended")
+        self.assertEqual((details["round_id"], details["reason"], details["revision"]),
+                         (round_id, "user_stopped", revision + 1))
+        self.assertEqual(self.events(test["id"])[-1], "marketing.ladder_ended")
+
+    def test_a_group_that_passed_by_orders_ends_as_asset_only(self):
+        test, _, row = self.elements_ladder("byok")
+        passing = row["snapshot"]["plan"]["groups"][1]["id"]
+        self.round_result(test["id"], {passing: {"purchases": "5"}})
+        read = self.ladder(test["id"])
+        self.assertEqual((read["execution_mode"], read["rounds"][2]["result"], read["standing"]["kind"]),
+                         ("byok", "passed", "passed_by_orders"))
+        ended = self.end_ladder(test["id"], note="Enough for now")
+        closed = self.round_read(row["id"])
+        self.assertEqual((closed["state"], closed["close"]["reason"], closed["close"]["note"]),
+                         ("closed", "asset_only", "Enough for now"))
+        self.assertEqual(closed["evaluation"]["confirmed_combinations"], [])
+        # No round of the test is closed as completed: the ladder never claims a combination is reusable.
+        self.assertEqual([self.round_read(r["id"])["close"]["reason"] for r in ended["rounds"]],
+                         [ladder.NEXT_ROUND, ladder.NEXT_ROUND, "asset_only"])
+        self.assertEqual((ended["ended"], ended["standing"]["kind"], [g["id"] for g in ended["standing"]["groups"]]),
+                         (True, "passed_by_orders", [passing]))
+        [details] = self.audit_details(test["id"], "marketing.ladder_ended")
+        self.assertEqual(details["reason"], "asset_only")
+
+    def test_an_earlier_elements_round_counts_too(self):
+        test, project, row = self.elements_ladder("byok", max_small_rounds=4)
+        self.round_result(test["id"], {row["snapshot"]["plan"]["groups"][1]["id"]: {"purchases": "5"}})
+        self.add_version(project, "c1_1", "person", "a commuter in a raincoat", "byok")
+        with self.today(date(2025, 3, 20), "byok"):
+            again = self.start_round(test["id"], kind="elements", element="person", start_date="2025-04-01")
+        self.round_result(test["id"], {})  # every ad buys once a day: no group has the orders to pass
+        self.assertEqual([r["result"] for r in self.ladder(test["id"])["rounds"][2:]], ["passed", "none_passed"])
+        self.end_ladder(test["id"])
+        self.assertEqual(self.round_read(again["current_round_id"])["close"]["reason"], "asset_only")
+
+    def test_a_report_since_the_last_result_counts(self):
+        test, _, row = self.elements_ladder("byok")
+        passing = row["snapshot"]["plan"]["groups"][1]["id"]
+        played = self.round_result(test["id"], {})  # every ad buys once a day: no group passes yet
+        self.assertEqual(self.ladder(test["id"])["rounds"][2]["result"], "none_passed")
+        # A report confirmed since and not evaluated: the ads of one group bought 5 times a day after all.
+        group_of = {e["entry_id"]: e["group_id"] for e in played["handoff"]["entries"]}
+        self.orders_report(test["id"], row["id"], days(date(2025, 3, 1), 7),
+                           {b["ad_id"]: "5" if group_of[b["entry_id"]] == passing else "1" for b in played["bindings"]})
+        self.end_ladder(test["id"])
+        closed = self.round_read(row["id"])
+        self.assertEqual(closed["close"]["reason"], "asset_only")
+        self.assertNotEqual(closed["close"]["evaluation_id"], played["evaluation"]["id"])
+
+    def test_an_ad_that_passed_alone_is_not_a_group_that_passed(self):
+        test, project, row = self.passed_alone()
+        original, garage = row["snapshot"]["plan"]["groups"]
+        status = {r["id"]: r["business_status"] for r in row["evaluation"]["results"]}
+        self.assertEqual(row["evaluation"]["qualified_asset_version_ids"], [self.ads(project)["c1_1"]["asset_version_id"]])
+        self.assertEqual((status[f"group:{original['id']}"], status[f"group:{garage['id']}"]),
+                         ("does_not_pass", "insufficient"))
+        self.end_ladder(test["id"])
+        self.assertEqual(self.round_read(row["id"])["close"]["reason"], "user_stopped")
+        self.assertEqual(self.ladder(test["id"])["standing"]["kind"], "leading")
+
+    def test_mock_numbers_end_as_user_stopped(self):
+        test, _, row = self.elements_ladder()
+        self.round_result(test["id"], {row["snapshot"]["plan"]["groups"][1]["id"]: {"purchases": "5"}})
+        read = self.ladder(test["id"])
+        self.assertEqual((read["execution_mode"], read["rounds"][2]["result"], read["standing"]["kind"]),
+                         ("mock", "passed", "passed_by_orders"))
+        self.end_ladder(test["id"])
+        self.assertEqual(self.round_read(row["id"])["close"]["reason"], "user_stopped")
+
+    def test_ending_before_the_package_stops_the_open_round(self):
+        test, _ = self.claims_round({"a1": "20"})
+        second_id = self.start_round(test["id"])["current_round_id"]
+        self.assertEqual({call.state for call in self.paired_calls(second_id)}, {"queued"})  # no check is back yet
+        ended = self.end_ladder(test["id"])
+        second = self.round_read(second_id)
+        self.assertEqual((second["state"], second["close"]["reason"], second["close"]["evaluation_id"], second["handoff"]),
+                         ("closed", "user_stopped", None, None))
+        self.assertEqual((ended["current_round_id"], ended["ended"], [r["state"] for r in ended["rounds"]]),
+                         (second_id, True, ["closed", "closed"]))
+        self.assertEqual(self.round_read(test["current_round_id"])["close"]["reason"], ladder.NEXT_ROUND)
+
+    def test_the_revision_the_key_and_an_ended_ladder(self):
+        test, project = self.claims_round({"a1": "20"})
+        before = self.written(test["id"], project["id"])
+        stale = self.end_ladder(test["id"], expect=409, revision=7)
+        self.assertEqual(stale["code"], "stale_marketing_revision")
+        self.assertEqual(self.written(test["id"], project["id"]), before)
+        key = new_id("key")
+        first = self.end_ladder(test["id"], key=key)
+        again = self.end_ladder(test["id"], key=key, revision=1)
+        self.assertEqual(again, first)
+        self.assertEqual((len(self.audit_details(test["id"], "marketing.ladder_ended")), self.revision_of(test["id"])),
+                         (1, 2))
+        after = self.written(test["id"], project["id"])
+        refused = self.end_ladder(test["id"], expect=409)
+        self.assertEqual(refused["code"], "ladder_ended")
+        self.assertEqual(self.written(test["id"], project["id"]), after)
+
+    def test_asset_only_in_a_ladder_needs_a_group_that_passed(self):
+        # The public close of a ladder round: an ad that met the goal on its own is not enough (#320). A plan-first
+        # round still reads its single ads (tests.test_marketing_workflow).
+        _, _, row = self.passed_alone()
+        self.assertEqual(len(row["evaluation"]["qualified_asset_version_ids"]), 1)
+        refused = self.command(row, "close", {"reason": "asset_only", "note": "Only these ads"}, 422)
+        self.assertEqual(refused["code"], "qualified_asset_required")
+        after = self.round_read(row["id"])
+        self.assertEqual((after["state"], after["revision"], after["close"]), (row["state"], row["revision"], None))
+
+
+class EndLadderAccessTests(NextRoundFixtures):
+    def end_status(self, test_id):
+        response = self.client.post(f"/api/v1/marketing/tests/{test_id}/ladder/end", json={"note": ""},
+                                    headers=self.headers(1))
+        body = response.json()
+        return response.status_code, body.get("code"), body.get("detail")
+
+    def test_another_workspace_ends_nothing_and_a_test_not_a_ladder_is_refused(self):
+        test, project = self.claims_round({"a1": "20"})
+        before = self.written(test["id"], project["id"])
+        other = self._make_context()
+        self.use(other)
+        theirs, missing = self.end_status(test["id"]), self.end_status(new_id("mp"))
+        self.assertEqual(theirs, missing)
+        self.assertEqual(theirs[:2], (404, "marketing_test_not_found"))
+        self.use(self.context)
+        self.assertEqual(self.written(test["id"], project["id"]), before)
+        step_two, round_id = self.make_test(source=project["id"])
+        before = self.written(step_two, project["id"])
+        self.assertEqual(self.end_status(step_two)[:2], (404, "marketing_ladder_not_found"))
+        self.assertEqual(self.written(step_two, project["id"]), before)
+        self.assertEqual(self.round_row(round_id)["state"], "reviewing")
+        self.assertFalse(self.ladder(test["id"])["ended"])
 
 
 def kept(asset_version_id, combination_id):

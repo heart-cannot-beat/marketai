@@ -3661,6 +3661,31 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/tests/{test_id}/ladder/end': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * End Ladder
+     * @description Stop a ladder test here (#320): its latest round closes and the test ends. The round closes with only these
+     *     ads (``asset_only``) when the test ran with real delivery and a group of an elements round passed by orders,
+     *     else as stopped by the user; a round with its ad package is evaluated first. ``If-Match`` names the test's
+     *     revision (the ladder's ETag), which goes up by one. The response is the ladder, with the new revision as its
+     *     ETag. Replaying the same key returns the same ladder. A test that is not a ladder test is a 404
+     *     (``marketing_ladder_not_found``).
+     */
+    post: operations['end_marketing_ladder'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/tests/{test_id}/ladder/round-quote': {
     parameters: {
       query?: never;
@@ -8121,6 +8146,14 @@ export interface components {
       offer?: {
         [key: string]: unknown;
       };
+    };
+    /**
+     * @description Stopping a ladder test here (#320): the latest round closes and the test ends. ``note`` is what the closed
+     *     round says; left empty, it says "Stopped here." in the round's plan language.
+     */
+    EndMarketingLadder: {
+      /** @default  */
+      note: string;
     };
     /** @description The last day the ads ran; the evaluation takes it as the round's last day (#253). */
     EndMarketingTestRoundEarly: {
@@ -21906,6 +21939,44 @@ export interface operations {
       cookie?: never;
     };
     requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingLadder'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  end_marketing_ladder: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match'?: string | null;
+        'Idempotency-Key': string;
+      };
+      path: {
+        test_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['EndMarketingLadder'];
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {

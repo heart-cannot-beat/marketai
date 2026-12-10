@@ -1353,7 +1353,7 @@
   "error-passed_claims_too_few": "Comparing claims needs passed ads of at least two claims.",
   "error-passed_ads_execution_mixed": "The passed ads mix example ads and real ones, which can't be in one test.",
   "error-ladder_quote_changed": "The passed ads or the quote changed since you looked. Check the page again, then start.",
-  "error-ladder_ended": "This test has ended, so it can't have another round.",
+  "error-ladder_ended": "This test has ended, so it can't be changed any more.",
   "error-round_not_evaluated": "The latest round has no up-to-date result yet. See its result first, then start the next round.",
   "error-step_not_available": "The latest round's result doesn't lead to this kind of next round.",
   "error-no_new_claims": "Every claim with passed ads has already been compared. Add a claim on the ideas page and pass its ads first.",

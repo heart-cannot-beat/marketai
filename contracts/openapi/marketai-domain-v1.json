@@ -13222,6 +13222,81 @@
         }
       }
     },
+    "/api/v1/marketing/tests/{test_id}/ladder/end": {
+      "post": {
+        "operationId": "end_marketing_ladder",
+        "summary": "End Ladder",
+        "description": "Stop a ladder test here (#320): its latest round closes and the test ends. The round closes with only these\nads (``asset_only``) when the test ran with real delivery and a group of an elements round passed by orders,\nelse as stopped by the user; a round with its ad package is evaluated first. ``If-Match`` names the test's\nrevision (the ladder's ETag), which goes up by one. The response is the ladder, with the new revision as its\nETag. Replaying the same key returns the same ladder. A test that is not a ladder test is a 404\n(``marketing_ladder_not_found``).",
+        "parameters": [
+          {
+            "name": "test_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndMarketingLadder"
+              }
+            }
+          }
+        },
+        "x-marketai-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketingLadder"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketing/tests/{test_id}/ladder/round-quote": {
       "get": {
         "operationId": "get_marketing_ladder_round_quote",
@@ -30096,6 +30171,18 @@
           "source_market",
           "placement"
         ]
+      },
+      "EndMarketingLadder": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 1000,
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "description": "Stopping a ladder test here (#320): the latest round closes and the test ends. ``note`` is what the closed\nround says; left empty, it says \"Stopped here.\" in the round's plan language."
       },
       "EndMarketingTestRoundEarly": {
         "properties": {

@@ -1361,6 +1361,14 @@ export interface DomainGateway {
   }): Promise<
     DomainResultFor<'raise_marketing_test_cap'> | ReconciliationRequired
   >;
+  /** Stop a ladder test here: its latest round closes and the test ends, with only these ads when a group passed by orders with real delivery; `expectedRevision` is the test's, which goes up by one (#320). */
+  endMarketingLadder(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    testId: string;
+    expectedRevision?: number;
+    body: DomainOperationMap['end_marketing_ladder']['requestBody'];
+  }): Promise<DomainResultFor<'end_marketing_ladder'> | ReconciliationRequired>;
   /** After the "look together" checks: the round's review of each kept ad, with evidence, and its ad package (#250). */
   completeMarketingTestStart(params: {
     workspaceSlug: string;
@@ -5984,6 +5992,30 @@ export class DefaultDomainGateway implements DomainGateway {
       'raise_marketing_test_cap',
       params.actionInstanceId,
       buildBffPath('raise_marketing_test_cap', {
+        slug: params.workspaceSlug,
+        test_id: params.testId,
+      }),
+      'POST',
+      params.body,
+      200,
+      'ok',
+      { ifMatch: params.expectedRevision }
+    );
+  }
+
+  async endMarketingLadder(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    testId: string;
+    expectedRevision?: number;
+    body: DomainOperationMap['end_marketing_ladder']['requestBody'];
+  }): Promise<
+    DomainResultFor<'end_marketing_ladder'> | ReconciliationRequired
+  > {
+    return this.runCommand(
+      'end_marketing_ladder',
+      params.actionInstanceId,
+      buildBffPath('end_marketing_ladder', {
         slug: params.workspaceSlug,
         test_id: params.testId,
       }),

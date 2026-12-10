@@ -1240,6 +1240,12 @@
     "maxResponseBytes": 262144,
     "forwardConditionalHeaders": true
   },
+  "end_marketing_ladder": {
+    "bffPattern": "/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/end",
+    "maxRequestBytes": 65536,
+    "maxResponseBytes": 262144,
+    "forwardConditionalHeaders": true
+  },
   "start_marketing_test": {
     "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas/:project_id/tests",
     "maxRequestBytes": 65536,
