@@ -7,18 +7,37 @@ Home page of ``test_marketing_ideas_export``. Versions are added through the rea
 pictures go through the real generation preview, submission and Worker. No paid call is made.
 """
 import json
+from datetime import date
+from decimal import Decimal
 
 from sqlalchemy import select
 
+from app import config
 from app.adapters.persistence.database import tenant_session
 from app.adapters.persistence.models import AssetVersionRecord, AuditEventRecord, ProductRecord, new_id
 from app.generation.models import GenerationDraftRecord
-from app.marketing import ideas
+from app.marketing import ideas, ladder_rounds
+from app.providers.adapter import ProviderCallResult
+from app.providers.base import reference_delivery_metadata
+from tests.test_marketing_first_batch import FakeImages
 from app.marketing.ideas_contracts import IdeasGenerationDrafts
 from app.marketing.models import MarketingElementDraftRecord, MarketingProjectRecord
+from app.adapters.persistence.models import new_id
+from app.marketing.models import MarketingProjectRecord
+from tests.test_marketing_ideas_checks import IMAGE_JOBS
 from tests.test_marketing_ideas_revisions import RevisionFixtures
+from tests.test_marketing_ladder_generation import WaysWon
 
 ORIGINAL = "c1_1"
+
+
+class DeliveringImages(FakeImages):
+    """The fake image provider of a BYOK edit: it reports the reference bytes it received, as the real adapters do."""
+
+    async def execute(self, request):
+        made = await super().execute(request)
+        return ProviderCallResult(made.output_bytes, made.provider_request_id, False,
+                                  reference_delivery_metadata(request.reference_inputs) if request.reference_inputs else {})
 
 
 class ElementDraftTests(RevisionFixtures):
@@ -257,3 +276,151 @@ class ElementDraftTests(RevisionFixtures):
         self.context = owner
         self.assertEqual({model: self.count(model) for model in counts}, counts)
         self.assertEqual(self.prepare(project, base_asset_version_ids=bases), prepared)
+
+
+class ElementVersionsImages(WaysWon):
+    def make_element_versions(self, test_id, element="scene", count=2, mode="mock") -> dict:
+        """The page's way (F4) from the elements quote to versions of the winning way whose pictures are all made,
+        checked and passed: read the quote, add ``count`` versions of ``element`` and let the Worker draft them,
+        prepare the drafts at the new ideas revision with the original pictures, submit the draft of each (version,
+        original picture) the fresh quote says is missing, start the automatic checks of the new pictures, verify
+        them and pass them.
+
+        Returns ``quote`` (read first), ``project``, ``versions`` (the new combination ids), ``bases`` (the original
+        pictures), ``new_ads`` (the new pictures' asset version ids by combination id), ``reserved`` (every
+        reservation made since the quote, by id, with its maximum), ``image_reserved`` (those up to the pictures)
+        and ``checks`` (the checks quote the checks were started with)."""
+        quote = self.element_quote(test_id, element=element, count=count)
+        self.assertTrue(quote["available"], quote["unavailable_reason"])
+        bases = quote["base_asset_version_ids"]
+        with tenant_session(self.context) as session:
+            ideas_row, _ = ladder_rounds.source(session, self.context, session.get(MarketingProjectRecord, test_id))
+            project = {"id": ideas_row.id}
+        before = self.read_ideas(project)
+        seen_ads = {ad["asset_version_id"] for ad in before["ads"]}
+        seen_combinations = {c["id"] for c in before["ideas"]["combinations"]}
+        reserved_before = self.reservation_maximums()
+        if mode == "byok":  # the fake model answers the drafting with the Controlled Mock's example addition
+            self.planning_answers.insert(0, ideas.example_addition)
+        if mode == "byok":
+            self.images = DeliveringImages()
+        hash_ = self.client.get("/api/v1/marketing/capabilities").json()["paid"]["quote_hash"] if mode == "byok" else ""
+        self.add(project, {"kind": "element_versions", "angle_id": quote["claim_id"], "expression_id": quote["expression_id"],
+                           "element": element, "count": count}, mode=mode, quote_hash=hash_)
+        self.drain(job_types=("marketing.plan",))
+        after = self.read_ideas(project)
+        self.assertEqual(after["latest_call"]["state"], "succeeded", after["latest_call"])
+        versions = [c["id"] for c in after["ideas"]["combinations"] if c["id"] not in seen_combinations]
+        self.assertEqual(len(versions), count)
+        image = {"provider": "mock", "model": "mock-v1"} if mode == "mock" else {"provider": "openai",
+                                                                                 "model": config.OPENAI_IMAGE_MODEL}
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/generation-drafts",
+                                    headers=self.headers(after["revision"]),
+                                    json={**image, "base_asset_version_ids": bases})
+        self.assertEqual(response.status_code, 201, response.text)
+        drafts = {}
+        for entry in response.json()["drafts"]:
+            drafts[(entry["combination_id"], self.client.get(f"/api/v1/generation/drafts/{entry['draft_id']}")
+                    .json()["source_asset_version_id"])] = entry["draft_id"]
+        self.assertEqual(len(drafts), count * len(bases))
+        missing = {(v["combination_id"], base) for v in self.element_quote(test_id, element=element, count=0)["versions"]
+                   if v["combination_id"] in versions for base in v["missing_from"]}
+        self.assertEqual(missing, set(drafts))
+        for key in sorted(missing):
+            self.submit(drafts[key])
+        self.drain(job_types=IMAGE_JOBS)
+        made = [ad for ad in self.read_ideas(project)["ads"] if ad["asset_version_id"] not in seen_ads]
+        self.assertEqual(len(made), len(missing))
+        reserved_images = self.reservation_maximums()
+        checks = self.checks_quote(project, mode)
+        self.assertEqual(sorted(checks["asset_version_ids"]), sorted(ad["asset_version_id"] for ad in made))
+        self.start_checks(project, mode, quote_hash=checks["quote_hash"])
+        self.drain()
+        self.verify(project, fact_ids=["f1", "f2", "f3"], ads=sorted({ad["combination_id"] for ad in made}))
+        for ad in made:
+            response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ads/{ad['asset_version_id']}/qc",
+                                        json={"decision": "passed", "reasons": [], "note": ""},
+                                        headers={"Idempotency-Key": new_id("k")})
+            self.assertEqual(response.status_code, 200, response.text)
+        reserved = {key: value for key, value in self.reservation_maximums().items() if key not in reserved_before}
+        return {"quote": quote, "project": project, "versions": versions, "bases": bases,
+                "new_ads": {version: [ad["asset_version_id"] for ad in made if ad["combination_id"] == version]
+                            for version in versions},
+                "reserved": reserved, "image_reserved": {k: v for k, v in reserved_images.items() if k not in reserved_before},
+                "checks": checks}
+
+
+class ElementsRoundTests(ElementVersionsImages):
+    def elements_round(self, test_id, mode="mock", element="scene") -> dict:
+        with self.today(date(2025, 2, 20), mode):
+            started = self.start_round(test_id, kind="elements", element=element, start_date="2025-03-01")
+        return self.round_row(started["current_round_id"])
+
+    def test_the_elements_round_compares_the_original_and_two_versions(self):
+        test, _ = self.ways_won()
+        done = self.make_element_versions(test["id"])
+        v1, v2 = done["versions"]
+        self.assertEqual([len(done["new_ads"][v]) for v in (v1, v2)], [2, 2])
+        quote = self.round_quote(test["id"], kind="elements", element="scene", start_date="2025-03-01")
+        self.assertTrue(quote["available"], quote["unavailable_reason"])
+        subjects = {tuple(s["combination_ids"]): s["asset_version_ids"] for s in quote["subjects"]}
+        self.assertEqual(len(subjects), 3)
+        self.assertEqual([len(ids) for ids in subjects.values()], [2, 2, 2])
+        self.assertEqual(sorted(subjects), sorted([("c1_1",), (v1,), (v2,)]))
+        self.assertEqual(subjects[("c1_1",)], done["bases"])
+        self.assertEqual(sorted(subjects[(v1,)]), sorted(done["new_ads"][v1]))
+        row = self.elements_round(test["id"])
+        groups = row["snapshot"]["plan"]["groups"]
+        self.assertEqual(sorted(tuple(g["combination_ids"]) for g in groups), sorted([("c1_1",), (v1,), (v2,)]))
+        self.assertEqual(len({g["id"] for g in groups}), 3)
+        self.assertEqual(len(self.reuse_links(row["id"])), 6)
+        group_of = {g["combination_ids"][0]: g["id"] for g in groups}
+        played = self.round_result(test["id"], {group_of[v1]: {"purchases": "5"}})
+        self.assertEqual(played["state"], "evaluated")
+        results = played["evaluation"]["results"]
+        by_group = [r["id"] for r in results if r["id"].startswith("group:")]
+        self.assertEqual(sorted(by_group), sorted(f"group:{g['id']}" for g in groups))
+        self.assertEqual(len(set(by_group)), 3)
+        self.assertEqual(len([r for r in results if r["id"].startswith("asset:")]), 6)
+        read = self.ladder(test["id"])["rounds"][2]
+        self.assertEqual((read["compares"], len(read["groups"]), len({g["id"] for g in read["groups"]})), ("elements", 3, 3))
+
+    def test_a_headline_versions_ad_package_carries_its_headline(self):
+        test, _ = self.ways_won()
+        done = self.make_element_versions(test["id"], element="headline")
+        v1, v2 = done["versions"]
+        combinations = {c["id"]: c for c in self.read_ideas(done["project"])["ideas"]["combinations"]}
+        original = combinations["c1_1"]
+        self.assertEqual(len({combinations[v]["headline"] for v in (v1, v2)} | {original["headline"]}), 3)
+        row = self.elements_round(test["id"], element="headline")
+        self.assertEqual(len(row["snapshot"]["plan"]["groups"]), 3)
+        self.round_result(test["id"], {})
+        entries = self.round_row(row["id"])["handoff"]["entries"]
+        self.assertEqual(len(entries), 6)
+        for entry in entries:
+            wanted = combinations[entry["combination_id"]]["headline"]
+            self.assertEqual((entry["headline"], entry["body_copy"]), (wanted, original["body_copy"]), entry["combination_id"])
+        self.assertEqual({e["combination_id"] for e in entries if e["headline"] == original["headline"]}, {"c1_1"})
+        self.assertEqual({e["combination_id"] for e in entries}, {"c1_1", v1, v2})
+
+    def test_each_paid_call_is_reserved_on_its_own(self):
+        test, _ = self.ways_won("byok")
+        done = self.make_element_versions(test["id"], mode="byok")
+        steps = {s["step"]: s for s in done["quote"]["steps"]}
+        self.assertEqual((steps["element_versions"]["quantity"], steps["images"]["quantity"]), (1, 4))
+        self.assertEqual(len(done["image_reserved"]), 1 + 4)  # the drafting and 4 pictures
+        self.assertEqual(len(done["reserved"]), 1 + 4 + len(done["checks"]["asset_version_ids"]))
+        self.assertEqual(len(done["checks"]["asset_version_ids"]), 4)
+        checks = Decimal(done["checks"]["maximum_cost"])
+        total = sum(done["reserved"].values(), Decimal("0"))
+        self.assertLessEqual(total, Decimal(done["quote"]["maximum_cost"]))
+        self.assertEqual(total, Decimal(steps["element_versions"]["maximum_cost"]) + Decimal(steps["images"]["maximum_cost"]) + checks)
+
+    def test_after_the_pictures_nothing_is_missing(self):
+        test, _ = self.ways_won()
+        done = self.make_element_versions(test["id"])
+        quote = self.element_quote(test["id"], count=0)
+        self.assertEqual([(v["combination_id"], v["images"], v["missing"], v["missing_from"]) for v in quote["versions"]],
+                         [(v, 2, 0, []) for v in done["versions"]])
+        self.assertEqual(quote["base_asset_version_ids"], done["bases"])
+        self.assertEqual({s["step"]: s["quantity"] for s in quote["steps"]}["images"], 0)

@@ -421,10 +421,10 @@ class GenerationQuoteAccessTests(GenerationFixtures):
         self.assertEqual(MarketingLadderGenerationAnswers(kind="expressions").count, 2)
 
 
-class ElementsQuoteTests(ExpressionsImages):
-    """``kind=elements``: the versions of the way of telling that won the latest ways-of-telling round. The ladder is
-    the one of ``ExpressionsRoundTests`` played one round further: claim a1 won, its ways c1_1 and c1_2 have two
-    pictures each (or one, with ``pictures=1``), the ways round was played and c1_1 won."""
+class WaysWon(ExpressionsImages):
+    """A ladder whose latest round compared ways of telling and has a winning one: the ladder of
+    ``ExpressionsRoundTests`` played one round further. Claim a1 won, its ways c1_1 and c1_2 have two pictures each
+    (or one, with ``pictures=1``), the ways round was played and c1_1 won."""
 
     def ways_won(self, mode="mock", *, pictures=2, winner=True) -> tuple[dict, dict]:
         test, project = self.claims_won({"a1": "20"}, mode=mode)
@@ -452,6 +452,10 @@ class ElementsQuoteTests(ExpressionsImages):
             test = session.get(MarketingProjectRecord, test_id)
             held, won = ladder_rounds.winning_ways(session, self.context, ladder.latest(session, self.context, test).rows)
             return [image for cid, image in ladder_rounds.frozen_images(session, self.context, held) if cid in won["combination_ids"]]
+
+
+class ElementsQuoteTests(WaysWon):
+    """``kind=elements``: the versions of the way of telling that won the latest ways-of-telling round."""
 
     def with_versions(self, project, element, count=2) -> list[str]:
         """``count`` versions of the original (c1_1) changing ``element``, drafted by the Worker; their combination ids."""
