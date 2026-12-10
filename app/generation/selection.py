@@ -109,9 +109,9 @@ def _spend_guardrail(session: Session, ctx: TenantContext):
     return guardrail
 
 
-def _check_workspace_limit(session: Session, guardrail, amount: Decimal) -> None:
+def _check_workspace_limit(session: Session, guardrail, amount: Decimal, *, per_operation: bool = True) -> None:
     try:
-        ReservationBook()._check_guardrails(session, guardrail, amount, utcnow())
+        ReservationBook()._check_guardrails(session, guardrail, amount, utcnow(), per_operation=per_operation)
     except GuardrailExceededError as exc:
         raise SelectionError(
             "budget_exceeded", "本次生成超过工作区预算上限或未结算成本上限。",
@@ -120,10 +120,11 @@ def _check_workspace_limit(session: Session, guardrail, amount: Decimal) -> None
 
 
 def check_guardrail(session: Session, ctx: TenantContext, amount: Decimal):
-    """The Workspace's guardrail for ``amount`` alone: the record, the currency and the Workspace's budget and
-    unsettled limits, without the per-call cap. For a total made of several separately admitted calls (#317)."""
+    """The Workspace's guardrail for ``amount`` alone: the record, the currency and the Workspace's 24-hour, period
+    and unsettled limits, without the platform cap or the per-operation limit. For a total made of several
+    separately admitted calls, each of which passes those (#317)."""
     guardrail = _spend_guardrail(session, ctx)
-    _check_workspace_limit(session, guardrail, amount)
+    _check_workspace_limit(session, guardrail, amount, per_operation=False)
     return guardrail
 
 

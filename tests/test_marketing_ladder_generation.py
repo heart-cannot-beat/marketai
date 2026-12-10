@@ -200,6 +200,20 @@ class GenerationQuoteTests(GenerationFixtures):
         self.unavailable(self.generation_quote(test["id"], count=2), "budget_exceeded")
         self.assertTrue(self.generation_quote(test["id"], count=0)["available"])
 
+    def test_a_per_call_limit_under_the_total_does_not_block_the_quote(self):
+        test, _ = self.claims_won({"a1": "20"}, mode="byok")
+        self.limit_the_workspace_to(Decimal("5"))
+        with tenant_session(self.context) as session:  # each call at most 0.1, the 0.7 in all is over this
+            session.get(SpendGuardrailRecord, self.context.workspace_id).per_operation_limit = Decimal("0.2")
+        quote = self.generation_quote(test["id"], count=2)
+        self.assertEqual((quote["available"], quote["unavailable_reason"]), (True, None))
+        self.assertEqual(Decimal(quote["maximum_cost"]), Decimal("0.7"))
+        with tenant_session(self.context) as session:
+            self.assertEqual(selection.check_guardrail(session, self.context, Decimal("0.7")).per_operation_limit, Decimal("0.2"))
+            with self.assertRaises(SelectionError) as raised:
+                selection.check_budget(session, self.context, Decimal("0.7"))
+            self.assertEqual(raised.exception.params["limit"], "0.2")
+
     def test_quoting_writes_nothing(self):
         test, project = self.claims_won({"a1": "20"})
         before = self.written(test["id"], project["id"])
