@@ -571,12 +571,23 @@ MAX_EXPRESSIONS, MAX_ANGLES, MAX_COMBINATIONS = 8, 8, 30
 CLAIM_EXPRESSIONS = 2
 
 
+def first_batch_running(session, ctx, row) -> bool:
+    """Whether the product's first batch has not finished: its own image step still makes every ad the ideas hold."""
+    from .first_batch import ENDED
+    from .models import MarketingFirstBatchRecord
+    batch = session.scalar(select(MarketingFirstBatchRecord).where(MarketingFirstBatchRecord.workspace_id == ctx.workspace_id,
+                                                                   MarketingFirstBatchRecord.project_id == row.id))
+    return batch is not None and batch.state not in ENDED
+
+
 def start_addition(session, ctx, row, revision, mode, quote_hash, addition):
     """Admit a drafting call that adds to the ideas, never rewriting them (#200, design doc §5.3).
 
-    ``addition``: ``{kind: "claim" | "expression", angle_id, note, guiding_answers}``. A claim comes with up
-    to two ways of telling it, one ad each; a way of telling comes with one ad, and its picture mechanism
-    must differ from every way of telling the claim already has. The note (the user's own claim or way of
+    ``addition``: ``{kind: "claim" | "expression", angle_id, note, guiding_answers, count, executions}``. A claim
+    comes with up to two ways of telling it, one ad each; a way of telling comes with one ad, and its picture
+    mechanism must differ from every way of telling the claim already has. ``count`` (1 to 3) ways of telling
+    may be added in one call, each with one ad, all with different picture mechanisms; ``executions`` (1 or 2)
+    only tells the model how many pictures each will get later. The note (the user's own claim or way of
     telling) and the answers to guiding questions are the user's wishes, never product facts.
 
     The result is merged by the Worker under new ids, so no ad made so far changes content or status. It
@@ -585,27 +596,28 @@ def start_addition(session, ctx, row, revision, mode, quote_hash, addition):
     product's first batch is still running: its own image step makes every ad the ideas hold."""
     from . import brand_kits
     from .expression_catalog import planner_reference
-    from .first_batch import ENDED
     from .ideas_contracts import Ideas
-    from .models import MarketingFirstBatchRecord
     from .planner import system_prompt
     if row.state != "ideas_ready" or not row.ideas_json:
         raise service.MarketingError("ideas_not_ready", "请先起草广告主张。", 409)
-    batch = session.scalar(select(MarketingFirstBatchRecord).where(MarketingFirstBatchRecord.workspace_id == ctx.workspace_id,
-                                                                   MarketingFirstBatchRecord.project_id == row.id))
-    if batch is not None and batch.state not in ENDED:
+    if first_batch_running(session, ctx, row):
         raise service.MarketingError("first_batch_running", "首批还没有完成，完成后再追加主张或讲法。", 409)
     doc = Ideas.model_validate(row.ideas_json)
     wanted = {"kind": addition["kind"], "angle_id": addition.get("angle_id"), "note": addition.get("note", ""),
               "guiding_answers": addition.get("guiding_answers", [])}
-    ads = CLAIM_EXPRESSIONS if wanted["kind"] == "claim" else 1
+    count = addition.get("count", 1) if wanted["kind"] == "expression" else 1
+    # Only a call that asks for more than the one way of telling with one picture says so: the frozen input of
+    # every other addition stays as it always was.
+    if count != 1 or addition.get("executions", 1) != 1:
+        wanted.update(count=count, executions=addition.get("executions", 1))
+    ads = CLAIM_EXPRESSIONS if wanted["kind"] == "claim" else count
     if wanted["kind"] == "claim":
         full = len(doc.angles) >= MAX_ANGLES
     else:
         angle = next((a for a in doc.angles if a.id == wanted["angle_id"]), None)
         if angle is None:
             raise service.MarketingError("angle_not_found", "找不到要追加讲法的主张。", 404)
-        full = len(angle.expressions) >= MAX_EXPRESSIONS
+        full = len(angle.expressions) + count > MAX_EXPRESSIONS
     if full or len(doc.combinations) + ads > MAX_COMBINATIONS:
         raise service.MarketingError("ideas_full", "这些广告想法已经到上限，不能再追加。", 409,
                                      params={"angles": MAX_ANGLES, "expressions": MAX_EXPRESSIONS, "ads": MAX_COMBINATIONS})
@@ -683,10 +695,11 @@ def added_ideas(row, data, inputs, call_id: str):
     same picture mechanism."""
     from copy import deepcopy
     from .competitor_review import compact
-    from .ideas_contracts import ClaimAddition, ExpressionAddition, Ideas, IdeasUnderstanding
+    from .ideas_contracts import ClaimAddition, ExpressionAddition, ExpressionsAddition, Ideas, IdeasUnderstanding
     from .languages import english_brief_matches, script_matches
     from .expression_catalog import normalize_mechanism
     wanted = inputs["addition"]
+    count = wanted.get("count", 1)
     if row.state != "ideas_ready" or service.digest(row.ideas_json) != inputs["ideas_hash"]:
         raise service.MarketingError("ideas_changed", "广告想法在起草期间变了，请重新追加。")
     doc = Ideas.model_validate(row.ideas_json)
@@ -707,6 +720,17 @@ def added_ideas(row, data, inputs, call_id: str):
             raise service.MarketingError("marketing_combination_invalid", "每种讲法正好一张广告，广告引用这个主张自己的讲法。",
                                          fields=_fields("combinations"))
         path = "angle.expressions"
+    elif count > 1:
+        value = ExpressionsAddition.model_validate(data)
+        target = next(a for a in doc.angles if a.id == wanted["angle_id"])
+        angle, expressions, combinations = None, value.expressions, value.combinations
+        if len(expressions) != count or len(combinations) != count:
+            raise service.MarketingError("ideas_addition_count_mismatch", f"要追加 {count} 种讲法，每种讲法正好 1 张广告。",
+                                         fields=_fields("expressions"))
+        if sorted(c.expression_id for c in combinations) != sorted(e.id for e in expressions):
+            raise service.MarketingError("ideas_addition_count_mismatch", "每种追加的讲法正好一张广告，广告引用这次追加的讲法。",
+                                         fields=_fields("expressions"))
+        path = "expressions"
     else:
         value = ExpressionAddition.model_validate(data)
         target = next(a for a in doc.angles if a.id == wanted["angle_id"])
@@ -714,9 +738,10 @@ def added_ideas(row, data, inputs, call_id: str):
         if value.combination.expression_id != value.expression.id:
             raise service.MarketingError("marketing_combination_invalid", "追加的广告要引用追加的讲法。", fields=_fields("combination"))
         path = "expression"
+    indexed = angle is not None or count > 1
     seen = {normalize_mechanism(e.visual_mechanism) for e in (target.expressions if target else [])}
     for ei, expression in enumerate(expressions):
-        where = f"{path}.{ei}" if angle is not None else path
+        where = f"{path}.{ei}" if indexed else path
         if set(expression.evidence_basis.fact_ids) - facts:
             raise service.MarketingError("plan_evidence_invalid", "表达的证据依据引用了不存在的事实。",
                                          fields=_fields(f"{where}.evidence_basis.fact_ids"))
@@ -727,7 +752,7 @@ def added_ideas(row, data, inputs, call_id: str):
                                          "同一主张下的讲法画面机制重复；请换一种画面机制。", fields=_fields(f"{where}.visual_mechanism"))
         seen.add(mechanism)
     for ci, combo in enumerate(combinations):
-        where = f"combinations.{ci}" if angle is not None else "combination"
+        where = f"combinations.{ci}" if indexed else "combination"
         if not all(script_matches(text, doc.ad_language) for text in (combo.headline, combo.body_copy)):
             raise service.MarketingError("copy_language_mismatch", "Ad headline and body copy must use the selected advertising language.",
                                          fields=_fields(f"{where}.headline", f"{where}.body_copy"))
@@ -736,9 +761,9 @@ def added_ideas(row, data, inputs, call_id: str):
                                          fields=_fields(f"{where}.image_brief"))
     parts = [*(_said_by_angle(angle, "angle") if angle is not None else ()),
              *(part for ei, expression in enumerate(expressions)
-               for part in _said_by_expression(expression, f"{path}.{ei}" if angle is not None else path)),
+               for part in _said_by_expression(expression, f"{path}.{ei}" if indexed else path)),
              *(part for ci, combo in enumerate(combinations)
-               for part in _said_by_combination(combo, f"combinations.{ci}" if angle is not None else "combination"))]
+               for part in _said_by_combination(combo, f"combinations.{ci}" if indexed else "combination"))]
     _refuse_unsourced(understanding, parts)
     # New ids under the call's own prefix; the addition's own references follow them.
     used = _used_ids(row)
@@ -754,8 +779,10 @@ def added_ideas(row, data, inputs, call_id: str):
         merged["angles"].append(compact({"angles": [new_angle.model_dump(mode="json")]})["angles"][0])
         result = ClaimAddition(angle=new_angle, combinations=new_combinations)
     else:
-        next(a for a in merged["angles"] if a["id"] == angle_id)["expressions"].append(new_expressions[0].model_dump(mode="json"))
-        result = ExpressionAddition(expression=new_expressions[0], combination=new_combinations[0])
+        next(a for a in merged["angles"] if a["id"] == angle_id)["expressions"].extend(
+            e.model_dump(mode="json") for e in new_expressions)
+        result = (ExpressionsAddition(expressions=new_expressions, combinations=new_combinations) if count > 1
+                  else ExpressionAddition(expression=new_expressions[0], combination=new_combinations[0]))
     merged["combinations"].extend(c.model_dump(mode="json") for c in new_combinations)
     try:
         Ideas.model_validate(merged)
@@ -928,6 +955,7 @@ def example_addition(inputs):
         angle = next(a for a in inputs["ideas"]["angles"] if a["id"] == wanted["angle_id"])
         taken = {normalize_mechanism(e["visual_mechanism"]) for e in angle["expressions"]}
     entries = [entry for entry in ENTRIES if normalize_mechanism(entry["visual_mechanism"]) not in taken]
+    count = wanted.get("count", 1)
 
     def expression(eid, entry):
         name = entry["name"]
@@ -955,5 +983,15 @@ def example_addition(inputs):
     angle = next(a for a in inputs["ideas"]["angles"] if a["id"] == wanted["angle_id"])
     combo = next(c for c in inputs["ideas"]["combinations"] if c["angle_id"] == angle["id"])
     claim_en = (combo.get("image_brief") or {}).get("proposition") or "The product's buying reason"
+    if count > 1:
+        chosen, used = [], set()
+        for entry in entries:
+            if normalize_mechanism(entry["visual_mechanism"]) not in used:
+                used.add(normalize_mechanism(entry["visual_mechanism"]))
+                chosen.append(entry)
+            if len(chosen) == count:
+                break
+        return {"expressions": [expression(f"n{j}", entry) for j, entry in enumerate(chosen, 1)],
+                "combinations": [combination(f"k{j}", angle["id"], f"n{j}", entry, claim_en) for j, entry in enumerate(chosen, 1)]}
     return {"expression": expression("n1", entries[0]),
             "combination": combination("k1", angle["id"], "n1", entries[0], claim_en)}

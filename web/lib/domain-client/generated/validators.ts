@@ -8000,6 +8000,8 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
         type: 'array',
         maxItems: 3,
       },
+      count: { type: 'integer', maximum: 3, minimum: 1, default: 1 },
+      executions: { type: 'integer', maximum: 2, minimum: 1, default: 1 },
     },
     additionalProperties: false,
     type: 'object',

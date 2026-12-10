@@ -36298,6 +36298,18 @@
             },
             "type": "array",
             "maxItems": 3
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "default": 1
+          },
+          "executions": {
+            "type": "integer",
+            "maximum": 2.0,
+            "minimum": 1.0,
+            "default": 1
           }
         },
         "additionalProperties": false,

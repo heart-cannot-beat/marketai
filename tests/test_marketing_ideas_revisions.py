@@ -25,6 +25,7 @@ from app.entitlements.cost_models import ProviderCallAttemptRecord, SpendReserva
 from app.external_creatives.worker import TRUTH_POLICY_VERSION
 from app.generation.models import GenerationDraftRecord, GenerationRecipeSnapshotRecord
 from app.marketing import ideas, planner
+from app.marketing.expression_catalog import normalize_mechanism
 from app.marketing.ideas_contracts import IdeasCallSummary, IdeasFeedbackDraft, IdeasProjectDetail
 from app.marketing.models import MarketingIdeasUploadRecord, MarketingProjectRecord, PlanningCallRecord
 from app.marketing.workflow_models import MarketingFeedbackDraftRecord, MarketingImageEditRecord
@@ -484,6 +485,136 @@ class AdditionTests(RevisionFixtures):
         before = self.count(SpendReservationRecord)
         call = self.add(project, {"kind": "claim"}, mode="byok", quote_hash=planner_quote["quote_hash"])
         self.assertEqual(call["maximum_cost"], planner_quote["maximum_cost"])
+        self.assertEqual(self.count(SpendReservationRecord), before + 1)
+
+
+PRE_L6_PROMPT_DIGEST = "1e35636a81d40310d0457413cedb04ef9d5553fd664205aad0ca4b35c6efb9fb"
+
+
+class SeveralWaysTests(RevisionFixtures):
+    """One call adds one to three ways of telling a claim, each with one ad; ``executions`` is only told to the model."""
+
+    def last_input(self, project):
+        return self.calls(project["id"])[-1].input_json
+
+    def ways_after(self, project, angle_id="a1"):
+        after = self.read_ideas(project)
+        angle = next(a for a in after["ideas"]["angles"] if a["id"] == angle_id)
+        return after, angle
+
+    def test_one_way_is_asked_exactly_as_before(self):
+        project = self.finished()
+        self.add(project, {"kind": "expression", "angle_id": "a1"})
+        plain = self.last_input(project)
+        self.drain(job_types=("marketing.plan",))
+        self.add(project, {"kind": "expression", "angle_id": "a1", "count": 1, "executions": 1})
+        explicit = self.last_input(project)
+        self.assertEqual(explicit["addition"], plain["addition"])
+        self.assertNotIn("count", explicit["addition"])
+        self.assertNotIn("executions", explicit["addition"])
+        prompt = planner.system_prompt("ideas", {**plain, "ideas": {}, "addition": plain["addition"]})
+        self.assertEqual(hashlib.sha256(prompt.encode()).hexdigest(), PRE_L6_PROMPT_DIGEST)
+
+    def test_two_ways_with_two_pictures_each_come_in_one_call(self):
+        project = self.finished()
+        before = self.read_ideas(project)
+        calls = len(self.calls(project["id"]))
+        self.add(project, {"kind": "expression", "angle_id": "a1", "count": 2, "executions": 2})
+        self.assertEqual(len(self.calls(project["id"])), calls + 1)
+        self.assertEqual(self.last_input(project)["addition"]["count"], 2)
+        self.assertEqual(self.last_input(project)["addition"]["executions"], 2)
+        self.drain(job_types=("marketing.plan",))
+        after, angle = self.ways_after(project)
+        self.assertEqual(after["latest_call"]["state"], "succeeded")
+        old = next(a for a in before["ideas"]["angles"] if a["id"] == "a1")
+        self.assertEqual(len(angle["expressions"]), len(old["expressions"]) + 2)
+        new = angle["expressions"][-2:]
+        mechanisms = [normalize_mechanism(e["visual_mechanism"]) for e in angle["expressions"]]
+        self.assertEqual(len(set(mechanisms)), len(mechanisms))
+        old_ids = {c["id"] for c in before["ideas"]["combinations"]}
+        added = [c for c in after["ideas"]["combinations"] if c["id"] not in old_ids]
+        self.assertEqual(len(added), 2)
+        self.assertEqual(sorted(c["expression_id"] for c in added), sorted(e["id"] for e in new))
+        self.assertEqual([c for c in after["ideas"]["combinations"] if c["id"] in old_ids], before["ideas"]["combinations"])
+        self.assertEqual(after["revision"], before["revision"] + 2)
+
+    def test_the_prompt_asks_for_the_count_and_two_pictures(self):
+        project = self.finished()
+        self.add(project, {"kind": "expression", "angle_id": "a1", "count": 3, "executions": 2})
+        inputs = self.last_input(project)
+        prompt = planner.system_prompt("ideas", inputs)
+        self.assertIn("3种", prompt)
+        self.assertIn("2张", prompt)
+        self.assertIn("ExpressionsAddition", prompt)
+        self.assertIn('"maxItems": 3', prompt)
+        self.assertNotIn("ExpressionAddition\"", prompt)
+
+    def test_two_new_ways_with_one_picture_mechanism_are_refused(self):
+        project = self.finished()
+        before = self.read_ideas(project)
+        original = ideas.example_addition
+
+        def same_mechanism(inputs):
+            result = original(inputs)
+            result["expressions"][1]["visual_mechanism"] = result["expressions"][0]["visual_mechanism"]
+            return result
+        with patch("app.marketing.ideas.example_addition", side_effect=same_mechanism):
+            self.add(project, {"kind": "expression", "angle_id": "a1", "count": 2})
+            self.drain(job_types=("marketing.plan",))
+        refused = self.read_ideas(project)
+        self.assertEqual((refused["latest_call"]["state"], refused["latest_call"]["error_code"]), ("failed", "planner_output_invalid"))
+        self.assertEqual(refused["ideas"], before["ideas"])
+        error = self.calls(project["id"])[-1].output_json["validation_errors"][0]
+        self.assertEqual((error["type"], error["loc"]), ("expressions_not_distinct", ["expressions", 1, "visual_mechanism"]))
+
+    def test_a_draft_with_the_wrong_number_of_ways_is_refused(self):
+        project = self.finished()
+        before = self.read_ideas(project)
+        original = ideas.example_addition
+
+        def one_way(inputs):
+            result = original(inputs)
+            return {"expressions": result["expressions"][:1], "combinations": result["combinations"][:1]}
+        with patch("app.marketing.ideas.example_addition", side_effect=one_way):
+            self.add(project, {"kind": "expression", "angle_id": "a1", "count": 2})
+            self.drain(job_types=("marketing.plan",))
+        refused = self.read_ideas(project)
+        self.assertEqual((refused["latest_call"]["state"], refused["latest_call"]["error_code"]), ("failed", "planner_output_invalid"))
+        self.assertEqual(refused["ideas"], before["ideas"])
+        self.assertEqual(self.calls(project["id"])[-1].output_json["validation_errors"][0]["type"], "ideas_addition_count_mismatch")
+
+    def test_the_count_is_checked_against_the_limits(self):
+        project = self.finished()
+        with tenant_session(self.context) as session:
+            row = session.get(MarketingProjectRecord, project["id"])
+            doc = deepcopy(row.ideas_json)
+            angle = next(a for a in doc["angles"] if a["id"] == "a1")
+            template = next(c for c in doc["combinations"] if c["angle_id"] == "a1")
+            for n in range(5):
+                expression = {**angle["expressions"][0], "id": f"ex{n}", "visual_mechanism": f"other:filler mechanism {n}"}
+                angle["expressions"].append(expression)
+                doc["combinations"].append({**template, "id": f"cx{n}", "expression_id": expression["id"]})
+            self.assertEqual(len(angle["expressions"]), 7)
+            row.ideas_json = doc
+        calls = len(self.calls(project["id"]))
+        self.assertEqual(self.add(project, {"kind": "expression", "angle_id": "a1", "count": 2}, expect=409)["code"], "ideas_full")
+        self.assertEqual(len(self.calls(project["id"])), calls)
+        self.add(project, {"kind": "expression", "angle_id": "a1", "count": 1})
+
+    def test_only_a_way_of_telling_takes_a_count(self):
+        project = self.finished()
+        for extra in ({"count": 2}, {"executions": 2}):
+            refused = self.add(project, {"kind": "claim", **extra}, expect=422)
+            self.assertIn("ideas_addition_count", str(refused))
+        for extra in ({"count": 4}, {"executions": 3}, {"count": 0}):
+            self.add(project, {"kind": "expression", "angle_id": "a1", **extra}, expect=422)
+
+    def test_two_ways_are_quoted_and_reserved_once(self):
+        project = self.finished("byok")
+        quote = self.client.get("/api/v1/marketing/capabilities").json()["paid"]
+        before = self.count(SpendReservationRecord)
+        call = self.add(project, {"kind": "expression", "angle_id": "a1", "count": 2}, mode="byok", quote_hash=quote["quote_hash"])
+        self.assertEqual(call["maximum_cost"], quote["maximum_cost"])
         self.assertEqual(self.count(SpendReservationRecord), before + 1)
 
 

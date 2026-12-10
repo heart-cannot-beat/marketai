@@ -9659,6 +9659,10 @@ export interface components {
       /** @default  */
       note: string;
       guiding_answers?: components['schemas']['IdeasGuidingAnswer'][];
+      /** @default 1 */
+      count: number;
+      /** @default 1 */
+      executions: number;
     };
     /** @description What an ``ideas`` call adds instead of drafting the whole ideas (#200). */
     IdeasCallAddition: {
