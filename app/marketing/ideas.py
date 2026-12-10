@@ -414,6 +414,16 @@ def _prompt(combo, intent, kit, *, logo: bool, references: bool, policy: str | N
             + ("\n" + REFERENCE_BRIEF if references else ""))
 
 
+def versions_of(ideas_json: dict, original_id: str, element: str) -> list[dict]:
+    """The versions the ideas already hold of the ad ``original_id`` that change ``element`` (#321): the other ads of
+    its claim and way of telling whose ``elements`` names that element (the rule of ``ladder_rounds.element_items``),
+    in the ideas' order. A new version differs from each of them as from the original."""
+    combinations = ideas_json.get("combinations", [])
+    original = next(c for c in combinations if c["id"] == original_id)
+    return [c for c in combinations if c["id"] != original_id and (c.get("elements") or {}).get(element)
+            and (c["angle_id"], c["expression_id"]) == (original["angle_id"], original["expression_id"])]
+
+
 def _version_element(combo) -> str | None:
     """The element a version of an ad changes (#321): the one key of its ``elements``; ``None`` for any other ad."""
     keys = list(combo.elements)
@@ -1000,8 +1010,11 @@ def _added_versions(row, doc, understanding, data, wanted, call_id: str):
     versions = (HeadlineVersionsAddition if headline else ElementVersionsAddition).model_validate(data).versions
     if len(versions) != count:
         raise service.MarketingError("ideas_addition_count_mismatch", f"要追加 {count} 个版本。", fields=_fields("versions"))
+    # Distinct from the original and from every version of the element the ideas already hold (an earlier batch).
+    earlier = versions_of(row.ideas_json, original.id, element)
     seen = {_same_text(original.elements[element])} if original.elements.get(element) else set()
-    headlines = {_same_text(original.headline)}
+    seen |= {_same_text(c["elements"][element]) for c in earlier}
+    headlines = {_same_text(original.headline)} | ({_same_text(c["headline"]) for c in earlier} if headline else set())
     combinations = []
     for vi, version in enumerate(versions):
         where = f"versions.{vi}"
@@ -1189,29 +1202,40 @@ def example(inputs):
             "combinations": combinations, "style_notes": EXAMPLE_STYLE}
 
 
-#: The values Controlled Mock gives to the versions of a scene or a person, in the order it uses them (English).
+#: The values Controlled Mock gives to the versions of a scene or a person, in the order it uses them (English); once
+#: they are taken, the same again as a further take.
 EXAMPLE_VALUES = {"scene": ("Home driveway at dusk", "Underground car park", "Campsite at sunrise"),
                   "person": ("Young parent with a toddler", "Retired couple", "Delivery driver between shifts")}
 
 
 def _example_versions(doc, wanted):
-    """Controlled Mock ``element_versions``: only the changing parts, as the model would write them. A new
-    headline is the original's with a number after it, so it keeps the ad language's script."""
+    """Controlled Mock ``element_versions``: only the changing parts, as the model would write them, each different
+    from the original and from every version of the element the ideas already hold. A new headline is the
+    original's with a number after it, so it keeps the ad language's script."""
     from itertools import count as numbers
     original = next(c for c in doc["combinations"] if c["id"] == wanted["combination_id"])
     element = wanted["element"]
-    candidates = (f"Version {n} of the headline" for n in numbers(1)) if element == "headline" else iter(EXAMPLE_VALUES[element])
-    old = _same_text(original.get("elements", {}).get(element, ""))
-    values = []
-    for value in candidates:
-        if len(values) == wanted["count"]:
-            break
-        if _same_text(value) != old:
-            values.append(value)
+    earlier = versions_of(doc, original["id"], element)
+    taken = {_same_text(original.get("elements", {}).get(element, ""))} | {_same_text(c["elements"][element]) for c in earlier}
     if element == "headline":
-        return {"versions": [{"value": value, "headline": f"{original['headline']} {n}"} for n, value in enumerate(values, 1)]}
+        headlines = {_same_text(original["headline"])} | {_same_text(c["headline"]) for c in earlier}
+        candidates = ((f"Version {n} of the headline", f"{original['headline']} {n}") for n in numbers(1))
+    else:
+        fixed = EXAMPLE_VALUES[element]
+        headlines = set()
+        candidates = ((value, None) for value in
+                      (*fixed, *(f"{value}, take {n}" for n in range(2, 12) for value in fixed)))
+    chosen = []
+    for value, headline in candidates:
+        if len(chosen) == wanted["count"]:
+            break
+        if _same_text(value) not in taken and (headline is None or _same_text(headline) not in headlines):
+            chosen.append((value, headline))
+    if element == "headline":
+        return {"versions": [{"value": value, "headline": headline} for value, headline in chosen]}
     return {"versions": [{"value": value, "image_brief": original["image_brief"], "checks": original["checks"],
-                          "visual_brief": f"{original['visual_brief']} Change only the {element} to: {value}."} for value in values]}
+                          "visual_brief": f"{original['visual_brief']} Change only the {element} to: {value}."}
+                         for value, _ in chosen]}
 
 
 def example_addition(inputs):

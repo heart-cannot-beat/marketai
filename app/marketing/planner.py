@@ -444,17 +444,24 @@ def addition_prompt(inputs):
 
 
 def _versions_shape(doc, wanted):
-    """What ``element_versions`` asks of the model: only what changes in the original ad (L7)."""
+    """What ``element_versions`` asks of the model: only what changes in the original ad (L7), different from the
+    original and from the versions of the element the ideas already hold."""
+    from .ideas import versions_of
     original = next(c for c in doc["combinations"] if c["id"] == wanted["combination_id"])
     element, count = wanted["element"], wanted["count"]
+    earlier = versions_of(doc, original["id"], element)
     start = (f"ideas里id为{original['id']}的组合是原样（角度{wanted['angle_id']}、表达{wanted['expression_id']}的第一张广告）。"
              f"为它写正好{count}个版本，只换其中的{element}，其余原样不动：服务端会把headline、body_copy等没变的部分逐字抄自原样，"
              f"所以不要重写它们。每个版本的value用英文，写这个{element}换成什么；{count}个版本的value彼此不同，")
     kept = (original.get("elements") or {}).get(element)
     start += (f"也不同于原样的{element}（{kept}）。" if kept else "")
+    if earlier:
+        start += (f"这个{element}已经有{len(earlier)}个版本，新版本的value也不能和它们相同："
+                  + "；".join(c["elements"][element] for c in earlier) + "。")
     if element == "headline":
         return (start + f"原样的标题是“{original['headline']}”。每个版本再写headline：新标题用{doc['ad_language']}，"
-                "只说这个主张和understanding里有的事实，几个新标题彼此不同，也不同于原样的标题。")
+                "只说这个主张和understanding里有的事实，几个新标题彼此不同，也不同于原样的标题"
+                + ("".join(f"和“{c['headline']}”" for c in earlier) + "这些已有版本的标题" if earlier else "") + "。")
     return (start + f"原样的{element}是{kept or '没有写明'}；visual_brief是：{original['visual_brief']}。"
             "每个版本写visual_brief、image_brief和checks：照原样写，只把这个元素换成value，其余画面、构图、产品和限制不变。")
 

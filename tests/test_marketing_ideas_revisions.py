@@ -765,6 +765,53 @@ class ElementVersionsTests(RevisionFixtures):
         error = self.refused_draft(project, other_script, element="scene", count=2)
         self.assertEqual((error["type"], error["loc"]), ("image_brief_language_mismatch", ["versions", 0]))
 
+    def versions(self, project, element):
+        """The versions of c1_1 changing ``element``, in the ideas' order."""
+        return [c for c in self.read_ideas(project)["ideas"]["combinations"]
+                if (c["angle_id"], c["expression_id"]) == ("a1", "e1_1") and c["id"] != "c1_1" and element in c["elements"]]
+
+    def test_a_later_batch_of_an_element_repeats_no_earlier_version(self):
+        project = self.finished()
+        for element in ("scene", "headline"):
+            for batch in range(2):
+                self.add(project, self.version_addition(element, 2))
+                if batch:  # the second call is told the values the element already has
+                    prompt = planner.system_prompt("ideas", self.calls(project["id"])[-1].input_json).split("Schema:\n")[0]
+                    for earlier in self.versions(project, element):
+                        self.assertIn(earlier["elements"][element], prompt)
+                        if element == "headline":
+                            self.assertIn(earlier["headline"], prompt)
+                self.drain(job_types=("marketing.plan",))
+                self.assertEqual(self.read_ideas(project)["latest_call"]["state"], "succeeded")
+            versions = self.versions(project, element)
+            self.assertEqual(len(versions), 4)
+            self.assertEqual(len({" ".join(c["elements"][element].split()).casefold() for c in versions}), 4, versions)
+            if element == "headline":
+                self.assertEqual(len({" ".join(c["headline"].split()).casefold() for c in versions}), 4, versions)
+
+    def test_a_version_that_repeats_an_earlier_version_is_refused(self):
+        project = self.finished()
+        self.add(project, self.version_addition("scene", 2))
+        self.drain(job_types=("marketing.plan",))
+        earlier = self.versions(project, "scene")[1]["elements"]["scene"]
+        before = self.read_ideas(project)
+
+        def repeated(result):
+            result["versions"][1]["value"] = f" {earlier.upper()} "
+            return result
+        error = self.refused_draft(project, repeated, element="scene", count=2)
+        self.assertEqual((error["type"], error["loc"]), ("element_versions_not_distinct", ["versions", 1, "value"]))
+        self.assertEqual(self.read_ideas(project)["ideas"], before["ideas"])
+        self.add(project, self.version_addition("headline", 1))
+        self.drain(job_types=("marketing.plan",))
+        [headline] = self.versions(project, "headline")
+
+        def same_headline(result):
+            result["versions"][0]["headline"] = headline["headline"].lower()
+            return result
+        error = self.refused_draft(project, same_headline, element="headline", count=1)
+        self.assertEqual((error["type"], error["loc"]), ("element_versions_not_distinct", ["versions", 0, "headline"]))
+
     def test_a_draft_with_the_wrong_number_of_versions_is_refused(self):
         project = self.finished()
         before = self.read_ideas(project)
