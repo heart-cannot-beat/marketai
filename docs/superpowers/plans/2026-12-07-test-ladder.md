@@ -22,6 +22,7 @@
   - 两套文案，键一一对应；
   - 每个按工作区存取的数据，都有“另一个工作区读不到、改不了”的负向测试。
 - 迁移文件名用 `zz` + 下一个字母 + Issue 编号 + `a1b2c3`；写本文时 head 是 `zzw250a1b2c3`，下一个字母是 `x`。开工时先确认 head。
+- 字母用到 `zzz` 之后，接着用 `zzz` + 下一个字母（`zzza…`、`zzzb…`），后面照旧接 Issue 编号和 `a1b2c3`。
 - 改版前的测试（`plan_first`）、广告想法项目（`ads_first`）的现有接口，以及第 2 步按“留下”建的测试，行为都不变。新规则只在测试项目带 `ladder_json` 时生效（E1）。
 - 现有接口的返回不加字段：新数据走新接口或 `include_*` 参数。请求体可以加可选字段。
 - 付费调用只由 API 受理（持久任务、幂等、预留、结算，结果不确定的走现有核对）；不让 Worker 受理新的付费工作，也不给 Worker 加写权限。
@@ -100,7 +101,7 @@
   - **比讲法**：`match_expressions`、`whole_combinations`。赢的主张下，每种有通过图的讲法一组。每种讲法 2 张图由放进来的图保证；梯子的每一轮都写 `executions_per_combination = 1`，测试的轮次不出图（L5 待确认 1）。
   - **比元素**：`optimize_elements`、`specific_factor`。`changed` 只写换掉的那个元素，`conclusion_scope = "specific_factor"`。原样的组合一组，每个元素版本的组合各一组。
   - **前两名再比一轮**：上一轮按点估计排在前两名的组，图不变，阶段和上一轮相同。
-  - **换新主张重测**：还没进过任何一轮的新主张，加上上一轮比主张时排在前两名的主张。
+  - **换新主张重测**：还没进过任何一轮的新主张，加上上一轮比主张时排在前两名的主张，以及用户加回来的、以前比过的主张（L5 终审）。
   - 每一轮至少 2 组。所有图都必须是通过质检、并且可导出的，否则拒绝并列出是哪几张（`ads_not_exportable` 或 `ads_not_passed`）。
 - **E7 输赢分类**（L4，`ladder.outcomes(inputs, result) -> dict | None`：协议的最少次数和“条目 → 图”的对应在评估的输入里，指标在结果里）。只读现有评估的 `results`、`relative_status`、`relative_group_ids` 和 `limitations`，不改 `evaluation.py` 的算法（`relative_group_ids` 里的编号带 `group:` 前缀，比对时照 `results` 里的 `id`）：
   - **还看不出来**：数据没凑够的组（不到最少加购次数 20，订单轮是不到最少订单数），带还差多少次加购或多少单。卡片标签是“第 N 轮还看不出来”。
@@ -183,6 +184,8 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 - 传报表的页面：某个问题的 `field == "adds_to_cart"` 时，给“导出时加上加购这一列”的提示。
 - `row_attribution_mismatch` 的参数 `expected`、`found` 是直接显示的字（Meta 的写法；认不出 Meta 的写法时是归因代码），不是翻译键。同一行可能重复报，显示时合并。
 - 加购轮的进行中页面不显示 `target_cost`、`min_purchases`、`remaining_purchases`（它们的意思是按订单算的）。“还差 N 次加购”需要后端补一小处，由 F3 负责：在现有的 `include_adds_to_cart` 开关下，每个比较对象多返回 `remaining_adds_to_cart`，顶层多返回 `min_adds_to_cart`；不加新接口。
+- F3/F4 生成广告包（`complete_marketing_test_start`）和取消（`cancel_marketing_test`）时都带上页面显示的那一轮的 `round_id`：梯子测试的下一轮也从修订号 1 开始，只凭 If-Match 分不出停在上一轮的标签页，带了 `round_id` 才会得到 `stale_round_revision`。梯子测试在广告包生成之前取消一轮，也就结束了这个测试（测试的修订号加 1，记 `marketing.ladder_ended`），和“先到这里”一样（L5 终审）。
+- F3 读钱和轮数用 `MarketingLadder.cap`，不读评估里的 `big_round_*`（梯子测试每一轮的评估仍按第 1 轮的上限写这几项）；分辨梯子测试用梯子自己的数据（`get_marketing_ladder` 是否 404 `marketing_ladder_not_found`），不看测试详情的 `comparison`（L5 终审）。
 - 读 `get_marketing_ladder` 时：订单轮按 `goal` 写“达标 / 没达标”，`outcome` 只说分没分开；`not_yet` 的组 `remaining` 为 0 时按 `reason_codes` 写原因，不写“还差 0 次”；`current` 为假，或者过了出结果的日期还没有评估时，给“重新评估”（`evaluate_marketing_round`），不要只剩“先到这里”（L4 终审）。
 
 **F4 下一轮。**
@@ -1934,13 +1937,13 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 
 **这一块定下的：**
 - **代码放在哪。** 开轮、提高上限、先到这里放在新模块 `ladder_rounds.py`，它在模块顶上 import `ad_test_plans`、`ad_tests`、`ideas`、`ideas_qc`、`ladder`、`workflow`。`ladder.py` 仍只放规则和读模型，照 L4 在函数里面才 import `workflow` 等模块。`workflow.close`、`workflow.freeze` 在函数里面 import `ladder`。
-- **下一轮问什么。** 只问 `kind`、这一轮的预算、天数（至少 7 天）、开始日期（默认明天）；`kind == "elements"` 时还问换哪种元素（`"scene" | "person" | "headline"`）。其余都照第 1 轮冻结的方案和轮次：受众、落地页、优惠、版位、币种、广告账户时区。目标每单成本取 `ladder_json["target_cost"]`，判法照 `ladder.round_rules`（E5）。
+- **下一轮问什么。** 只问 `kind`、这一轮的预算、天数（至少 7 天）、开始日期（默认明天）；`kind == "elements"` 时还问换哪种元素（`"scene" | "person" | "headline"`）；`kind == "new_claims"` 时可以加回以前比过的主张（`claim_ids`，L5 终审）。其余都照第 1 轮冻结的方案和轮次：受众、落地页、优惠、版位、币种、广告账户时区。目标每单成本取 `ladder_json["target_cost"]`，判法照 `ladder.round_rules`（E5）。
 - **能不能开**（报价的 `unavailable_reason`，按这个顺序取第一个）：
   1. `ladder_ended`：最近一轮已经关了（测试结束了）。
   2. `round_not_evaluated`：最近一轮没有当前的、成熟的评估（没评估、没成熟、或评估之后又传了报表）。
   3. `step_not_available`：`kind` 不在 `next_steps` 里。例如没有赢家时比讲法、比讲法之后换新主张、比主张之后比元素。
   4. `ideas_not_ready`：来源的广告想法不在了或没准备好。
-  5. `no_new_claims`：换新主张重测，但没有一个“还没进过这个测试任何一轮”、有通过图的主张。
+  5. `no_new_claims`：换新主张重测，但没有一个“还没进过这个测试任何一轮”、有通过图的主张，也没有加回来的主张。
   6. `ads_not_passed`：要带进这一轮的图有的已经不是通过（前两名再比一轮、比元素的原样），在 `not_passed` 里列出。
   7. `ads_not_exportable`（Review Focus 3）：在 `not_exportable` 里逐张列出和原因，页面指向“下载前核对”。不悄悄去掉。
   8. `ladder_groups_too_few`：不到 2 组。
@@ -1959,6 +1962,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   - **换新主张重测**（`screen_angles`）：
     - 新主张：有通过图、并且没进过这个测试任何一轮比主张的主张；
     - 加上最近一轮 `top_two` 那两组的主张；
+    - 加上用户加回来的主张（`claim_ids`，设计 §5.5“输了的不带，用户可以自己加回来”，L5 终审）：每个都要是这个测试以前某一轮比主张里有的、还在广告想法里、现在有通过图的主张，否则报价和开始都拒绝 `ladder_claim_not_retestable`（409，`params.claim_ids` 是不能加回的那几个）；`claim_ids` 排好序算进报价的 hash；
     - 每个主张一组，组里是它全部通过的图。
   - 主张或组合已经从广告想法里删掉的图，导出状态是“需要重出”，由 `ads_not_exportable` 列出；分组和组名只用还在广告想法里的主张、讲法和组合。
 - **估钱**（E12）：
@@ -1971,7 +1975,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   - 报价写出 `estimated_cost` 和它从哪来（`estimate_source`：`"last_round"` 或 `"target"`）。
 - **上限**（E9）：
   - 新表 `marketing_test_cap_changes`，只追加。每次提高一条：`from_media_budget`、`media_budget`、`from_max_small_rounds`、`max_small_rounds`、`note`、`actor_id`、`created_at`。
-  - `ladder.limits` 取最新一条；没有记录时取第 1 轮快照方案的 `media_budget`、`rules.max_small_rounds`。
+  - `ladder.limits` 取最新一条：表的 `raised` 检查让每条都不低于前一条，所以按各条记录里最大的总预算和轮数取，不按 `created_at, id` 排序（同一时刻的两条按随机的编号排，先后不定；L5 终审）；没有记录时取第 1 轮快照方案的 `media_budget`、`rules.max_small_rounds`。
   - `ladder.cap`、下一轮的报价、`workflow.freeze`（只对梯子测试）都读 `limits`。`plan_first` 和第 2 步的测试照旧读第 1 轮。
   - 下一轮方案里的 `media_budget`、`rules.max_small_rounds` 写当时的上限。
   - 提高上限：两个数都不能比现在低（`cap_lowered`），至少一个要提高（`cap_not_raised`），总预算不能低于已经花掉的（`cap_below_spent`，参数是已花的钱）；测试结束了不能提（`ladder_ended`）。冻结的快照不改写。
@@ -1995,7 +1999,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 - **关上的那一轮写的话**（`close_json["note"]`），按方案的策略语言：
   - 开下一轮：`"Closed to start round {n}."` / `"开第 {n} 轮时关上这一轮。"`；
   - 先到这里，用户没写时：`"Stopped here."` / `"先到这里。"`。
-- **新错误代码**（两套文案都加 `error-<code>`）：`ladder_ended`、`round_not_evaluated`、`step_not_available`、`no_new_claims`、`ads_not_passed`、`ladder_groups_too_few`、`ladder_budget_short`、`ladder_rounds_used_up`、`ladder_round_quote_changed`、`cap_not_raised`、`cap_lowered`、`cap_below_spent`。写本文时这些代码都没用过。
+- **新错误代码**（两套文案都加 `error-<code>`）：`ladder_ended`、`round_not_evaluated`、`step_not_available`、`no_new_claims`、`ads_not_passed`、`ladder_groups_too_few`、`ladder_budget_short`、`ladder_rounds_used_up`、`ladder_round_quote_changed`、`cap_not_raised`、`cap_lowered`、`cap_below_spent`。写本文时这些代码都没用过。L5 终审又加了 `ladder_claim_not_retestable`（409）和 `ladder_claim_ids_invalid`（422 的字段错误）。
 - **Review Focus：** 3 在 Task 5.5、5.6；4 在 Task 5.6；5 在 Task 5.5、5.7。
 
 ### Task 5.1：报价和开始共用的几处（只整理，行为不变）
@@ -2202,7 +2206,7 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
   - `ladder.round_quote_hash(...) -> str`，版本字符串 `"marketing-ladder-round-quote-v1"`。
   - `ladder_rounds.quote(session, ctx, test, answers) -> dict`、`ladder_rounds.quoted(session, ctx, test, answers) -> tuple[dict, SimpleNamespace]`（`made` 有 `ideas_row`、`pairs`、`kept`、`plan`、`freeze`、`latest`）。
   - 合同：
-    - `MarketingLadderRoundAnswers`：`kind: Literal["expressions", "elements", "rerun_top_two", "new_claims"]`、`round_budget`（同 `MarketingLadderAnswers`）、`duration_days: int = Field(ge=7, le=90)`、`start_date: date | None = None`、`element: Literal["scene", "person", "headline"] | None = None`。`kind == "elements"` 时必须有 `element`，否则不能有（`model_validator`，422）。
+    - `MarketingLadderRoundAnswers`：`kind: Literal["expressions", "elements", "rerun_top_two", "new_claims"]`、`round_budget`（同 `MarketingLadderAnswers`）、`duration_days: int = Field(ge=7, le=90)`、`start_date: date | None = None`、`element: Literal["scene", "person", "headline"] | None = None`、`claim_ids: list[str] = Field(default_factory=list, max_length=12)`（加回来的主张；报价里是重复的查询参数，开始时在请求体里）。`kind == "elements"` 时必须有 `element`，否则不能有（`model_validator`，422，`ladder_element_invalid`）；`claim_ids` 只有 `kind == "new_claims"` 时能有（`model_validator`，422，`ladder_claim_ids_invalid`，L5 终审）。
     - `MarketingLadderRoundSubject`：`title`、`angle_id`、`expression_id: str | None`、`combination_ids`、`asset_version_ids`、`budget`、`expected: int`（加购轮、点击率轮是加购次数，订单轮是订单数）。
     - `MarketingLadderRoundQuote`：
       - `available`、`unavailable_reason`（“能不能开”的 14 个值之一，或 None）、`plan_error`；
