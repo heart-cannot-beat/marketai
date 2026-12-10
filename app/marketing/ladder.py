@@ -329,12 +329,23 @@ def evaluated(session, ctx, row):
     return evaluation, outcomes(evaluation.input_json, evaluation.result_json)
 
 
-def cap(session, ctx, test, rounds) -> dict:
-    """What the test may spend and how many rounds it may use, read from its first round's plan, and what is left."""
-    from .workflow import project_spend
+def limits(session, ctx, test, rounds) -> tuple[Decimal, int]:
+    """The test's total media budget and maximum number of rounds: its latest raise, else its first round's plan."""
+    from sqlalchemy import select
+    from .models import MarketingTestCapChangeRecord as Change
+    latest = session.scalars(select(Change).where(Change.workspace_id == ctx.workspace_id, Change.project_id == test.id)
+                             .order_by(Change.created_at.desc(), Change.id.desc()).limit(1)).first()
+    if latest is not None:
+        return Decimal(latest.media_budget), latest.max_small_rounds
     first = min(rounds, key=lambda r: r.ordinal).snapshot_json["plan"]
-    budget, spent = Decimal(first["media_budget"]), project_spend(session, ctx, rounds)
-    limit = first["rules"]["max_small_rounds"]
+    return Decimal(first["media_budget"]), first["rules"]["max_small_rounds"]
+
+
+def cap(session, ctx, test, rounds) -> dict:
+    """What the test may spend and how many rounds it may use (see ``limits``), and what is left."""
+    from .workflow import project_spend
+    budget, limit = limits(session, ctx, test, rounds)
+    spent = project_spend(session, ctx, rounds)
     return {"media_budget": money(budget), "max_small_rounds": limit, "spent": money(spent),
             "remaining_budget": money(max(Decimal(0), budget - spent)), "rounds_used": len(rounds),
             "remaining_rounds": max(0, limit - len(rounds))}

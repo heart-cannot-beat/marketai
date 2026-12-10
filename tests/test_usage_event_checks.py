@@ -64,9 +64,9 @@ ROOT = Path(__file__).resolve().parents[1]
 REVISION, DOWN_REVISION = "zzk145a1b2c3", "zzj113a1b2c3"
 #: The current head: zzl148a1b2c3 (#148), zzm189a1b2c3 (#189), zzn193a1b2c3 (#193), zzo197a1b2c3 (#197),
 #: zzp198a1b2c3 (#198), zzq200a1b2c3 (#200), zzr233a1b2c3 (#233), zzs241a1b2c3 (#241), zzt247a1b2c3 (#247),
-#: zzu253a1b2c3 (#253), zzv254a1b2c3 (#254), zzv252a1b2c3 (#252), zzw250a1b2c3 (#250), zzx315a1b2c3 (#315) and zzy318a1b2c3 (#318) follow the checks and leave
+#: zzu253a1b2c3 (#253), zzv254a1b2c3 (#254), zzv252a1b2c3 (#252), zzw250a1b2c3 (#250), zzx315a1b2c3 (#315), zzy318a1b2c3 (#318) and zzz320a1b2c3 (#320) follow the checks and leave
 #: usage_events alone.
-HEAD = "zzy318a1b2c3"
+HEAD = "zzz320a1b2c3"
 WORKSPACE = "ws_usage_checks"
 CTX = TenantContext(workspace_id=WORKSPACE, role="owner", initiator_id="owner_c",
                     request_id="req-checks", trace_id="trace-checks")

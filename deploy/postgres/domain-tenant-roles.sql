@@ -882,6 +882,12 @@ BEGIN
     EXECUTE 'GRANT SELECT, INSERT ON public.marketing_ad_qc_marks TO marketai_domain_api';
     EXECUTE 'GRANT SELECT ON public.marketing_ad_qc_marks TO marketai_domain_worker, marketai_domain_readonly';
   END IF;
+  -- Test cap changes (#320), append-only. The API records a raise of a ladder test's budget and round cap and
+  -- reads them when it freezes a round; the Worker and readonly read them. Nobody updates or deletes a row.
+  IF to_regclass('public.marketing_test_cap_changes') IS NOT NULL THEN
+    EXECUTE 'GRANT SELECT, INSERT ON public.marketing_test_cap_changes TO marketai_domain_api';
+    EXECUTE 'GRANT SELECT ON public.marketing_test_cap_changes TO marketai_domain_worker, marketai_domain_readonly';
+  END IF;
   -- The Worker admits a first batch's next step once the current one finished (#193): the product
   -- draft and its ideas after the reading, a planning call, the image drafts, previews and runs, each
   -- with its own reservation in the same transaction. Before #193 only the API admitted paid work.

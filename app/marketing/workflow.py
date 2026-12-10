@@ -146,11 +146,16 @@ def freeze(session, ctx, project, revision, body):
     cap = rounds[0].snapshot_json["plan"] if rounds else plan
     if cap['currency'] != plan['currency']:
         raise MarketingError('big_round_currency_changed', '同一大轮的媒体预算币种不能改变；新币种请新建测试。', 409)
-    if len(rounds) >= cap["rules"]["max_small_rounds"] or project_spend(session, ctx, rounds) >= Decimal(cap["media_budget"]):
+    from . import ladder
+    if rounds and ladder.is_ladder(project):
+        budget, max_rounds = ladder.limits(session, ctx, project, rounds)
+    else:
+        budget, max_rounds = Decimal(cap["media_budget"]), cap["rules"]["max_small_rounds"]
+    if len(rounds) >= max_rounds or project_spend(session, ctx, rounds) >= budget:
         raise MarketingError("big_round_limit", "已达到大轮预算或小轮次数上限；请结束并总结。", 409)
     if (body.end_date - body.start_date).days + 1 != plan["duration_days"]:
         raise MarketingError("duration_mismatch", "投放日期必须与已确认方案的周期一致。")
-    remaining = Decimal(cap["media_budget"]) - project_spend(session, ctx, rounds)
+    remaining = budget - project_spend(session, ctx, rounds)
     if Decimal(plan["small_round_budget"]) > remaining:
         raise MarketingError("big_round_budget", "本轮预算超过大轮剩余额度。")
     row = Round(id=new_id("mround"), workspace_id=ctx.workspace_id, project_id=project.id,
