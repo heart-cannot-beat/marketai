@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-07-test-ladder-design.md`](../specs/2026-12-07-test-ladder-design.md)（上位设计：[新开头设计](../specs/2026-11-16-ads-first-opening-design.md)、[第 2 步设计](../specs/2026-11-21-ads-first-step-2-take-to-test-design.md)、ADR 0018、ADR 0019）
 
-**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L6 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
+**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L7 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
 
 ## Global Constraints
 
@@ -124,7 +124,7 @@
 - **E11 下一轮的出图**（L6、L7、F4）：
   - 页面依次调用现有的付费接口，每次调用由 API 受理、各自预留；按钮上的最高费用取 `get_marketing_ladder_generation_quote`，是这几次调用的上限之和。
   - L6：追加讲法接受 `count`（1–3）和 `executions`（2）。已有的讲法补第 2 张，用现有的“原样再出一张”。L6 细化：`executions` 只进起草的输入和提示词，不写进组合；第 2 张图是同一个组合的又一张广告；梯子上每种讲法 2 张是 `ladder.IMAGES_PER_WAY`（见 L6 一节）。
-  - L7：追加 `{"kind": "element_versions", "claim_id", "expression_id", "element": "scene" | "person" | "headline", "count": 2}`，写出新的组合：`elements = {element: 值}`；换标题的版本连 `headline` 一起改，事实规则照旧。出图准备 `prepare_marketing_ideas_generation` 接受 `base_asset_version_ids`，拿原样的图作参考。
+  - L7：追加 `{"kind": "element_versions", "claim_id", "expression_id", "element": "scene" | "person" | "headline", "count": 2}`，写出新的组合：`elements = {element: 值}`；换标题的版本连 `headline` 一起改，事实规则照旧。出图准备 `prepare_marketing_ideas_generation` 接受 `base_asset_version_ids`，拿原样的图作参考。L7 细化：主张仍用 `angle_id`；模型只写变的部分，不变的从原样逐字抄；标题版本的 `elements["headline"]` 是英文的版本名，新标题在 `headline`；每个版本从每张原样图各出一张，草稿存在新表 `marketing_element_drafts`（见 L7 一节）。
 - **E12 估算**（L3、L5）：
   - 加购轮每组 = 20 × 估计的加购成本；订单轮每组 = 20 × 目标每单成本。
   - 第 1 轮之前，估计的加购成本 = 目标每单成本 ÷ 4，常数是 `ladder.ADDS_PER_ORDER = 4`。
@@ -2772,4 +2772,356 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
   ```bash
   git add tests/test_marketing_ladder_generation.py app
   git commit -m "一层一层往下测：从出图报价走到比讲法的一轮，每种讲法两张图"
+  ```
+
+## L7：后端：比元素的版本
+
+比讲法有了赢家以后，比元素之前要先出版本：赢的那种讲法不变，用户选一种元素（场景、人物、标题），一次写 2 个新版本，每个版本从原样的每张图各改一次，所以每组也是 2 张（设计 §5.7）。按钮上写“最多 $X”。这一块做三件事：追加入口多一种 `element_versions`；出图准备 `prepare_marketing_ideas_generation` 接受 `base_asset_version_ids`，拿原样的图作参考出版本的图；L6 的出图报价加 `kind=elements`。出图本身仍不新加命令：页面（F4）依次调用现有的付费接口，每次调用由 API 受理、各自预留。
+
+**这一块定下的：**
+1. **追加入口。** `IdeasAddition.kind` 多一种 `"element_versions"`。主张仍用 `angle_id`（E11 写的 `claim_id` 就是它），另加 `expression_id`、`element`（`"scene" | "person" | "headline"`）；`count` 1–3，页面用 2。**原样**是这种讲法在广告想法里的第一个组合：版本都追加在它后面，和 L6 补图用的组合相同。
+2. **模型只写变的部分，不变的由服务端从原样逐字抄。**
+   - 换场景、换人物：模型写 `value`（英文，换成什么）、`visual_brief`、`image_brief`、`checks`；`headline`、`body_copy` 从原样抄，所以一字不改是构造出来的，不靠检查。
+   - 换标题：模型写 `value`（英文，这句新标题讲什么，作版本名）和 `headline`（广告语言的新标题）；`body_copy`、`visual_brief`、`image_brief`、`checks` 从原样抄。新标题照旧过事实规则（没有出处的说法拒收）。
+   - 新组合的 `elements = {element: value}`，只有这一个键。L5 的 `element_items` 靠它认版本；只有一个键，换过场景的版本在比人物时不会被当成人物版本。`elements` 的值照旧是英文（`english_brief_matches`），所以标题版本的版本名是英文说明，新标题本身在 `headline`。
+3. **版本的图拿原样的图作参考。** 用现有的原图修改：草稿的 `source_asset_version_id` 是一张原样图，出图时它是 reference image 1。一张原样图出一张：每个版本从原样的每张图各改一次。结果在资产上是那张原样图所在资产的新版本（素材库里排在原样图的版本历史里）；广告想法按出图意图里的组合认广告，所以它是版本组合的广告，`origin` 是 `generated`。
+4. **每个（版本组合，原样图）一份草稿，存在新表 `marketing_element_drafts`**（迁移 `zzza321a1b2c3`）。现有的 `marketing_generation_links` 一个修订号、一个组合只能有一份草稿。不带 `base_asset_version_ids` 时，`prepare_marketing_ideas_generation` 一字不变。
+5. **回应不加字段。** 带原样图准备时，`drafts` 按“广告想法里版本组合的顺序 × 请求里原样图的顺序”列出，同一个 `combination_id` 出现几次；每份草稿是哪张原样图，看生成草稿接口已有的 `source_asset_version_id`。
+6. **比元素的出图报价**在 L6 的合同上加字段：`expression_id`、`element`、`base_asset_version_ids`、`versions`，起草这一步叫 `element_versions`。L6 的报价还没有页面用、也没上线，E13 本来就写了 `kind=expressions|elements`；比讲法的回应里这几项是空的。
+7. **演示（mock）的局限。** mock 的图只由提示词决定，同一份版本草稿再提交一次，出来的图和上一张一模一样，会被复用成同一张图，不多出一张广告。真实出图没有这个问题。测试不在 mock 里补出被打回的版本图，只测报价说出缺的是哪张原样图的图。
+
+**Files:**
+- Create：
+  - `migrations/versions/zzza321a1b2c3_marketing_element_drafts.py`；
+  - `tests/test_marketing_element_versions.py`。
+- Modify：
+  - `app/marketing/ideas_contracts.py`：`IdeasAddition`、`IdeasCallAddition`、`PrepareIdeasGeneration`，新合同 `ElementVersion`、`HeadlineVersion`、`ElementVersionsAddition`、`HeadlineVersionsAddition`、`ElementVersionsResult`；
+  - `app/marketing/ideas.py`：`start_addition`、`_addition_repair`、`added_ideas`、`example_addition`、`generation_drafts`、`pending_ads`，新函数 `element_prompt`、`element_selection_intent`；
+  - `app/marketing/planner.py`：`addition_prompt`、`planner_addition_schema`；
+  - `app/marketing/models.py`：`MarketingElementDraftRecord`；
+  - `app/marketing/ideas_api.py`：准备出图把 `base_asset_version_ids` 传下去；
+  - `app/generation/selection.py`：带原样图的草稿在预览时的出图意图；
+  - `app/marketing/ladder_generation.py`、`app/marketing/ad_tests_contracts.py`：比元素的报价；
+  - `deploy/postgres/domain-tenant-roles.sql`、`tests/test_postgres_rls.py`；
+  - 两套文案；重新生成 OpenAPI 和网页的生成文件；网页按生成类型的需要补调用处。
+- Test：`tests/test_marketing_ideas_revisions.py`（追加）、`tests/test_marketing_element_versions.py`（新建）、`tests/test_marketing_ladder_generation.py`（追加）。
+- 一个迁移；接口数不变，仍是 292。
+
+**Interfaces:**
+- Consumes：
+  - L6：`IdeasAddition.count`、`ideas.first_batch_running`、`ladder_generation.quote` 和它的 `unchecked`、`answer`，`first_batch.planning_maximum`、`image_choice`、`image_unit`、`check_unit`、`money`，`selection.check_guardrail`；夹具 `ExpressionsImages.make_expression_images`、`GenerationFixtures`。
+  - L5：`ladder.latest`（`rows`、`row`、`read`、`current`、`view`）、`ladder.next_steps`、`ladder_rounds.winning_ways`、`frozen_images`、`element_items`、`present`；夹具 `NextRoundFixtures`（`started`、`today`、`play`、`elements_ladder`）。
+  - 新开头：`ideas.ideas_intent`、`_current_intent`、`_prompt`、`assert_photos_usable`、`project_ads`、`intent_of`，`ideas_revisions._ad`、`_uploaded`，`feedback.REVISION` 的写法，`app.generation.image_inputs.source_image`，`product_references.for_ideas`、`REFERENCE_BRIEF`，`brand_kits.brief_lines(..., logo_supplied=False, logo_in_source=True)`。
+- Produces（F4、Z 用这些名字）：
+  - `IdeasAddition.kind` 加 `"element_versions"`；`IdeasAddition.expression_id: Identifier | None = None`、`element: Literal["scene", "person", "headline"] | None = None`；
+  - 合同：
+    - `ElementVersion(value, visual_brief, image_brief, checks)`；
+    - `HeadlineVersion(value, headline)`；
+    - `ElementVersionsAddition(versions: list[ElementVersion] 1–3)`、`HeadlineVersionsAddition(versions: list[HeadlineVersion] 1–3)`；
+    - `ElementVersionsResult(combinations: list[CreativeCombination] 1–3)`；
+  - `PrepareIdeasGeneration.base_asset_version_ids: list[str] = Field(default_factory=list, max_length=4)`；
+  - `ideas.generation_drafts(..., base_asset_version_ids=())`、`ideas.element_prompt(...)`、`ideas.element_selection_intent(session, ctx, project, link, draft) -> dict`、`ideas.pending_ads(session, ctx, row, *, with_source=False)`；
+  - 表和模型 `marketing_element_drafts` / `MarketingElementDraftRecord`；
+  - 报价：`MarketingLadderGenerationAnswers.kind` 加 `"elements"`、`element`；`MarketingLadderGenerationStep.step` 加 `"element_versions"`；新合同 `MarketingLadderElementVersionImages(combination_id, value, images, missing, missing_from)`；`MarketingLadderGenerationQuote` 加 `expression_id`、`element`、`base_asset_version_ids`、`versions`；
+  - 夹具 `ElementVersionsImages.make_element_versions(test_id, element="scene", count=2, mode="mock") -> dict`。
+
+### Task 7.1：追加元素版本（`element_versions`）
+
+**Files:** 改 `app/marketing/ideas_contracts.py`、`ideas.py`、`planner.py`、两套文案；测试 `tests/test_marketing_ideas_revisions.py`；重新生成。
+**Interfaces:**
+- 产出：上面 `IdeasAddition` 的新字段和五个新合同；`IdeasCallAddition.kind` 加 `"element_versions"`。
+- 规则：
+  - 合同的校验器（`IdeasAddition.target` 一处）：
+    - `element_versions` 要同时有 `angle_id`、`expression_id`、`element`；别的种类带了 `expression_id` 或 `element`，或者 `element_versions` 缺其中一个，是 422，字段错误类型 `ideas_addition_element`（`PydanticCustomError`）；
+    - 追加主张、追加讲法原来的规则不变（`ideas_addition_target`）；
+    - `count` 不是 1 只给 `expression` 和 `element_versions`，`executions` 不是 1 只给 `expression`，否则 `ideas_addition_count`。
+  - `start_addition`（`element_versions`），依次：
+    - `ideas_not_ready`；`first_batch_running`；
+    - 主张不在是 404 `angle_not_found`；讲法不是这个主张的是 404 `expression_not_found`；
+    - `len(doc.combinations) + count > MAX_COMBINATIONS` 是 409 `ideas_full`；
+    - 然后和今天一样（报价 hash、输入大小、`service.advance`、`service.admit_call`：一次起草调用、一份预留）。
+    - 冻结的 `addition` 是 `{kind, angle_id, expression_id, element, combination_id（原样）, count, note, guiding_answers}`；新种类总是带 `count`。
+  - `_addition_repair` 按 `(kind, angle_id, expression_id, element)` 找上一次被拒的追加；别的种类后两个都是 None，匹配和今天一样。
+  - `addition_prompt` 的 `element_versions` 一支用自己的一段说明（今天那段“组合引用这次追加的角度和表达……”对它不适用），写明：原样组合的 id、换哪一种元素、写几个版本；`value` 用英文；几个版本的 `value` 彼此不同，也不同于原样的 `elements[element]`（有的话）。
+    - 换场景、换人物：`visual_brief`、`image_brief` 照原样写，只改这个元素。
+    - 换标题：每句新标题用广告语言，只说这个主张和 understanding 里有的事实，彼此不同，也不同于原样的标题。
+    - 别的种类的提示词一字不变（L6 的 `test_one_way_is_asked_exactly_as_before` 不改、照样通过）。
+  - `planner_addition_schema("element_versions", count, element)`：`element == "headline"` 是 `HeadlineVersionsAddition` 的 schema，否则 `ElementVersionsAddition` 的。
+  - `added_ideas`（`element_versions`）：
+    - 按 `element` 校验成两种合同之一，校验错误照今天记成 `planner_output_invalid`；
+    - 版本数不等于 `count`：`ideas_addition_count_mismatch`，字段 `versions`；
+    - `value` 归一化（不分大小写、合并空白）以后彼此相同，或者等于原样的 `elements.get(element)`：`element_versions_not_distinct`，字段 `versions.{i}.value`；新标题同样比较，字段 `versions.{i}.headline`；
+    - 新标题不是广告语言的文字：`copy_language_mismatch`，字段 `versions.{i}.headline`；
+    - 拼出每个新组合（`angle_id`、`expression_id` 是原样的，`elements = {element: value}`，其余照第 2 条），不过 `english_brief_matches` 是 `image_brief_language_mismatch`，字段 `versions.{i}`；
+    - `_refuse_unsourced` 查每个新组合说的话（`_said_by_combination(combo, f"versions.{i}")`）；
+    - id 用 `_fresh(f"c{stem}_", used)`，追加到 `combinations` 末尾，`Ideas.model_validate` 不过是 `ideas_full`；
+    - 返回 `ElementVersionsResult(combinations=新组合)`。
+  - 演示的 `example_addition`（`element_versions`）：
+    - `value` 取每种元素固定的英文列表的前 `count` 个，和原样的值不同；
+    - 换标题：新标题是原样标题后面加版本号（保持广告语言的文字）；
+    - 换场景、换人物：`visual_brief` 是原样的加一句英文“只把这个元素换成 value”，`image_brief`、`checks` 抄原样。
+  - `IdeasCallAddition.kind` 加 `"element_versions"`：读广告想法时，这次调用照常显示是哪种追加、哪个主张。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ideas_revisions.py` 新类 `ElementVersionsTests(RevisionFixtures)`；原样用 `a1` 的第一种讲法和它的组合 `c1_1`）
+  - `test_two_scene_versions_keep_the_words`（mock）：
+    - 追加 `element_versions`、`scene`、`count=2`：202，一次起草调用；
+    - 做完以后多 2 个组合：`angle_id`、`expression_id` 是原样的；`elements` 正好是 `{"scene": …}` 一个键；`headline`、`body_copy` 和原样逐字相同；两个 `value` 不同；
+    - 已有的广告状态和内容不变；修订号加 2。
+  - `test_two_headline_versions_change_only_the_headline`：`headline`、`count=2`：
+    - 新标题彼此不同，也不同于原样，是广告语言的文字；
+    - `body_copy`、`visual_brief`、`image_brief`、`checks` 和原样相同；`elements == {"headline": value}`。
+  - `test_a_headline_version_with_an_unsourced_claim_is_refused`：`patch("app.marketing.ideas.example_addition")` 让一句新标题用到 understanding 里没有出处的说法：调用失败，`planner_output_invalid`，`validation_errors[0]` 的 `type` 是 `unsourced_claim_used`，`loc == ["versions", "0", "headline"]`；广告想法没变。
+  - `test_versions_that_repeat_a_value_are_refused`：两个版本同一个 `value`：`element_versions_not_distinct`，`loc == ["versions", "1", "value"]`。
+  - `test_a_draft_with_the_wrong_number_of_versions_is_refused`：要 2 个、写 1 个：`ideas_addition_count_mismatch`。
+  - `test_the_prompt_names_the_original_and_the_element`：`scene`、`count=2` 的提示词写出原样组合的 id、场景和 2 个；schema 没有 `headline`。`headline` 的 schema 有 `headline`，没有 `visual_brief`。
+  - `test_element_versions_need_their_targets`：
+    - 缺 `expression_id` 或 `element`、追加主张带 `element`、追加讲法带 `element`，都是 422 `ideas_addition_element`；
+    - `element_versions` 带 `executions=2` 是 422 `ideas_addition_count`；`count=4`、`element="promo"` 是 422；
+    - 不是这个主张的讲法是 404 `expression_not_found`；
+    - 组合已有 29 个时 `count=2` 是 409 `ideas_full`；
+    - 每条都没有起草调用。
+  - `test_versions_are_quoted_and_reserved_once`（BYOK，照 L6 的 `test_two_ways_are_quoted_and_reserved_once`）：一份预留，上限是 `paid.maximum_cost`。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ideas_revisions.py -k ElementVersions -v`
+  Expected: FAIL；新种类是 422（`literal_error`）
+
+- [ ] **Step 3: 实现**
+  - 合同、`start_addition`、`_addition_repair`、`added_ideas`、`addition_prompt`、`planner_addition_schema`、`example_addition`，照上面的规则。
+  - 两套文案加 `error-ideas_addition_element`、`error-expression_not_found`、`error-element_versions_not_distinct`。
+  - 重新生成 OpenAPI 和网页的生成文件。生成的请求类型如果把新字段变成必填，在网页的调用处明写 `null`（和 L6 明写 `count: 1, executions: 1` 一样），不用类型断言。
+
+- [ ] **Step 4: 跑测试**
+
+  Run:
+  - `python -m pytest tests/test_marketing_ideas_revisions.py tests/test_marketing_expression_distinctness.py tests/test_marketing_ideas_planning.py -q`
+  - `python scripts/generate_openapi.py --check`
+  - `make web-verify`
+
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_ideas_revisions.py
+  git commit -m "一层一层往下测：追加元素版本——只换场景、人物或标题，不变的从原样抄"
+  ```
+
+### Task 7.2：拿原样的图出版本的图（`base_asset_version_ids`）
+
+**Files:** 新建迁移 `zzza321a1b2c3_marketing_element_drafts.py`、`tests/test_marketing_element_versions.py`；改 `app/marketing/models.py`、`ideas_contracts.py`、`ideas.py`、`ideas_api.py`、`app/generation/selection.py`、`deploy/postgres/domain-tenant-roles.sql`、`tests/test_postgres_rls.py`、两套文案；重新生成。
+**Interfaces:**
+- 产出：表 `marketing_element_drafts`、`PrepareIdeasGeneration.base_asset_version_ids`、`ideas.generation_drafts(..., base_asset_version_ids=())`、`element_prompt`、`element_selection_intent`。
+- 规则：
+  - **表**（照 `zzz320a1b2c3` 的写法：RLS、`tenant_isolation`、三种角色授权）：
+    - 列：`id`、`workspace_id`、`project_id`、`plan_revision`、`combination_id`、`base_asset_version_id`、`draft_id`、`created_at`；
+    - 唯一约束 `uq_marketing_element_draft (workspace_id, project_id, plan_revision, combination_id, base_asset_version_id)`；
+    - 外键照 `marketing_generation_links`：项目、草稿，都是 RESTRICT。
+  - **合同**：`base_asset_version_ids` 每个 1–64 个字符，最多 4 个；有重复是 422 `ideas_bases_invalid`。
+  - **`generation_drafts`**：
+    - 不带原样图：一字不变，不写新表。
+    - 带原样图，在今天的前置检查和模型检查之后：
+      1. 每张原样图都要是这些广告想法的广告，否则 404 `ad_not_found`；
+      2. 上传的图是 409 `external_creative_not_regenerable`；
+      3. 出图方式和这次的供应商对不上（mock 对 mock，其余对 BYOK）是 `feedback_provider_invalid`；
+      4. 几张原样图要是同一个组合、这个组合还在广告想法里，否则 409 `ideas_bases_invalid`；
+      5. 每张都过 `source_image`（`edit_source_unavailable`）。
+    - 版本组合：原样组合的主张和讲法下，别的组合，按广告想法里的顺序；一个都没有是 409 `element_versions_missing`。
+    - 每个版本组合 × 每张原样图（请求里的顺序）：
+      - 新表里已有这一份：和今天的出图链接一样处理——别的设置是 `ideas_drafts_already_prepared`；模型已下线就改草稿，并记 `marketing.ideas_draft_model_replaced`，带上 `base_asset_version_id`；
+      - 没有就新建草稿：
+        - `regeneration_intent="edit_prompt"`、`source_asset_version_id=原样图`、`source_recipe_identity=原样图的 recipe_hash`；
+        - 选择器：`prompt`（`element_prompt`）、`prompt_policy = ELEMENT_PROMPT_POLICY = "ideas-element-version-v1"`、`marketing_intent = ideas_intent(row, 版本组合)`、`product_references = for_ideas(...)`、`reference_actor_id`；
+        - 不带 `brand_logo`（原样图已经有标志）；
+        - 写一行新表。
+    - 返回的顺序照第 5 条决定。
+  - **`element_prompt(combo, intent, kit, *, references)`**：
+    - 开头一段 `ELEMENT_REVISION[element]`（`element` 是版本组合 `elements` 唯一的键），三种的意思：
+      - 场景：改原图（reference image 1），只把场景（背景）换成 Elements 里写的；产品、人物、版式、标题和正文照原样。
+      - 人物：只把人物换成 Elements 里写的；产品、场景、版式、标题和正文照原样。
+      - 标题：只把标题文字换成下面的标题；画面、版式和正文照原样。
+    - 然后是 `service.image_brief(combo, intent, brand=brief_lines(kit, logo_supplied=False, logo_in_source=True), only_copy_text=True)`，有产品照片时再加 `REFERENCE_BRIEF`；
+    - 超过 `MAX_PROMPT_LENGTH` 是 `ad_brief_too_long`。
+  - **预览**（`selection.py`）：草稿没有出图链接时查新表。找到、项目是 `ads_first`，就用 `ideas.element_selection_intent`，依次检查：
+    - 产品相同、`draft.source_asset_version_id == 这一行的原样图`、存的意图的组合 id 是这一行的组合，否则 `ideas_changed`；
+    - 内容仍和广告想法相同（`_current_intent`）；
+    - 原样图仍是这些广告想法的广告，否则 `ideas_changed`；
+    - 提示词等于 `element_prompt` 写出来的，否则 `ideas_prompt_changed`；
+    - 照片可用（`assert_photos_usable`）。
+    - 返回当前的意图。之后的提交、执行沿用今天的检查（`check_intent`、原图的 `check_source`）。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_element_versions.py`，类 `ElementDraftTests(RevisionFixtures)`；夹具：`with_versions(project, element, count=2)` 追加版本并跑完；`bases(project)` 给原样组合出两张图——出一张，再原样出一张）
+  - `test_no_bases_prepares_exactly_as_before`：不带原样图准备，草稿列表和今天一样，新表没有行。
+  - `test_one_draft_per_version_and_original_picture`：
+    - 2 个场景版本、原样图 `[b1, b2]`：4 份草稿，顺序是 (v1, b1)、(v1, b2)、(v2, b1)、(v2, b2)；
+    - 每份草稿的 `source_asset_version_id` 是它的原样图，`regeneration_intent == "edit_prompt"`；
+    - 提示词以场景那段开头，含版本的 `elements`；
+    - 再准备一次得到同样的草稿。
+  - `test_a_version_picture_is_an_ad_of_the_version`（mock）：
+    - 提交 (v1, b1) 并跑完：多一张广告，`combination_id == v1`（不是原样组合），`origin == "generated"`；
+    - 它的出图意图里的标题和正文与原样相同；
+    - 配方冻结的 `source_image.asset_version_id == b1`。
+  - `test_a_headline_version_is_checked_against_its_headline`：标题版本的图开检查，检查调用的输入里这张图的标题是新标题，不是原样的。
+  - `test_bases_must_be_pictures_of_one_way`：
+    - 不是广告的编号、另一个工作区的图：404 `ad_not_found`；
+    - 两个组合的图：409 `ideas_bases_invalid`；重复：422 `ideas_bases_invalid`；
+    - 还没有版本：409 `element_versions_missing`；
+    - 上传的图：409 `external_creative_not_regenerable`；
+    - mock 的图配 `openai`：`feedback_provider_invalid`；
+    - 每条新表都没有行。
+  - `test_other_settings_are_refused_like_any_draft`：同一修订号换模型准备，是 409 `ideas_drafts_already_prepared`。
+  - `test_a_changed_prompt_is_refused_at_preview`：改过草稿的提示词再预览，是 `ideas_prompt_changed`。
+  - `test_another_workspace_cannot_prepare_on_these_pictures`：另一个工作区用这些编号准备自己的广告想法，404，不写任何东西。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_element_versions.py -v`
+  Expected: FAIL；`base_asset_version_ids` 是 422 `extra_forbidden`
+
+- [ ] **Step 3: 实现**
+  - 迁移、模型、RLS 和角色（`deploy/postgres/domain-tenant-roles.sql`），在 `tests/test_postgres_rls.py` 里登记新表。
+  - 合同、`generation_drafts`、`element_prompt`、`element_selection_intent`、`selection.py`、`ideas_api.py`。
+  - 两套文案加 `error-ideas_bases_invalid`、`error-element_versions_missing`（其余代码已有文案；文案测试会指出缺的）。
+  - 重新生成；网页调用处照 Task 7.1 的做法补。
+
+- [ ] **Step 4: 跑测试**
+
+  Run:
+  - `python -m pytest tests/test_marketing_element_versions.py tests/test_marketing_ideas_generation*.py tests/test_marketing_ideas_revisions.py tests/test_postgres_rls.py -q`（按实际的文件名）
+  - `python scripts/generate_openapi.py --check`
+  - `alembic upgrade head` 之后 `alembic check`
+  - `make web-verify`
+
+  Expected: PASS；退出码 0；`No new upgrade operations detected`
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts deploy migrations web tests
+  git commit -m "一层一层往下测：拿原样的图出版本的图，每个版本每张原样图一份草稿"
+  ```
+
+### Task 7.3：比元素出图的报价（`kind=elements`）
+
+**Files:** 改 `app/marketing/ladder_generation.py`、`ad_tests_contracts.py`、`ideas.py`（`pending_ads`）；重新生成；`web/__tests__/domain-client/gateway.spec.ts` 那一条带上 `element`。测试 `tests/test_marketing_ladder_generation.py`。
+**Interfaces:**
+- 产出：
+  - `MarketingLadderGenerationAnswers.kind: Literal["expressions", "elements"]`、`element: LadderElement | None = None`：比元素必须选、别的不能选，否则 422 `ladder_element_invalid`（L5 已有的类型和文案）；
+  - `MarketingLadderGenerationStep.step` 加 `"element_versions"`；
+  - `MarketingLadderElementVersionImages`：`combination_id`、`value`、`images: int`、`missing: int`、`missing_from: list[str]`；
+  - `MarketingLadderGenerationQuote` 加 `expression_id: str | None = None`、`element: LadderElement | None = None`、`base_asset_version_ids: list[str] = []`、`versions: list[MarketingLadderElementVersionImages] = []`；
+  - `ideas.pending_ads(..., with_source=True)`：排队、在跑的每一项多一个 `source_asset_version_id`（配方的 `selection.source_image.asset_version_id`，没有就是 None）；默认的输出不变。
+- 规则（`kind == "elements"`）：
+  - 1–3 和 L6 相同，第 3 条看的是 `"elements"` 在不在 `next_steps` 里。
+  - **原样**：
+    - `ladder_rounds.winning_ways(session, ctx, now.rows)` 赢的那一组，按它冻结时的组合，取那一轮挂进去的图（`frozen_images`），还在广告想法里的，顺序照冻结；
+    - `claim_id`、`expression_id` 是这一组第一个组合在那一轮冻结方案里的主张和讲法；
+    - `base_asset_version_ids` 就是这几张图；`images_each = len(base_asset_version_ids)`。
+  - **4 `ideas_not_ready`**：广告想法不在或没准备好、这个主张或讲法已不在、或者一张原样图都不在。
+  - 5 `first_batch_running`、6 `planning_in_progress` 照 L6。
+  - **7 `ideas_full`**：`count > 0` 而且 `len(doc.combinations) + count > MAX_COMBINATIONS`。
+  - **然后 `external_creative_not_regenerable`**：原样图里有上传的图。
+  - **`versions`**：
+    - 范围：这个主张和讲法下、不是原样组合、`elements` 里有这个元素的组合，按广告想法里的顺序（和 L5 `element_items` 认版本的规则相同）；
+    - `value`：它的 `elements[element]`；
+    - `images`：算得上的图，照 L6 `way_images` 的口径——这个投放方式下的广告、不要重出、没被打回，加上排队或在跑的；
+    - `missing_from`：没有一张算得上的图是由它出的原样图。已出的图看配方的 `source_image`，在出的看 `pending_ads(..., with_source=True)`；
+    - `missing = len(missing_from)`。
+  - **三步，总是三条**：
+    - `element_versions`：`count > 0` 时 1 次，单价 `planning_maximum`；
+    - `images`：`count × len(base_asset_version_ids) + Σ missing` 张，单价 `image_unit(image_choice(mode))`；
+    - `checks`：张数照 L6，是要出的图加上 `unchecked`。
+  - 价钱和付费检查照 L6，第 8 条起的顺序不变。
+  - 1–4 时 `versions`、`steps` 是空列表，`base_asset_version_ids` 是空列表（4 时能找到几张就列几张）。
+  - `kind == "expressions"`：和 L6 一样，新加的四项是 None 或空列表。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ladder_generation.py` 新类 `ElementsQuoteTests(GenerationFixtures, …)`；比讲法有赢家的梯子用 L5 的夹具，照 `test_marketing_ladder_rounds.py` 里比元素那几条的做法）
+  - `test_two_scene_versions_of_the_winning_way`（mock，`element=scene`，`count=2`）：
+    - `claim_id`、`expression_id` 是赢的那种讲法；`base_asset_version_ids` 是赢的那一组冻结的图；`images_each == 2`；
+    - `versions == []`；`steps` 依次是 `element_versions` 1、`images` 4、`checks` 4 加上没检查过的图；`maximum_cost == "0"`。
+  - `test_versions_and_the_pictures_they_lack`：
+    - 追加 2 个场景版本，只提交 (v1, b1)：v1 是 `images == 1`、`missing_from == [b2]`；v2 是 `images == 0`、`missing_from == [b1, b2]`；
+    - `count=0` 时 `images` 步是 3 张；
+    - 人物版本不在 `element=scene` 的列表里。
+  - `test_why_elements_are_not_available`：
+    - 比讲法没有赢家，或者最近一轮是比主张：`step_not_available`；
+    - 先到这里以后：`ladder_ended`；
+    - 组合已满：`ideas_full`；
+    - BYOK 没有出图价格：`price_unavailable`；
+    - 每条 `available` 都为假，`maximum_cost == "0"`。
+  - `test_the_byok_maximum_adds_up_each_call`（比元素）：单价和总数照 L6 那一条。
+  - `test_elements_need_an_element`：
+    - `kind=elements` 不带 `element`、`kind=expressions` 带 `element`：422 `ladder_element_invalid`；
+    - `element=promo`：422；
+    - L6 的 `GenerationQuoteAccessTests` 里“`kind=elements` 是 422”那一条，改成这几条。
+  - L6 比讲法的各条照样通过（回应里新加的四项是空的）。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder_generation.py -k ElementsQuote -v`
+  Expected: FAIL；`kind=elements` 是 422
+
+- [ ] **Step 3: 实现**：合同、`pending_ads(..., with_source=True)`、`ladder_generation.quote` 的比元素一支（共用 L6 的前几条和价钱的部分）；重新生成；`gateway.spec.ts` 那一条带上 `element`。
+
+- [ ] **Step 4: 跑测试**
+
+  Run:
+  - `python -m pytest tests/test_marketing_ladder_generation.py tests/test_marketing_ladder_rounds.py -q`
+  - `python scripts/generate_openapi.py --check`
+  - `make web-verify`
+
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_ladder_generation.py
+  git commit -m "一层一层往下测：比元素出图的报价——新版本、每个版本缺哪张原样图的图和检查"
+  ```
+
+### Task 7.4：从报价走到比元素的一轮
+
+**Files:** 测试 `tests/test_marketing_element_versions.py`；只在这些测试暴露问题时改生产代码。
+**Interfaces:**
+- 消费：Task 7.1–7.3 的全部；L5 的 `get_marketing_ladder_round_quote`、`start_marketing_ladder_round`、评估；第 2 步的 `answer_checks`、`package_test`。
+- 产出：夹具 `ElementVersionsImages.make_element_versions(test_id, element="scene", count=2, mode="mock") -> dict`，照 F4 会做的顺序走完一次：
+  1. 读比元素的报价；
+  2. 追加版本并跑完；
+  3. 在新的修订号上带原样图准备草稿；
+  4. 照报价每个版本的 `missing_from`，提交对应的草稿；
+  5. 开检查并跑完；
+  6. 核对、通过。
+
+- [ ] **Step 1: 写失败的测试**（类 `ElementsRoundTests(ElementVersionsImages)`；比讲法有赢家的梯子照 Task 7.3）
+  - `test_the_elements_round_compares_the_original_and_two_versions`（mock，场景）：
+    - 走完一次以后，L5 比元素的报价可用，3 组（原样、2 个版本），每组 2 张；
+    - 版本组的组合编号和原样不同，彼此也不同；
+    - 开下一轮 201，冻结的轮次挂进 6 张图；
+    - 照 L5 的做法传订单报表、评估：评估的 `results` 里原样和两个版本各是一组，组的编号各不相同，梯子读到 3 组。
+  - `test_a_headline_versions_ad_package_carries_its_headline`：
+    - 标题版本走完、开出比元素的一轮、生成广告包；
+    - 每个版本的广告在广告包里的标题是它的新标题，原样的广告是原样的标题，正文都是原样的。
+  - `test_each_paid_call_is_reserved_on_its_own`（BYOK）：
+    - 走完一次：起草 1 份预留，每张图 1 份（2 个版本 × 2 张原样图就是 4 份），检查照它自己的报价；
+    - 每份预留的上限之和不超过开头报价的 `maximum_cost`。
+  - `test_after_the_pictures_nothing_is_missing`：再读报价（`count=0`）：每个版本 `missing == 0`、`missing_from == []`，`images` 步数量 0。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_element_versions.py -k ElementsRound -v`
+  Expected: FAIL（夹具 `make_element_versions` 还没有）；夹具写好以后仍失败的，按失败的原因修生产代码，并在报告里写明
+
+- [ ] **Step 3: 写夹具；如有需要，修代码**
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: `make verify PYTHON=… ALEMBIC=…`（全部）、`make web-verify`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add tests/test_marketing_element_versions.py app
+  git commit -m "一层一层往下测：从出图报价走到比元素的一轮，版本和原样分得开"
   ```
