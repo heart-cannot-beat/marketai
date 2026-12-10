@@ -790,6 +790,8 @@ class MarketingLadderWayImages(Document):
     #: Its pictures that count: of this execution mode, not needing redo, not rejected, and those on the way.
     images: int
     missing: int
+    #: The way of telling has a combination in the latest round's frozen plan; false for one added since.
+    in_latest_round: bool
 
 
 class MarketingLadderGenerationQuote(Document):

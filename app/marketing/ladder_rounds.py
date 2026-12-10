@@ -431,6 +431,13 @@ def winning_ways(session, ctx, rows):
     return None, None
 
 
+def winning_claim(now) -> str:
+    """The claim that won the latest round: its won group's first combination's ``angle_id`` in the round's frozen plan."""
+    won = next(g for g in now.read["groups"] if g["outcome"] == "won")
+    angle_of = {c["id"]: c["angle_id"] for c in now.row.snapshot_json["plan"]["combinations"]}
+    return angle_of[won["combination_ids"][0]]
+
+
 def grouped(session, ctx, now, ideas_row, doc: Ideas, answers) -> SimpleNamespace:
     """The next round's groups (``items``, in the shape of ``ad_test_plans.subjects``) and every ad it carries
     (``kept``, with ``pairs`` of image and recipe): the groups' first, then any of a claim or combination taken out
@@ -453,8 +460,7 @@ def grouped(session, ctx, now, ideas_row, doc: Ideas, answers) -> SimpleNamespac
     reason, not_passed = None, []
     if answers.kind in ("expressions", "new_claims"):
         if answers.kind == "expressions":
-            won = next(g for g in now.read["groups"] if g["outcome"] == "won")
-            claims = {angle_of[won["combination_ids"][0]]}
+            claims = {winning_claim(now)}
         else:
             tested = {c["angle_id"] for r in now.rows if r.snapshot_json["plan"]["stage"] == "screen_angles"
                       for c in r.snapshot_json["plan"]["combinations"]}

@@ -81,12 +81,15 @@ function useAddition({ detail, commands, answers }: AdditionProps) {
     setBusy(true);
     setProblem(undefined);
     try {
-      // `count` and `executions` are left out: the server's defaults (one way of telling, one picture) apply.
+      // One way of telling with one picture, sent explicitly the way `note` is: the frozen input adds the keys only
+      // when they are not 1, so the server's result is the same as with the defaults.
       const outcome = await commands.addIdeas(
         {
           ...addition,
+          count: 1,
+          executions: 1,
           guiding_answers: answers.slice(0, 3),
-        } as IdeasAddition,
+        },
         quote.data.quote_hash
       );
       if (outcome.kind === 'done') return true;

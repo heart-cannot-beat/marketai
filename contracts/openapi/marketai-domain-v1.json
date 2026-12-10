@@ -43017,6 +43017,9 @@
           },
           "missing": {
             "type": "integer"
+          },
+          "in_latest_round": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -43025,7 +43028,8 @@
           "expression_id",
           "combination_id",
           "images",
-          "missing"
+          "missing",
+          "in_latest_round"
         ],
         "description": "A way of telling of the claim, the combination that makes its pictures and how many it has and lacks."
       },

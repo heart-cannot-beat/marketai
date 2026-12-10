@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from app.generation.selection import SelectionError, authorize_paid, check_budget, check_guardrail
 
-from . import ad_tests, ideas, ideas_export, ideas_qc, ladder, ladder_rounds, service
+from . import ad_tests, ideas, ideas_checks, ideas_export, ideas_qc, ladder, ladder_rounds, service
 from .first_batch import check_unit, image_choice, image_unit, money, planning_maximum
 
 
@@ -28,6 +28,7 @@ def quote(session, ctx, test, answers) -> dict:
     the per-call cap or the total over the Workspace's budget: ``check_budget`` and ``check_guardrail`` codes).
     The first four leave the claim (the fourth: the winner) and the lists empty; later ones still say what each
     step would cost, with a maximum of ``"0"``. A test that is not a ladder test is ``marketing_ladder_not_found``."""
+    from app.generation.credential_binding import resolve_generation_credential
     service.ensure_active(session, ctx)
     ladder.ensure_ladder(test)
     now = ladder.latest(session, ctx, test)
@@ -41,9 +42,7 @@ def quote(session, ctx, test, answers) -> dict:
     elif "expressions" not in ladder.next_steps(now.view)[0]:
         reason = "step_not_available"
     else:
-        won = next(g for g in now.read["groups"] if g["outcome"] == "won")
-        angle_of = {c["id"]: c["angle_id"] for c in now.row.snapshot_json["plan"]["combinations"]}
-        claim_id = angle_of[won["combination_ids"][0]]
+        claim_id = ladder_rounds.winning_claim(now)
     ideas_row, doc = ladder_rounds.source(session, ctx, test)
     angle = next((a for a in doc.angles if a.id == claim_id), None) if doc is not None and claim_id else None
     if reason is None and angle is None:
@@ -57,7 +56,7 @@ def quote(session, ctx, test, answers) -> dict:
         reason = "ideas_full"
     if reason is not None and reason in ("ladder_ended", "round_not_evaluated", "step_not_available", "ideas_not_ready"):
         return answer(test, answers, claim_id, reason, mode, image, [], [], Decimal("0"))
-    ways = way_images(session, ctx, ideas_row, doc, angle, mode)
+    ways = way_images(session, ctx, ideas_row, doc, angle, mode, {c["id"] for c in now.row.snapshot_json["plan"]["combinations"]})
     pictures = count * ladder.IMAGES_PER_WAY + sum(way["missing"] for way in ways)
     planning, _, planning_reason = planning_maximum(session, ctx, mode)
     price_reason = None
@@ -67,16 +66,21 @@ def quote(session, ctx, test, answers) -> dict:
         picture, price_reason = Decimal("0"), exc.code
     check, check_cap = check_unit(session, ctx, mode)
     planned = (("ways_of_telling", 1 if count > 0 else 0, planning), ("images", pictures, picture),
-               ("checks", pictures, check))
+               ("checks", pictures + unchecked(session, ctx, ideas_row, mode), check))
     total = sum((unit * quantity for _, quantity, unit in planned), Decimal("0"))
     steps = [{"step": step, "quantity": quantity, "unit_maximum": money(unit), "maximum_cost": money(unit * quantity)}
              for step, quantity, unit in planned]
     if reason is None:
-        reason = (planning_reason if mode == "byok" and count > 0 else None) or price_reason or check_cap["reason"]
+        missing_key = mode == "byok" and pictures > 0 and not resolve_generation_credential(
+            session, ctx, image["provider"]).get("active")
+        reason = ("openai_key_required" if missing_key else None) or (planning_reason if mode == "byok" and count > 0 else None) or price_reason or check_cap["reason"]
     if reason is None and mode == "byok":
         try:
             authorize_paid(session, ctx)
-            check_budget(session, ctx, max((unit for _, quantity, unit in planned if quantity > 0), default=Decimal("0")))
+            # The checks are one call (the page's checks call admits every unchecked picture at once); the others are
+            # one drafting call and one call per picture.
+            check_budget(session, ctx, max((unit * (quantity if step == "checks" else 1)
+                                            for step, quantity, unit in planned if quantity > 0), default=Decimal("0")))
             check_guardrail(session, ctx, total)
         except SelectionError as exc:
             reason = exc.code
@@ -90,7 +94,21 @@ def answer(test, answers, claim_id, reason, mode, image, ways, steps, total) -> 
             "image_provider": image["provider"], "image_model": image["model"], "ways_of_telling": ways, "steps": steps}
 
 
-def way_images(session, ctx, ideas_row, doc, angle, mode: str) -> list[dict]:
+def unchecked(session, ctx, ideas_row, mode: str) -> int:
+    """The pictures the page's checks call would check besides the ones this button makes, which are checked once
+    they are made: every picture of the ideas made in ``mode`` with no check or no finished one (the rule of
+    ``ideas_checks.quote_and_inputs``, counted without building each check's input, so it may count a picture
+    that call would skip for a lost product photo) and every picture on the way (queued or running), which is
+    unchecked once it is made."""
+    latest = ideas_checks.latest_by_asset(session, ctx, ideas_row.id)
+    made = sum(1 for version, _ in ideas.project_ads(session, ctx, ideas_row)
+               if ideas_checks.mode_of(version) == mode
+               and ((previous := latest.get(version.id)) is None
+                    or previous.state not in (*ideas_checks.IN_FLIGHT, "succeeded")))
+    return made + sum(1 for pending in ideas.pending_ads(session, ctx, ideas_row) if pending["state"] in ("queued", "running"))
+
+
+def way_images(session, ctx, ideas_row, doc, angle, mode: str, in_round=frozenset()) -> list[dict]:
     """Each way of telling of the claim, in the claim's order: the combination that makes its pictures (the first of
     the ideas), the pictures it has and those it lacks. A picture counts when it is an ad of any of the way's
     combinations made in this execution mode that does not need to be made again and is not rejected, and each
@@ -110,5 +128,6 @@ def way_images(session, ctx, ideas_row, doc, angle, mode: str) -> list[dict]:
                 if pending["state"] in ("queued", "running")]
     return [{"expression_id": expression_id, "combination_id": combinations[0],
              "images": (images := sum(counted.count(cid) for cid in combinations)),
-             "missing": max(0, ladder.IMAGES_PER_WAY - images)}
+             "missing": max(0, ladder.IMAGES_PER_WAY - images),
+             "in_latest_round": any(cid in in_round for cid in combinations)}
             for expression_id, combinations in own.items() if combinations]

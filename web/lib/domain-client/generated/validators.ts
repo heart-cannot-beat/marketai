@@ -11060,10 +11060,17 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       combination_id: { type: 'string' },
       images: { type: 'integer' },
       missing: { type: 'integer' },
+      in_latest_round: { type: 'boolean' },
     },
     additionalProperties: false,
     type: 'object',
-    required: ['expression_id', 'combination_id', 'images', 'missing'],
+    required: [
+      'expression_id',
+      'combination_id',
+      'images',
+      'missing',
+      'in_latest_round',
+    ],
     description:
       'A way of telling of the claim, the combination that makes its pictures and how many it has and lacks.',
   },

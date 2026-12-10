@@ -3,7 +3,8 @@
 The ladder runs through the real endpoints on the Acme Charge Home ads of ``tests.test_marketing_ladder_rounds``:
 claim a1 won the claims round and is told two ways (c1_1, c1_2), one passed picture each. The quote adds up the
 most each separate paid call of the page may cost: one drafting call for the new ways of telling, the pictures
-and their checks. No paid call is made.
+and their checks. The quote itself is read-only and pays for nothing; the BYOK tests that follow the page's way
+through the calls make them with the fake model and the Controlled Mock's pictures, never a real provider.
 """
 from copy import deepcopy
 from datetime import date
@@ -196,11 +197,58 @@ class GenerationQuoteTests(ExpressionsImages):
         quote = self.generation_quote(test["id"], count=1)
         self.assertEqual(self.ways(quote), {"c1_1": (2, 0), "c1_2": (1, 1)})
         self.assertEqual([(s["step"], s["quantity"]) for s in quote["steps"]],
-                         [("ways_of_telling", 1), ("images", 3), ("checks", 3)])
+                         [("ways_of_telling", 1), ("images", 3), ("checks", 4)])  # the made second picture is unchecked
         self.pass_ads(project, "c1_1", decision="rejected")  # the newest picture of c1_1
         self.assertEqual(self.ways(self.generation_quote(test["id"], count=1)), {"c1_1": (1, 1), "c1_2": (1, 1)})
         self.submit(draft)  # one on the way counts as one
         self.assertEqual(self.ways(self.generation_quote(test["id"], count=1)), {"c1_1": (2, 0), "c1_2": (1, 1)})
+
+    def test_a_made_picture_not_yet_checked_and_one_on_the_way_are_priced_by_the_checks(self):
+        test, project = self.claims_won({"a1": "20"})
+        draft = self.drafts(project)["c1_1"]
+        self.make(draft)  # c1_1's second picture is made and not checked; c1_2 lacks one
+        quote = self.generation_quote(test["id"], count=0)
+        self.assertEqual([(s["step"], s["quantity"]) for s in quote["steps"]],
+                         [("ways_of_telling", 0), ("images", 1), ("checks", 2)])  # the picture to make + the made one
+        self.submit(draft)  # one more on the way: unchecked once it is made
+        quote = self.generation_quote(test["id"], count=0)
+        self.assertEqual([(s["step"], s["quantity"]) for s in quote["steps"]],
+                         [("ways_of_telling", 0), ("images", 1), ("checks", 3)])
+
+    def test_the_checks_are_one_call_for_the_per_call_limit(self):
+        test, _ = self.claims_won({"a1": "20"}, mode="byok")
+        self.limit_the_workspace_to(Decimal("5"))
+        steps = {s["step"]: s for s in self.generation_quote(test["id"], count=0)["steps"]}
+        check, picture = Decimal(steps["checks"]["unit_maximum"]), Decimal(steps["images"]["unit_maximum"])
+        self.assertEqual(steps["checks"]["quantity"], 2)
+        self.assertLess(picture, 2 * check)
+        with tenant_session(self.context) as session:  # each call alone fits, the two checks together do not
+            session.get(SpendGuardrailRecord, self.context.workspace_id).per_operation_limit = max(check, picture)
+        self.unavailable(self.generation_quote(test["id"], count=0), "budget_exceeded")
+        with tenant_session(self.context) as session:
+            session.get(SpendGuardrailRecord, self.context.workspace_id).per_operation_limit = 2 * check
+        self.assertTrue(self.generation_quote(test["id"], count=0)["available"])
+
+    def test_a_missing_image_key_is_the_first_price_reason(self):
+        test, _ = self.claims_won({"a1": "20"}, mode="byok")
+        absent = {}
+        with patch("app.generation.credential_binding.resolve_generation_credential", return_value=absent):
+            self.unavailable(self.generation_quote(test["id"], count=2), "openai_key_required")
+            with patch.object(config, "GENERATION_MAX_COSTS_JSON", "{}"):  # a missing price comes after the key
+                self.unavailable(self.generation_quote(test["id"], count=2), "openai_key_required")
+            # a mock test needs no key; nothing to make needs none either
+        self.assertTrue(self.generation_quote(test["id"], count=2)["available"])
+
+    def test_the_ways_the_latest_round_has_are_marked(self):
+        test, project = self.claims_won({"a1": "20"})
+        before = self.generation_quote(test["id"], count=1)
+        self.assertEqual({w["combination_id"]: w["in_latest_round"] for w in before["ways_of_telling"]},
+                         {"c1_1": True, "c1_2": True})
+        self.add(project, {"kind": "expression", "angle_id": "a1"})
+        self.drain()
+        after = self.generation_quote(test["id"], count=1)
+        self.assertEqual(len(after["ways_of_telling"]), 3)
+        self.assertEqual([w["in_latest_round"] for w in after["ways_of_telling"]], [True, True, False])
 
     def test_count_zero_only_fills(self):
         test, _ = self.claims_won({"a1": "20"})
@@ -229,7 +277,7 @@ class GenerationQuoteTests(ExpressionsImages):
         self.unavailable(quote, "ladder_ended")
         self.assertEqual((quote["claim_id"], quote["ways_of_telling"], quote["steps"]), (None, [], []))
 
-    def test_a_claim_without_room_and_a_drafting_in_the_works(self):
+    def test_a_claim_without_room_for_more_ways(self):
         test, project = self.claims_won({"a1": "20"})
 
         def seven(doc):
@@ -271,16 +319,19 @@ class GenerationQuoteTests(ExpressionsImages):
     def test_a_per_call_limit_under_the_total_does_not_block_the_quote(self):
         test, _ = self.claims_won({"a1": "20"}, mode="byok")
         self.limit_the_workspace_to(Decimal("5"))
-        with tenant_session(self.context) as session:  # each call at most 0.1, the 0.7 in all is over this
-            session.get(SpendGuardrailRecord, self.context.workspace_id).per_operation_limit = Decimal("0.2")
+        steps = {s["step"]: s for s in self.generation_quote(test["id"], count=2)["steps"]}
+        dearest = max(Decimal(steps["ways_of_telling"]["unit_maximum"]), Decimal(steps["images"]["unit_maximum"]),
+                      Decimal(steps["checks"]["maximum_cost"]))  # the checks are one call
+        with tenant_session(self.context) as session:  # the dearest call fits, the 0.7 in all is over this
+            session.get(SpendGuardrailRecord, self.context.workspace_id).per_operation_limit = dearest
         quote = self.generation_quote(test["id"], count=2)
         self.assertEqual((quote["available"], quote["unavailable_reason"]), (True, None))
         self.assertEqual(Decimal(quote["maximum_cost"]), Decimal("0.7"))
         with tenant_session(self.context) as session:
-            self.assertEqual(selection.check_guardrail(session, self.context, Decimal("0.7")).per_operation_limit, Decimal("0.2"))
+            self.assertEqual(selection.check_guardrail(session, self.context, Decimal("0.7")).per_operation_limit, dearest)
             with self.assertRaises(SelectionError) as raised:
                 selection.check_budget(session, self.context, Decimal("0.7"))
-            self.assertEqual(raised.exception.params["limit"], "0.2")
+            self.assertEqual(Decimal(raised.exception.params["limit"]), dearest)
 
     def test_quoting_writes_nothing(self):
         test, project = self.claims_won({"a1": "20"})
@@ -290,9 +341,14 @@ class GenerationQuoteTests(ExpressionsImages):
         self.assertEqual(self.written(test["id"], project["id"]), before)
 
 
-class ExpressionsRoundTests(GenerationQuoteTests):
+class ExpressionsRoundTests(ExpressionsImages):
     def test_the_ways_of_telling_round_has_two_pictures_each(self):
         test, project = self.claims_won({"a1": "20"})
+        one_image = ad_test_plans.LADDER_TEXT[self.language(project)]["expressions"]["one_image"]
+        thin = self.round_quote(test["id"])  # control: a way with one picture does carry the limitation
+        self.assertEqual([len(s["asset_version_ids"]) for s in thin["subjects"]], [1, 1])
+        self.assertEqual(sorted(t for t in thin["limitations"] if t in {one_image.format(expression=s["title"]) for s in thin["subjects"]}),
+                         sorted(one_image.format(expression=s["title"]) for s in thin["subjects"]))
         done = self.make_expression_images(test["id"], count=2)
         self.assertEqual(len(done["new_ways"]), 2)
         quote = self.round_quote(test["id"])
@@ -302,7 +358,6 @@ class ExpressionsRoundTests(GenerationQuoteTests):
         self.assertEqual({tuple(s["combination_ids"]) for s in quote["subjects"]},
                          {("c1_1",), ("c1_2",), *((c,) for c in done["new_ways"])})
         self.assertEqual([len(s["asset_version_ids"]) for s in quote["subjects"]], [2, 2, 2, 2])
-        one_image = ad_test_plans.LADDER_TEXT[self.language(project)]["expressions"]["one_image"]
         self.assertFalse([t for s in quote["subjects"] for t in quote["limitations"] if t == one_image.format(expression=s["title"])])
         again = self.generation_quote(test["id"], count=0)
         self.assertEqual([(w["images"], w["missing"]) for w in again["ways_of_telling"]], [(2, 0)] * 4)

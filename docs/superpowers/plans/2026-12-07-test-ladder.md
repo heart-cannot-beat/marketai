@@ -2643,11 +2643,12 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
     - `images`：算这几种图：
       - 已有的图：这种讲法任何一个组合的广告，投放方式和这个测试相同，`ideas_export.statuses` 不是 `needs_redo`，当前的质检记录不是 `rejected`；
       - 正在出的图：`ideas.pending_ads` 里这些组合排队或在跑的，一个算一张；
-    - `missing = max(0, IMAGES_PER_WAY - images)`。
+    - `missing = max(0, IMAGES_PER_WAY - images)`；
+    - `in_latest_round`：这种讲法有一个组合在最近一轮冻结的方案里（页面重新打开后，靠它分清哪几种是这一轮之后才加的）。
   - 三步，总是三条：
     - `ways_of_telling`：`count > 0` 时 1 次起草调用，单价是 `planning_maximum`；`count == 0` 时数量 0；
     - `images`：`count × IMAGES_PER_WAY + Σ missing` 张，单价是 `image_unit(image_choice(mode))`；
-    - `checks`：张数和 `images` 一样，单价是 `check_unit`。
+    - `checks`：单价是 `check_unit`。张数是三项相加：这个按钮要出的图（`images` 的张数）、正在出的图（`ideas.pending_ads` 里排队或在跑的，不分主张，出完就没检查过）、现在检查一次会查的图（这些广告想法里这个投放方式下出好了、还没有检查或检查没有完成的图，规则同 `ideas_checks.quote_and_inputs`；这里只数张数，不去拼每张的检查输入，所以比那一次多数一张也可能——产品照片失效而被跳过的）。页面的检查一次会把这几类图一起查，所以都要算进来。
     - `maximum_cost` 是三步之和；不可用时是 `"0"`。
   - `unavailable_reason`，按这个顺序取第一个：
     1. `ladder_ended`
@@ -2657,10 +2658,10 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
     5. `first_batch_running`
     6. `planning_in_progress`（最近一次起草调用排队、在跑或待核对）
     7. `ideas_full`（`count > 0`，照 Task 6.1 的算法）
-    8. 价钱：起草不可用的原因（只在 BYOK 且 `count > 0` 时看）、`image_unit` 的 `model_unavailable` / `price_unavailable`、检查不可用的原因；
+    8. 价钱：BYOK 且有图要出（`images` 张数大于 0）而出图的服务商（`image_provider`）没有可用的密钥，是 `openai_key_required`（和首批的报价用同一个代码）；然后是起草不可用的原因（只在 BYOK 且 `count > 0` 时看）、`image_unit` 的 `model_unavailable` / `price_unavailable`、检查不可用的原因；
     9. 付费的检查（只在 BYOK）：
        - `authorize_paid`；
-       - 三步里单价最高的一次调用过 `check_budget`（一次出图的单价是 1 张，起草和检查也各是一次）；
+       - 最贵的一次调用过 `check_budget`：起草一次、出图一张一次，而检查是一次调用（页面一次把所有没检查的图交上去，按单价 × 检查张数记一次），所以取 起草（`count > 0` 时）、一张图、单价 × `checks` 张数（有的话）三者里最大的；
        - 总数过 `check_guardrail`。
        错误代码原样写进来。
   - 1–4 时 `claim_id` 是 None（4 时是赢的主张）、`ways_of_telling`、`steps` 是空列表；5 以后照常算出各步，`maximum_cost` 是 `"0"`。

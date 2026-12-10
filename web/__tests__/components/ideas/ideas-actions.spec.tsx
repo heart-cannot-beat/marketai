@@ -162,7 +162,13 @@ describe('ideas page actions (#201)', () => {
           strategy_language: 'en-US',
           execution_mode: 'byok',
           quote_hash: 'pq_1',
-          addition: { kind: 'claim', note: '', guiding_answers: [] },
+          addition: {
+            kind: 'claim',
+            note: '',
+            count: 1,
+            executions: 1,
+            guiding_answers: [],
+          },
         },
       })
     );
@@ -202,6 +208,8 @@ describe('ideas page actions (#201)', () => {
               kind: 'expression',
               angle_id: 'a1',
               note: 'Use the visual mechanism "feature_closeup" for this way of telling. Show the cable holster.',
+              count: 1,
+              executions: 1,
               guiding_answers: [],
             },
           }),
@@ -306,6 +314,8 @@ describe('ideas page actions (#201)', () => {
             addition: {
               kind: 'claim',
               note: '',
+              count: 1,
+              executions: 1,
               guiding_answers: [
                 {
                   question: 'Do your buyers already own an electric car?',

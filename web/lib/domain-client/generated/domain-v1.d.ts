@@ -11353,6 +11353,7 @@ export interface components {
       combination_id: string;
       images: number;
       missing: number;
+      in_latest_round: boolean;
     };
     MarketingProjectDetail: {
       id: string;
