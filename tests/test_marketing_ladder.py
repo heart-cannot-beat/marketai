@@ -10,10 +10,11 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.marketing import ad_test_plans, export_text, ladder, languages
+from app.marketing import ad_test_plans, evaluation, export_text, ladder, languages
 from app.marketing.ad_tests_contracts import MarketingLadderAnswers
 from app.marketing.service import digest
 from app.marketing.workflow_contracts import EvaluationProtocol
+from tests.test_marketing_adds_to_cart import adds_inputs
 from tests.test_marketing_test_quote import ANSWERS, conditions, ideas_row, kept
 
 #: ladder.estimate(2, Decimal("40"), 7, adds_to_cart_tracked=True)["rounds"]; Tasks 3.2 and 3.3 assert it too.
@@ -255,3 +256,179 @@ class LadderMigrationDowngradeTests(unittest.TestCase):
         with sqlite3.connect(self.database) as connection:
             with self.assertRaises(sqlite3.IntegrityError):
                 self.insert(connection, "mp_1", "ads_first", ladder_json='{"version": 1}')
+
+
+def group(gid, status, estimate=None, low=None, high=None, *, spend="100", adds=None, purchases="0", reasons=()):
+    """One group of an evaluation result, made by hand."""
+    return {"id": f"group:{gid}", "kind": "group", "label": gid.upper(), "entry_ids": [], "business_status": status,
+            "estimate": estimate, "interval_low": low, "interval_high": high, "reason_codes": list(reasons),
+            "totals": {"spend": spend, "purchases": purchases, **({"adds_to_cart": adds} if adds is not None else {})}}
+
+
+def judged(metric, relative_status, groups, relative=(), *, protocol=None):
+    """ladder.outcomes of a mature evaluation made by hand; the protocol asks for 20 adds or orders."""
+    ids = [g["id"].removeprefix("group:") for g in groups]
+    inputs = {"entries": [], "snapshot": {
+        "protocol": {"min_purchases": 20, "min_adds_to_cart": 20, "max_spend_ratio": "2",
+                     "allocation": "equal_budget", **(protocol or {})},
+        "plan": {"groups": [{"id": gid, "combination_ids": [f"c_{gid}"]} for gid in ids]}}}
+    return ladder.outcomes(inputs, {"mature": True, "metric": metric, "relative_status": relative_status,
+                                    "relative_group_ids": [f"group:{gid}" for gid in relative],
+                                    "limitations": ["Intervals are approximate."], "results": groups})
+
+
+def picked(found, *keys):
+    return [tuple(g[k] for k in ("id", *keys)) for g in found["groups"]]
+
+
+class LadderOutcomeTests(unittest.TestCase):
+    def test_a_group_separated_by_adds_wins_and_a_wholly_worse_one_loses(self):
+        inputs = adds_inputs()
+        found = ladder.outcomes(inputs, evaluation.evaluate_snapshot(inputs))
+        self.assertEqual((found["result"], found["relative_status"], found["why_not_separated"], found["top_two"]),
+                         ("winner", "separated_under_observed_conditions", None, ["g1"]))
+        self.assertEqual(picked(found, "outcome", "goal", "spend", "adds_to_cart", "purchases", "estimate",
+                                "interval_low", "interval_high", "remaining"),
+                         [("g1", "won", None, "182.00", "280", None, "0.650000000000", "0.542857142857",
+                           "0.750000000000", 0),
+                          ("g2", "lost", None, "273.00", "84", None, "3.250000000000", "2.750000000000",
+                           "3.750000000000", 0)])
+        self.assertEqual(found["groups"][0]["ads"], [
+            {"asset_version_id": v, "spend": "91.00", "adds_to_cart": "140", "purchases": None,
+             "estimate": "0.650000000000"} for v in ("v0", "v1")])
+
+    def test_an_immature_evaluation_has_no_outcome(self):
+        inputs = {**adds_inputs(), "mature": False}
+        self.assertIsNone(ladder.outcomes(inputs, evaluation.evaluate_snapshot(inputs)))
+
+    def test_overlapping_groups_retry_later_and_a_wholly_worse_one_loses(self):
+        found = judged("cost_per_add_to_cart", "no_clear_difference", [
+            group("a", "passes", "2.0", "1.5", "2.6", adds="50"), group("b", "passes", "2.4", "1.8", "3.0", adds="42"),
+            group("c", "passes", "5.0", "4.0", "6.0", adds="20")])
+        self.assertEqual((found["result"], found["why_not_separated"], found["top_two"], found["limitations"]),
+                         ("no_conclusion", "overlapping", ["a", "b"], ["Intervals are approximate."]))
+        self.assertEqual(picked(found, "outcome", "combination_ids"),
+                         [("a", "retry_later", ["c_a"]), ("b", "retry_later", ["c_b"]), ("c", "lost", ["c_c"])])
+        unbounded = judged("cost_per_add_to_cart", "no_clear_difference", [
+            group("a", "passes", "2.0", "1.5", None, adds="50"), group("c", "passes", "5.0", "4.0", "6.0", adds="20")])
+        self.assertEqual(picked(unbounded, "outcome"), [("a", "retry_later"), ("c", "retry_later")])
+
+    def test_a_lost_group_never_makes_the_top_two(self):
+        found = judged("cost_per_add_to_cart", "no_clear_difference", [
+            group("a", "passes", "2.0", "1.5", "2.6", adds="50"), group("b", "passes", "5.0", "1.0", "10.0", adds="30"),
+            group("c", "passes", "3.0", "2.7", "3.5", adds="40")])
+        self.assertEqual(picked(found, "outcome"), [("a", "retry_later"), ("b", "retry_later"), ("c", "lost")])
+        self.assertEqual(found["top_two"], ["a", "b"])
+        latest = judged_round(1, "claims", found["result"], top_two=found["top_two"])
+        self.assertIn("rerun_top_two", ladder.next_steps(latest)[0])
+
+    def test_a_group_is_lost_when_only_the_two_compared_bounds_are_known(self):
+        found = judged("cost_per_add_to_cart", "no_clear_difference", [
+            group("a", "passes", "2.0", "1.5", "2.6", adds="50"), group("c", "passes", "4.0", "4.0", None, adds="20")])
+        self.assertEqual(picked(found, "outcome"), [("a", "retry_later"), ("c", "lost")])
+        ctr = judged("ctr", "no_clear_difference", [
+            group("a", "passes", "0.030", "0.025", "0.035"), group("c", "passes", "0.012", None, "0.016")])
+        self.assertEqual(picked(ctr, "outcome"), [("a", "retry_later"), ("c", "lost")])
+
+    def test_a_group_short_of_adds_is_not_yet_and_says_how_many_are_missing(self):
+        found = judged("cost_per_add_to_cart", "insufficient", [
+            group("a", "insufficient", adds="12", reasons=["insufficient_adds_to_cart"]),
+            group("b", "passes", "2.0", "1.5", "2.6", adds="50"), group("c", "passes", "3.0", "2.7", "3.5", adds="33")])
+        self.assertEqual(picked(found, "outcome", "remaining", "estimate"),
+                         [("a", "not_yet", 8, None), ("b", "retry_later", 0, "2.0"), ("c", "retry_later", 0, "3.0")])
+        self.assertEqual((found["result"], found["why_not_separated"], found["top_two"]),
+                         ("no_conclusion", "short_of_data", ["b", "c"]))
+
+    def test_why_groups_with_enough_data_were_not_compared(self):
+        def why(a, b, **kw):
+            return judged("cost_per_add_to_cart", "insufficient", [a, b], **kw)
+        uneven = why(group("a", "passes", "2.0", "1.5", "2.6", spend="400", adds="200"),
+                     group("b", "passes", "2.0", "1.5", "2.6", spend="100", adds="20"))
+        self.assertEqual((uneven["why_not_separated"], [g["outcome"] for g in uneven["groups"]]),
+                         ("uneven_spend", ["retry_later", "retry_later"]))
+        unsteady = why(group("a", "uncertain", adds="50", reasons=["degenerate_daily_uncertainty"]),
+                       group("b", "passes", "2.0", "1.5", "2.6", adds="50"))
+        self.assertEqual(unsteady["why_not_separated"], "unsteady_daily_numbers")
+        observational = why(group("a", "passes", "2.0", "1.5", "2.6", adds="50"),
+                            group("b", "passes", "2.0", "1.5", "2.6", adds="50"),
+                            protocol={"allocation": "observational"})
+        self.assertEqual(observational["why_not_separated"], "observational")
+
+    def test_a_ctr_round_ranks_the_higher_rate_first(self):
+        found = judged("ctr", "separated_under_observed_conditions", [
+            group("a", "passes", "0.016", "0.012", "0.020"), group("b", "passes", "0.030", "0.025", "0.035"),
+            group("c", "passes", "0.012", "0.008", "0.016")], relative=["b"])
+        self.assertEqual(picked(found, "outcome", "remaining", "adds_to_cart"),
+                         [("a", "lost", None, None), ("b", "won", None, None), ("c", "lost", None, None)])
+        self.assertEqual((found["result"], found["top_two"]), ("winner", ["b"]))
+
+    def test_an_orders_round_passes_by_group_and_counts_missing_orders(self):
+        def orders(a_status):
+            return judged("cpa", "insufficient", [
+                group("a", a_status, "30.0", "25.0", "36.0", purchases="24"),
+                group("b", "does_not_pass", "50.0", "41.0", "60.0", purchases="21"),
+                group("c", "insufficient", purchases="8")])
+        found = orders("passes")
+        self.assertEqual(picked(found, "outcome", "goal", "purchases", "remaining"),
+                         [("a", "retry_later", "meets_goal", "24", 0), ("b", "retry_later", "misses_goal", "21", 0),
+                          ("c", "not_yet", "not_clear", "8", 12)])
+        self.assertEqual(found["result"], "passed")
+        self.assertEqual(orders("uncertain")["result"], "none_passed")
+
+
+def judged_round(ordinal, compares, result, *, top_two=("g1", "g2"), current=True, state="evaluated", groups=(),
+                 metric="cost_per_add_to_cart"):
+    return {"id": f"r{ordinal}", "ordinal": ordinal, "state": state, "compares": compares, "metric": metric,
+            "result": result, "current": current, "top_two": list(top_two), "groups": list(groups)}
+
+
+def card(gid, outcome, *, goal=None, estimate="1.0"):
+    return {"id": gid, "outcome": outcome, "goal": goal, "estimate": estimate}
+
+
+class LadderNextStepTests(unittest.TestCase):
+    def test_what_can_follow_a_round(self):
+        for latest, expected in (
+                (judged_round(1, "claims", "winner"), (["expressions", "end"], "expressions")),
+                (judged_round(2, "expressions", "winner"), (["elements", "end"], "elements")),
+                (judged_round(1, "claims", "no_conclusion"), (["rerun_top_two", "new_claims", "end"], None)),
+                (judged_round(2, "expressions", "no_conclusion"), (["rerun_top_two", "end"], None)),
+                (judged_round(3, "elements", "passed", metric="cpa"), (["elements", "end"], None)),
+                (judged_round(3, "elements", "none_passed", metric="cpa"), (["elements", "end"], None)),
+                (judged_round(1, "claims", "no_conclusion", top_two=["g1"]), (["new_claims", "end"], None)),
+                (judged_round(1, "claims", None, top_two=[]), (["end"], None)),
+                (judged_round(1, "claims", "winner", current=False), (["end"], None)),
+                (judged_round(1, "claims", "winner", state="closed"), ([], None))):
+            with self.subTest(latest=latest):
+                self.assertEqual(ladder.next_steps(latest), expected)
+
+    def test_groups_passed_by_orders_in_any_elements_round_stand_cheapest_first(self):
+        rounds = [judged_round(1, "claims", "winner", groups=[card("g1", "won")]),
+                  judged_round(2, "expressions", "winner", groups=[card("e1", "won")]),
+                  judged_round(3, "elements", "passed", metric="cpa", groups=[
+                      card("x1", "retry_later", goal="meets_goal", estimate="35.0"),
+                      card("x2", "retry_later", goal="misses_goal", estimate="20.0")]),
+                  judged_round(4, "elements", "passed", metric="cpa", groups=[
+                      card("y1", "retry_later", goal="meets_goal", estimate="30.0")])]
+        found = ladder.standing(rounds)
+        self.assertEqual((found["kind"], found["metric"]), ("passed_by_orders", "cpa"))
+        self.assertEqual([(g["id"], g["round_id"], g["ordinal"]) for g in found["groups"]],
+                         [("y1", "r4", 4), ("x1", "r3", 3)])
+
+    def test_without_orders_the_latest_winner_by_adds_leads(self):
+        def rounds(second):
+            return [judged_round(1, "claims", "winner", groups=[card("g1", "won"), card("g2", "lost")]),
+                    judged_round(2, "expressions", second, groups=[card("e1", "lost"), card("e2", "won")]),
+                    judged_round(3, "elements", "none_passed", metric="cpa",
+                                 groups=[card("x1", "retry_later", goal="misses_goal")])]
+        found = ladder.standing(rounds("winner"))
+        self.assertEqual((found["kind"], found["metric"], [(g["id"], g["ordinal"]) for g in found["groups"]]),
+                         ("leading", "cost_per_add_to_cart", [("e2", 2)]))
+        found = ladder.standing(rounds("no_conclusion"))
+        self.assertEqual([g["id"] for g in found["groups"]], ["g1"])
+
+    def test_no_winner_and_no_orders_stand_for_nothing(self):
+        nothing = {"kind": "none", "metric": None, "groups": []}
+        self.assertEqual(ladder.standing([judged_round(1, "claims", "no_conclusion", groups=[card("g1", "retry_later")])]),
+                         nothing)
+        self.assertEqual(ladder.standing([judged_round(1, "claims", None, groups=[])]), nothing)

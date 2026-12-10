@@ -6,13 +6,15 @@ each round is judged (E5) and what the three rounds are estimated to cost (E12).
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from types import SimpleNamespace
 
 from . import service
 from .ad_test_plans import money
-from .workflow_contracts import MIN_ADDS_TO_CART, EvaluationProtocol
+from .evaluation import LOWER_IS_BETTER
+from .workflow_contracts import MIN_ADDS_TO_CART, EvaluationProtocol, min_adds_to_cart
 
 #: An order costs about this many adds to cart; the first two rounds judge by the target cost divided by it.
 ADDS_PER_ORDER = 4
@@ -192,3 +194,249 @@ def package_terms(snapshot: dict) -> dict:
     plan = snapshot["plan"]
     return {"compares": COMPARES[plan["stage"]], "groups": len(plan["groups"]),
             "metric": plan["rules"]["business_metric"], "attribution_window": snapshot["attribution_window"]}
+
+
+def whole(value) -> str | None:
+    """A count with no trailing zeros, or None when the evaluation has none."""
+    return None if value is None else format(Decimal(value).normalize(), "f")
+
+
+def why_not_separated(protocol: dict, relative_status: str, groups: list[dict]) -> str | None:
+    """Why the groups were not told apart, in the order the evaluation itself checks."""
+    if relative_status == "no_clear_difference":
+        return "overlapping"
+    if relative_status != "insufficient":
+        return None
+    if any(g["business_status"] == "insufficient" for g in groups):
+        return "short_of_data"
+    if any("degenerate_daily_uncertainty" in g["reason_codes"] for g in groups):
+        return "unsteady_daily_numbers"
+    spends = [Decimal(g["totals"]["spend"]) for g in groups]
+    if spends and (min(spends) <= 0 or max(spends) / min(spends) > Decimal(str(protocol["max_spend_ratio"]))):
+        return "uneven_spend"
+    return "observational" if protocol["allocation"] == "observational" else None
+
+
+def outcomes(inputs: dict, result: dict) -> dict | None:
+    """Each group of a mature evaluation as won, lost, retry_later or not_yet, read from the evaluation only; None
+    until the evaluation is mature. Nothing is stored: a re-evaluated round is classified again."""
+    from .ad_test_schedule import STATUS, remaining_purchases
+    if not result["mature"]:
+        return None
+    metric, snapshot = result["metric"], inputs["snapshot"]
+    lower, protocol = metric in LOWER_IS_BETTER, snapshot["protocol"]
+    items = result["results"]
+    found = [g for g in items if g["kind"] == "group"]
+    compared = result["relative_status"] not in ("insufficient", "not_compared")
+    sign = 1 if lower else -1
+    estimated = sorted((g for g in found if g["estimate"] is not None), key=lambda g: sign * Decimal(g["estimate"]))
+    best = estimated[0] if estimated else None
+
+    def outcome(g: dict) -> str:
+        if g["business_status"] == "insufficient":
+            return "not_yet"
+        if compared and g["id"] in result["relative_group_ids"]:
+            return "won"
+        if compared and g is not best and best is not None:
+            bounds = (g["interval_low"], best["interval_high"]) if lower else (g["interval_high"], best["interval_low"])
+            if None not in bounds:
+                worse = Decimal(bounds[0]) > Decimal(bounds[1]) if lower else Decimal(bounds[0]) < Decimal(bounds[1])
+                if worse:
+                    return "lost"
+        return "retry_later"
+
+    adds_round = metric == "cost_per_add_to_cart"
+    orders_round = metric == "cpa"
+
+    def numbers(item: dict) -> dict:
+        totals = item["totals"]
+        return {"spend": money(Decimal(totals["spend"])),
+                "adds_to_cart": whole(totals.get("adds_to_cart")) if adds_round else None,
+                "purchases": whole(totals.get("purchases")) if orders_round else None,
+                "estimate": item["estimate"]}
+
+    def remaining(item: dict) -> int | None:
+        if adds_round:
+            return max(0, math.ceil(Decimal(min_adds_to_cart(protocol)) - Decimal(item["totals"].get("adds_to_cart") or 0)))
+        if orders_round:
+            return remaining_purchases(protocol["min_purchases"], item["totals"]["purchases"])
+        return None
+
+    versions = {e["entry_id"]: e["asset_version_id"] for e in inputs["entries"]}
+    assets = {tuple(i["entry_ids"]): i for i in items if i["kind"] == "asset"}
+    combinations = {g["id"]: g["combination_ids"] for g in snapshot["plan"]["groups"]}
+    groups = []
+    for g in found:
+        gid = g["id"].removeprefix("group:")
+        groups.append({
+            "id": gid, "label": g["label"], "combination_ids": combinations.get(gid, []), "outcome": outcome(g),
+            "goal": STATUS[g["business_status"]] if orders_round else None, **numbers(g),
+            "interval_low": g["interval_low"], "interval_high": g["interval_high"], "remaining": remaining(g),
+            "reason_codes": g["reason_codes"],
+            "ads": [{"asset_version_id": versions[entry], **numbers(assets[(entry,)])}
+                    for entry in g["entry_ids"] if (entry,) in assets]})
+    if orders_round:
+        outcome_of = "passed" if any(g["business_status"] == "passes" for g in found) else "none_passed"
+    else:
+        outcome_of = "winner" if any(g["outcome"] == "won" for g in groups) else "no_conclusion"
+    return {"result": outcome_of, "relative_status": result["relative_status"],
+            "why_not_separated": why_not_separated(protocol, result["relative_status"], found),
+            "limitations": result["limitations"], "groups": groups,
+            "top_two": [g["id"].removeprefix("group:") for g in estimated
+                       if outcome(g) != "lost"][:2]}
+
+
+def next_steps(latest: dict) -> tuple[list[str], str | None]:
+    """What may follow the latest round, and which step is recommended."""
+    if latest["state"] == "closed":
+        return [], None
+    if latest["result"] is None or not latest["current"]:
+        return ["end"], None
+    compares = latest["compares"]
+    if compares == "elements":
+        return ["elements", "end"], None
+    if latest["result"] == "winner":
+        step = {"claims": "expressions", "expressions": "elements"}[compares]
+        return [step, "end"], step
+    steps = []
+    if len(latest["top_two"]) == 2:
+        steps.append("rerun_top_two")
+    if compares == "claims":
+        steps.append("new_claims")
+    steps.append("end")
+    return steps, None
+
+
+def standing(rounds: list[dict]) -> dict:
+    """What the whole test has found so far: orders-passed groups, else the latest winner's groups."""
+    def stamped(row: dict, group: dict) -> dict:
+        return {**group, "round_id": row["id"], "ordinal": row["ordinal"]}
+
+    passed = [stamped(row, g) for row in rounds if row["compares"] == "elements" and row["result"] is not None
+              for g in row["groups"] if g["goal"] == "meets_goal"]
+    if passed:
+        passed.sort(key=lambda g: (Decimal(g["estimate"]), g["ordinal"]))
+        return {"kind": "passed_by_orders", "metric": "cpa", "groups": passed}
+    winners = [row for row in rounds if row["compares"] in ("claims", "expressions") and row["result"] == "winner"]
+    if winners:
+        row = max(winners, key=lambda r: r["ordinal"])
+        return {"kind": "leading", "metric": row["metric"],
+                "groups": [stamped(row, g) for g in row["groups"] if g["outcome"] == "won"]}
+    return {"kind": "none", "metric": None, "groups": []}
+
+
+def evaluated(session, ctx, row):
+    """A round's latest evaluation and what it says (``outcomes``); ``(None, None)`` without one, and the outcomes
+    are None while the evaluation is not mature."""
+    from .workflow import latest_evaluation
+    evaluation = latest_evaluation(session, ctx, row)
+    if evaluation is None:
+        return None, None
+    return evaluation, outcomes(evaluation.input_json, evaluation.result_json)
+
+
+def cap(session, ctx, test, rounds) -> dict:
+    """What the test may spend and how many rounds it may use, read from its first round's plan, and what is left."""
+    from .workflow import project_spend
+    first = min(rounds, key=lambda r: r.ordinal).snapshot_json["plan"]
+    budget, spent = Decimal(first["media_budget"]), project_spend(session, ctx, rounds)
+    limit = first["rules"]["max_small_rounds"]
+    return {"media_budget": money(budget), "max_small_rounds": limit, "spent": money(spent),
+            "remaining_budget": money(max(Decimal(0), budget - spent)), "rounds_used": len(rounds),
+            "remaining_rounds": max(0, limit - len(rounds))}
+
+
+def qc_changed_after_start(session, ctx, test, row) -> list[dict]:
+    """The round's ads from ads-first ideas that the quality check rejects now. They all passed when the round
+    started, so a rejection now is one after the start; passing again takes the ad off the list."""
+    from sqlalchemy import select
+    from . import ideas, ideas_qc
+    from .ad_test_progress import IDEAS_REUSE
+    from .models import MarketingProjectRecord
+    from .workflow_models import MarketingCreativeReuseRecord as Reuse
+    links = [link for link in session.scalars(select(Reuse).where(
+        Reuse.workspace_id == ctx.workspace_id, Reuse.round_id == row.id).order_by(Reuse.created_at, Reuse.id)).all()
+        if (link.source_json or {}).get("kind") == IDEAS_REUSE]
+    marks = {}
+    for ideas_id in {link.source_json.get("ideas_project_id") or test.source_project_id for link in links}:
+        ideas_row = session.scalar(select(MarketingProjectRecord).where(
+            MarketingProjectRecord.workspace_id == ctx.workspace_id, MarketingProjectRecord.id == ideas_id,
+            MarketingProjectRecord.flow == ideas.FLOW))
+        marks[ideas_id] = ideas_qc.current(session, ctx, ideas_row) if ideas_row is not None else {}
+    found = []
+    for link in links:
+        mark = marks[link.source_json.get("ideas_project_id") or test.source_project_id].get(link.asset_version_id)
+        if mark is not None and mark.decision == "rejected":
+            found.append({"asset_version_id": link.asset_version_id, "reasons": list(mark.reasons_json),
+                          "recorded_at": mark.created_at.isoformat()})
+    return found
+
+
+def round_view(session, ctx, test, row) -> dict:
+    """``MarketingLadderRound``: one round with the outcome of its latest evaluation, if that is mature."""
+    from . import ad_test_progress, ad_test_schedule
+    from .workflow import evaluation_current
+    snapshot = row.snapshot_json
+    dates = ad_test_schedule.schedule(session, ctx, test, row)
+    evaluation, read = evaluated(session, ctx, row)
+    read = read or {"result": None, "relative_status": None, "why_not_separated": None, "limitations": [],
+                    "groups": [], "top_two": []}
+    return {"id": row.id, "ordinal": row.ordinal, "state": row.state,
+            "compares": COMPARES[snapshot["plan"]["stage"]], "metric": snapshot["plan"]["rules"]["business_metric"],
+            "attribution_window": snapshot["attribution_window"],
+            **{key: dates[key] for key in ("start_date", "end_date", "effective_start_date", "effective_end_date",
+                                           "result_date")},
+            "evaluation_id": evaluation.id if evaluation else None,
+            "evaluated_at": evaluation.created_at.isoformat() if evaluation else None,
+            "current": bool(evaluation) and evaluation_current(session, ctx, row, evaluation), **read,
+            "qc_changed_after_start": qc_changed_after_start(session, ctx, test, row),
+            "changed_ads": ad_test_progress.changed_ads(session, ctx, test, row)}
+
+
+def ladder_dict(session, ctx, test) -> dict:
+    """``MarketingLadder``: a ladder test with each round's outcome, what may follow the latest, the cap and the
+    standing. A test that is not a ladder test is ``marketing_ladder_not_found``."""
+    from .service import MarketingError
+    from .workflow import scoped
+    from .workflow_models import MarketingRoundRecord
+    if not is_ladder(test):
+        raise MarketingError("marketing_ladder_not_found", "这个测试不是按主张、讲法、元素一层一层往下比的测试。", 404)
+    rows = sorted(scoped(session, ctx, MarketingRoundRecord, project_id=test.id), key=lambda r: r.ordinal)
+    views = [round_view(session, ctx, test, row) for row in rows]
+    latest, steps = rows[-1], next_steps(views[-1])
+    return {"test_id": test.id, "revision": test.revision, "product_id": test.product_id,
+            "source_project_id": test.source_project_id, "execution_mode": latest.execution_mode,
+            "adds_to_cart_tracked": test.ladder_json["adds_to_cart_tracked"],
+            "target_cost": test.ladder_json["target_cost"], "currency": rows[0].snapshot_json["plan"]["currency"],
+            "rounds": views, "current_round_id": latest.id, "ended": latest.state == "closed",
+            "next_steps": steps[0], "recommended_step": steps[1], "cap": cap(session, ctx, test, rows),
+            "standing": standing(views)}
+
+
+def claim_results(session, ctx, ideas_row) -> dict:
+    """``MarketingClaimResults``: for each claim of these ideas, the claims rounds of its ladder tests that included
+    it, newest test first, and each round's outcome (None while it has none). A claims round's group is one claim,
+    named by the angle of the group's first combination."""
+    from sqlalchemy import select
+    from .ad_tests import FLOW
+    from .models import MarketingProjectRecord
+    from .workflow import scoped
+    from .workflow_models import MarketingRoundRecord
+    tests = session.scalars(select(MarketingProjectRecord).where(
+        MarketingProjectRecord.workspace_id == ctx.workspace_id, MarketingProjectRecord.flow == FLOW,
+        MarketingProjectRecord.source_project_id == ideas_row.id, MarketingProjectRecord.ladder_json.is_not(None))
+        .order_by(MarketingProjectRecord.created_at.desc(), MarketingProjectRecord.id.desc())).all()
+    claims: dict[str, list[dict]] = {}
+    for test in tests:
+        for row in sorted(scoped(session, ctx, MarketingRoundRecord, project_id=test.id), key=lambda r: -r.ordinal):
+            plan = row.snapshot_json["plan"]
+            if plan["stage"] != "screen_angles":
+                continue
+            angle_of = {c["id"]: c["angle_id"] for c in plan["combinations"]}
+            _, read = evaluated(session, ctx, row)
+            outcome_of = {g["id"]: g["outcome"] for g in read["groups"]} if read else {}
+            for group in plan["groups"]:
+                claims.setdefault(angle_of[group["combination_ids"][0]], []).append(
+                    {"test_id": test.id, "round_id": row.id, "ordinal": row.ordinal,
+                     "outcome": outcome_of.get(group["id"])})
+    return {"project_id": ideas_row.id, "claims": [{"angle_id": angle, "rounds": claims[angle]} for angle in sorted(claims)]}

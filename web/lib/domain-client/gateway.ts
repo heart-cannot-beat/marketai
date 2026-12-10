@@ -1114,6 +1114,11 @@ export interface DomainGateway {
     workspaceSlug: string;
     projectId: string;
   }): Promise<DomainResultFor<'list_marketing_ideas_qc'>>;
+  /** Which claims round each claim of these ideas reached and how it did (#319). */
+  listMarketingClaimResults(params: {
+    workspaceSlug: string;
+    projectId: string;
+  }): Promise<DomainResultFor<'list_marketing_claim_results'>>;
   /** Pass an ad, or reject it with reasons; `note` is always sent (#315). */
   recordMarketingAdQc(params: {
     workspaceSlug: string;
@@ -1325,6 +1330,11 @@ export interface DomainGateway {
     workspaceSlug: string;
     testId: string;
   }): Promise<DomainResultFor<'get_marketing_test'>>;
+  /** A ladder test: each round's outcome, what may follow, the cap and the ads rejected after a round started (#319). */
+  getMarketingLadder(params: {
+    workspaceSlug: string;
+    testId: string;
+  }): Promise<DomainResultFor<'get_marketing_ladder'>>;
   /** After the "look together" checks: the round's review of each kept ad, with evidence, and its ad package (#250). */
   completeMarketingTestStart(params: {
     workspaceSlug: string;
@@ -5342,6 +5352,18 @@ export class DefaultDomainGateway implements DomainGateway {
     );
   }
 
+  async listMarketingClaimResults(params: {
+    workspaceSlug: string;
+    projectId: string;
+  }): Promise<DomainResultFor<'list_marketing_claim_results'>> {
+    return this.sendSafe<'list_marketing_claim_results'>(
+      buildBffPath('list_marketing_claim_results', {
+        slug: params.workspaceSlug,
+        project_id: params.projectId,
+      })
+    );
+  }
+
   async recordMarketingAdQc(params: {
     workspaceSlug: string;
     actionInstanceId: string;
@@ -5844,6 +5866,18 @@ export class DefaultDomainGateway implements DomainGateway {
   }): Promise<DomainResultFor<'get_marketing_test'>> {
     return this.sendSafe<'get_marketing_test'>(
       buildBffPath('get_marketing_test', {
+        slug: params.workspaceSlug,
+        test_id: params.testId,
+      })
+    );
+  }
+
+  async getMarketingLadder(params: {
+    workspaceSlug: string;
+    testId: string;
+  }): Promise<DomainResultFor<'get_marketing_ladder'>> {
+    return this.sendSafe<'get_marketing_ladder'>(
+      buildBffPath('get_marketing_ladder', {
         slug: params.workspaceSlug,
         test_id: params.testId,
       })

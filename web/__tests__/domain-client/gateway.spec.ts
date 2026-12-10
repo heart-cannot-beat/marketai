@@ -865,6 +865,36 @@ test('the numbers so far ask for adds to cart only when told to (#316)', async (
   expect(fetchMock.mock.calls[1][0]).not.toContain('?');
 });
 
+test('reading a ladder test gets its path under the test (#319)', async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  await gateway.getMarketingLadder({
+    workspaceSlug: 'acme',
+    testId: 'mp_test',
+  });
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(init.method).toBe('GET');
+  expect(path).toBe('/api/domain/v1/w/acme/marketing/tests/mp_test/ladder');
+});
+
+test('reading the claim results of ideas gets their path (#319)', async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  await gateway.listMarketingClaimResults({
+    workspaceSlug: 'acme',
+    projectId: 'mp_ideas',
+  });
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(init.method).toBe('GET');
+  expect(path).toBe(
+    '/api/domain/v1/w/acme/marketing/ideas/mp_ideas/claim-results'
+  );
+});
+
 test('the ladder quote sends the four answers as the query, "false" included (#318)', async () => {
   const fetchMock = jest
     .fn()

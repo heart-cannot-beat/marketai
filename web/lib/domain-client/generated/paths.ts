@@ -1076,6 +1076,13 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: false,
   },
   {
+    operationId: 'get_marketing_ladder',
+    method: 'GET',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder',
+    pathParams: ['test_id'],
+    requiresIdempotency: false,
+  },
+  {
     operationId: 'get_marketing_ladder_quote',
     method: 'GET',
     bffPattern:
@@ -1466,6 +1473,14 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/brand-kits',
     pathParams: [],
+    requiresIdempotency: false,
+  },
+  {
+    operationId: 'list_marketing_claim_results',
+    method: 'GET',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/ideas/:project_id/claim-results',
+    pathParams: ['project_id'],
     requiresIdempotency: false,
   },
   {

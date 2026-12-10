@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-07-test-ladder-design.md`](../specs/2026-12-07-test-ladder-design.md)（上位设计：[新开头设计](../specs/2026-11-16-ads-first-opening-design.md)、[第 2 步设计](../specs/2026-11-21-ads-first-step-2-take-to-test-design.md)、ADR 0018、ADR 0019）
 
-**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L3 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
+**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L4 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
 
 ## Global Constraints
 
@@ -102,7 +102,7 @@
   - **前两名再比一轮**：上一轮按点估计排在前两名的组，图不变，阶段和上一轮相同。
   - **换新主张重测**：还没进过任何一轮的新主张，加上上一轮比主张时排在前两名的主张。
   - 每一轮至少 2 组。所有图都必须是通过质检、并且可导出的，否则拒绝并列出是哪几张（`ads_not_exportable` 或 `ads_not_passed`）。
-- **E7 输赢分类**（L4，`ladder.outcomes(evaluation_result, metric) -> dict`）。只读现有评估的 `results`、`relative_status`、`relative_group_ids` 和 `limitations`，不改 `evaluation.py` 的算法（`relative_group_ids` 里的编号带 `group:` 前缀，比对时照 `results` 里的 `id`）：
+- **E7 输赢分类**（L4，`ladder.outcomes(inputs, result) -> dict | None`：协议的最少次数和“条目 → 图”的对应在评估的输入里，指标在结果里）。只读现有评估的 `results`、`relative_status`、`relative_group_ids` 和 `limitations`，不改 `evaluation.py` 的算法（`relative_group_ids` 里的编号带 `group:` 前缀，比对时照 `results` 里的 `id`）：
   - **还看不出来**：数据没凑够的组（不到最少加购次数 20，订单轮是不到最少订单数），带还差多少次加购或多少单。卡片标签是“第 N 轮还看不出来”。
   - **评估比成了才分赢和输。** “比成了”指评估的 `relative_status` 不是 `"insufficient"`、`"not_compared"`（评估里的条件：所有组都够数据、区间没有退化、花费比不超过 `max_spend_ratio`、不是观察性）。比成了才有：
     - **赢了**：在 `relative_group_ids` 里，也就是现有“分开了”的组；
@@ -149,23 +149,15 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 
 ---
 
-## 各块说明（L4 起开工时再写逐步计划）
-
-**L4 读模型。**
-- Files：`app/marketing/ladder.py`（`outcomes`、`ladder_dict`、`claim_results`）、`app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`。
-- `get_marketing_ladder` 返回：
-  - 各轮：比什么、指标、归因、预计出结果的日期、E7 的分类和每组的数字；
-  - 现在可以做的下一步：按设计 §5.5；
-  - 上限和已花的钱；
-  - 后来被打回或被改了的图；
-  - 整个测试到现在的一句话：按订单达标的组合；或者按加购领先、还没用订单确认的组合；或者还没有。
-- `list_marketing_claim_results` 返回这个广告想法项目每个主张在哪一轮、是什么结果。
+## 各块说明（L5 起开工时再写逐步计划）
 
 **L5 开下一轮。**
 - Files：`app/marketing/ladder.py`、`app/marketing/ad_test_plans.py`（比讲法、比元素、再比一轮、新主张的模板）、`app/marketing/workflow.py`（梯子测试冻结时读最新上限）、新表 `marketing_test_cap_changes` 和迁移、API、合同。
 - 测试覆盖 Review Focus 3、4、5，以及“没有赢家时不能开比讲法”“比元素要求上一轮是比讲法并且有赢家，或者上一轮是比元素（换一种元素再比）”“`plan_first` 的结束接口不接受 `next_round`”“`new_claims` 只在比主张的一轮之后可用，比讲法、比元素的轮次拒绝”“有一组按订单达标（哪怕不是最近一轮）时先到这里以 `asset_only` 结束，没有时以 `user_stopped` 结束，单张广告达标而组没达标不算”“非梯子测试的 `asset_only` 判法不变”。
 - 梯子里按订单比的轮次（比元素，7 天点击或 1 天浏览）也要查 Meta 归因设置列（`row_attribution_mismatch`），和加购轮自 L2 起一样：设计 §5.4 说每一轮都要切换这个设置，第 3 轮的订单表停在“1 天点击”同样很可能是弄错了。这个检查要读 `ladder_json`，所以 L2 没有做。
 - 开工前先把 `ladder.quoted` 和 `ad_tests._quoted` 共有的报价核心（拒绝的图、方案和冻结、检查、resolved）抽成一处，加购成本和需要的次数经 `RoundRules` 传入；L3 时 `ladder.quoted` 重复了约 40 行并调用了私有的 `ad_tests._delivery`（L3 终审 #4）。
+- 开下一轮的检查用一个轻的函数（最近一次评估、`outcomes`、`current`），不要调 `round_view`（它还会算改过的图和质检列表）；写新的方案或轮次时把测试的修订号加 1，`get_marketing_ladder` 的 ETag 才能拿来做 If-Match（L4 终审）。
+- 一轮里有点估计的组少于两个时，`rerun_top_two` 不给，这一轮只能“先到这里”（比主张还能“换新主张重测”）。L5 决定要不要让还没凑够数据的组按“花费 ÷ 加购”排名后再比一轮，还是接受这个死路（L4 终审 #7）。
 
 **L6 比讲法的出图。**
 - Files：`app/marketing/ideas_claims.py` 或 `app/marketing/planner.py` 里追加讲法的那一支（按代码实际位置）、`app/marketing/ideas_contracts.py`（`addition` 的 `count`、`executions`）、`app/marketing/ladder.py`（`generation_quote`）、API。
@@ -191,6 +183,7 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
 - 传报表的页面：某个问题的 `field == "adds_to_cart"` 时，给“导出时加上加购这一列”的提示。
 - `row_attribution_mismatch` 的参数 `expected`、`found` 是直接显示的字（Meta 的写法；认不出 Meta 的写法时是归因代码），不是翻译键。同一行可能重复报，显示时合并。
 - 加购轮的进行中页面不显示 `target_cost`、`min_purchases`、`remaining_purchases`（它们的意思是按订单算的）。“还差 N 次加购”需要后端补一小处，由 F3 负责：在现有的 `include_adds_to_cart` 开关下，每个比较对象多返回 `remaining_adds_to_cart`，顶层多返回 `min_adds_to_cart`；不加新接口。
+- 读 `get_marketing_ladder` 时：订单轮按 `goal` 写“达标 / 没达标”，`outcome` 只说分没分开；`not_yet` 的组 `remaining` 为 0 时按 `reason_codes` 写原因，不写“还差 0 次”；`current` 为假，或者过了出结果的日期还没有评估时，给“重新评估”（`evaluate_marketing_round`），不要只剩“先到这里”（L4 终审）。
 
 **F4 下一轮。**
 - Files：新建 `web/components/tests/LadderNextRound.tsx`：
@@ -1278,4 +1271,616 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   ```bash
   git add app tests/test_marketing_ladder.py tests/test_marketing_ladder_start.py
   git commit -m "一层一层往下测：第 1 轮的广告包写明每组一个广告组、相同预算、不用广告系列预算优化和归因"
+  ```
+
+---
+
+## L4：后端：梯子的读模型
+
+一轮出结果以后，测试页要讲清几件事：每组是赢了、输了、以后再试，还是还看不出来；这一轮之后能做什么；钱和轮数还剩多少；开轮以后哪些图被打回或改了；整个测试到现在找到了什么。广告想法页的主张卡片要标出这个主张在哪一轮、是什么结果。这一块只读不写。两个新接口都从现有的轮次、评估、复用记录和质检记录推出来：不加表、不加迁移，不改 `evaluation.py`。F3 读它画页面；L5 开下一轮时，用同样的函数判断能不能开、开什么。
+
+**待确认：**
+1. **E7 的签名。** 计划写的是 `ladder.outcomes(evaluation_result, metric)`，但有两样东西在评估的输入（`input_json`）里，不在结果里：
+   - “还差多少次加购 / 多少单”要用冻结协议里的最少次数；
+   - 每张图的数字要用“条目 → 图”的对应。
+
+   指标本来就在结果里（`result["metric"]`）。所以 L4 改成 `ladder.outcomes(inputs, result)`，同意后把 E7 的签名一并改过来（已同意，E7 已改）。
+2. **评估的局限说明讲不清为什么没比成。** E7 要页面“带上评估的局限说明，讲清为什么没比成或为什么分不开”，但评估的 `limitations` 做不到：
+   - 它是几句固定的英文，不说这一轮为什么没比成，也没有中文；
+   - 花费差太多（超过 `max_spend_ratio`）时，评估连原因代码都没有：每组都够数据、`reason_codes` 为空，`relative_status` 却是 `"insufficient"`。
+
+   L4 仍原样返回 `limitations`；另外按评估自己的判断顺序推出原因 `why_not_separated`（Task 4.1），F3 用它写那句话。
+3. **评估没成熟或已过时，就不给往下走的下一步。** 设计 §5.5、E7、E8 都没说一轮的评估“过时”（评估之后又传了报表）时怎么办。L4 的做法：
+   - 评估不成熟（`mature` 为假）：当作这一轮还没有结果。
+   - 有结果但已过时（`evaluation_current` 为假）：照样显示结果，标出 `current: false`；下一步只剩“先到这里”，要先重新评估。
+   - L5 开下一轮也按 `next_steps` 判断，不另写一套。
+4. **示例投放也算进“按订单达标的组合”。** 设计 §5.8 没分示例和真实投放，而 E10 的 `asset_only` 只认 BYOK。L4 的 `standing` 不分，回应带上测试的 `execution_mode`，由页面写明“示例数据”。L5 判 `asset_only` 时要再加一条 `execution_mode == "byok"`。
+5. **非梯子测试读梯子，返回新的 404 代码 `marketing_ladder_not_found`。**
+   - 现有测试详情不能加字段（Global Constraints），所以 F3 靠这个 404 代码分辨梯子测试和第 2 步的测试。
+   - 另一个工作区的测试、不存在的编号、`plan_first` 的编号仍返回 `marketing_test_not_found`，和现在一样分不出来。
+
+**Files:**
+- Modify: `app/marketing/ladder.py`
+  - 新函数：`outcomes`、`next_steps`、`standing`、`evaluated`、`cap`、`qc_changed_after_start`、`round_view`、`ladder_dict`、`claim_results`。
+- Modify: `app/marketing/ad_tests_api.py`（两个 GET 路由）、`app/marketing/ad_tests_contracts.py`（两个类型、十一个新类）。
+- Modify: `contracts/openapi/marketai-domain-v1-policy.json`、`web/lib/domain-client/gateway.ts`、`web/__tests__/domain-client/gateway.spec.ts`、`web/__tests__/domain-client/gateway-operations.spec.ts`、`web/locales/en/common.json`、`web/locales/zh-CN/common.json`。
+- 重新生成：`contracts/openapi/marketai-domain-v1.json`、`web/lib/domain-client/generated/`。
+- Modify（夹具）：
+  - `tests/test_marketing_ladder_start.py`：`make_ladder` 移进新的夹具类 `LadderRoundFixtures(AddsToCartRoundFixtures)`，`LadderResultTests` 改成继承它。
+  - `tests/test_marketing_adds_to_cart.py`：`adds_report` 的 `adds` 也可以是按 Meta 广告编号给的 `dict[str, str]`。
+- Test: `tests/test_marketing_ladder.py`（不走接口）、`tests/test_marketing_ladder_read.py`（新建，走接口）。
+- 没有迁移；接口 285 → 287。
+
+**Interfaces:**
+- Consumes：
+  - L3：
+    - `ladder.is_ladder`、`ladder.by_orders`、`ladder.COMPARES`；
+    - `MarketingProjectRecord.ladder_json`（`adds_to_cart_tracked`、`target_cost`）；
+    - 夹具：`make_ladder`，以及 `tests.test_marketing_ladder_start.LadderFixtures`（`exportable`、`ads`、`pass_ads(project, *ids, decision=...)`、`start_ladder`）。
+  - L2：
+    - `evaluation.LOWER_IS_BETTER`、`evaluation.evaluate_snapshot`；
+    - `workflow_contracts.min_adds_to_cart(protocol: dict) -> int`；
+    - 评估结果的 `totals["adds_to_cart"]`；
+    - 夹具：`AddsToCartRoundFixtures`（`adds_round`、`adds_report`）、`tests.test_marketing_adds_to_cart.adds_inputs()`。
+  - L1：`ideas_qc.current(session, ctx, ideas_row) -> dict[str, MarketingAdQcMarkRecord]`，用到 `decision`、`reasons_json`、`created_at`。
+  - 第 2 步：
+    - `ad_tests.get_test`、`ideas.get_ideas_project`：两者的 404 代码不变；
+    - `ad_test_schedule.schedule`、`STATUS`、`remaining_purchases`；
+    - `ad_test_progress.changed_ads(session, ctx, test_row, row)`、`ad_test_progress.IDEAS_REUSE`；
+    - `ad_test_progress_contracts.MarketingTestChangedAd`；
+    - `workflow.scoped`、`latest_evaluation`、`evaluation_current`、`project_spend`；
+    - `ad_test_plans.money`；
+    - 夹具：`tests.test_marketing_test_schedule`（`ScheduleFixtures` 的 `bound_test`、`round_row`、`evaluate`，以及 `days`）、`tests.test_marketing_tests.MarketingTestFixtures`（`use`、`_make_context`、`make_test(source=...)`、`confirmed`）。
+- Produces（L5、F3 用这些名字）：
+  - Task 4.1：`ladder.outcomes(inputs: dict, result: dict) -> dict | None`
+    - 返回 `{"result", "relative_status", "why_not_separated", "limitations", "groups", "top_two"}`；
+    - 评估不成熟时为 None。
+  - Task 4.2：`ladder.next_steps(latest: dict) -> tuple[list[str], str | None]`、`ladder.standing(rounds: list[dict]) -> dict`。
+  - `ladder.evaluated(session, ctx, row) -> tuple[MarketingEvaluationRecord | None, dict | None]`：最近一次评估，以及它的 `outcomes`。
+  - `ladder.cap(session, ctx, test, rounds) -> dict`：字段同 `MarketingLadderCap`。L5 只换上限的来源（改读最新一条上限记录），形状不变。
+  - `ladder.round_view(session, ctx, test, row) -> dict`（`MarketingLadderRound`）、`ladder.ladder_dict(session, ctx, test) -> dict`（`MarketingLadder`）、`ladder.claim_results(session, ctx, ideas_row) -> dict`（`MarketingClaimResults`）。
+  - 合同（字段见 Task 4.3、4.4）：
+    - 类型：`LadderOutcome = Literal["won", "lost", "retry_later", "not_yet"]`、`LadderStep = Literal["expressions", "elements", "rerun_top_two", "new_claims", "end"]`。前四个步骤就是 E8 的 `kind`。
+    - 类：`MarketingLadderAdNumbers`、`MarketingLadderGroup`、`MarketingLadderQcChange`、`MarketingLadderRound`、`MarketingLadderCap`、`MarketingLadderStandingGroup`、`MarketingLadderStanding`、`MarketingLadder`、`MarketingClaimRound`、`MarketingClaimResult`、`MarketingClaimResults`。
+  - 接口：
+    - `get_marketing_ladder`：`GET /marketing/tests/{test_id}/ladder`。ETag 是测试的修订号，L5 开下一轮的 If-Match 用它。
+    - `list_marketing_claim_results`：`GET /marketing/ideas/{project_id}/claim-results`。
+    - 网页：`gateway.getMarketingLadder({workspaceSlug, testId})`、`gateway.listMarketingClaimResults({workspaceSlug, projectId})`。
+  - 新错误代码：`marketing_ladder_not_found`（404）。
+
+**这一块定下的：**
+- **代码放在哪。** 全部放在 `ladder.py`。`ad_test_schedule` 在模块顶上 import 了 `ladder`，所以 `ladder` 照 L3 的 `quoted`，在函数里面才 import `workflow`、`ad_test_schedule`、`ad_test_progress`、`ideas_qc`、`ideas`。`from .evaluation import LOWER_IS_BETTER` 可以放在顶上。
+- **分类不存。** 每轮的分类每次都从最近一次评估推出来；一轮重新评估以后，分类跟着变。冻结的快照和评估记录都不动。
+- **一轮的结果按最近一次评估显示。**
+  - 评估不成熟时没有结果：`result`、`relative_status`、`why_not_separated` 为 None，`groups`、`top_two`、`limitations` 为空。
+  - 评估过时也照样显示，只是 `current` 为假；要往下走，需要当前的评估（待确认 3）。
+  - `standing` 和主张标签读的就是显示出来的结果，不再另看 `current`。
+- **每组的数字。**
+  - `spend`：`money()`。
+  - `adds_to_cart` 只在加购轮有，`purchases` 只在订单轮有；都是去掉多余零的整数字符串，照 `ad_test_schedule.result` 的写法。
+  - `estimate`、`interval_low`、`interval_high`：原样返回，是 12 位小数的字符串。
+  - `goal` 只在订单轮有，用 `ad_test_schedule.STATUS` 换算。加购轮、点击率轮是 None：加购轮不说达标（E5、L3），JSON 里不出现 `meets_goal`。
+  - `remaining`：加购轮是还差几次加购；订单轮是还差几单（`remaining_purchases`）；点击率轮是 None。
+- **每张图的数字**（设计 §5.4“每张图各自的数字作参考”）放在组的 `ads` 里，按组的 `entry_ids` 排，只作参考，不参与分类。
+- **组的 `combination_ids`** 取自冻结方案里的组，有两个用处：
+  - F3 用它写出这一组的主张、讲法和元素；
+  - `claim_results` 用第一个组合的 `angle_id` 认出主张：比主张时，一组正好是一个主张。
+- **下一步不看上限。** 钱或轮数不够时，由 L5 的报价说清楚，让用户提高上限（Review Focus 5）。`rerun_top_two` 要两组都有点估计才给：没凑够数据的组没有点估计，排不了名。
+- **上限。** L5 之前没有上限记录，`cap` 的算法和 `workflow.round_dict` 一样：
+  - 上限读第 1 轮快照的方案：`media_budget`、`rules.max_small_rounds`；
+  - 已花的钱是 `workflow.project_spend(rounds)`；
+  - `remaining_budget = max(0, media_budget − spent)`，`remaining_rounds = max(0, max_small_rounds − len(rounds))`。
+- **开轮后被打回的图（E3）。** 取这一轮复用记录里来自广告想法（`IDEAS_REUSE`）的图，看它在那个广告想法项目里的最新质检；是 `"rejected"` 就列出。
+  - 开轮时这些图都是通过的，所以“现在是打回”就等于“开轮以后被打回”。
+  - 再标通过，就不再列出。
+  - 事实、照片或文案被改了的图，照第 2 步的 `changed_ads` 处理。
+- **ETag。** `get_marketing_ladder` 的 ETag 是测试的修订号。修订号不变时，结果和上限也可能变，所以 ETag 只给 L5 的 If-Match 用，不能拿来做缓存。
+- **`claim_results` 看哪些测试、怎么排。**
+  - 只看从这个广告想法项目来的梯子测试：`flow = "ads_test"`、`source_project_id` 是这个项目、`ladder_json` 不为空。
+  - 只看比主张的轮次：冻结方案的 `stage == "screen_angles"`，包括“前两名再比一轮”和“换新主张重测”。第 2 步的测试、比讲法和比元素的轮次都不列。
+  - 主张按 `angle_id` 排。每个主张下的轮次新的在前：先按测试的 `created_at` 倒序，再按轮次倒序。
+  - 还没有结果的轮次，`outcome` 是 None。
+- **文案和错误代码。**
+  - 新的状态值（`won`、`winner`、`rerun_top_two` 等）不写成 `{"code": ...}` 的样子，免得文案扫描把它们当成错误代码。
+  - 新错误代码只有 `marketing_ladder_not_found` 一个，两套文案都加。
+- **其余。** 不加 `ReadOperationId`：F3 的 hooks 照第 2 步直接调网关。Review Focus 1–5 都不在 L4。
+
+### Task 4.1：每轮的输赢分类（E7）
+
+**Files:** 改 `app/marketing/ladder.py`、`tests/test_marketing_ladder.py`。
+**Interfaces:** 读评估的输入和结果。产出 `ladder.outcomes(inputs: dict, result: dict) -> dict | None`。
+
+- [ ] **Step 1: 写失败的测试**
+  - 位置：`tests/test_marketing_ladder.py` 新类 `LadderOutcomeTests(unittest.TestCase)`。
+  - 新加的 import：`from app.marketing import evaluation`、`from tests.test_marketing_adds_to_cart import adds_inputs`。
+
+  ```python
+  def group(gid, status, estimate=None, low=None, high=None, *, spend="100", adds=None, purchases="0", reasons=()):
+      """One group of an evaluation result, made by hand."""
+      return {"id": f"group:{gid}", "kind": "group", "label": gid.upper(), "entry_ids": [], "business_status": status,
+              "estimate": estimate, "interval_low": low, "interval_high": high, "reason_codes": list(reasons),
+              "totals": {"spend": spend, "purchases": purchases, **({"adds_to_cart": adds} if adds is not None else {})}}
+
+  def judged(metric, relative_status, groups, relative=(), *, protocol=None):
+      """ladder.outcomes of a mature evaluation made by hand; the protocol asks for 20 adds or orders."""
+      ids = [g["id"].removeprefix("group:") for g in groups]
+      inputs = {"entries": [], "snapshot": {
+          "protocol": {"min_purchases": 20, "min_adds_to_cart": 20, "max_spend_ratio": "2",
+                       "allocation": "equal_budget", **(protocol or {})},
+          "plan": {"groups": [{"id": gid, "combination_ids": [f"c_{gid}"]} for gid in ids]}}}
+      return ladder.outcomes(inputs, {"mature": True, "metric": metric, "relative_status": relative_status,
+                                      "relative_group_ids": [f"group:{gid}" for gid in relative],
+                                      "limitations": ["Intervals are approximate."], "results": groups})
+
+  def picked(found, *keys):
+      return [tuple(g[k] for k in ("id", *keys)) for g in found["groups"]]
+
+  class LadderOutcomeTests(unittest.TestCase):
+      def test_a_group_separated_by_adds_wins_and_a_wholly_worse_one_loses(self):
+          inputs = adds_inputs()
+          found = ladder.outcomes(inputs, evaluation.evaluate_snapshot(inputs))
+          self.assertEqual((found["result"], found["relative_status"], found["why_not_separated"], found["top_two"]),
+                           ("winner", "separated_under_observed_conditions", None, ["g1", "g2"]))
+          self.assertEqual(picked(found, "outcome", "goal", "spend", "adds_to_cart", "purchases", "estimate",
+                                  "interval_low", "interval_high", "remaining"),
+                           [("g1", "won", None, "182.00", "280", None, "0.650000000000", "0.542857142857",
+                             "0.750000000000", 0),
+                            ("g2", "lost", None, "273.00", "84", None, "3.250000000000", "2.750000000000",
+                             "3.750000000000", 0)])
+          self.assertEqual(found["groups"][0]["ads"], [
+              {"asset_version_id": v, "spend": "91.00", "adds_to_cart": "140", "purchases": None,
+               "estimate": "0.650000000000"} for v in ("v0", "v1")])
+
+      def test_an_immature_evaluation_has_no_outcome(self):
+          inputs = {**adds_inputs(), "mature": False}
+          self.assertIsNone(ladder.outcomes(inputs, evaluation.evaluate_snapshot(inputs)))
+
+      def test_overlapping_groups_retry_later_and_a_wholly_worse_one_loses(self):
+          found = judged("cost_per_add_to_cart", "no_clear_difference", [
+              group("a", "passes", "2.0", "1.5", "2.6", adds="50"), group("b", "passes", "2.4", "1.8", "3.0", adds="42"),
+              group("c", "passes", "5.0", "4.0", "6.0", adds="20")])
+          self.assertEqual((found["result"], found["why_not_separated"], found["top_two"], found["limitations"]),
+                           ("no_conclusion", "overlapping", ["a", "b"], ["Intervals are approximate."]))
+          self.assertEqual(picked(found, "outcome", "combination_ids"),
+                           [("a", "retry_later", ["c_a"]), ("b", "retry_later", ["c_b"]), ("c", "lost", ["c_c"])])
+          unbounded = judged("cost_per_add_to_cart", "no_clear_difference", [
+              group("a", "passes", "2.0", "1.5", None, adds="50"), group("c", "passes", "5.0", "4.0", "6.0", adds="20")])
+          self.assertEqual(picked(unbounded, "outcome"), [("a", "retry_later"), ("c", "retry_later")])
+  ```
+
+  另外四条照下面写全：
+  - `test_a_group_short_of_adds_is_not_yet_and_says_how_many_are_missing`
+    - 输入：`"insufficient"` 的三组：
+      - `group("a", "insufficient", adds="12", reasons=["insufficient_adds_to_cart"])`；
+      - `group("b", "passes", "2.0", "1.5", "2.6", adds="50")`；
+      - `group("c", "passes", "3.0", "2.7", "3.5", adds="33")`：比成了的话它会是“输了”。
+    - `picked(found, "outcome", "remaining", "estimate") == [("a", "not_yet", 8, None), ("b", "retry_later", 0, "2.0"), ("c", "retry_later", 0, "3.0")]`。
+    - `(result, why_not_separated, top_two) == ("no_conclusion", "short_of_data", ["b", "c"])`。
+  - `test_why_groups_with_enough_data_were_not_compared`
+    - 三种输入都是 `"insufficient"`，每组都够数据：
+      - 花费 `"400"` / `"100"`（加购 `"200"` / `"20"`）：`"uneven_spend"`，两组都是 `retry_later`；
+      - 一组是 `"uncertain"`、`reasons=["degenerate_daily_uncertainty"]`：`"unsteady_daily_numbers"`；
+      - 花费相同、`protocol={"allocation": "observational"}`：`"observational"`。
+  - `test_a_ctr_round_ranks_the_higher_rate_first`
+    - 输入：`"separated_under_observed_conditions"`，`relative=["b"]`：
+      - a：`"0.016"`，区间 `"0.012"`–`"0.020"`；
+      - b：`"0.030"`，区间 `"0.025"`–`"0.035"`；
+      - c：`"0.012"`，区间 `"0.008"`–`"0.016"`。
+    - `picked(found, "outcome", "remaining", "adds_to_cart") == [("a", "lost", None, None), ("b", "won", None, None), ("c", "lost", None, None)]`。
+    - `(result, top_two) == ("winner", ["b", "a"])`。
+  - `test_an_orders_round_passes_by_group_and_counts_missing_orders`
+    - 输入：`"cpa"`、`"insufficient"`：
+      - a：`"passes"`、`"30.0"`（`"25.0"`–`"36.0"`）、`purchases="24"`；
+      - b：`"does_not_pass"`、`"50.0"`（`"41.0"`–`"60.0"`）、`purchases="21"`；
+      - c：`"insufficient"`、`purchases="8"`。
+    - `picked(found, "outcome", "goal", "purchases", "remaining") == [("a", "retry_later", "meets_goal", "24", 0), ("b", "retry_later", "misses_goal", "21", 0), ("c", "not_yet", "not_clear", "8", 12)]`。
+    - 结果是 `"passed"`。a 改成 `"uncertain"` 后，结果是 `"none_passed"`。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py -k Outcome -v`
+  Expected: FAIL，`AttributeError: module 'app.marketing.ladder' has no attribute 'outcomes'`
+
+- [ ] **Step 3: 写 `ladder.outcomes(inputs: dict, result: dict) -> dict | None`**
+
+  只读评估，不改 `evaluation.py`。规则如下：
+  - **前提。**
+    - `result["mature"]` 为假时返回 None。
+    - `metric = result["metric"]`；`lower = metric in LOWER_IS_BETTER`。
+    - `protocol = inputs["snapshot"]["protocol"]`。
+    - `groups` 是 `results` 里 `kind == "group"` 的条目，保持原来的顺序，也就是方案里组的顺序。
+    - `compared = relative_status not in ("insufficient", "not_compared")`。
+  - **最好的组 `best`。** 在有 `estimate` 的组里，`lower` 时取 `Decimal(estimate)` 最小的，否则取最大的；并列时取先出现的。
+  - **每组的 `outcome`。** 按下面的顺序，取第一个成立的：
+    1. `business_status == "insufficient"` → `not_yet`；
+    2. `compared`，并且 `id` 在 `relative_group_ids` 里 → `won`；
+    3. `compared`，这组不是 `best`，要比的两个界都不是 None，并且整个差于 `best` → `lost`。“整个差于”：`lower` 时是 `interval_low > best.interval_high`，否则是 `interval_high < best.interval_low`；
+    4. 其余 → `retry_later`。
+  - **这一轮的 `result`。**
+    - `metric == "cpa"`：有一组 `business_status == "passes"` 就是 `"passed"`，否则是 `"none_passed"`。
+    - 别的指标：有 `won` 就是 `"winner"`，否则是 `"no_conclusion"`。
+  - **`why_not_separated`。**
+    - `relative_status == "no_clear_difference"` → `"overlapping"`。
+    - `relative_status == "insufficient"` 时，照评估自己的判断顺序，取第一个成立的：
+      1. 有组是 `insufficient` → `"short_of_data"`；
+      2. 有组的 `reason_codes` 含 `degenerate_daily_uncertainty` → `"unsteady_daily_numbers"`；
+      3. 最小花费 ≤ 0，或者最大花费 ÷ 最小花费 > `Decimal(str(protocol["max_spend_ratio"]))` → `"uneven_spend"`；
+      4. `protocol["allocation"] == "observational"` → `"observational"`。
+    - 其余情况（已经分开了、`not_compared`）是 None。
+  - **`top_two`。** 有点估计的组按 `Decimal(estimate)` 稳定排序：`lower` 时升序，否则降序，并列时保持方案里的顺序。取前两组的编号，去掉 `group:`。
+  - **每组的字段。**
+    - 字段：`{"id", "label", "combination_ids", "outcome", "goal", "spend", "adds_to_cart", "purchases", "estimate", "interval_low", "interval_high", "remaining", "reason_codes", "ads"}`。
+    - `id` 去掉 `group:`。
+    - `combination_ids` 按组的编号，从 `inputs["snapshot"]["plan"]["groups"]` 里取。
+    - 加购轮的 `remaining` = `max(0, ceil(min_adds_to_cart(protocol) − adds))`。
+    - `ads`：组的每个 `entry_ids` 对应 `results` 里 `kind == "asset"`、`entry_ids == [entry]` 的那一条；条目到图的对应按 `inputs["entries"]`。每张图是 `{"asset_version_id", "spend", "adds_to_cart", "purchases", "estimate"}`，写法和组相同。
+  - **返回值。** `{"result", "relative_status", "why_not_separated", "limitations": result["limitations"], "groups", "top_two"}`。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py -q`，再跑 `make verify`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app/marketing/ladder.py tests/test_marketing_ladder.py
+  git commit -m "一层一层往下测：每轮的输赢分类（赢了、输了、以后再试、还看不出来）"
+  ```
+
+### Task 4.2：一轮之后的下一步，整个测试到现在的结果
+
+**Files:** 改 `app/marketing/ladder.py`、`tests/test_marketing_ladder.py`。
+**Interfaces:** 读 `round_view` 的形状。下面只用到其中这些键：`id`、`ordinal`、`state`、`compares`、`metric`、`result`、`current`、`top_two`、`groups`，组里只用到 `id`、`outcome`、`goal`、`estimate`。产出：
+- `ladder.next_steps(latest: dict) -> tuple[list[str], str | None]`；
+- `ladder.standing(rounds: list[dict]) -> dict`，返回 `{"kind": "passed_by_orders" | "leading" | "none", "metric", "groups": [{**组, "round_id", "ordinal"}]}`。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ladder.py` 新类 `LadderNextStepTests(unittest.TestCase)`）
+
+  ```python
+  def judged_round(ordinal, compares, result, *, top_two=("g1", "g2"), current=True, state="evaluated", groups=(),
+                   metric="cost_per_add_to_cart"):
+      return {"id": f"r{ordinal}", "ordinal": ordinal, "state": state, "compares": compares, "metric": metric,
+              "result": result, "current": current, "top_two": list(top_two), "groups": list(groups)}
+
+  def card(gid, outcome, *, goal=None, estimate="1.0"):
+      return {"id": gid, "outcome": outcome, "goal": goal, "estimate": estimate}
+
+  class LadderNextStepTests(unittest.TestCase):
+      def test_what_can_follow_a_round(self):
+          for latest, expected in (
+                  (judged_round(1, "claims", "winner"), (["expressions", "end"], "expressions")),
+                  (judged_round(2, "expressions", "winner"), (["elements", "end"], "elements")),
+                  (judged_round(1, "claims", "no_conclusion"), (["rerun_top_two", "new_claims", "end"], None)),
+                  (judged_round(2, "expressions", "no_conclusion"), (["rerun_top_two", "end"], None)),
+                  (judged_round(3, "elements", "passed", metric="cpa"), (["elements", "end"], None)),
+                  (judged_round(3, "elements", "none_passed", metric="cpa"), (["elements", "end"], None)),
+                  (judged_round(1, "claims", "no_conclusion", top_two=["g1"]), (["new_claims", "end"], None)),
+                  (judged_round(1, "claims", None, top_two=[]), (["end"], None)),
+                  (judged_round(1, "claims", "winner", current=False), (["end"], None)),
+                  (judged_round(1, "claims", "winner", state="closed"), ([], None))):
+              with self.subTest(latest=latest):
+                  self.assertEqual(ladder.next_steps(latest), expected)
+
+      def test_groups_passed_by_orders_in_any_elements_round_stand_cheapest_first(self):
+          rounds = [judged_round(1, "claims", "winner", groups=[card("g1", "won")]),
+                    judged_round(2, "expressions", "winner", groups=[card("e1", "won")]),
+                    judged_round(3, "elements", "passed", metric="cpa", groups=[
+                        card("x1", "retry_later", goal="meets_goal", estimate="35.0"),
+                        card("x2", "retry_later", goal="misses_goal", estimate="20.0")]),
+                    judged_round(4, "elements", "passed", metric="cpa", groups=[
+                        card("y1", "retry_later", goal="meets_goal", estimate="30.0")])]
+          found = ladder.standing(rounds)
+          self.assertEqual((found["kind"], found["metric"]), ("passed_by_orders", "cpa"))
+          self.assertEqual([(g["id"], g["round_id"], g["ordinal"]) for g in found["groups"]],
+                           [("y1", "r4", 4), ("x1", "r3", 3)])
+  ```
+
+  另外两条照下面写全：
+  - `test_without_orders_the_latest_winner_by_adds_leads`
+    - 三轮：
+      - 第 1 轮比主张 `"winner"`：g1 `won`、g2 `lost`；
+      - 第 2 轮比讲法 `"winner"`：e1 `lost`、e2 `won`；
+      - 第 3 轮比元素 `"none_passed"`：x1 是 `misses_goal`。
+    - 预期 `standing` 是 `("leading", "cost_per_add_to_cart", [("e2", 2)])`。
+    - 第 2 轮换成 `"no_conclusion"` 以后，领先的是 `["g1"]`。
+  - `test_no_winner_and_no_orders_stand_for_nothing`
+    - 只有一轮比主张 `"no_conclusion"`：`standing == {"kind": "none", "metric": None, "groups": []}`。
+    - 只有一轮还没有结果的（`result` 为 None）：也是同样的返回。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py -k NextStep -v`
+  Expected: FAIL，`AttributeError: module 'app.marketing.ladder' has no attribute 'next_steps'`
+
+- [ ] **Step 3: 写 `next_steps` 和 `standing`**
+
+  - `next_steps(latest)`：按顺序取第一个成立的。
+    1. `state == "closed"` → `([], None)`；
+    2. `result` 是 None，或者 `current` 为假 → `(["end"], None)`；
+    3. `compares == "elements"` → `(["elements", "end"], None)`；
+    4. `result == "winner"`：`step = {"claims": "expressions", "expressions": "elements"}[compares]`，返回 `([step, "end"], step)`；
+    5. 其余（`no_conclusion`）：依次放入
+       - `"rerun_top_two"`：`len(top_two) == 2` 时；
+       - `"new_claims"`：`compares == "claims"` 时；
+       - `"end"`。
+
+       推荐为 None。
+  - `standing(rounds)`：按顺序取第一个有结果的。
+    1. **`passed_by_orders`。** 取每个 `compares == "elements"`、`result` 不为 None 的轮次里 `goal == "meets_goal"` 的组，每组加上 `round_id`、`ordinal`。按 `(Decimal(estimate), ordinal)` 稳定排序，同轮内保持方案里的顺序。`metric` 是 `"cpa"`。
+    2. **`leading`。** 在 `compares` 是 `claims` 或 `expressions`、`result == "winner"` 的轮次里，取 `ordinal` 最大的那一轮，列出它 `outcome == "won"` 的组。`metric` 是那一轮的 `metric`。
+    3. **`none`。** `metric` 为 None，`groups` 为空。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py -q`，再跑 `make verify`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app/marketing/ladder.py tests/test_marketing_ladder.py
+  git commit -m "一层一层往下测：一轮之后可以做的下一步和整个测试到现在的结果"
+  ```
+
+### Task 4.3：读梯子测试（`get_marketing_ladder`）
+
+**Files:**
+- 改 `app/marketing/ladder.py`、`app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`。
+- 改策略文件、`gateway.ts`、两个网关测试、两套 `common.json`，并重新生成 OpenAPI 和网页的生成文件。
+- 测试：新建 `tests/test_marketing_ladder_read.py`；改 `tests/test_marketing_ladder_start.py`、`tests/test_marketing_adds_to_cart.py`。
+
+**Interfaces:** 用 Task 4.1、4.2 的函数。产出 `evaluated`、`cap`、`qc_changed_after_start`、`round_view`、`ladder_dict`、八个合同类（Task 4.4 再加三个）、路由 `get_marketing_ladder` 和 `gateway.getMarketingLadder`。
+
+- [ ] **Step 1: 写失败的测试**
+
+  先改夹具：
+  - `make_ladder` 移进 `tests/test_marketing_ladder_start.py` 的新类 `LadderRoundFixtures(AddsToCartRoundFixtures)`；`LadderResultTests` 改成继承它。
+  - `adds_report` 的 `adds` 是 `dict` 时，每行取 `adds[b["ad_id"]]`。
+
+  然后写新文件 `tests/test_marketing_ladder_read.py`：
+
+  ```python
+  class LadderReading:
+      def ladder(self, test_id) -> dict:
+          response = self.client.get(f"/api/v1/marketing/tests/{test_id}/ladder")
+          self.assertEqual(response.status_code, 200, response.text)
+          MarketingLadder.model_validate(response.json())
+          return response.json()
+
+  class LadderReadFixtures(LadderReading, LadderRoundFixtures):
+      def evaluated_ladder(self, adds_by_group: dict[str, str]) -> tuple[str, dict]:
+          """adds_round() made a ladder and evaluated on 7 days of report: each Meta ad of a group named in
+          adds_by_group adds that many a day, the others 4 (bound_test(): mock, plan cap 300, 91 spent an ad)."""
+          test_id, row = self.adds_round()
+          self.make_ladder(test_id)
+          group_of = {c: g["id"] for g in row["snapshot"]["plan"]["groups"] for c in g["combination_ids"]}
+          entry_group = {e["entry_id"]: group_of[e["combination_id"]] for e in row["handoff"]["entries"]}
+          self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7),
+                           {b["ad_id"]: adds_by_group.get(entry_group[b["entry_id"]], "4") for b in row["bindings"]})
+          self.evaluate(row["id"])
+          return test_id, row
+
+  class LadderReadTests(LadderReadFixtures):
+      def test_a_claim_separated_by_adds_wins_and_ways_of_telling_come_next(self):
+          test_id, row = self.evaluated_ladder({"g1": "20"})
+          found = self.ladder(test_id)
+          [first] = found["rounds"]
+          self.assertEqual((first["compares"], first["metric"], first["attribution_window"], first["result"],
+                            first["why_not_separated"], first["current"], first["top_two"]),
+                           ("claims", "cost_per_add_to_cart", "1d_click", "winner", None, True, ["g1", "g2"]))
+          self.assertEqual([(g["id"], g["outcome"], g["spend"], g["adds_to_cart"], g["estimate"], len(g["ads"]))
+                            for g in first["groups"]],
+                           [("g1", "won", "182.00", "280", "0.650000000000", 2),
+                            ("g2", "lost", "273.00", "84", "3.250000000000", 3)])
+          self.assertEqual((found["next_steps"], found["recommended_step"]), (["expressions", "end"], "expressions"))
+          self.assertEqual((found["standing"]["kind"], [g["id"] for g in found["standing"]["groups"]]), ("leading", ["g1"]))
+          self.assertEqual(found["cap"], {"media_budget": "300.00", "max_small_rounds": 3, "spent": "455.00",
+                                          "remaining_budget": "0.00", "rounds_used": 1, "remaining_rounds": 2})
+          self.assertEqual((found["current_round_id"], found["execution_mode"], found["ended"], found["target_cost"]),
+                           (row["id"], "mock", False, "30.00"))
+          self.assertNotIn("meets_goal", json.dumps(found))
+  ```
+
+  另外六条照下面写全：
+  - `LadderReadTests.test_even_adds_end_the_round_without_a_winner`
+    - 用 `evaluated_ladder({})`。
+    - 结果 `"no_conclusion"`，`why_not_separated` 是 `"overlapping"`。
+    - 两组都是 `retry_later`，`estimate` 都是 `"3.250000000000"`，`top_two == ["g1", "g2"]`。
+    - 下一步 `(["rerun_top_two", "new_claims", "end"], None)`；`standing == {"kind": "none", "metric": None, "groups": []}`。
+  - `LadderReadTests.test_a_claim_short_of_adds_says_how_many_are_missing`
+    - 用 `evaluated_ladder({"g1": "1"})`。
+    - g1 是 `("not_yet", 6, ["insufficient_adds_to_cart"], None)`，对应 `outcome`、`remaining`、`reason_codes`、`estimate`；g2 是 `retry_later`。
+    - `why_not_separated == "short_of_data"`，`top_two == ["g2"]`，下一步 `(["new_claims", "end"], None)`。
+  - `LadderReadTests.test_a_report_after_the_evaluation_leaves_only_the_end`
+    - 先做赢了的那一例，再 `self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7))`。
+    - 结果仍是 `"winner"`，`current` 为假，下一步 `(["end"], None)`。
+  - `LadderStartedReadTests(LadderReading, LadderFixtures).test_a_started_ladder_has_no_result_and_can_only_end`
+    - 通过 `c1_1`、`c1_2`、`c2_1`，开始梯子。
+    - 这一轮：`result`、`evaluation_id` 为 None，`groups`、`top_two`、`qc_changed_after_start`、`changed_ads` 都是空的，`current` 为假。
+    - `result_date` 是 `end_date` 加 3 天。
+    - 下一步 `(["end"], None)`。
+    - `cap == {"media_budget": "3600.00", "max_small_rounds": 3, "spent": "0.00", "remaining_budget": "3600.00", "rounds_used": 1, "remaining_rounds": 2}`。
+    - `(adds_to_cart_tracked, target_cost) == (True, "40.00")`；回应头 `ETag` 是 `"1"`。
+  - `LadderStartedReadTests.test_an_ad_rejected_after_the_start_is_listed_until_it_passes_again`
+    - 开始以后 `pass_ads(project, "c2_1", decision="rejected")`。
+    - `qc_changed_after_start` 正好一条：`asset_version_id` 是 `c2_1` 的图，`reasons == ["unusable"]`，有 `recorded_at`。
+    - 再 `pass_ads(project, "c2_1")` 以后，列表为空。
+  - `LadderReadAccessTests(LadderReadFixtures)` 两条：
+    - `test_a_test_of_kept_ads_is_not_a_ladder`：`bound_test()` 的测试返回 `(404, "marketing_ladder_not_found")`。
+    - `test_another_workspace_reads_a_ladder_as_a_missing_test`：
+      - 照 `tests/test_marketing_tests.py:186`：换到 `self._make_context()` 以后，读 `evaluated_ladder` 的测试，和读 `new_id("mp")` 的 `(status, code, detail)` 一样，都是 `(404, "marketing_test_not_found")`。
+      - 换回本工作区，读 `self.confirmed()["id"]`（`plan_first`）也是 `(404, "marketing_test_not_found")`。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder_read.py -v`
+  Expected: FAIL，收集时 `ImportError: cannot import name 'MarketingLadder' from 'app.marketing.ad_tests_contracts'`
+
+- [ ] **Step 3: 合同、读模型和接口**
+
+  - `ad_tests_contracts.py`：从 `.ad_test_progress_contracts` import `MarketingTestChangedAd`。每个类的字段：
+    - `MarketingLadderAdNumbers`：`asset_version_id: str`、`spend: str`、`adds_to_cart: str | None`、`purchases: str | None`、`estimate: str | None`。
+    - `MarketingLadderGroup`：
+      - `id: str`、`label: str`、`combination_ids: list[str]`、`outcome: LadderOutcome`；
+      - `goal: Literal["meets_goal", "misses_goal", "not_clear"] | None`；
+      - `spend: str`、`adds_to_cart: str | None`、`purchases: str | None`；
+      - `estimate`、`interval_low`、`interval_high: str | None`；
+      - `remaining: int | None`、`reason_codes: list[str]`、`ads: list[MarketingLadderAdNumbers]`。
+    - `MarketingLadderQcChange`：`asset_version_id: str`、`reasons: list[str]`、`recorded_at: str`。
+    - `MarketingLadderRound`：
+      - `id: str`、`ordinal: int`；`state` 同 `MarketingTestRoundSummary.state`；
+      - `compares: Literal["claims", "expressions", "elements"]`；
+      - `metric: Literal["cost_per_add_to_cart", "ctr", "cpa"]`；
+      - `attribution_window: AttributionWindow`；
+      - `start_date`、`end_date`、`effective_start_date`、`effective_end_date`、`result_date: date`；
+      - `evaluation_id: str | None`、`evaluated_at: str | None`、`current: bool`；
+      - `result: Literal["winner", "no_conclusion", "passed", "none_passed"] | None`；
+      - `relative_status: Literal["not_compared", "insufficient", "no_clear_difference", "separated_under_observed_conditions"] | None`；
+      - `why_not_separated: Literal["short_of_data", "unsteady_daily_numbers", "uneven_spend", "observational", "overlapping"] | None`；
+      - `limitations: list[str]`、`groups: list[MarketingLadderGroup]`、`top_two: list[str]`；
+      - `qc_changed_after_start: list[MarketingLadderQcChange]`、`changed_ads: list[MarketingTestChangedAd]`。
+    - `MarketingLadderCap`：`media_budget: str`、`max_small_rounds: int`、`spent: str`、`remaining_budget: str`、`rounds_used: int`、`remaining_rounds: int`。
+    - `MarketingLadderStandingGroup(MarketingLadderGroup)`：多 `round_id: str`、`ordinal: int`。
+    - `MarketingLadderStanding`：`kind: Literal["passed_by_orders", "leading", "none"]`、`metric: Literal["cost_per_add_to_cart", "ctr", "cpa"] | None`、`groups: list[MarketingLadderStandingGroup]`。
+    - `MarketingLadder`：
+      - `test_id: str`、`revision: int`、`product_id: str`、`source_project_id: str`；
+      - `execution_mode: Literal["byok", "mock"]`、`adds_to_cart_tracked: bool`、`target_cost: str`、`currency: MediaCurrency`；
+      - `rounds: list[MarketingLadderRound]`、`current_round_id: str`、`ended: bool`；
+      - `next_steps: list[LadderStep]`、`recommended_step: LadderStep | None`；
+      - `cap: MarketingLadderCap`、`standing: MarketingLadderStanding`。
+  - `ladder.py` 的函数：
+    - `evaluated(session, ctx, row)`：`workflow.latest_evaluation`；有评估时返回它和 `outcomes(evaluation.input_json, evaluation.result_json)`。
+    - `cap(session, ctx, test, rounds)`：照“这一块定下的”的算法，钱数用 `money()`。
+    - `qc_changed_after_start(session, ctx, test, row)`：
+      - 读这一轮 `source_json["kind"] == IDEAS_REUSE` 的复用记录；
+      - 按 `source_json["ideas_project_id"]`（没有时用 `test.source_project_id`）取广告想法项目，读它的 `ideas_qc.current`；
+      - 最新一条是 `"rejected"` 的列出：`reasons` 取 `reasons_json`，`recorded_at` 取 `created_at.isoformat()`；顺序和复用记录相同。
+    - `round_view(session, ctx, test, row)`：
+      - `compares = COMPARES[plan["stage"]]`；`metric` 取方案 `rules.business_metric`；`attribution_window` 取快照；
+      - 五个日期取 `ad_test_schedule.schedule`；
+      - `evaluation_id`、`evaluated_at`、`current` 照 `ad_test_schedule.result` 的写法；
+      - `outcomes` 的六个键，没有结果时用“这一块定下的”里的空值；
+      - `qc_changed_after_start`；`changed_ads` 取 `ad_test_progress.changed_ads(session, ctx, test, row)`。
+    - `ladder_dict(session, ctx, test)`：
+      - 不是 `is_ladder` 的测试：`MarketingError("marketing_ladder_not_found", "这个测试不是按主张、讲法、元素一层一层往下比的测试。", 404)`；
+      - 轮次用 `workflow.scoped(session, ctx, MarketingRoundRecord, project_id=test.id)`，按 `ordinal` 排；
+      - `execution_mode`、`current_round_id`、`ended`（最近一轮是 `closed`）、`next_steps` 都看最近一轮；
+      - `currency` 取第 1 轮快照的方案；`adds_to_cart_tracked`、`target_cost` 取 `ladder_json`；
+      - `standing` 是 `standing(轮次的 round_view)`，`cap` 是 `cap(...)`。
+  - `ad_tests_api.py`：
+    - 照 `get_test` 加 `@router.get("/{test_id}/ladder", operation_id="get_marketing_ladder", response_model=MarketingLadder)`；
+    - 先 `ad_tests.get_test`，再 `set_etag(response, test.revision)`，返回 `ladder.ladder_dict(...)`；
+    - docstring 写明：每一轮的输赢、下一步、上限和后来被打回的图，测试不是梯子时是 404。
+  - 照 L3 的六步加接口：
+    1. `python scripts/generate_openapi.py`；
+    2. 策略文件照 `get_marketing_test` 加 `get_marketing_ladder`：`/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder`，`0 / 262144 / true`；
+    3. `bash scripts/generate_all.sh`；
+    4. `gateway.ts` 照 `getMarketingTest` 加 `getMarketingLadder`；
+    5. 计数改成 286，注释 ``// 285 -> 286: reading a ladder test `get_marketing_ladder` (#319).``；
+    6. `gateway.spec.ts` 加一条：GET `/api/domain/v1/w/acme/marketing/tests/mp_test/ladder`。
+  - 错误代码 `marketing_ladder_not_found` 的两套文案：
+    - `error-marketing_ladder_not_found`：`"This test doesn't compare claims, ways of telling and elements one round at a time."` / `"这个测试不是按主张、讲法、元素一层一层往下比的测试。"`
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run:
+  1. `python -m pytest tests/test_marketing_ladder_read.py tests/test_marketing_ladder_start.py tests/test_marketing_adds_to_cart.py tests/test_marketing_ladder.py -q`
+  2. `cd web && npm test -- __tests__/locales __tests__/domain-client`
+  3. `make verify`、`make web-verify`
+
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_ladder_read.py tests/test_marketing_ladder_start.py tests/test_marketing_adds_to_cart.py
+  git commit -m "一层一层往下测：读梯子测试的每一轮输赢、下一步、上限和开轮后被打回的图"
+  ```
+
+### Task 4.4：主张在哪一轮、是什么结果（`list_marketing_claim_results`）
+
+**Files:**
+- 改 `app/marketing/ladder.py`、`app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`。
+- 改策略文件、`gateway.ts`、两个网关测试，并重新生成。
+- 测试：`tests/test_marketing_ladder_read.py`。
+
+**Interfaces:** 用 Task 4.3 的 `evaluated`。产出：
+- `ladder.claim_results(session, ctx, ideas_row) -> dict`；
+- 三个合同类 `MarketingClaimRound`、`MarketingClaimResult`、`MarketingClaimResults`；
+- 路由 `list_marketing_claim_results` 和 `gateway.listMarketingClaimResults`。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ladder_read.py` 新类 `ClaimResultsTests(LadderReadFixtures)`）
+
+  ```python
+  class ClaimResultsTests(LadderReadFixtures):
+      def claim_results(self, project_id) -> dict:
+          response = self.client.get(f"/api/v1/marketing/ideas/{project_id}/claim-results")
+          self.assertEqual(response.status_code, 200, response.text)
+          MarketingClaimResults.model_validate(response.json())
+          return response.json()
+
+      def source_of(self, test_id) -> str:
+          with tenant_session(self.context) as session:
+              return session.get(MarketingProjectRecord, test_id).source_project_id
+
+      def test_each_claim_says_how_it_did_and_the_newest_test_comes_first(self):
+          test_id, row = self.evaluated_ladder({"g1": "20"})
+          ideas_id = self.source_of(test_id)
+          self.assertEqual(self.claim_results(ideas_id), {"project_id": ideas_id, "claims": [
+              {"angle_id": "a1", "rounds": [{"test_id": test_id, "round_id": row["id"], "ordinal": 1, "outcome": "won"}]},
+              {"angle_id": "a2", "rounds": [{"test_id": test_id, "round_id": row["id"], "ordinal": 1, "outcome": "lost"}]}]})
+          later, later_round = self.make_test(source=ideas_id)
+          self.make_ladder(later)
+          [a1, _] = self.claim_results(ideas_id)["claims"]
+          self.assertEqual([(r["test_id"], r["round_id"], r["outcome"]) for r in a1["rounds"]],
+                           [(later, later_round, None), (test_id, row["id"], "won")])
+  ```
+
+  另外两条照下面写全：
+  - `ClaimResultsTests.test_tests_of_kept_ads_and_rounds_that_do_not_compare_claims_are_not_listed`
+    - `bound_test()` 的广告想法：`claims == []`。
+    - 再 `make_ladder`，把这一轮快照方案的 `stage` 改成 `"match_expressions"`：`claims == []`。
+  - `ClaimResultsAccessTests(LadderReadFixtures).test_another_workspace_and_other_projects_read_as_missing_ideas`
+    - 照 Task 4.3 的跨工作区那一条。另一个工作区读 `evaluated_ladder` 的广告想法，结果和 `new_id("mp")` 的 `(status, code, detail)` 一样。
+    - 本工作区读测试项目的编号、读 `self.confirmed()["id"]`，也一样。
+    - 全部是 `(404, "marketing_project_not_found")`。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder_read.py -k ClaimResults -v`
+  Expected: FAIL，收集时 `ImportError: cannot import name 'MarketingClaimResults' from 'app.marketing.ad_tests_contracts'`
+
+- [ ] **Step 3: 合同、`claim_results` 和接口**
+
+  - 合同：
+    - `MarketingClaimRound`：`test_id: str`、`round_id: str`、`ordinal: int`、`outcome: LadderOutcome | None`。
+    - `MarketingClaimResult`：`angle_id: str`、`rounds: list[MarketingClaimRound]`。
+    - `MarketingClaimResults`：`project_id: str`、`claims: list[MarketingClaimResult]`。
+  - `ladder.claim_results(session, ctx, ideas_row)`：照“这一块定下的”取测试和轮次。
+    - 每个比主张的轮次，用 `evaluated` 的 `groups` 给出每组的 `outcome`；没有结果时，按冻结方案的组给出 None。
+    - 组到主张：冻结方案 `combinations` 里第一个 `combination_ids` 的 `angle_id`。
+  - `ad_tests_api.py`：
+    - 照 `get_ladder_quote` 加 `@ideas_router.get("/{project_id}/claim-results", operation_id="list_marketing_claim_results", response_model=MarketingClaimResults)`；
+    - 先 `ideas.get_ideas_project`，再调 `ladder.claim_results`；不带 ETag。
+  - 照六步加接口：
+    1. 策略文件：`/api/domain/v1/w/:slug/marketing/ideas/:project_id/claim-results`，`0 / 65536 / false`；
+    2. `gateway.ts` 照 `listMarketingIdeasQc` 加 `listMarketingClaimResults`；
+    3. 计数改成 287，注释 ``// 286 -> 287: claim results of ladder tests `list_marketing_claim_results` (#319).``；
+    4. `gateway.spec.ts` 加一条：GET `/api/domain/v1/w/acme/marketing/ideas/mp_ideas/claim-results`。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run:
+  1. `python -m pytest tests/test_marketing_ladder_read.py tests/test_marketing_ideas_qc.py -q`
+  2. `cd web && npm test -- __tests__/domain-client`
+  3. `make verify`、`make web-verify`
+
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_ladder_read.py
+  git commit -m "一层一层往下测：广告想法的每个主张在哪一轮、是什么结果"
   ```

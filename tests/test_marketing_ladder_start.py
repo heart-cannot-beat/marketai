@@ -27,13 +27,15 @@ from tests.test_marketing_test_schedule import days
 from tests.test_marketing_test_start import TestStartFixtures
 
 
-class LadderResultTests(AddsToCartRoundFixtures):
+class LadderRoundFixtures(AddsToCartRoundFixtures):
     def make_ladder(self, test_id):
         with tenant_session(self.context) as session:
             session.get(MarketingProjectRecord, test_id).ladder_json = {
                 "version": 1, "adds_to_cart_tracked": True, "target_cost": "30.00",
                 "estimate": ladder.estimate(2, Decimal("30"), 7, adds_to_cart_tracked=True)}
 
+
+class LadderResultTests(LadderRoundFixtures):
     def test_an_adds_round_of_a_ladder_lists_no_goal_and_no_orders_left(self):
         test_id, row = self.adds_round()  # threshold 7.5: without the guard every group "meets the goal"
         self.make_ladder(test_id)

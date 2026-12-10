@@ -14,7 +14,7 @@ from app.platform.etag import extract_if_match, set_etag
 from app.platform.http_identity import request_tenant_context
 from app.platform.tenancy import TenantContext
 from . import ad_test_schedule, ad_tests, ideas, ladder, workflow
-from .ad_tests_contracts import (EndMarketingTestRoundEarly, MarketingLadderAnswers, MarketingLadderQuote,
+from .ad_tests_contracts import (EndMarketingTestRoundEarly, MarketingClaimResults, MarketingLadder, MarketingLadderAnswers, MarketingLadderQuote,
     MarketingTestAnswers, MarketingTestDetail, MarketingTestHistory, MarketingTestQuote, MarketingTestResult, MarketingTestRoundSchedule, MoveMarketingTestStart,
     StartMarketingLadder, StartMarketingTest)
 from .service import MarketingError
@@ -38,6 +38,16 @@ def get_test(test_id: str, response: Response, ctx: TenantContext = Depends(requ
         row = ad_tests.get_test(session, ctx, test_id)
         set_etag(response, row.revision)
         return ad_tests.detail(session, ctx, row)
+
+
+@router.get("/{test_id}/ladder", operation_id="get_marketing_ladder", response_model=MarketingLadder)
+def get_ladder(test_id: str, response: Response, ctx: TenantContext = Depends(request_tenant_context)):
+    """Each round's outcome, what may follow it, the test's cap and the ads rejected after a round started. A test
+    that is not a ladder test is a 404 (``marketing_ladder_not_found``)."""
+    with tenant_session(ctx) as session:
+        test = ad_tests.get_test(session, ctx, test_id)
+        set_etag(response, test.revision)
+        return ladder.ladder_dict(session, ctx, test)
 
 
 def _test_round(session, ctx, test_id, round_id):
@@ -116,6 +126,14 @@ def get_ladder_quote(project_id: str, answers: Annotated[MarketingLadderAnswers,
     budget is enough, what the three rounds are estimated to cost and what starting costs at most. Reads only."""
     with tenant_session(ctx) as session:
         return ladder.quote(session, ctx, ideas.get_ideas_project(session, ctx, project_id), answers)
+
+
+@ideas_router.get("/{project_id}/claim-results", operation_id="list_marketing_claim_results",
+                  response_model=MarketingClaimResults)
+def list_claim_results(project_id: str, ctx: TenantContext = Depends(request_tenant_context)):
+    """Which claims-round of a ladder test each claim of these ideas reached and how it did (#319). Reads only."""
+    with tenant_session(ctx) as session:
+        return ladder.claim_results(session, ctx, ideas.get_ideas_project(session, ctx, project_id))
 
 
 @ideas_router.post("/{project_id}/tests", operation_id="start_marketing_test", response_model=MarketingTestDetail,
