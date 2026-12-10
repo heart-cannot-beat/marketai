@@ -113,6 +113,19 @@ def record_ad_qc(project_id: str, asset_version_id: str, body: RecordAdQc, reque
         return ideas_qc.qc_dict(session, ctx, row)
 
 
+def _planning_fingerprint(body: StartIdeasPlanning) -> dict:
+    """The body a planning request's idempotency key is bound to. An addition that names no way of telling and no
+    element (every kind but ``element_versions``, #321) leaves the two keys out, so it keeps the fingerprint it had
+    before they could be sent; every other field is dumped as before, ``None`` included."""
+    dumped = body.model_dump(mode="json")
+    addition = dumped.get("addition")
+    if addition:
+        for name in ("expression_id", "element"):
+            if addition.get(name) is None:
+                addition.pop(name, None)
+    return dumped
+
+
 @router.post("/{project_id}/planning", operation_id="start_marketing_ideas_planning", response_model=IdeasCallSummary,
              status_code=202, openapi_extra={"x-marketai-idempotent": True})
 def start_ideas_planning(project_id: str, body: StartIdeasPlanning, request: Request,
@@ -127,7 +140,7 @@ def start_ideas_planning(project_id: str, body: StartIdeasPlanning, request: Req
             if call is None:
                 raise service.MarketingError("planning_not_found", "找不到策划任务。", 404)
             return call
-        call = _resource_command(session, ctx, request, key, "marketing.ideas.plan", body.model_dump(mode="json"),
+        call = _resource_command(session, ctx, request, key, "marketing.ideas.plan", _planning_fingerprint(body),
             lambda s: ideas.start_ideas_planning(s, ctx, ideas.get_ideas_project(s, ctx, project_id), revision, body.kind,
                                                  body.execution_mode, body.quote_hash, body.strategy_language,
                                                  addition=body.addition.model_dump(mode="json") if body.addition else None),

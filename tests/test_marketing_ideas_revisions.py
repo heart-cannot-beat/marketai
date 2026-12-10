@@ -882,6 +882,38 @@ class ElementVersionsTests(RevisionFixtures):
         self.assertEqual(call["maximum_cost"], quote["maximum_cost"])
         self.assertEqual(self.count(SpendReservationRecord), before + 1)
 
+    def test_an_addition_without_a_way_or_element_keeps_its_fingerprint(self):
+        """An idempotency key sent before additions could name a way of telling and an element replays after."""
+        from app.marketing.ideas_contracts import StartIdeasPlanning
+        from app.platform.idempotency import compute_fingerprint, get_idempotency_record, hash_idempotency_key
+        project = self.finished()
+        for addition in ({"kind": "expression", "angle_id": "a1", "note": "Show it in the rain"},
+                         {"kind": "claim", "guiding_answers": []}):
+            key, revision = new_id("key"), self.read_ideas(project)["revision"]
+            sent = {"kind": "ideas", "execution_mode": "mock", "quote_hash": "", "addition": addition}
+            self.add(project, addition, key=key)
+            # The body as the request model dumped it before it had ``expression_id`` and ``element``.
+            old = StartIdeasPlanning.model_validate(sent).model_dump(mode="json")
+            for name in ("expression_id", "element"):
+                del old["addition"][name]
+            with tenant_session(self.context) as session:
+                record = get_idempotency_record(session, hash_idempotency_key(key), self.context.workspace_id)
+            self.assertEqual(record.request_fingerprint_hash, compute_fingerprint(
+                "POST", "marketing.ideas.plan", f"/api/v1/marketing/ideas/{project['id']}/planning", {}, old,
+                {"If-Match": f'"{revision}"'}))
+            self.drain(job_types=("marketing.plan",))
+        # Versions name both, and their fingerprint does.
+        versions = self.version_addition("scene", 2)
+        key, revision = new_id("key"), self.read_ideas(project)["revision"]
+        self.add(project, versions, key=key)
+        sent = StartIdeasPlanning.model_validate({"kind": "ideas", "execution_mode": "mock", "quote_hash": "",
+                                                  "addition": versions}).model_dump(mode="json")
+        with tenant_session(self.context) as session:
+            record = get_idempotency_record(session, hash_idempotency_key(key), self.context.workspace_id)
+        self.assertEqual(record.request_fingerprint_hash, compute_fingerprint(
+            "POST", "marketing.ideas.plan", f"/api/v1/marketing/ideas/{project['id']}/planning", {}, sent,
+            {"If-Match": f'"{revision}"'}))
+
     def test_a_refused_draft_is_repaired_only_by_the_same_element_of_the_same_way(self):
         project = self.finished()
         self.refused_draft(project, lambda result: {"versions": result["versions"][:1]}, element="scene", count=2)
