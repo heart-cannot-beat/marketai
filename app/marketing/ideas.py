@@ -588,7 +588,9 @@ def first_batch_running(session, ctx, row) -> bool:
 def start_addition(session, ctx, row, revision, mode, quote_hash, addition):
     """Admit a drafting call that adds to the ideas, never rewriting them (#200, design doc §5.3).
 
-    ``addition``: ``{kind: "claim" | "expression", angle_id, note, guiding_answers, count, executions}``. A claim
+    ``addition``: ``{kind: "claim" | "expression" | "element_versions", angle_id, note, guiding_answers, count,
+    executions}`` (``element_versions`` also ``expression_id`` and ``element``: ``count`` new ads, each the
+    first ad of that way of telling with only that element changed). A claim
     comes with up to two ways of telling it, one ad each; a way of telling comes with one ad, and its picture
     mechanism must differ from every way of telling the claim already has. ``count`` (1 to 3) ways of telling
     may be added in one call, each with one ad, all with different picture mechanisms; ``executions`` (1 or 2)
@@ -610,19 +612,28 @@ def start_addition(session, ctx, row, revision, mode, quote_hash, addition):
     doc = Ideas.model_validate(row.ideas_json)
     wanted = {"kind": addition["kind"], "angle_id": addition.get("angle_id"), "note": addition.get("note", ""),
               "guiding_answers": addition.get("guiding_answers", [])}
-    count = addition.get("count", 1) if wanted["kind"] == "expression" else 1
-    # Only a call that asks for more than the one way of telling with one picture says so: the frozen input of
-    # every other addition stays as it always was.
-    if count != 1 or addition.get("executions", 1) != 1:
-        wanted.update(count=count, executions=addition.get("executions", 1))
-    ads = CLAIM_EXPRESSIONS if wanted["kind"] == "claim" else count
+    versions = wanted["kind"] == "element_versions"
+    count = addition.get("count", 1) if wanted["kind"] != "claim" else 1
     if wanted["kind"] == "claim":
-        full = len(doc.angles) >= MAX_ANGLES or len(doc.combinations) + ads > MAX_COMBINATIONS
+        full = len(doc.angles) >= MAX_ANGLES or len(doc.combinations) + CLAIM_EXPRESSIONS > MAX_COMBINATIONS
     else:
         angle = next((a for a in doc.angles if a.id == wanted["angle_id"]), None)
         if angle is None:
-            raise service.MarketingError("angle_not_found", "找不到要追加讲法的主张。", 404)
-        full = expressions_full(doc, angle, count)
+            raise service.MarketingError("angle_not_found", "找不到要追加的主张。", 404)
+        if versions:
+            # The original is the way's first ad: the versions copy what they do not change from it.
+            expression_id = addition["expression_id"]
+            if all(e.id != expression_id for e in angle.expressions):
+                raise service.MarketingError("expression_not_found", "这个主张里找不到要换元素的讲法。", 404)
+            original = next(c for c in doc.combinations if c.angle_id == angle.id and c.expression_id == expression_id)
+            wanted.update(expression_id=expression_id, element=addition["element"], combination_id=original.id, count=count)
+            full = len(doc.combinations) + count > MAX_COMBINATIONS
+        else:
+            # Only a call that asks for more than the one way of telling with one picture says so: the frozen
+            # input of every other addition stays as it always was.
+            if count != 1 or addition.get("executions", 1) != 1:
+                wanted.update(count=count, executions=addition.get("executions", 1))
+            full = expressions_full(doc, angle, count)
     if full:
         raise service.MarketingError("ideas_full", "这些广告想法已经到上限，不能再追加。", 409,
                                      params={"angles": MAX_ANGLES, "expressions": MAX_EXPRESSIONS, "ads": MAX_COMBINATIONS})
@@ -651,12 +662,13 @@ def start_addition(session, ctx, row, revision, mode, quote_hash, addition):
 
 
 def _addition_repair(session, ctx, row, wanted):
-    """The last refused addition of the same kind and claim, on the same understanding and ideas, as an
+    """The last refused addition of the same kind, claim and -- for versions -- way of telling and element, on the same understanding and ideas, as an
     explicit correction; ``None`` otherwise (a whole-ideas rejection never feeds an addition, and back)."""
     previous = service.latest_call(session, ctx, row.id)
     added = (previous.input_json or {}).get("addition") if previous else None
     if (not added or previous.kind != "ideas" or previous.state != "failed" or previous.error_code != "planner_output_invalid"
-            or (added["kind"], added.get("angle_id")) != (wanted["kind"], wanted["angle_id"])
+            or (added["kind"], added.get("angle_id"), added.get("expression_id"), added.get("element"))
+            != (wanted["kind"], wanted["angle_id"], wanted.get("expression_id"), wanted.get("element"))
             or previous.input_json.get("understanding") != row.understanding_json
             or previous.input_json.get("ideas") != row.ideas_json):
         return None
@@ -709,6 +721,8 @@ def added_ideas(row, data, inputs, call_id: str):
         raise service.MarketingError("ideas_changed", "广告想法在起草期间变了，请重新追加。")
     doc = Ideas.model_validate(row.ideas_json)
     understanding = IdeasUnderstanding.model_validate(row.understanding_json)
+    if wanted["kind"] == "element_versions":
+        return _added_versions(row, doc, understanding, data, wanted, call_id)
     facts, inferences = {f.id for f in understanding.facts}, {i.id for i in understanding.inferences}
     if wanted["kind"] == "claim":
         value = ClaimAddition.model_validate(data)
@@ -794,6 +808,65 @@ def added_ideas(row, data, inputs, call_id: str):
     except ValueError as exc:
         raise service.MarketingError("ideas_full", "追加后超出广告想法的上限或关系无效。") from exc
     return result, merged
+
+
+def _same_text(text) -> str:
+    """Text as compared for distinctness: no case, one space between words."""
+    return " ".join(text.split()).casefold()
+
+
+def _added_versions(row, doc, understanding, data, wanted, call_id: str):
+    """``element_versions``, merged: each version is the original ad -- the way of telling's first -- with only
+    the one element changed. The model writes what changes (the value, and the briefs or the headline that show
+    it); the application copies everything else from the original word for word, so an ad that keeps its words
+    is built, never checked. Refused like any draft: the call is then ``planner_output_invalid``."""
+    from copy import deepcopy
+    from .ideas_contracts import ElementVersionsAddition, ElementVersionsResult, HeadlineVersionsAddition, Ideas
+    from .languages import english_brief_matches, script_matches
+    element, count = wanted["element"], wanted["count"]
+    original = next(c for c in doc.combinations if c.id == wanted["combination_id"])
+    headline = element == "headline"
+    versions = (HeadlineVersionsAddition if headline else ElementVersionsAddition).model_validate(data).versions
+    if len(versions) != count:
+        raise service.MarketingError("ideas_addition_count_mismatch", f"要追加 {count} 个版本。", fields=_fields("versions"))
+    seen = {_same_text(original.elements[element])} if original.elements.get(element) else set()
+    headlines = {_same_text(original.headline)}
+    combinations = []
+    for vi, version in enumerate(versions):
+        where = f"versions.{vi}"
+        if _same_text(version.value) in seen:
+            raise service.MarketingError("element_versions_not_distinct", "每个版本要和原样、和其他版本都不同。",
+                                         fields=_fields(f"{where}.value"))
+        seen.add(_same_text(version.value))
+        if headline:
+            if _same_text(version.headline) in headlines:
+                raise service.MarketingError("element_versions_not_distinct", "每个版本要和原样、和其他版本都不同。",
+                                             fields=_fields(f"{where}.headline"))
+            headlines.add(_same_text(version.headline))
+            if not script_matches(version.headline, doc.ad_language):
+                raise service.MarketingError("copy_language_mismatch",
+                                             "Ad headline and body copy must use the selected advertising language.",
+                                             fields=_fields(f"{where}.headline"))
+            changed = {"headline": version.headline}
+        else:
+            changed = {"visual_brief": version.visual_brief, "image_brief": version.image_brief, "checks": version.checks}
+        combo = original.model_copy(update={"elements": {element: version.value}, **changed})
+        if not english_brief_matches(combo):
+            raise service.MarketingError("image_brief_language_mismatch", "Write the English image brief for every ad.",
+                                         fields=_fields(where))
+        combinations.append(combo)
+    _refuse_unsourced(understanding, [part for vi, combo in enumerate(combinations)
+                                      for part in _said_by_combination(combo, f"versions.{vi}")])
+    used = _used_ids(row)
+    stem = "x" + call_id.rsplit("_", 1)[-1][:8]
+    combinations = [c.model_copy(update={"id": _fresh(f"c{stem}_", used)}) for c in combinations]
+    merged = deepcopy(row.ideas_json)
+    merged["combinations"].extend(c.model_dump(mode="json") for c in combinations)
+    try:
+        Ideas.model_validate(merged)
+    except ValueError as exc:
+        raise service.MarketingError("ideas_full", "追加后超出广告想法的上限或关系无效。") from exc
+    return ElementVersionsResult(combinations=combinations), merged
 
 
 def _fields(*paths):
@@ -945,6 +1018,31 @@ def example(inputs):
             "combinations": combinations, "style_notes": EXAMPLE_STYLE}
 
 
+#: The values Controlled Mock gives to the versions of a scene or a person, in the order it uses them (English).
+EXAMPLE_VALUES = {"scene": ("Home driveway at dusk", "Underground car park", "Campsite at sunrise"),
+                  "person": ("Young parent with a toddler", "Retired couple", "Delivery driver between shifts")}
+
+
+def _example_versions(doc, wanted):
+    """Controlled Mock ``element_versions``: only the changing parts, as the model would write them. A new
+    headline is the original's with a number after it, so it keeps the ad language's script."""
+    from itertools import count as numbers
+    original = next(c for c in doc["combinations"] if c["id"] == wanted["combination_id"])
+    element = wanted["element"]
+    candidates = (f"Version {n} of the headline" for n in numbers(1)) if element == "headline" else iter(EXAMPLE_VALUES[element])
+    old = _same_text(original.get("elements", {}).get(element, ""))
+    values = []
+    for value in candidates:
+        if len(values) == wanted["count"]:
+            break
+        if _same_text(value) != old:
+            values.append(value)
+    if element == "headline":
+        return {"versions": [{"value": value, "headline": f"{original['headline']} {n}"} for n, value in enumerate(values, 1)]}
+    return {"versions": [{"value": value, "image_brief": original["image_brief"], "checks": original["checks"],
+                          "visual_brief": f"{original['visual_brief']} Change only the {element} to: {value}."} for value in values]}
+
+
 def example_addition(inputs):
     """Controlled Mock addition (#200): a claim with two ways of telling, or one more way of telling a claim,
     each with a picture mechanism the claim does not use yet. Never a fallback for paid AI."""
@@ -955,6 +1053,8 @@ def example_addition(inputs):
     fact_ids = [f["id"] for f in inputs["understanding"]["facts"]][:3]
     gap = "" if fact_ids else ("资料中还没有可引用的事实。" if zh else "The source has no fact to cite yet.")
     wanted = inputs["addition"]
+    if wanted["kind"] == "element_versions":
+        return _example_versions(inputs["ideas"], wanted)
     taken = set()
     if wanted["kind"] == "expression":
         angle = next(a for a in inputs["ideas"]["angles"] if a["id"] == wanted["angle_id"])

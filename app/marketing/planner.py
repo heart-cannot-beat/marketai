@@ -400,6 +400,8 @@ def addition_prompt(inputs):
         shape = ("一个新角度（购买主张），带1到2个表达，每个表达正好1个组合。新主张必须是ideas里还没有的购买理由，"
                  "proposition一句话，rationale说明为什么值得试，fact_ids和inference_ids只引用understanding里的id；"
                  "两个表达的visual_mechanism不得相同。")
+    elif wanted["kind"] == "element_versions":
+        shape = _versions_shape(inputs["ideas"], wanted)
     elif wanted.get("count", 1) > 1:
         count = wanted["count"]
         shape = (f"给ideas里id为{wanted['angle_id']}的角度一次追加{count}种新表达，每种表达写正好1个组合："
@@ -424,25 +426,47 @@ def addition_prompt(inputs):
         + shape +
         "understanding中的事实都还没有经用户核对：可以引用，但只能引用understanding.facts里的事实，不得新增事实，"
         "也不得把推测写成事实；没有依据不得虚构认证、性能、优惠或效果。"
-        + UNSOURCED_USE +
-        "每个表达必须写三要素：how_to_tell（怎么讲：叙述或论证方式）、visual_mechanism（画面怎么实现）、"
-        "evidence_basis（靠什么证据：fact_ids只引用understanding.facts的id；证据不足时在gap写明缺口，不能把推测写成证据）。"
-        "visual_mechanism使用expression_catalog中的标签；表达知识库只是参考而非封闭枚举，需要新机制时写other:<简短描述>。"
+        + UNSOURCED_USE
+        + ("" if wanted["kind"] == "element_versions" else
+           "每个表达必须写三要素：how_to_tell（怎么讲：叙述或论证方式）、visual_mechanism（画面怎么实现）、"
+           "evidence_basis（靠什么证据：fact_ids只引用understanding.facts的id；证据不足时在gap写明缺口，不能把推测写成证据）。"
+           "visual_mechanism使用expression_catalog中的标签；表达知识库只是参考而非封闭枚举，需要新机制时写other:<简短描述>。") +
         "addition.note是用户自己写的主张或讲法想法，addition.guiding_answers是用户对引导问题的回答：它们是用户的意愿，"
         "不是产品事实，不能当作证据；和understanding不一致时以understanding为准，并在rationale或evidence_basis.gap里说明。"
-        "组合引用这次追加的角度和表达；每个组合写headline、body_copy、visual_brief、elements、image_brief和checks。"
+        + ("" if wanted["kind"] == "element_versions" else
+           "组合引用这次追加的角度和表达；每个组合写headline、body_copy、visual_brief、elements、image_brief和checks。") +
         "视觉风格沿用ideas.style_notes，不要输出风格。任何风格都不能突破brand_kit：只用其palette配色与fonts字体气质，"
         "不写入或暗示forbidden中的内容或声明。"
         "如果有rejected_plan_feedback，它是此前被拒收的追加草稿与具体错误，尚未接受；据understanding修复后输出完整的追加内容。"
         "这不是测试方案：不要写预算、目标、周期、测试组或判断规则。"
         "不得宣称已有赢家或承诺效果。只输出 JSON。Schema:\n"
-        + json.dumps(planner_addition_schema(wanted["kind"], wanted.get("count", 1)), ensure_ascii=False))
+        + json.dumps(planner_addition_schema(wanted["kind"], wanted.get("count", 1), wanted.get("element")), ensure_ascii=False))
 
 
-def planner_addition_schema(kind, count=1):
+def _versions_shape(doc, wanted):
+    """What ``element_versions`` asks of the model: only what changes in the original ad (L7)."""
+    original = next(c for c in doc["combinations"] if c["id"] == wanted["combination_id"])
+    element, count = wanted["element"], wanted["count"]
+    start = (f"ideas里id为{original['id']}的组合是原样（角度{wanted['angle_id']}、表达{wanted['expression_id']}的第一张广告）。"
+             f"为它写正好{count}个版本，只换其中的{element}，其余原样不动：服务端会把headline、body_copy等没变的部分逐字抄自原样，"
+             f"所以不要重写它们。每个版本的value用英文，写这个{element}换成什么；{count}个版本的value彼此不同，")
+    kept = (original.get("elements") or {}).get(element)
+    start += (f"也不同于原样的{element}（{kept}）。" if kept else "")
+    if element == "headline":
+        return (start + f"原样的标题是“{original['headline']}”。每个版本再写headline：新标题用{doc['ad_language']}，"
+                "只说这个主张和understanding里有的事实，几个新标题彼此不同，也不同于原样的标题。")
+    return (start + f"原样的{element}是{kept or '没有写明'}；visual_brief是：{original['visual_brief']}。"
+            "每个版本写visual_brief、image_brief和checks：照原样写，只把这个元素换成value，其余画面、构图、产品和限制不变。")
+
+
+def planner_addition_schema(kind, count=1, element=None):
     """``ClaimAddition``, ``ExpressionAddition`` or -- for ``count`` above 1 -- ``ExpressionsAddition`` as the
-    planner writes it: no competitor overlap (the application sets it) and one ad per way of telling."""
-    from .ideas_contracts import ClaimAddition, ExpressionAddition, ExpressionsAddition
+    planner writes it: no competitor overlap (the application sets it) and one ad per way of telling. For
+    ``element_versions``, the versions of a headline or of a scene or a person: only what changes."""
+    from .ideas_contracts import (ClaimAddition, ElementVersionsAddition, ExpressionAddition, ExpressionsAddition,
+                                  HeadlineVersionsAddition)
+    if kind == "element_versions":
+        return (HeadlineVersionsAddition if element == "headline" else ElementVersionsAddition).model_json_schema()
     model = ClaimAddition if kind == "claim" else ExpressionsAddition if count > 1 else ExpressionAddition
     schema = model.model_json_schema()
     if "Angle" in schema["$defs"]:

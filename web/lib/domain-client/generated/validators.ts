@@ -7982,7 +7982,10 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
   },
   IdeasAddition: {
     properties: {
-      kind: { type: 'string', enum: ['claim', 'expression'] },
+      kind: {
+        type: 'string',
+        enum: ['claim', 'expression', 'element_versions'],
+      },
       angle_id: {
         anyOf: [
           {
@@ -7991,6 +7994,23 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
             minLength: 1,
             pattern: '^[a-zA-Z0-9_-]+$',
           },
+          { type: 'null' },
+        ],
+      },
+      expression_id: {
+        anyOf: [
+          {
+            type: 'string',
+            maxLength: 64,
+            minLength: 1,
+            pattern: '^[a-zA-Z0-9_-]+$',
+          },
+          { type: 'null' },
+        ],
+      },
+      element: {
+        anyOf: [
+          { type: 'string', enum: ['scene', 'person', 'headline'] },
           { type: 'null' },
         ],
       },
@@ -8011,7 +8031,10 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
   },
   IdeasCallAddition: {
     properties: {
-      kind: { type: 'string', enum: ['claim', 'expression'] },
+      kind: {
+        type: 'string',
+        enum: ['claim', 'expression', 'element_versions'],
+      },
       angle_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
     },
     additionalProperties: false,

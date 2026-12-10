@@ -26,6 +26,7 @@ from app.external_creatives.worker import TRUTH_POLICY_VERSION
 from app.generation.models import GenerationDraftRecord, GenerationRecipeSnapshotRecord
 from app.marketing import ideas, planner
 from app.marketing.expression_catalog import normalize_mechanism
+from app.marketing.languages import script_matches
 from app.marketing.ideas_contracts import IdeasCallSummary, IdeasFeedbackDraft, IdeasProjectDetail
 from app.marketing.models import MarketingIdeasUploadRecord, MarketingProjectRecord, PlanningCallRecord
 from app.marketing.workflow_models import MarketingFeedbackDraftRecord, MarketingImageEditRecord
@@ -617,6 +618,232 @@ class SeveralWaysTests(RevisionFixtures):
         self.assertEqual(call["maximum_cost"], quote["maximum_cost"])
         self.assertEqual(self.count(SpendReservationRecord), before + 1)
 
+
+
+# -- element versions ---------------------------------------------------------------------------------
+
+
+class ElementVersionsTests(RevisionFixtures):
+    """One call adds one to three versions of one element of a way of telling's ad: the model writes what
+    changes, the server copies the rest from the original (the way's first ad) word for word."""
+    WAY = {"kind": "element_versions", "angle_id": "a1", "expression_id": "e1_1"}
+
+    def version_addition(self, element="scene", count=2, **extra):
+        return {**self.WAY, "element": element, "count": count, **extra}
+
+    def original(self, doc):
+        return next(c for c in doc["ideas"]["combinations"] if c["id"] == "c1_1")
+
+    def added(self, before, after):
+        old = {c["id"] for c in before["ideas"]["combinations"]}
+        return [c for c in after["ideas"]["combinations"] if c["id"] not in old]
+
+    def test_two_scene_versions_keep_the_words(self):
+        project = self.finished()
+        before = self.read_ideas(project)
+        statuses = self.statuses(project)
+        calls = len(self.calls(project["id"]))
+        self.add(project, self.version_addition("scene", 2))
+        self.assertEqual(len(self.calls(project["id"])), calls + 1)
+        self.drain(job_types=("marketing.plan",))
+        after = self.read_ideas(project)
+        self.assertEqual(after["latest_call"]["state"], "succeeded")
+        self.assertEqual(after["latest_call"]["addition"], {"kind": "element_versions", "angle_id": "a1"})
+        original, added = self.original(before), self.added(before, after)
+        self.assertEqual(len(added), 2)
+        for combo in added:
+            self.assertEqual((combo["angle_id"], combo["expression_id"]), (original["angle_id"], original["expression_id"]))
+            self.assertEqual(list(combo["elements"]), ["scene"])
+            self.assertEqual((combo["headline"], combo["body_copy"]), (original["headline"], original["body_copy"]))
+        self.assertEqual(len({c["elements"]["scene"] for c in added}), 2)
+        self.assertEqual(self.statuses(project), statuses)
+        self.assertEqual(after["revision"], before["revision"] + 2)
+        self.assertEqual([c for c in after["ideas"]["combinations"] if c["id"] not in {a["id"] for a in added}],
+                         before["ideas"]["combinations"])
+
+    def test_two_headline_versions_change_only_the_headline(self):
+        project = self.finished()
+        before = self.read_ideas(project)
+        self.add(project, self.version_addition("headline", 2))
+        self.drain(job_types=("marketing.plan",))
+        after = self.read_ideas(project)
+        self.assertEqual(after["latest_call"]["state"], "succeeded")
+        original, added = self.original(before), self.added(before, after)
+        self.assertEqual(len(added), 2)
+        headlines = [c["headline"] for c in added]
+        self.assertEqual(len(set(headlines)), 2)
+        self.assertNotIn(original["headline"], headlines)
+        for combo in added:
+            self.assertTrue(script_matches(combo["headline"], "en-US"))
+            for key in ("body_copy", "visual_brief", "image_brief", "checks"):
+                self.assertEqual(combo[key], original[key])
+            self.assertEqual(list(combo["elements"]), ["headline"])
+            self.assertTrue(combo["elements"]["headline"])
+
+    def test_a_headline_version_with_an_unsourced_claim_is_refused(self):
+        from tests.test_marketing_ideas_claims import UNSOURCED
+        project = self.finished()
+        with tenant_session(self.context) as session:
+            row = session.get(MarketingProjectRecord, project["id"])
+            understanding = deepcopy(row.understanding_json)
+            understanding["unsupported_claims"] = deepcopy(UNSOURCED)
+            row.understanding_json = understanding
+        before = self.read_ideas(project)
+        original = ideas.example_addition
+
+        def unsourced(inputs):
+            result = original(inputs)
+            result["versions"][0]["headline"] = "3x faster than a wall socket"
+            return result
+        with patch("app.marketing.ideas.example_addition", side_effect=unsourced):
+            self.add(project, self.version_addition("headline", 2))
+            self.drain(job_types=("marketing.plan",))
+        refused = self.read_ideas(project)
+        self.assertEqual((refused["latest_call"]["state"], refused["latest_call"]["error_code"]), ("failed", "planner_output_invalid"))
+        self.assertEqual(refused["ideas"], before["ideas"])
+        error = self.calls(project["id"])[-1].output_json["validation_errors"][0]
+        self.assertEqual((error["type"], error["loc"]), ("unsourced_claim_used", ["versions", 0, "headline"]))
+
+    def refused_draft(self, project, mutate, **addition):
+        original = ideas.example_addition
+
+        def changed(inputs):
+            return mutate(original(inputs))
+        with patch("app.marketing.ideas.example_addition", side_effect=changed):
+            self.add(project, self.version_addition(**addition))
+            self.drain(job_types=("marketing.plan",))
+        refused = self.read_ideas(project)
+        self.assertEqual((refused["latest_call"]["state"], refused["latest_call"]["error_code"]), ("failed", "planner_output_invalid"))
+        return self.calls(project["id"])[-1].output_json["validation_errors"][0]
+
+    def test_versions_that_repeat_a_value_are_refused(self):
+        project = self.finished()
+        before = self.read_ideas(project)
+
+        def repeated(result):
+            result["versions"][1]["value"] = "  " + result["versions"][0]["value"].upper()
+            return result
+        error = self.refused_draft(project, repeated, element="scene", count=2)
+        self.assertEqual((error["type"], error["loc"]), ("element_versions_not_distinct", ["versions", 1, "value"]))
+        self.assertEqual(self.read_ideas(project)["ideas"], before["ideas"])
+
+    def test_a_version_that_repeats_the_original_is_refused(self):
+        project = self.finished()
+        same = self.original(self.read_ideas(project))["elements"]["scene"]
+
+        def unchanged(result):
+            result["versions"][0]["value"] = same.upper()
+            return result
+        error = self.refused_draft(project, unchanged, element="scene", count=2)
+        self.assertEqual((error["type"], error["loc"]), ("element_versions_not_distinct", ["versions", 0, "value"]))
+
+    def test_a_headline_that_repeats_the_original_is_refused(self):
+        project = self.finished()
+        headline = self.original(self.read_ideas(project))["headline"]
+
+        def unchanged(result):
+            result["versions"][1]["headline"] = f" {headline.upper()} "
+            return result
+        error = self.refused_draft(project, unchanged, element="headline", count=2)
+        self.assertEqual((error["type"], error["loc"]), ("element_versions_not_distinct", ["versions", 1, "headline"]))
+
+    def test_a_headline_in_another_script_is_refused(self):
+        project = self.finished()
+
+        def other_script(result):
+            result["versions"][0]["headline"] = "更快地为家里的车充电"
+            return result
+        error = self.refused_draft(project, other_script, element="headline", count=2)
+        self.assertEqual((error["type"], error["loc"]), ("copy_language_mismatch", ["versions", 0, "headline"]))
+
+    def test_a_brief_that_is_not_english_is_refused(self):
+        project = self.finished()
+
+        def other_script(result):
+            result["versions"][0]["visual_brief"] = "车库里的家用充电桩"
+            return result
+        error = self.refused_draft(project, other_script, element="scene", count=2)
+        self.assertEqual((error["type"], error["loc"]), ("image_brief_language_mismatch", ["versions", 0]))
+
+    def test_a_draft_with_the_wrong_number_of_versions_is_refused(self):
+        project = self.finished()
+        before = self.read_ideas(project)
+        error = self.refused_draft(project, lambda result: {"versions": result["versions"][:1]}, element="scene", count=2)
+        self.assertEqual(error["type"], "ideas_addition_count_mismatch")
+        self.assertEqual(self.read_ideas(project)["ideas"], before["ideas"])
+
+    def test_the_prompt_names_the_original_and_the_element(self):
+        project = self.finished()
+        original = self.original(self.read_ideas(project))
+        self.add(project, self.version_addition("scene", 2))
+        inputs = self.calls(project["id"])[-1].input_json
+        self.assertEqual(inputs["addition"], {"kind": "element_versions", "angle_id": "a1", "expression_id": "e1_1",
+                                              "element": "scene", "combination_id": "c1_1", "count": 2, "note": "",
+                                              "guiding_answers": []})
+        prompt = planner.system_prompt("ideas", inputs)
+        schema = prompt.split("Schema:\n")[1]
+        self.assertIn("c1_1", prompt)
+        self.assertIn(original["elements"]["scene"], prompt)
+        self.assertIn("scene", prompt)
+        self.assertIn("2", prompt)
+        self.assertNotIn("headline", schema)
+        self.assertIn("visual_brief", schema)
+        self.drain(job_types=("marketing.plan",))
+        self.add(project, self.version_addition("headline", 2))
+        schema = planner.system_prompt("ideas", self.calls(project["id"])[-1].input_json).split("Schema:\n")[1]
+        self.assertIn("headline", schema)
+        self.assertNotIn("visual_brief", schema)
+
+    def test_element_versions_need_their_targets(self):
+        project = self.finished()
+        calls = len(self.calls(project["id"]))
+
+        def refused(addition, code, expect=422):
+            body = self.add(project, addition, expect=expect)
+            self.assertIn(code, str(body))
+            self.assertEqual(len(self.calls(project["id"])), calls)
+        refused({"kind": "element_versions", "angle_id": "a1", "element": "scene"}, "ideas_addition_element")
+        refused({"kind": "element_versions", "angle_id": "a1", "expression_id": "e1_1"}, "ideas_addition_element")
+        refused({"kind": "element_versions", "expression_id": "e1_1", "element": "scene"}, "ideas_addition_target")
+        refused({"kind": "claim", "element": "scene"}, "ideas_addition_element")
+        refused({"kind": "expression", "angle_id": "a1", "element": "scene"}, "ideas_addition_element")
+        refused({"kind": "expression", "angle_id": "a1", "expression_id": "e1_1"}, "ideas_addition_element")
+        refused(self.version_addition("scene", 2, executions=2), "ideas_addition_count")
+        refused(self.version_addition("scene", 4), "less_than_equal")
+        refused(self.version_addition("promo", 2), "literal_error")
+        self.assertEqual(self.add(project, self.version_addition("scene", 2, angle_id="a9"), expect=404)["code"], "angle_not_found")
+        self.assertEqual(self.add(project, self.version_addition("scene", 2, expression_id="e2_1"), expect=404)["code"],
+                         "expression_not_found")
+        self.assertEqual(self.add(project, self.version_addition("scene", 2, expression_id="e9_9"), expect=404)["code"],
+                         "expression_not_found")
+        with tenant_session(self.context) as session:
+            row = session.get(MarketingProjectRecord, project["id"])
+            doc = deepcopy(row.ideas_json)
+            template = doc["combinations"][0]
+            for n in range(29 - len(doc["combinations"])):
+                doc["combinations"].append({**template, "id": f"cx{n}"})
+            row.ideas_json = doc
+        self.assertEqual(self.add(project, self.version_addition("scene", 2), expect=409)["code"], "ideas_full")
+        self.assertEqual(len(self.calls(project["id"])), calls)
+        self.add(project, self.version_addition("scene", 1))
+
+    def test_versions_are_quoted_and_reserved_once(self):
+        project = self.finished("byok")
+        quote = self.client.get("/api/v1/marketing/capabilities").json()["paid"]
+        before = self.count(SpendReservationRecord)
+        call = self.add(project, self.version_addition("scene", 2), mode="byok", quote_hash=quote["quote_hash"])
+        self.assertEqual(call["maximum_cost"], quote["maximum_cost"])
+        self.assertEqual(self.count(SpendReservationRecord), before + 1)
+
+    def test_a_refused_draft_is_repaired_only_by_the_same_element_of_the_same_way(self):
+        project = self.finished()
+        self.refused_draft(project, lambda result: {"versions": result["versions"][:1]}, element="scene", count=2)
+        self.add(project, self.version_addition("scene", 2))
+        self.assertIn("rejected_plan_feedback", self.calls(project["id"])[-1].input_json)
+        self.drain(job_types=("marketing.plan",))
+        self.refused_draft(project, lambda result: {"versions": result["versions"][:1]}, element="scene", count=2)
+        self.add(project, self.version_addition("person", 2))
+        self.assertNotIn("rejected_plan_feedback", self.calls(project["id"])[-1].input_json)
 
 # -- uploads -----------------------------------------------------------------------------------------
 

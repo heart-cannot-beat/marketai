@@ -9677,8 +9677,10 @@ export interface components {
      */
     IdeasAddition: {
       /** @enum {string} */
-      kind: 'claim' | 'expression';
+      kind: 'claim' | 'expression' | 'element_versions';
       angle_id?: string | null;
+      expression_id?: string | null;
+      element?: ('scene' | 'person' | 'headline') | null;
       /** @default  */
       note: string;
       guiding_answers?: components['schemas']['IdeasGuidingAnswer'][];
@@ -9690,7 +9692,7 @@ export interface components {
     /** @description What an ``ideas`` call adds instead of drafting the whole ideas (#200). */
     IdeasCallAddition: {
       /** @enum {string} */
-      kind: 'claim' | 'expression';
+      kind: 'claim' | 'expression' | 'element_versions';
       angle_id?: string | null;
     };
     /**

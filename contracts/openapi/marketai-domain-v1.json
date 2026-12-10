@@ -36330,7 +36330,8 @@
             "type": "string",
             "enum": [
               "claim",
-              "expression"
+              "expression",
+              "element_versions"
             ]
           },
           "angle_id": {
@@ -36340,6 +36341,34 @@
                 "maxLength": 64,
                 "minLength": 1,
                 "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expression_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "element": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scene",
+                  "person",
+                  "headline"
+                ]
               },
               {
                 "type": "null"
@@ -36384,7 +36413,8 @@
             "type": "string",
             "enum": [
               "claim",
-              "expression"
+              "expression",
+              "element_versions"
             ]
           },
           "angle_id": {

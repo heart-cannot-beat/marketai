@@ -14,6 +14,7 @@ from pydantic_core import PydanticCustomError
 from app.generation.image_tools import ImageToolSpec
 from app.generation.response_models import DownloadGrant
 from .contracts import (Angle, BrandKitRef, CreativeCombination, Document, Expression, GuidingQuestion, Identifier,
+                        ImageBrief,
                         PlanningCallSummary, Text, Understanding)
 from .image_editing import ImageCrop
 
@@ -197,7 +198,7 @@ class PendingAd(Document):
 
 class IdeasCallAddition(Document):
     """What an ``ideas`` call adds instead of drafting the whole ideas (#200)."""
-    kind: Literal["claim", "expression"]
+    kind: Literal["claim", "expression", "element_versions"]
     # The claim a way of telling is added to.
     angle_id: str | None = None
 
@@ -414,22 +415,32 @@ class IdeasAddition(Document):
 
     A claim comes with up to two ways of telling it, one ad each; a way of telling comes with one ad and a
     picture mechanism its claim does not use yet. Nothing drafted before changes, and no ad made so far."""
-    kind: Literal["claim", "expression"]
-    # ``expression``: the claim (``Angle.id``) to add a way of telling to.
+    kind: Literal["claim", "expression", "element_versions"]
+    # ``expression`` and ``element_versions``: the claim (``Angle.id``) to add a way of telling or versions to.
     angle_id: Identifier | None = None
+    # ``element_versions`` only: the way of telling and the one element of its ad the versions change. Optional so
+    # that the generated web types leave them out of the other kinds.
+    expression_id: Identifier | None = None
+    element: Literal["scene", "person", "headline"] | None = None
     # The user's own claim or way of telling, in their words ("add my own claim").
     note: str = Field(default="", max_length=1000)
     guiding_answers: list[IdeasGuidingAnswer] = Field(default_factory=list, max_length=3)
-    # ``expression`` only: how many ways of telling to add in this one call, and how many pictures each will
-    # get. The call writes no picture; ``executions`` only tells the model to leave room for that many.
+    # ``expression`` and ``element_versions``: how many ways of telling or versions to add in this one call.
+    # ``expression``: how many pictures each will get. The call writes no picture; ``executions`` only tells the
+    # model to leave room for that many.
     count: int = Field(default=1, ge=1, le=3)
     executions: int = Field(default=1, ge=1, le=2)
 
     @model_validator(mode="after")
     def target(self):
-        if (self.kind == "expression") != (self.angle_id is not None):
+        if (self.kind != "claim") != (self.angle_id is not None):
             raise PydanticCustomError("ideas_addition_target", "追加讲法要指明主张；追加主张不指明主张")
-        if self.kind != "expression" and (self.count != 1 or self.executions != 1):
+        if self.kind == "element_versions":
+            if self.expression_id is None or self.element is None:
+                raise PydanticCustomError("ideas_addition_element", "追加元素版本要指明讲法和元素")
+        elif self.expression_id is not None or self.element is not None:
+            raise PydanticCustomError("ideas_addition_element", "只有追加元素版本可以指明讲法和元素")
+        if (self.count != 1 and self.kind == "claim") or (self.executions != 1 and self.kind != "expression"):
             raise PydanticCustomError("ideas_addition_count", "只有追加讲法可以一次加几种、每种画几张")
         return self
 
@@ -462,6 +473,37 @@ class ExpressionsAddition(Document):
     """What a drafting call adds to an existing claim when it adds several ways of telling it at once: each
     way of telling with its one ad."""
     expressions: list[Expression] = Field(min_length=1, max_length=3)
+    combinations: list[CreativeCombination] = Field(min_length=1, max_length=3)
+
+
+class ElementVersion(Document):
+    """One version of the scene or the person of an ad (L7): what it changes to, and the briefs that show it.
+    The words of the ad are the original's, copied by the application."""
+    value: str = Field(min_length=1, max_length=300)
+    visual_brief: Text
+    image_brief: ImageBrief
+    checks: list[Text] = Field(min_length=1, max_length=12)
+
+
+class HeadlineVersion(Document):
+    """One new headline (L7): ``value`` says in English what it tells (the version's name); everything else of
+    the ad is the original's, copied by the application."""
+    value: str = Field(min_length=1, max_length=300)
+    headline: Text
+
+
+class ElementVersionsAddition(Document):
+    """What a drafting call writes when it adds versions of the scene or the person of one ad."""
+    versions: list[ElementVersion] = Field(min_length=1, max_length=3)
+
+
+class HeadlineVersionsAddition(Document):
+    """What a drafting call writes when it adds versions of the headline of one ad."""
+    versions: list[HeadlineVersion] = Field(min_length=1, max_length=3)
+
+
+class ElementVersionsResult(Document):
+    """What the merge adds for ``element_versions``: the new ads, each the original with one element changed."""
     combinations: list[CreativeCombination] = Field(min_length=1, max_length=3)
 
 
