@@ -10,16 +10,19 @@ from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 
+from sqlalchemy import select
+
 from app import config
 from app.adapters.persistence.database import tenant_session
 from app.adapters.persistence.models import new_id
-from app.entitlements.cost_models import SpendGuardrailRecord
+from app.entitlements.cost_models import SpendGuardrailRecord, SpendReservationRecord
 from app.generation import selection
 from app.generation.selection import SelectionError
-from app.marketing import ai_qc, first_batch, ladder
+from app.marketing import ad_test_plans, ai_qc, first_batch, ideas, ladder, ladder_rounds
 from app.marketing.ad_tests_contracts import MarketingLadderGenerationAnswers, MarketingLadderGenerationQuote
 from app.marketing.models import MarketingProjectRecord
 from tests.test_marketing_ladder_rounds import NextRoundFixtures
+from tests.test_marketing_ideas_checks import IdeasChecksFixtures
 from tests.test_marketing_planning import MarketingPlanningFixtures
 from tests.test_marketing_ideas_revisions import RevisionFixtures
 from tests.test_marketing_test_schedule import days
@@ -88,7 +91,72 @@ class GenerationFixtures(NextRoundFixtures, RevisionFixtures):
             row.rolling_24h_limit = row.period_limit = row.outstanding_exposure_limit = used + extra
 
 
-class GenerationQuoteTests(GenerationFixtures):
+class ExpressionsImages(GenerationFixtures, IdeasChecksFixtures):
+    def reservation_maximums(self) -> dict:
+        with tenant_session(self.context) as session:
+            return {r.id: r.maximum_budget_amount for r in session.scalars(select(SpendReservationRecord).where(
+                SpendReservationRecord.workspace_id == self.context.workspace_id)).all()}
+
+    def make_expression_images(self, test_id, count=2, mode="mock") -> dict:
+        """The page's way (F4) from the quote to a claim whose ways of telling all have ``ladder.IMAGES_PER_WAY``
+        passed pictures: read the quote, add ``count`` ways of telling and let the Worker draft them, prepare the
+        drafts at the new ideas revision, make each picture the quote says is missing (a second picture is the
+        same combination's draft submitted again, each its own run and reservation), start the automatic checks
+        of the new pictures, verify them and pass them.
+
+        Returns ``quote`` (read first), ``project``, ``new_ways`` (the new combination ids), ``new_ads`` (the new
+        pictures' asset version ids by combination id) and ``reserved`` (every reservation made since the quote,
+        by id, with its maximum) and ``checks`` (the new checks' reservations among them)."""
+        quote = self.generation_quote(test_id, count=count)
+        self.assertTrue(quote["available"], quote["unavailable_reason"])
+        with tenant_session(self.context) as session:
+            ideas_row, _ = ladder_rounds.source(session, self.context, session.get(MarketingProjectRecord, test_id))
+            project = {"id": ideas_row.id}
+        angle_id, before = quote["claim_id"], self.read_ideas(project)
+        seen_ads = {ad["asset_version_id"] for ad in before["ads"]}
+        seen_combinations = {c["id"] for c in before["ideas"]["combinations"]}
+        reserved_before = self.reservation_maximums()
+        if count > 0:
+            if mode == "byok":  # the fake model answers the drafting with the Controlled Mock's example addition
+                self.planning_answers.insert(0, ideas.example_addition)
+            hash_ = self.client.get("/api/v1/marketing/capabilities").json()["paid"]["quote_hash"] if mode == "byok" else ""
+            self.add(project, {"kind": "expression", "angle_id": angle_id, "count": count,
+                               "executions": ladder.IMAGES_PER_WAY}, mode=mode, quote_hash=hash_)
+            self.drain()
+            after = self.read_ideas(project)
+            self.assertEqual(after["latest_call"]["state"], "succeeded", after["latest_call"])
+        else:
+            after = before
+        new_ways = [c["id"] for c in after["ideas"]["combinations"] if c["id"] not in seen_combinations]
+        self.assertEqual(len(new_ways), count)
+        drafts = self.drafts(project, mode)
+        wanted = {w["combination_id"]: w["missing"] for w in quote["ways_of_telling"]}
+        wanted.update({combination_id: ladder.IMAGES_PER_WAY for combination_id in new_ways})
+        for combination_id, missing in wanted.items():
+            for _ in range(missing):
+                self.make(drafts[combination_id])
+        made = [ad for ad in self.read_ideas(project)["ads"] if ad["asset_version_id"] not in seen_ads]
+        self.assertEqual(len(made), sum(wanted.values()))
+        reserved_images = self.reservation_maximums()
+        checks = self.checks_quote(project, mode)
+        self.assertEqual(sorted(checks["asset_version_ids"]), sorted(ad["asset_version_id"] for ad in made))
+        self.start_checks(project, mode, quote_hash=checks["quote_hash"])
+        self.drain()
+        self.verify(project, fact_ids=["f1", "f2", "f3"], ads=sorted({ad["combination_id"] for ad in made}))
+        for ad in made:
+            response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ads/{ad['asset_version_id']}/qc",
+                                        json={"decision": "passed", "reasons": [], "note": ""},
+                                        headers={"Idempotency-Key": new_id("k")})
+            self.assertEqual(response.status_code, 200, response.text)
+        reserved = {key: value for key, value in self.reservation_maximums().items() if key not in reserved_before}
+        return {"quote": quote, "project": project, "new_ways": new_ways, "wanted": wanted,
+                "new_ads": {ad["combination_id"]: [a["asset_version_id"] for a in made if a["combination_id"] == ad["combination_id"]]
+                            for ad in made},
+                "reserved": reserved, "image_reserved": {k: v for k, v in reserved_images.items() if k not in reserved_before},
+                "checks": checks}
+
+
+class GenerationQuoteTests(ExpressionsImages):
     def test_two_new_ways_and_the_second_pictures(self):
         test, project = self.claims_won({"a1": "20"})
         quote = self.generation_quote(test["id"], count=2)
@@ -220,6 +288,59 @@ class GenerationQuoteTests(GenerationFixtures):
         for count in (0, 1, 3):
             self.generation_quote(test["id"], count=count)
         self.assertEqual(self.written(test["id"], project["id"]), before)
+
+
+class ExpressionsRoundTests(GenerationQuoteTests):
+    def test_the_ways_of_telling_round_has_two_pictures_each(self):
+        test, project = self.claims_won({"a1": "20"})
+        done = self.make_expression_images(test["id"], count=2)
+        self.assertEqual(len(done["new_ways"]), 2)
+        quote = self.round_quote(test["id"])
+        self.assertEqual((quote["available"], quote["unavailable_reason"], quote["not_exportable"], quote["not_passed"]),
+                         (True, None, [], []))
+        self.assertEqual(len(quote["subjects"]), 4)
+        self.assertEqual({tuple(s["combination_ids"]) for s in quote["subjects"]},
+                         {("c1_1",), ("c1_2",), *((c,) for c in done["new_ways"])})
+        self.assertEqual([len(s["asset_version_ids"]) for s in quote["subjects"]], [2, 2, 2, 2])
+        one_image = ad_test_plans.LADDER_TEXT[self.language(project)]["expressions"]["one_image"]
+        self.assertFalse([t for s in quote["subjects"] for t in quote["limitations"] if t == one_image.format(expression=s["title"])])
+        again = self.generation_quote(test["id"], count=0)
+        self.assertEqual([(w["images"], w["missing"]) for w in again["ways_of_telling"]], [(2, 0)] * 4)
+        self.assertEqual([(s["step"], s["quantity"]) for s in again["steps"]],
+                         [("ways_of_telling", 0), ("images", 0), ("checks", 0)])
+        started = self.start_round(test["id"], quote)
+        row = self.round_row(started["current_round_id"])
+        plan = row["snapshot"]["plan"]
+        self.assertEqual(sorted(len(g["combination_ids"]) for g in plan["groups"]), [1, 1, 1, 1])
+        self.assertEqual(len(plan["combinations"]), 4)
+        self.assertEqual({i for g in plan["groups"] for i in g["combination_ids"]}, {"c1_1", "c1_2", *done["new_ways"]})
+        self.assertEqual(sorted(link.asset_version_id for link in self.reuse_links(started["current_round_id"])),
+                         sorted(i for s in quote["subjects"] for i in s["asset_version_ids"]))
+        self.assertEqual(len(self.reuse_links(started["current_round_id"])), 8)
+
+    def test_each_paid_call_is_reserved_on_its_own(self):
+        test, _ = self.claims_won({"a1": "20"}, mode="byok")
+        done = self.make_expression_images(test["id"], count=2, mode="byok")
+        steps = {s["step"]: s for s in done["quote"]["steps"]}
+        self.assertEqual((steps["images"]["quantity"], len(done["image_reserved"])), (6, 6 + 1))  # 6 pictures + the drafting
+        self.assertEqual(len(done["reserved"]), 1 + 6 + len(done["checks"]["asset_version_ids"]))
+        checks = Decimal(done["checks"]["maximum_cost"])
+        self.assertLessEqual(sum(done["reserved"].values(), Decimal("0")), Decimal(done["quote"]["maximum_cost"]))
+        self.assertEqual(sum(done["reserved"].values(), Decimal("0")),
+                         Decimal(steps["ways_of_telling"]["maximum_cost"]) + Decimal(steps["images"]["maximum_cost"]) + checks)
+
+    def test_a_way_of_telling_whose_picture_was_rejected_gets_two(self):
+        test, project = self.claims_won({"a1": "20"})
+        self.pass_ads(project, "c1_1", decision="rejected")
+        self.assertEqual(self.ways(self.generation_quote(test["id"], count=0))["c1_1"], (0, 2))
+        done = self.make_expression_images(test["id"], count=0)
+        self.assertEqual(done["new_ways"], [])
+        self.assertEqual(self.ways(self.generation_quote(test["id"], count=0)), {"c1_1": (2, 0), "c1_2": (2, 0)})
+        quote = self.round_quote(test["id"])
+        by_combination = {tuple(s["combination_ids"]): s for s in quote["subjects"]}
+        self.assertEqual(len(by_combination[("c1_1",)]["asset_version_ids"]), 2)
+        self.assertEqual(set(by_combination[("c1_1",)]["asset_version_ids"]) & set(done["new_ads"]["c1_1"]),
+                         set(done["new_ads"]["c1_1"]))
 
 
 class GenerationQuoteAccessTests(GenerationFixtures):
