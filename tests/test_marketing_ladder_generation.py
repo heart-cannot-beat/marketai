@@ -542,6 +542,17 @@ class ElementsQuoteTests(WaysWon):
         self.assertEqual((corrected["combination_id"], corrected["source_asset_version_id"]), (v1, from_b1))
         self.assertEqual(v1_now(), (2, []))
 
+    def test_original_pictures_of_words_the_ideas_no_longer_hold(self):
+        test, project = self.ways_won(pictures=1)
+        self.assertTrue(self.element_quote(test["id"])["available"])
+        # A redraft keeps the combination ids: the original gets new words, its frozen picture still shows the old ones.
+        self.edit_ideas(project, lambda doc: next(c for c in doc["combinations"] if c["id"] == "c1_1").update(
+            headline="Charge at home overnight"))
+        changed = self.element_quote(test["id"])
+        self.unavailable(changed, "ideas_changed")
+        self.assertEqual(changed["base_asset_version_ids"], self.frozen(test["id"]))
+        self.assertEqual([s["step"] for s in changed["steps"]], ["element_versions", "images", "checks"])
+
     def test_why_elements_are_not_available(self):
         test, project = self.ways_won(pictures=1)
         self.assertTrue(self.element_quote(test["id"])["available"])

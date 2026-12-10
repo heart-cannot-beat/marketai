@@ -568,10 +568,11 @@ def _element_drafts(session, ctx, row, revision, settings, doc, kit, references,
     A version is another ad of the original's claim and way of telling that changes one element. Each draft edits
     its picture (reference image 1) into the version's picture, so the new image is a version of that picture's
     asset and an ad of the version. The pictures must be generated ads of these ideas, made in this execution mode,
-    of one ad the ideas still hold that is its way of telling's first, and readable as an edit source."""
+    of one ad the ideas still hold that is its way of telling's first, showing what the ideas hold under that ad now,
+    and readable as an edit source."""
     from app.generation.draft import create_draft
     from app.generation.image_inputs import source_image
-    from .ideas_revisions import _ad, _uploaded
+    from .ideas_revisions import _ad, _current_content, _uploaded
     from .models import MarketingElementDraftRecord as ElementDraft
     provider, model, format_config = settings
     mode = "mock" if provider == "mock" else "byok"
@@ -587,6 +588,9 @@ def _element_drafts(session, ctx, row, revision, settings, doc, kit, references,
     if original is None or original.id != next(c.id for c in doc.combinations if (c.angle_id, c.expression_id)
                                                 == (original.angle_id, original.expression_id)):
         raise service.MarketingError("ideas_bases_invalid", "原样图要是同一种讲法第一张广告的图，而且这张广告还在广告想法里。", 409)
+    for _, recipe in bases:
+        # A redraft keeps combination ids: a picture of words the ideas no longer hold would pass them on to every version.
+        _current_content(row, intent_of(recipe))
     for version, _ in bases:
         source_image(session, ctx, version.id, row.product_id, mode)  # the exact pixels the supplier will read
     versions = [c for c in doc.combinations if c.id != original.id and _version_element(c)

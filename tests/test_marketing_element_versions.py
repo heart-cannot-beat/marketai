@@ -7,6 +7,7 @@ Home page of ``test_marketing_ideas_export``. Versions are added through the rea
 pictures go through the real generation preview, submission and Worker. No paid call is made.
 """
 import json
+from copy import deepcopy
 from datetime import date
 from decimal import Decimal
 
@@ -206,6 +207,20 @@ class ElementDraftTests(RevisionFixtures):
         self.assertEqual(self.prepare(project, 422, base_asset_version_ids=[b1], provider="openai",
                                       model=config.OPENAI_IMAGE_MODEL)["code"], "feedback_provider_invalid")
         self.assertEqual(self.count(MarketingElementDraftRecord), 0)
+
+    def test_pictures_of_words_the_ideas_no_longer_hold_are_refused(self):
+        project = self.finished()
+        self.with_versions(project, "scene")
+        bases = self.bases(project)
+        drafts = self.count(GenerationDraftRecord)
+        # A redraft keeps the combination ids: the original gets new words, its pictures still show the old ones.
+        with tenant_session(self.context) as session:
+            row = session.get(MarketingProjectRecord, project["id"])
+            doc = deepcopy(row.ideas_json)
+            next(c for c in doc["combinations"] if c["id"] == ORIGINAL)["headline"] = "Charge at home overnight"
+            row.ideas_json = doc
+        self.assertEqual(self.prepare(project, 409, base_asset_version_ids=bases)["code"], "ideas_changed")
+        self.assertEqual((self.count(GenerationDraftRecord), self.count(MarketingElementDraftRecord)), (drafts, 0))
 
     def test_other_settings_are_refused_like_any_draft(self):
         project = self.finished()

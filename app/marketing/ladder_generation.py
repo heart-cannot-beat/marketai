@@ -27,7 +27,8 @@ def quote(session, ctx, test, answers) -> dict:
     original's pictures are gone (``ideas_not_ready``); the product's first batch is still running
     (``first_batch_running``); a drafting call is queued, running or uncertain (``planning_in_progress``); the new
     ways or versions do not fit (``ideas_full``); for ``elements``, an original picture is an upload
-    (``external_creative_not_regenerable``); a price, a drafting or a check is not available (their codes); or, in
+    (``external_creative_not_regenerable``) or shows what the ideas no longer hold under its ad (``ideas_changed``,
+    as preparing its versions' pictures would answer); a price, a drafting or a check is not available (their codes); or, in
     BYOK, the paid calls are refused (``authorize_paid``, the dearest call over the per-call cap or the total over
     the Workspace's budget: ``check_budget`` and ``check_guardrail`` codes). The first four leave the claim (the
     fourth: the winner) and the lists empty; later ones still say what each step would cost, with a maximum of
@@ -71,6 +72,8 @@ def quote(session, ctx, test, answers) -> dict:
         reason = "ideas_full"
     elif reason is None and elements and uploaded(original.ads):
         reason = "external_creative_not_regenerable"
+    elif reason is None and elements and not current(ideas_row, original.ads):
+        reason = "ideas_changed"
     kept = {"expression_id": expression_id, "element": element, "base_asset_version_ids": bases,
             "images_each": len(bases) if elements else ladder.IMAGES_PER_WAY}
     if reason is not None and reason in ("ladder_ended", "round_not_evaluated", "step_not_available", "ideas_not_ready"):
@@ -128,6 +131,19 @@ def uploaded(ads) -> bool:
     """Whether any of the original's pictures (image, recipe) is an upload (an upload is not an edit source)."""
     from .ideas_revisions import _uploaded
     return any(_uploaded(recipe) for _, recipe in ads)
+
+
+def current(ideas_row, ads) -> bool:
+    """Whether each of the original's pictures (image, recipe) still shows what the ideas hold under its ad, as a
+    correction needs (``ideas_revisions._current_content``): a redraft keeps combination ids, so a frozen picture may
+    show words the ideas no longer have, and every version made from it would keep them."""
+    from .ideas_revisions import _current_content
+    try:
+        for _, recipe in ads:
+            _current_content(ideas_row, ideas.intent_of(recipe))
+    except service.MarketingError:
+        return False
+    return True
 
 
 def unchecked(session, ctx, ideas_row, mode: str) -> int:
