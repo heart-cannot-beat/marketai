@@ -99,7 +99,8 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
                                {ad: d.get("spend_times", 1) for ad, d in each.items()})
         else:
             _, confirmed = self.adds_report(test_id, row["id"], report_days,
-                                            {ad: d.get("adds_to_cart", "4") for ad, d in each.items()})
+                                            {ad: d.get("adds_to_cart", "4") for ad, d in each.items()},
+                                            times={ad: d.get("spend_times", 1) for ad, d in each.items()})
             self.assertEqual(confirmed, 200)
         self.evaluate(row["id"])
         return self.round_row(row["id"])
@@ -112,8 +113,7 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
     def round_result(self, test_id, by_group: dict[str, dict]) -> dict:
         """``play`` in which each Meta ad of a group does what ``by_group[its group id]`` says a day --
         ``{"adds_to_cart": "20"}`` on a claims or ways-of-telling round, ``{"purchases": "5"}`` on an elements
-        round, where ``"spend_times"`` multiplies its spend --, and of a group not named adds to cart 4 times or
-        buys once."""
+        round; ``"spend_times"`` multiplies its spend --, and of a group not named adds to cart 4 times or buys once."""
         return self.play(test_id, lambda _, group: by_group.get(group, {}))
 
     def orders_report(self, test_id, round_id, report_days, purchases: dict[str, str], times: dict[str, int] | None = None):
@@ -217,6 +217,38 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
         self.assertEqual(self.ads(project)[combination_id]["status"], "exportable")
         return combination_id
 
+    def add_picture(self, project, combination_id, mode="mock") -> str:
+        """Another exportable, passed image of ``combination_id`` made in ``mode``, through the endpoints as
+        ``add_version`` makes one; its asset version id."""
+        current = self.read_ideas(project)
+        seen = {ad["asset_version_id"] for ad in current["ads"]}
+        image = {"provider": "mock", "model": "mock-v1"} if mode == "mock" else {"provider": "openai",
+                                                                                 "model": config.OPENAI_IMAGE_MODEL}
+        prepared = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/generation-drafts",
+                                    headers=self.headers(current["revision"]), json=image)
+        self.assertEqual(prepared.status_code, 201, prepared.text)
+        self.run_drafts([d["draft_id"] for d in prepared.json()["drafts"] if d["combination_id"] == combination_id],
+                        colour=(90, 60, 30))
+        [made] = [ad["asset_version_id"] for ad in self.read_ideas(project)["ads"] if ad["asset_version_id"] not in seen]
+        self.start_checks(project, mode)
+        if mode == "mock":
+            self.drain(job_types=("marketing.ai_qc",))
+        else:
+            self.run_checks(project, AsyncMock(side_effect=lambda provider, model, credential, inputs, images:
+                                               check_report(inputs)))
+        self.verify(project, ads=[combination_id])
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ads/{made}/qc",
+                                    json={"decision": "passed", "reasons": [], "note": ""},
+                                    headers={"Idempotency-Key": new_id("k")})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(next(ad["status"] for ad in self.read_ideas(project)["ads"] if ad["asset_version_id"] == made),
+                         "exportable")
+        return made
+
+    def pictures(self, project, combination_id) -> list[str]:
+        """The images of one combination of the ideas, oldest first."""
+        return [ad["asset_version_id"] for ad in self.read_ideas(project)["ads"] if ad["combination_id"] == combination_id]
+
     def reuse_links(self, round_id) -> list:
         with tenant_session(self.context) as session:
             rows = session.scalars(select(MarketingCreativeReuseRecord).where(
@@ -255,12 +287,12 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
     def elements_ladder(self, mode="mock", *, shared=False, **answers) -> tuple[dict, dict, dict]:
         """A ladder whose claim a1 won, then its way of telling c1_1, and whose elements round (scene) has started on
         2025-03-01, not yet played: the original against the driveway and garage versions of c1_1. With ``shared``
-        the driveway version is made before the ways-of-telling round, so it is in c1_1's group there and in the
-        original here, which then has two ads, against the garage version. The test, the ideas and the elements
-        round as read. ``answers`` change the ladder's."""
+        c1_1 gets a second image before the ways-of-telling round, so it is in c1_1's group there and in the original
+        here, which then has two ads, against the garage version. The test, the ideas and the elements round as
+        read. ``answers`` change the ladder's."""
         test, project = self.claims_round({"a1": "20"}, mode=mode, **answers)
         if shared:
-            self.add_version(project, "c1_1", "scene", "driveway", mode)
+            self.add_picture(project, "c1_1", mode)
         with self.today(date(2025, 1, 20), mode):
             self.start_round(test["id"])
         ways = self.round_row(self.ladder(test["id"])["current_round_id"])
@@ -274,12 +306,12 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
 
     def passed_alone(self) -> tuple[dict, dict, dict]:
         """A real (BYOK) ladder's elements round in which c1_1's ad met the orders goal on its own and its group did
-        not: c1_1's ad buys 3 times a day, the driveway ad beside it in the original spends 15 times as much and
+        not: c1_1's first ad buys 3 times a day, its second ad beside it in the original spends 15 times as much and
         sells nothing, and the garage version sells nothing. The test, the ideas and the round as evaluated."""
         test, project, row = self.elements_ladder("byok", shared=True)
-        [driveway] = [c for c in row["snapshot"]["plan"]["groups"][0]["combination_ids"] if c != "c1_1"]
-        daily = {"c1_1": {"purchases": "3"}, driveway: {"purchases": "0", "spend_times": 15}}
-        return test, project, self.play(test["id"], lambda entry, _: daily.get(entry["combination_id"], {"purchases": "0"}))
+        first, second = self.pictures(project, "c1_1")
+        daily = {first: {"purchases": "3"}, second: {"purchases": "0", "spend_times": 15}}
+        return test, project, self.play(test["id"], lambda entry, _: daily.get(entry["asset_version_id"], {"purchases": "0"}))
 
     def round_quote(self, test_id, expect=200, **answers) -> dict:
         query = {"kind": "expressions", "round_budget": "200", "duration_days": 7, "start_date": "2025-02-01", **answers}
@@ -814,7 +846,8 @@ class EndLadderTests(NextRoundFixtures):
         test, project, row = self.passed_alone()
         original, garage = row["snapshot"]["plan"]["groups"]
         status = {r["id"]: r["business_status"] for r in row["evaluation"]["results"]}
-        self.assertEqual(row["evaluation"]["qualified_asset_version_ids"], [self.ads(project)["c1_1"]["asset_version_id"]])
+        self.assertEqual(original["combination_ids"], ["c1_1"])
+        self.assertEqual(row["evaluation"]["qualified_asset_version_ids"], self.pictures(project, "c1_1")[:1])
         self.assertEqual((status[f"group:{original['id']}"], status[f"group:{garage['id']}"]),
                          ("does_not_pass", "insufficient"))
         self.end_ladder(test["id"])

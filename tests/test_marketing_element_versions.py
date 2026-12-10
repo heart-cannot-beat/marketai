@@ -432,3 +432,48 @@ class ElementsRoundTests(ElementVersionsImages):
                          [(v, 2, 0, []) for v in done["versions"]])
         self.assertEqual(quote["base_asset_version_ids"], done["bases"])
         self.assertEqual({s["step"]: s["quantity"] for s in quote["steps"]}["images"], 0)
+
+    def won_evenly(self, test_id, winner) -> dict:
+        """The current round played with the group holding ``winner`` adding to cart 20 times a day, the others 4,
+        each group spending the same: an ad of a group with fewer ads spends that many times more. Its frozen plan."""
+        row = self.round_row(self.ladder(test_id)["current_round_id"])
+        groups, links = row["snapshot"]["plan"]["groups"], self.reuse_links(row["id"])
+        size = {g["id"]: sum(1 for link in links if link.combination_id in g["combination_ids"]) for g in groups}
+        days = {g["id"]: {"adds_to_cart": "20" if winner in g["combination_ids"] else "4",
+                          "spend_times": max(size.values()) // size[g["id"]]} for g in groups}
+        self.round_result(test_id, days)
+        return groups
+
+    def test_a_later_test_keeps_the_original_apart_from_earlier_versions(self):
+        """Versions passed in one test ride into a later test's ways round in the original's group; when that way
+        wins, the quote, the version drafts and the elements round all take the original as the way's first ad."""
+        first, _ = self.ways_won()
+        done = self.make_element_versions(first["id"])
+        v1, v2 = done["versions"]
+        self.end_ladder(first["id"])
+        test = self.start_ladder(done["project"], start_date="2025-06-01")
+        self.won_evenly(test["id"], ORIGINAL)
+        self.start_round(test["id"], start_date="2025-07-01")
+        [won] = [g for g in self.won_evenly(test["id"], ORIGINAL) if ORIGINAL in g["combination_ids"]]
+        self.assertEqual(sorted(won["combination_ids"]), sorted([ORIGINAL, v1, v2]))
+        self.assertEqual(self.ladder(test["id"])["rounds"][1]["result"], "winner")
+
+        quote = self.element_quote(test["id"], count=0)
+        self.assertTrue(quote["available"], quote["unavailable_reason"])
+        bases = quote["base_asset_version_ids"]
+        self.assertEqual(sorted(bases), sorted(done["bases"]))
+        self.assertEqual(quote["images_each"], 2)
+        self.assertEqual([(v["combination_id"], v["images"], v["missing_from"]) for v in quote["versions"]],
+                         [(v1, 2, []), (v2, 2, [])])
+        prepared = self.client.post(f"/api/v1/marketing/ideas/{done['project']['id']}/generation-drafts",
+                                    headers=self.headers(self.read_ideas(done["project"])["revision"]),
+                                    json={"provider": "mock", "model": "mock-v1", "base_asset_version_ids": bases})
+        self.assertEqual(prepared.status_code, 201, prepared.text)
+        self.assertEqual([d["combination_id"] for d in prepared.json()["drafts"]], [v1, v1, v2, v2])
+
+        answers = {"kind": "elements", "element": "scene", "start_date": "2025-08-01"}
+        subjects = {tuple(s["combination_ids"]): s["asset_version_ids"] for s in self.round_quote(test["id"], **answers)["subjects"]}
+        self.assertEqual(subjects, {(ORIGINAL,): bases, (v1,): done["new_ads"][v1], (v2,): done["new_ads"][v2]})
+        row = self.round_row(self.start_round(test["id"], **answers)["current_round_id"])
+        self.assertEqual(sorted(tuple(g["combination_ids"]) for g in row["snapshot"]["plan"]["groups"]),
+                         sorted([(ORIGINAL,), (v1,), (v2,)]))

@@ -57,7 +57,8 @@ def quote(session, ctx, test, answers) -> dict:
         claim_id = ladder_rounds.winning_claim(now)
     ideas_row, doc = ladder_rounds.source(session, ctx, test)
     angle = next((a for a in doc.angles if a.id == claim_id), None) if doc is not None and claim_id else None
-    bases, original = original_images(session, ctx, held, won, doc) if elements and angle is not None else ([], set())
+    original = ladder_rounds.original_pictures(session, ctx, ideas_row, doc, held, won) if elements and angle is not None else None
+    bases = [version.id for version, _ in original.ads] if original is not None else []
     if reason is None and (angle is None or (elements and (not bases or all(e.id != expression_id for e in angle.expressions)))):
         reason = "ideas_not_ready"
     elif reason is None and ideas.first_batch_running(session, ctx, ideas_row):
@@ -68,14 +69,15 @@ def quote(session, ctx, test, answers) -> dict:
     elif reason is None and count > 0 and (len(doc.combinations) + count > ideas.MAX_COMBINATIONS if elements
                                            else ideas.expressions_full(doc, angle, count)):
         reason = "ideas_full"
-    elif reason is None and elements and uploaded(session, ctx, ideas_row, bases):
+    elif reason is None and elements and uploaded(original.ads):
         reason = "external_creative_not_regenerable"
     kept = {"expression_id": expression_id, "element": element, "base_asset_version_ids": bases,
             "images_each": len(bases) if elements else ladder.IMAGES_PER_WAY}
     if reason is not None and reason in ("ladder_ended", "round_not_evaluated", "step_not_available", "ideas_not_ready"):
         return answer(test, answers, claim_id, reason, mode, image, [], [], Decimal("0"), **kept)
     if elements:
-        versions = version_images(session, ctx, ideas_row, doc, angle.id, expression_id, original, element, bases, mode)
+        versions = version_images(session, ctx, ideas_row, doc, angle.id, expression_id, original.combination_id, element,
+                                  bases, mode)
         pictures = count * len(bases) + sum(version["missing"] for version in versions)
         drafting, ways = "element_versions", []
     else:
@@ -122,20 +124,10 @@ def answer(test, answers, claim_id, reason, mode, image, ways, steps, total, *, 
             "versions": list(versions), "steps": steps}
 
 
-def original_images(session, ctx, held, won, doc) -> tuple[list[str], set[str]]:
-    """The original's pictures of an elements step and the original's combinations: the winning group's pictures
-    as ``held`` (the latest ways-of-telling round) was frozen with them, in the order they were put in, those whose
-    combination the ideas still hold (as ``ladder_rounds.grouped`` takes them), and the group's combinations that
-    were frozen with a picture (the ones a version is not)."""
-    combinations = {c.id for c in doc.combinations}
-    frozen = [(cid, image) for cid, image in ladder_rounds.frozen_images(session, ctx, held) if cid in won["combination_ids"]]
-    return [image for cid, image in frozen if cid in combinations], {cid for cid, _ in frozen}
-
-
-def uploaded(session, ctx, ideas_row, bases) -> bool:
-    """Whether any of the original's pictures is an upload (an upload is not an edit source)."""
+def uploaded(ads) -> bool:
+    """Whether any of the original's pictures (image, recipe) is an upload (an upload is not an edit source)."""
     from .ideas_revisions import _uploaded
-    return any(_uploaded(recipe) for version, recipe in ideas.project_ads(session, ctx, ideas_row) if version.id in set(bases))
+    return any(_uploaded(recipe) for _, recipe in ads)
 
 
 def unchecked(session, ctx, ideas_row, mode: str) -> int:
@@ -185,11 +177,11 @@ def way_images(session, ctx, ideas_row, doc, angle, mode: str, in_round=frozense
 
 
 def version_images(session, ctx, ideas_row, doc, angle_id, expression_id, original, element, bases, mode: str) -> list[dict]:
-    """Each version of the original, in the ideas' order: another combination of the claim and way of telling that is
-    not one of the original's and whose ``elements`` names ``element`` (the rule of ``ladder_rounds.element_items``),
+    """Each version of the original (``original``, its combination id), in the ideas' order: another combination of
+    the claim and way of telling whose ``elements`` names ``element`` (the rule of ``ladder_rounds.element_items``),
     its counted pictures and the original's pictures it has none made from."""
     versions = [c for c in doc.combinations if c.angle_id == angle_id and c.expression_id == expression_id
-                and c.id not in original and c.elements.get(element)]
+                and c.id != original and c.elements.get(element)]
     counted = counted_pictures(session, ctx, ideas_row, {c.id for c in versions}, mode)
     return [{"combination_id": c.id, "value": c.elements[element],
              "images": sum(1 for cid, _ in counted if cid == c.id),
