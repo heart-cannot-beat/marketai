@@ -571,6 +571,11 @@ MAX_EXPRESSIONS, MAX_ANGLES, MAX_COMBINATIONS = 8, 8, 30
 CLAIM_EXPRESSIONS = 2
 
 
+def expressions_full(doc, angle, count: int) -> bool:
+    """Whether ``count`` more ways of telling do not fit: the claim's ways of telling or the ads would pass their limits."""
+    return len(angle.expressions) + count > MAX_EXPRESSIONS or len(doc.combinations) + count > MAX_COMBINATIONS
+
+
 def first_batch_running(session, ctx, row) -> bool:
     """Whether the product's first batch has not finished: its own image step still makes every ad the ideas hold."""
     from .first_batch import ENDED
@@ -612,13 +617,13 @@ def start_addition(session, ctx, row, revision, mode, quote_hash, addition):
         wanted.update(count=count, executions=addition.get("executions", 1))
     ads = CLAIM_EXPRESSIONS if wanted["kind"] == "claim" else count
     if wanted["kind"] == "claim":
-        full = len(doc.angles) >= MAX_ANGLES
+        full = len(doc.angles) >= MAX_ANGLES or len(doc.combinations) + ads > MAX_COMBINATIONS
     else:
         angle = next((a for a in doc.angles if a.id == wanted["angle_id"]), None)
         if angle is None:
             raise service.MarketingError("angle_not_found", "找不到要追加讲法的主张。", 404)
-        full = len(angle.expressions) + count > MAX_EXPRESSIONS
-    if full or len(doc.combinations) + ads > MAX_COMBINATIONS:
+        full = expressions_full(doc, angle, count)
+    if full:
         raise service.MarketingError("ideas_full", "这些广告想法已经到上限，不能再追加。", 409,
                                      params={"angles": MAX_ANGLES, "expressions": MAX_EXPRESSIONS, "ads": MAX_COMBINATIONS})
     cap = service.planner_capability(session, ctx)

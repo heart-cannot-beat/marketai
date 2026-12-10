@@ -63,7 +63,7 @@ IMAGE_IN_FLIGHT = ("pending", "queued", "running", "qc_pending", "paused")
 RESUMABLE = ("several_models", "too_few_claims", "over_budget", "ideas_refused", "step_failed", "fault")
 
 
-def _money(value: Decimal) -> str:
+def money(value: Decimal) -> str:
     value = Decimal(value)
     return "0" if value == 0 else format(value.normalize(), "f")
 
@@ -77,7 +77,7 @@ def _reading_maximum() -> Decimal:
                           input_tokens=extraction.input_token_budget(model_spec("openai", None))).amount
 
 
-def _image(mode: str) -> dict:
+def image_choice(mode: str) -> dict:
     if mode == "mock":
         return {"provider": "mock", "model": "mock-v1", "format": dict(IMAGE_FORMAT)}
     # The deployment's default OpenAI image model; its 1K price must be in MARKETAI_GENERATION_MAX_COSTS_JSON.
@@ -89,7 +89,7 @@ def _offered(image: dict) -> bool:
     return image["model"] in get_provider(image["provider"]).models
 
 
-def _image_unit(image: dict) -> Decimal:
+def image_unit(image: dict) -> Decimal:
     """One image's maximum; ``SelectionError`` when the deployment has no price for it."""
     from app.generation.selection import maximum_unit_cost
     if not _offered(image):
@@ -103,10 +103,10 @@ def _next_image(batch) -> dict:
     #311), so the rest are made with the deployment's current choice, at its own price, within what the user
     confirmed like any step."""
     image = (batch.progress_json or {})["image"]
-    return image if _offered(image) else _image(batch.execution_mode)
+    return image if _offered(image) else image_choice(batch.execution_mode)
 
 
-def _planning(session, ctx, mode: str, assuming: tuple[str, ...] = ()) -> tuple[Decimal, str, str | None]:
+def planning_maximum(session, ctx, mode: str, assuming: tuple[str, ...] = ()) -> tuple[Decimal, str, str | None]:
     """One planning call's maximum, its quote hash, and why planning is unavailable (or ``None``).
 
     ``assuming``: providers taken to have a key, for the quote of a Workspace that has not saved it yet."""
@@ -118,7 +118,7 @@ def _planning(session, ctx, mode: str, assuming: tuple[str, ...] = ()) -> tuple[
     return Decimal(cap["maximum_cost"]), cap["quote_hash"], None
 
 
-def _check_unit(session, ctx, mode: str, assuming: tuple[str, ...] = ()) -> tuple[Decimal, dict]:
+def check_unit(session, ctx, mode: str, assuming: tuple[str, ...] = ()) -> tuple[Decimal, dict]:
     """One image check's maximum and who checks (``ai_qc.mode_capability``); its ``reason`` when none can run."""
     from . import ai_qc
     cap = ai_qc.mode_capability(session, ctx, mode, assuming=assuming)
@@ -137,17 +137,17 @@ def quote(session, ctx, execution_mode: str = "byok") -> dict:
     #216). With anything else in the way -- no price, no planner, a total over the spend limit -- there
     is no number yet (``"0"``). Either way nothing starts without the key."""
     from app.generation.credential_binding import resolve_generation_credential
-    image = _image(execution_mode)
+    image = image_choice(execution_mode)
     missing_key = execution_mode == "byok" and not resolve_generation_credential(session, ctx, "openai").get("active")
     assuming = ("openai",) if missing_key else ()
     reading = Decimal("0") if execution_mode == "mock" else _reading_maximum()
     # ``obstacle``: what keeps the batch from starting besides the key.
-    planning, planning_hash, obstacle = _planning(session, ctx, execution_mode, assuming)
+    planning, planning_hash, obstacle = planning_maximum(session, ctx, execution_mode, assuming)
     try:
-        unit = _image_unit(image)
+        unit = image_unit(image)
     except SelectionError as exc:
         unit, obstacle = Decimal("0"), obstacle or exc.code
-    check, check_cap = _check_unit(session, ctx, execution_mode, assuming)
+    check, check_cap = check_unit(session, ctx, execution_mode, assuming)
     obstacle = obstacle or check_cap["reason"]
     planned = (("reading", 1, reading), ("understanding", 1, planning),
                ("understanding_retry", UNDERSTANDING_RETRIES, planning), ("ideas", 1, planning),
@@ -165,10 +165,10 @@ def quote(session, ctx, execution_mode: str = "byok") -> dict:
                                  image, str(unit), ADS, IDEAS_RETRIES, UNDERSTANDING_RETRIES,
                                  [check_cap["provider"], check_cap["model"], str(check)]])
     return {"available": reason is None, "unavailable_reason": reason, "execution_mode": execution_mode,
-            "maximum_cost": _money(total) if obstacle is None else "0", "currency": "USD",
+            "maximum_cost": money(total) if obstacle is None else "0", "currency": "USD",
             "quote_hash": quote_hash, "image_provider": image["provider"], "image_model": image["model"],
-            "steps": [{"step": step, "quantity": quantity, "unit_maximum": _money(unit_cost),
-                       "maximum_cost": _money(unit_cost * quantity)} for step, quantity, unit_cost in planned]}
+            "steps": [{"step": step, "quantity": quantity, "unit_maximum": money(unit_cost),
+                       "maximum_cost": money(unit_cost * quantity)} for step, quantity, unit_cost in planned]}
 
 
 # --------------------------------------------------------------------------- start and read
@@ -228,9 +228,9 @@ def start(session, ctx, *, url, upload_intent_ids, text, market, ad_language, st
     batch = MarketingFirstBatchRecord(
         id=batch_id, workspace_id=ctx.workspace_id, intake_id=intake.id, market=market.strip(), ad_language=ad_language,
         strategy_language=strategy_language, execution_mode=execution_mode, state="reading",
-        progress_json={"image": _image(execution_mode), "ideas_retry_used": False, "understanding_retry_used": False,
-                       "steps": [{"step": "reading", "resource_id": intake.id, "maximum": _money(reading)}]},
-        confirmed_max_cost=quoted["maximum_cost"], reserved_total=_money(reading), quote_hash=quote_hash,
+        progress_json={"image": image_choice(execution_mode), "ideas_retry_used": False, "understanding_retry_used": False,
+                       "steps": [{"step": "reading", "resource_id": intake.id, "maximum": money(reading)}]},
+        confirmed_max_cost=quoted["maximum_cost"], reserved_total=money(reading), quote_hash=quote_hash,
         operation_id=operation.id, initiator_id=ctx.initiator_id)
     session.add(batch)
     session.flush()
@@ -443,9 +443,9 @@ def _stop(session, ctx, batch, reason: str, step: str, *, state: str = "needs_at
 
 def _record_step(batch, step: str, maximum: Decimal, **extra) -> None:
     progress = dict(batch.progress_json or {})
-    progress["steps"] = [*progress.get("steps", []), {"step": step, "maximum": _money(maximum), **extra}]
+    progress["steps"] = [*progress.get("steps", []), {"step": step, "maximum": money(maximum), **extra}]
     batch.progress_json = progress
-    batch.reserved_total = _money(Decimal(batch.reserved_total) + maximum)
+    batch.reserved_total = money(Decimal(batch.reserved_total) + maximum)
     batch.updated_at = utcnow()
 
 
@@ -542,12 +542,12 @@ def source_text(intake, selected_variant: str | None = None) -> str:
 
 def _admit_planning(session, ctx, batch, row, kind: str, *, retry: bool = False) -> None:
     step = kind
-    maximum, quote_hash, unavailable = _planning(session, ctx, batch.execution_mode)
+    maximum, quote_hash, unavailable = planning_maximum(session, ctx, batch.execution_mode)
     if unavailable:
         _stop(session, ctx, batch, "step_failed", step, code=unavailable)
         return
     if not _fits(batch, maximum):
-        _stop(session, ctx, batch, "over_budget", step, needed=_money(Decimal(batch.reserved_total) + maximum))
+        _stop(session, ctx, batch, "over_budget", step, needed=money(Decimal(batch.reserved_total) + maximum))
         return
     try:
         with session.begin_nested():
@@ -647,13 +647,13 @@ def _generate(session, ctx, batch, row, resumed: bool) -> None:
 def _admit_images(session, ctx, batch, row, combination_ids) -> None:
     image = _next_image(batch)
     try:
-        unit = _image_unit(image)
+        unit = image_unit(image)
     except SelectionError as exc:
         _stop(session, ctx, batch, "step_failed", "images", code=exc.code)
         return
     maximum = unit * len(combination_ids)
     if not _fits(batch, maximum):
-        _stop(session, ctx, batch, "over_budget", "images", needed=_money(Decimal(batch.reserved_total) + maximum))
+        _stop(session, ctx, batch, "over_budget", "images", needed=money(Decimal(batch.reserved_total) + maximum))
         return
     from app.generation import preview as preview_module, submission as submission_module
     from app.generation.draft import get_draft
@@ -733,13 +733,13 @@ def _check(session, ctx, batch, row, resumed: bool) -> None:
 
 def _admit_checks(session, ctx, batch, row, todo: dict) -> None:
     from . import ideas_checks
-    unit, cap = _check_unit(session, ctx, batch.execution_mode)
+    unit, cap = check_unit(session, ctx, batch.execution_mode)
     if cap["reason"]:
         _stop(session, ctx, batch, "step_failed", "checks", code=cap["reason"])
         return
     maximum = unit * len(todo)
     if not _fits(batch, maximum):
-        _stop(session, ctx, batch, "over_budget", "checks", needed=_money(Decimal(batch.reserved_total) + maximum),
+        _stop(session, ctx, batch, "over_budget", "checks", needed=money(Decimal(batch.reserved_total) + maximum),
               combination_ids=list(todo.values()))
         return
     try:
@@ -794,13 +794,13 @@ def resume_offer(session, ctx, batch) -> dict | None:
             return None  # reconcile the call first; it is never sent again on its own
     elif reason not in RESUMABLE:
         return None
-    planning, planning_hash, unavailable = _planning(session, ctx, batch.execution_mode)
+    planning, planning_hash, unavailable = planning_maximum(session, ctx, batch.execution_mode)
     image = _next_image(batch)
     try:
-        unit = _image_unit(image)
+        unit = image_unit(image)
     except SelectionError:
         return None
-    check, check_cap = _check_unit(session, ctx, batch.execution_mode)
+    check, check_cap = check_unit(session, ctx, batch.execution_mode)
     if unavailable or check_cap["reason"]:
         return None
     progress = batch.progress_json or {}
@@ -825,7 +825,7 @@ def resume_offer(session, ctx, batch) -> dict | None:
         ["additional_text"] if reason == "too_few_claims" else [])
     quote_hash = service.digest([QUOTE_VERSION, "resume", batch.id, attention, batch.reserved_total,
                                  batch.confirmed_max_cost, str(maximum), planning_hash, image["model"], str(unit), str(check)])
-    return {"maximum_cost": _money(maximum), "additional_cost": _money(maximum - Decimal(batch.confirmed_max_cost)),
+    return {"maximum_cost": money(maximum), "additional_cost": money(maximum - Decimal(batch.confirmed_max_cost)),
             "currency": "USD", "quote_hash": quote_hash, "requires": requires}
 
 

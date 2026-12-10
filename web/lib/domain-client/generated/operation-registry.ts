@@ -4026,6 +4026,33 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
+    'get_marketing_ladder_generation_quote',
+    {
+      operationId: 'get_marketing_ladder_generation_quote',
+      method: 'GET',
+      pathTemplate: '/api/v1/marketing/tests/{test_id}/ladder/generation-quote',
+      pathParams: ['test_id'],
+      queryParams: ['kind', 'count'],
+      requestMediaTypes: [],
+      requiresIdempotency: false,
+      maxRequestBytes: 0,
+      maxResponseBytes: 65536,
+      responses: {
+        ...COMMON_ERROR_RESPONSES,
+        200: {
+          mediaTypes: ['application/json'],
+          body: { validatorId: 'get_marketing_ladder_generation_quote_200' },
+          locationShapes: [],
+        },
+        422: {
+          mediaTypes: ['application/problem+json'],
+          body: { validatorId: 'problem_details' },
+          locationShapes: [],
+        },
+      },
+    },
+  ],
+  [
     'get_marketing_ladder_quote',
     {
       operationId: 'get_marketing_ladder_quote',

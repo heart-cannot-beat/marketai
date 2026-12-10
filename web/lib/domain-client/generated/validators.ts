@@ -10346,6 +10346,63 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     description:
       "The test's money and rounds: what it may spend and use, what it has and what is left.",
   },
+  MarketingLadderGenerationQuote: {
+    properties: {
+      test_id: { type: 'string' },
+      kind: { type: 'string', const: 'expressions' },
+      claim_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      count: { type: 'integer' },
+      images_each: { type: 'integer' },
+      available: { type: 'boolean' },
+      unavailable_reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      execution_mode: { type: 'string', enum: ['byok', 'mock'] },
+      maximum_cost: { type: 'string' },
+      currency: { type: 'string', const: 'USD' },
+      image_provider: { type: 'string' },
+      image_model: { type: 'string' },
+      ways_of_telling: {
+        items: { $ref: '#/components/schemas/MarketingLadderWayImages' },
+        type: 'array',
+      },
+      steps: {
+        items: { $ref: '#/components/schemas/MarketingLadderGenerationStep' },
+        type: 'array',
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'test_id',
+      'kind',
+      'claim_id',
+      'count',
+      'images_each',
+      'available',
+      'unavailable_reason',
+      'execution_mode',
+      'maximum_cost',
+      'currency',
+      'image_provider',
+      'image_model',
+      'ways_of_telling',
+      'steps',
+    ],
+    description:
+      "The most the pictures before the ways of telling are compared may cost (#317): one drafting call for the new\nways of telling, their pictures, the missing ones of the ways it has, and every picture's check. Each is a\nseparate paid call the page makes under its own quote; this is only the number on the button, with no hash.\nRead-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code for the money) and the steps\nare empty until the claim's ways of telling are known.",
+  },
+  MarketingLadderGenerationStep: {
+    properties: {
+      step: { type: 'string', enum: ['ways_of_telling', 'images', 'checks'] },
+      quantity: { type: 'integer' },
+      unit_maximum: { type: 'string' },
+      maximum_cost: { type: 'string' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['step', 'quantity', 'unit_maximum', 'maximum_cost'],
+    description:
+      'One kind of separate paid call the page makes, with the most each may cost and all of them together.',
+  },
   MarketingLadderGroup: {
     properties: {
       id: { type: 'string' },
@@ -10996,6 +11053,19 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'expected_adds_to_cart',
     ],
     description: 'One claim of the first round, with all its passed ads.',
+  },
+  MarketingLadderWayImages: {
+    properties: {
+      expression_id: { type: 'string' },
+      combination_id: { type: 'string' },
+      images: { type: 'integer' },
+      missing: { type: 'integer' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['expression_id', 'combination_id', 'images', 'missing'],
+    description:
+      'A way of telling of the claim, the combination that makes its pictures and how many it has and lacks.',
   },
   MarketingProjectDetail: {
     properties: {
@@ -22970,6 +23040,50 @@ const SCHEMAS: Record<string, object> = {
     description:
       "``get_marketing_ladder``: every round's outcome, what may follow, the cap and what the test has found.\n``execution_mode`` ``mock`` rounds are example data; the page says so.",
   },
+  get_marketing_ladder_generation_quote_200: {
+    properties: {
+      test_id: { type: 'string' },
+      kind: { type: 'string', const: 'expressions' },
+      claim_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      count: { type: 'integer' },
+      images_each: { type: 'integer' },
+      available: { type: 'boolean' },
+      unavailable_reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      execution_mode: { type: 'string', enum: ['byok', 'mock'] },
+      maximum_cost: { type: 'string' },
+      currency: { type: 'string', const: 'USD' },
+      image_provider: { type: 'string' },
+      image_model: { type: 'string' },
+      ways_of_telling: {
+        items: { $ref: '#/components/schemas/MarketingLadderWayImages' },
+        type: 'array',
+      },
+      steps: {
+        items: { $ref: '#/components/schemas/MarketingLadderGenerationStep' },
+        type: 'array',
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'test_id',
+      'kind',
+      'claim_id',
+      'count',
+      'images_each',
+      'available',
+      'unavailable_reason',
+      'execution_mode',
+      'maximum_cost',
+      'currency',
+      'image_provider',
+      'image_model',
+      'ways_of_telling',
+      'steps',
+    ],
+    description:
+      "The most the pictures before the ways of telling are compared may cost (#317): one drafting call for the new\nways of telling, their pictures, the missing ones of the ways it has, and every picture's check. Each is a\nseparate paid call the page makes under its own quote; this is only the number on the button, with no hash.\nRead-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code for the money) and the steps\nare empty until the claim's ways of telling are known.",
+  },
   get_marketing_ladder_quote_200: {
     properties: {
       available: { type: 'boolean' },
@@ -29268,6 +29382,10 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
     [
       'get_marketing_ladder_200',
       VALIDATOR_FUNCTIONS['get_marketing_ladder_200'],
+    ],
+    [
+      'get_marketing_ladder_generation_quote_200',
+      VALIDATOR_FUNCTIONS['get_marketing_ladder_generation_quote_200'],
     ],
     [
       'get_marketing_ladder_quote_200',

@@ -74,13 +74,19 @@ function useAddition({ detail, commands, answers }: AdditionProps) {
     undefined
   );
   const blocked = additionBlocked(detail);
-  async function add(addition: Omit<IdeasAddition, 'guiding_answers'>) {
+  async function add(
+    addition: Omit<IdeasAddition, 'guiding_answers' | 'count' | 'executions'>
+  ) {
     if (quote.kind !== 'ok' || !quote.data.available || busy) return false;
     setBusy(true);
     setProblem(undefined);
     try {
+      // `count` and `executions` are left out: the server's defaults (one way of telling, one picture) apply.
       const outcome = await commands.addIdeas(
-        { ...addition, guiding_answers: answers.slice(0, 3) },
+        {
+          ...addition,
+          guiding_answers: answers.slice(0, 3),
+        } as IdeasAddition,
         quote.data.quote_hash
       );
       if (outcome.kind === 'done') return true;

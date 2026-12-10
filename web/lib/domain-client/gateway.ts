@@ -1341,6 +1341,12 @@ export interface DomainGateway {
     testId: string;
     answers: DomainOperationMap['get_marketing_ladder_round_quote']['queryParams'];
   }): Promise<DomainResultFor<'get_marketing_ladder_round_quote'>>;
+  /** The most the pictures before the ways of telling are compared may cost: a drafting call for new ways of telling, their pictures and checks, each a separate paid call (#317). `answers.count` 0 only fills the ways of telling the claim has. */
+  getMarketingLadderGenerationQuote(params: {
+    workspaceSlug: string;
+    testId: string;
+    answers: DomainOperationMap['get_marketing_ladder_generation_quote']['queryParams'];
+  }): Promise<DomainResultFor<'get_marketing_ladder_generation_quote'>>;
   /** Start the next round of a ladder test with the quote the page shows: the latest round closes, the new one is frozen with its ads and "look together" checks; `expectedRevision` is the test's (#320). */
   startMarketingLadderRound(params: {
     workspaceSlug: string;
@@ -5930,6 +5936,19 @@ export class DefaultDomainGateway implements DomainGateway {
   }): Promise<DomainResultFor<'get_marketing_ladder_round_quote'>> {
     return this.sendSafe<'get_marketing_ladder_round_quote'>(
       buildBffPath('get_marketing_ladder_round_quote', {
+        slug: params.workspaceSlug,
+        test_id: params.testId,
+      }) + this.buildQuery(params.answers)
+    );
+  }
+
+  async getMarketingLadderGenerationQuote(params: {
+    workspaceSlug: string;
+    testId: string;
+    answers: DomainOperationMap['get_marketing_ladder_generation_quote']['queryParams'];
+  }): Promise<DomainResultFor<'get_marketing_ladder_generation_quote'>> {
+    return this.sendSafe<'get_marketing_ladder_generation_quote'>(
+      buildBffPath('get_marketing_ladder_generation_quote', {
         slug: params.workspaceSlug,
         test_id: params.testId,
       }) + this.buildQuery(params.answers)

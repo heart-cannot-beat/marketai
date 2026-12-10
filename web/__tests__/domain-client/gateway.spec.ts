@@ -953,6 +953,28 @@ test("the quote of a ladder test's next round sends its answers as the query (#3
   });
 });
 
+test('the quote of the ways-of-telling images sends its kind and count as the query (#317)', async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  await gateway.getMarketingLadderGenerationQuote({
+    workspaceSlug: 'acme',
+    testId: 'mp_test',
+    answers: { kind: 'expressions', count: '2' },
+  });
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit?];
+  const url = new URL(path, 'https://local.test');
+  expect(init?.method ?? 'GET').toBe('GET');
+  expect(url.pathname).toBe(
+    '/api/domain/v1/w/acme/marketing/tests/mp_test/ladder/generation-quote'
+  );
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    kind: 'expressions',
+    count: '2',
+  });
+});
+
 test('the claims added back to new claims go as a repeated query key (#320)', async () => {
   const fetchMock = jest
     .fn()
