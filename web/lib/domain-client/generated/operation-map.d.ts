@@ -1695,6 +1695,12 @@ export type DomainOperationMap = {
     requestBody: never;
     successResponses: { 200: components['schemas']['CompetitorScanQuote'] };
   };
+  raise_marketing_test_cap: {
+    pathParams: { test_id: string };
+    queryParams: Record<string, never>;
+    requestBody: components['schemas']['RaiseMarketingTestCap'];
+    successResponses: { 200: components['schemas']['MarketingLadderCap'] };
+  };
   recluster_competitor_scan: {
     pathParams: { scan_id: string };
     queryParams: Record<string, never>;

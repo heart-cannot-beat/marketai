@@ -17,12 +17,12 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
-from app.adapters.persistence.models import utcnow
+from app.adapters.persistence.models import new_id, utcnow
 from app.platform.audit import append_event
 
 from . import ad_test_plans as plans, ad_tests, ideas, ideas_qc, ladder, service, workflow
 from .ideas_contracts import Ideas
-from .models import MarketingProjectRecord
+from .models import MarketingProjectRecord, MarketingTestCapChangeRecord
 from .reuse import IDEAS
 from .workflow_contracts import MIN_ADDS_TO_CART, FreezeRound
 from .workflow_models import MarketingCreativeReuseRecord as Reuse
@@ -245,6 +245,53 @@ def start(session, ctx, test, revision: int, body) -> MarketingProjectRecord:
                           "quote_hash": quote["quote_hash"],
                           "asset_version_ids": sorted(ad.asset_version_id for ad in made.kept),
                           "check_ids": [call.id for call in calls], "maximum_cost": maximum})
+    session.flush()
+    return test
+
+
+def raise_cap(session, ctx, test, revision: int, body) -> MarketingProjectRecord:
+    """Raise a ladder test's total media budget and maximum number of rounds (design §5.7, E9): one record, never
+    a rewrite. The record keeps the cap it replaces, so the history reads from the records alone; the rounds'
+    frozen snapshots and the earlier records are not touched, and the next quote and freeze read it
+    (``ladder.limits``). The test's revision goes up by one.
+
+    ``revision`` is the test's (``get_marketing_ladder``'s ETag). Refused with 409, writing nothing:
+    ``stale_marketing_revision``; the test has ended (``ladder_ended``); either number lower than now
+    (``cap_lowered``); neither higher (``cap_not_raised``); a higher total budget still under what the test has
+    spent (``cap_below_spent``, ``params.spent``). A test that is not a ladder test is
+    ``marketing_ladder_not_found`` (404)."""
+    service.ensure_active(session, ctx)
+    ladder.ensure_ladder(test)
+    workflow.serialize_workspace(session, ctx)
+    session.execute(select(MarketingProjectRecord.id).where(
+        MarketingProjectRecord.workspace_id == ctx.workspace_id, MarketingProjectRecord.id == test.id).with_for_update())
+    session.refresh(test)
+    if test.revision != revision:
+        raise service.MarketingError("stale_marketing_revision", "内容已更新，请刷新后重试。", 409)
+    rounds = ladder.latest(session, ctx, test).rows
+    if rounds[-1].state == "closed":
+        raise service.MarketingError("ladder_ended", "这个测试已经结束，不能再提高上限。", 409)
+    budget, limit = ladder.limits(session, ctx, test, rounds)
+    new_budget, new_limit = Decimal(body.media_budget), body.max_small_rounds
+    if new_budget < budget or new_limit < limit:
+        raise service.MarketingError("cap_lowered", "总预算和轮数只能提高，不能调低。", 409,
+                                     params={"media_budget": ladder.money(budget), "max_small_rounds": limit})
+    if new_budget == budget and new_limit == limit:
+        raise service.MarketingError("cap_not_raised", "总预算或轮数要至少提高一个。", 409,
+                                     params={"media_budget": ladder.money(budget), "max_small_rounds": limit})
+    spent = workflow.project_spend(session, ctx, rounds)
+    if new_budget > budget and new_budget < spent:
+        raise service.MarketingError("cap_below_spent", "总预算不能低于已经花掉的钱。", 409,
+                                     params={"spent": ladder.money(spent)})
+    session.add(MarketingTestCapChangeRecord(
+        id=new_id("mcap"), workspace_id=ctx.workspace_id, project_id=test.id, from_media_budget=budget,
+        media_budget=new_budget, from_max_small_rounds=limit, max_small_rounds=new_limit, note=body.note,
+        actor_id=ctx.initiator_id))
+    test.revision += 1
+    append_event(session, event_type="marketing.ladder_cap_raised", resource_type="marketing_project",
+                 resource_id=test.id,
+                 details={"from_media_budget": ladder.money(budget), "media_budget": ladder.money(new_budget),
+                          "from_max_small_rounds": limit, "max_small_rounds": new_limit, "revision": test.revision})
     session.flush()
     return test
 

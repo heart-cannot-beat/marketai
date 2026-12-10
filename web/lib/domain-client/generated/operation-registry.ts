@@ -6608,6 +6608,33 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
+    'raise_marketing_test_cap',
+    {
+      operationId: 'raise_marketing_test_cap',
+      method: 'POST',
+      pathTemplate: '/api/v1/marketing/tests/{test_id}/cap',
+      pathParams: ['test_id'],
+      queryParams: [],
+      requestMediaTypes: ['application/json'],
+      requiresIdempotency: true,
+      maxRequestBytes: 65536,
+      maxResponseBytes: 65536,
+      responses: {
+        ...COMMON_ERROR_RESPONSES,
+        200: {
+          mediaTypes: ['application/json'],
+          body: { validatorId: 'raise_marketing_test_cap_200' },
+          locationShapes: [],
+        },
+        422: {
+          mediaTypes: ['application/problem+json'],
+          body: { validatorId: 'problem_details' },
+          locationShapes: [],
+        },
+      },
+    },
+  ],
+  [
     'recluster_competitor_scan',
     {
       operationId: 'recluster_competitor_scan',

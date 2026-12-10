@@ -1768,6 +1768,13 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: false,
   },
   {
+    operationId: 'raise_marketing_test_cap',
+    method: 'POST',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/tests/:test_id/cap',
+    pathParams: ['test_id'],
+    requiresIdempotency: true,
+  },
+  {
     operationId: 'recluster_competitor_scan',
     method: 'POST',
     bffPattern: '/api/domain/v1/w/:slug/competitor-scans/:scan_id/recluster',

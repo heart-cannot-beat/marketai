@@ -13108,6 +13108,81 @@
         }
       }
     },
+    "/api/v1/marketing/tests/{test_id}/cap": {
+      "post": {
+        "operationId": "raise_marketing_test_cap",
+        "summary": "Raise Test Cap",
+        "description": "Raise a ladder test's total media budget and maximum number of rounds (#320). Neither may be lower than now,\nat least one is higher, and the budget may not be under what the test has spent. Each raise is one record;\nno frozen round changes. ``If-Match`` names the test's revision (the ladder's ETag), which goes up by one. The\nresponse is the cap, with the new revision as its ETag. Replaying the same key returns the same cap. A test\nthat is not a ladder test is a 404 (``marketing_ladder_not_found``).",
+        "parameters": [
+          {
+            "name": "test_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RaiseMarketingTestCap"
+              }
+            }
+          }
+        },
+        "x-marketai-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketingLadderCap"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketing/tests/{test_id}/ladder": {
       "get": {
         "operationId": "get_marketing_ladder",
@@ -48047,6 +48122,38 @@
           "state"
         ],
         "description": "Latest QC attempt state and check results for a RunItem."
+      },
+      "RaiseMarketingTestCap": {
+        "properties": {
+          "media_budget": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "max_small_rounds": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 1000,
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "media_budget",
+          "max_small_rounds"
+        ],
+        "description": "Raising a ladder test's cap (#320): the new total media budget and maximum number of rounds. Neither may be\nlower than now, and at least one is higher."
       },
       "ReadabilityRules": {
         "properties": {

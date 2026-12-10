@@ -13,7 +13,8 @@ from decimal import Decimal
 
 from sqlalchemy import func, select
 
-from app.marketing.ad_tests_contracts import (MarketingLadder, MarketingLadderRoundAnswers, MarketingLadderRoundQuote,
+from app.marketing.ad_tests_contracts import (MarketingLadder, MarketingLadderCap, MarketingLadderRoundAnswers,
+                                              MarketingLadderRoundQuote, RaiseMarketingTestCap,
                                               StartMarketingLadderRound)
 from app.adapters.persistence.database import tenant_session
 from app.adapters.persistence.models import AuditEventRecord, new_id
@@ -22,7 +23,7 @@ from app.generation.review import create_review
 from app.marketing import ad_test_plans, ladder, ladder_rounds
 from app.marketing.ai_qc_models import MarketingAIQCRecord
 from app.marketing.ideas_contracts import Ideas
-from app.marketing.models import MarketingProjectRecord, MarketingRevisionRecord, MarketingTestCapChangeRecord
+from app.marketing.models import MarketingProjectRecord, MarketingRevisionRecord
 from app.marketing.reuse import IDEAS
 from app.marketing.service import MarketingError
 from app.marketing.workflow_models import MarketingCreativeReuseRecord, MarketingHandoffRecord, MarketingRoundRecord
@@ -121,6 +122,19 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
         if expect == 201:
             MarketingLadder.model_validate(response.json())
             self.assertEqual(response.headers["etag"], f'"{response.json()["revision"]}"')
+            self.assertNotIn("location", response.headers)
+        return response.json()
+
+    def raise_cap(self, test_id, media_budget, max_small_rounds, expect=200, key=None, revision=None, note="") -> dict:
+        """POST a raise of the test's cap with its revision as ``If-Match`` (``revision`` instead when given)."""
+        body = {"media_budget": str(media_budget), "max_small_rounds": max_small_rounds, "note": note}
+        RaiseMarketingTestCap.model_validate(body)
+        response = self.client.post(f"/api/v1/marketing/tests/{test_id}/cap", json=body,
+                                    headers=self.headers(revision or self.revision_of(test_id), key))
+        self.assertEqual(response.status_code, expect, response.text)
+        if expect == 200:
+            MarketingLadderCap.model_validate(response.json())
+            self.assertEqual(response.headers["etag"], f'"{self.revision_of(test_id)}"')
             self.assertNotIn("location", response.headers)
         return response.json()
 
@@ -424,16 +438,12 @@ class StartNextRoundTests(NextRoundFixtures):
     def test_one_command_closes_the_round_and_opens_the_next_in_the_same_test(self):
         test, project = self.claims_round({"a1": "20"})
         first_id = test["current_round_id"]
-        with tenant_session(self.context) as session:  # a raise since the first round (#320's raise comes later)
-            session.add(MarketingTestCapChangeRecord(
-                id=new_id("mcap"), workspace_id=self.context.workspace_id, project_id=test["id"],
-                from_media_budget=Decimal("3600"), media_budget=Decimal("5000"), from_max_small_rounds=3,
-                max_small_rounds=4, note="More room for the ways of telling", actor_id=self.context.initiator_id))
+        self.raise_cap(test["id"], "5000", 4, note="More room for the ways of telling")  # a raise since the first round
         quote = self.round_quote(test["id"])
         self.assertEqual((quote["cap"]["media_budget"], quote["cap"]["max_small_rounds"]), ("5000.00", 4))
         started = self.start_round(test["id"], quote)
         second_id = started["current_round_id"]
-        self.assertEqual((started["revision"], [r["id"] for r in started["rounds"]]), (2, [first_id, second_id]))
+        self.assertEqual((started["revision"], [r["id"] for r in started["rounds"]]), (3, [first_id, second_id]))
         self.assertEqual(started, self.ladder(test["id"]))
 
         first = self.round_read(first_id)  # the round's own read still passes its response model
@@ -458,11 +468,11 @@ class StartNextRoundTests(NextRoundFixtures):
 
         with tenant_session(self.context) as session:
             row = session.get(MarketingProjectRecord, test["id"])
-            self.assertEqual((row.revision, row.state, row.plan_json["stage"]), (2, "plan_confirmed", "match_expressions"))
+            self.assertEqual((row.revision, row.state, row.plan_json["stage"]), (3, "plan_confirmed", "match_expressions"))
             revisions = session.execute(select(MarketingRevisionRecord.revision, MarketingRevisionRecord.reason).where(
                 MarketingRevisionRecord.workspace_id == self.context.workspace_id,
                 MarketingRevisionRecord.project_id == test["id"])).all()
-        self.assertEqual(sorted(revisions), [(1, "confirm_plan"), (2, "confirm_plan")])
+        self.assertEqual(sorted(revisions), [(1, "confirm_plan"), (3, "confirm_plan")])
         [details] = self.audit_details(test["id"], "marketing.ladder_round_started")
         self.assertEqual((details["previous_round_id"], details["round_id"], details["kind"], details["quote_hash"],
                           sorted(details["asset_version_ids"])),

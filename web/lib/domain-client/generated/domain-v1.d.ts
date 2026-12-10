@@ -3616,6 +3616,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/tests/{test_id}/cap': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Raise Test Cap
+     * @description Raise a ladder test's total media budget and maximum number of rounds (#320). Neither may be lower than now,
+     *     at least one is higher, and the budget may not be under what the test has spent. Each raise is one record;
+     *     no frozen round changes. ``If-Match`` names the test's revision (the ladder's ETag), which goes up by one. The
+     *     response is the cap, with the new revision as its ETag. Replaying the same key returns the same cap. A test
+     *     that is not a ladder test is a 404 (``marketing_ladder_not_found``).
+     */
+    post: operations['raise_marketing_test_cap'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/tests/{test_id}/ladder': {
     parameters: {
       query?: never;
@@ -12747,6 +12771,16 @@ export interface components {
       state: string;
       checks?: components['schemas']['QcCheckSummary'][];
     };
+    /**
+     * @description Raising a ladder test's cap (#320): the new total media budget and maximum number of rounds. Neither may be
+     *     lower than now, and at least one is higher.
+     */
+    RaiseMarketingTestCap: {
+      media_budget: number | string;
+      max_small_rounds: number;
+      /** @default  */
+      note: string;
+    };
     ReadabilityRules: {
       /** @default 0.03 */
       min_text_height_ratio: number;
@@ -21811,6 +21845,44 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MarketingTestDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  raise_marketing_test_cap: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match'?: string | null;
+        'Idempotency-Key': string;
+      };
+      path: {
+        test_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RaiseMarketingTestCap'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingLadderCap'];
         };
       };
       /** @description Validation Error */

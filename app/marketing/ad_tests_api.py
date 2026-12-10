@@ -15,7 +15,7 @@ from app.platform.http_identity import request_tenant_context
 from app.platform.tenancy import TenantContext
 from . import ad_test_schedule, ad_tests, ideas, ladder, ladder_rounds, workflow
 from .ad_tests_contracts import (EndMarketingTestRoundEarly, MarketingClaimResults, MarketingLadder, MarketingLadderAnswers, MarketingLadderQuote,
-    MarketingLadderRoundAnswers, MarketingLadderRoundQuote,
+    MarketingLadderCap, MarketingLadderRoundAnswers, MarketingLadderRoundQuote, RaiseMarketingTestCap,
     MarketingTestAnswers, MarketingTestDetail, MarketingTestHistory, MarketingTestQuote, MarketingTestResult, MarketingTestRoundSchedule, MoveMarketingTestStart,
     StartMarketingLadder, StartMarketingLadderRound, StartMarketingTest)
 from .service import MarketingError
@@ -81,6 +81,25 @@ def start_ladder_round(test_id: str, body: StartMarketingLadderRound, request: R
             lambda s, resource: ad_tests.get_test(s, ctx, resource))
         set_etag(response, test.revision)
         return ladder.ladder_dict(session, ctx, test)
+
+
+@router.post("/{test_id}/cap", operation_id="raise_marketing_test_cap", response_model=MarketingLadderCap,
+             openapi_extra={"x-marketai-idempotent": True})
+def raise_test_cap(test_id: str, body: RaiseMarketingTestCap, request: Request, response: Response,
+                   ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key),
+                   if_match: str | None = Header(default=None, alias="If-Match")):
+    """Raise a ladder test's total media budget and maximum number of rounds (#320). Neither may be lower than now,
+    at least one is higher, and the budget may not be under what the test has spent. Each raise is one record;
+    no frozen round changes. ``If-Match`` names the test's revision (the ladder's ETag), which goes up by one. The
+    response is the cap, with the new revision as its ETag. Replaying the same key returns the same cap. A test
+    that is not a ladder test is a 404 (``marketing_ladder_not_found``)."""
+    revision = extract_if_match(request)
+    with tenant_session(ctx) as session:
+        test = _resource_command(session, ctx, request, key, "marketing.ladder.cap", body.model_dump(mode="json"),
+            lambda s: ladder_rounds.raise_cap(s, ctx, ad_tests.get_test(s, ctx, test_id), revision, body),
+            lambda s, resource: ad_tests.get_test(s, ctx, resource))
+        set_etag(response, test.revision)
+        return ladder.cap(session, ctx, test, ladder.latest(session, ctx, test).rows)
 
 
 def _test_round(session, ctx, test_id, round_id):

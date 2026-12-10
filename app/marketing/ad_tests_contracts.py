@@ -574,6 +574,14 @@ class MarketingLadderCap(Document):
     remaining_rounds: int
 
 
+class RaiseMarketingTestCap(Document):
+    """Raising a ladder test's cap (#320): the new total media budget and maximum number of rounds. Neither may be
+    lower than now, and at least one is higher."""
+    media_budget: Decimal = Field(gt=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
+    max_small_rounds: int = Field(ge=1, le=20)
+    note: str = Field(default="", max_length=1000)
+
+
 class MarketingLadderStandingGroup(MarketingLadderGroup):
     round_id: str
     ordinal: int

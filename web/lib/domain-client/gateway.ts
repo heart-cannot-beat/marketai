@@ -1351,6 +1351,16 @@ export interface DomainGateway {
   }): Promise<
     DomainResultFor<'start_marketing_ladder_round'> | ReconciliationRequired
   >;
+  /** Raise a ladder test's total media budget and maximum number of rounds; `expectedRevision` is the test's, which goes up by one (#320). */
+  raiseMarketingTestCap(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    testId: string;
+    expectedRevision?: number;
+    body: DomainOperationMap['raise_marketing_test_cap']['requestBody'];
+  }): Promise<
+    DomainResultFor<'raise_marketing_test_cap'> | ReconciliationRequired
+  >;
   /** After the "look together" checks: the round's review of each kept ad, with evidence, and its ad package (#250). */
   completeMarketingTestStart(params: {
     workspaceSlug: string;
@@ -5950,6 +5960,30 @@ export class DefaultDomainGateway implements DomainGateway {
       'complete_marketing_test_start',
       params.actionInstanceId,
       buildBffPath('complete_marketing_test_start', {
+        slug: params.workspaceSlug,
+        test_id: params.testId,
+      }),
+      'POST',
+      params.body,
+      200,
+      'ok',
+      { ifMatch: params.expectedRevision }
+    );
+  }
+
+  async raiseMarketingTestCap(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    testId: string;
+    expectedRevision?: number;
+    body: DomainOperationMap['raise_marketing_test_cap']['requestBody'];
+  }): Promise<
+    DomainResultFor<'raise_marketing_test_cap'> | ReconciliationRequired
+  > {
+    return this.runCommand(
+      'raise_marketing_test_cap',
+      params.actionInstanceId,
+      buildBffPath('raise_marketing_test_cap', {
         slug: params.workspaceSlug,
         test_id: params.testId,
       }),

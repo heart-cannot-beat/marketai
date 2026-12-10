@@ -13736,6 +13736,20 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     required: ['state'],
     description: 'Latest QC attempt state and check results for a RunItem.',
   },
+  RaiseMarketingTestCap: {
+    properties: {
+      media_budget: {
+        anyOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }],
+      },
+      max_small_rounds: { type: 'integer', maximum: 20, minimum: 1 },
+      note: { type: 'string', maxLength: 1000, default: '' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['media_budget', 'max_small_rounds'],
+    description:
+      "Raising a ladder test's cap (#320): the new total media budget and maximum number of rounds. Neither may be\nlower than now, and at least one is higher.",
+  },
   ReadabilityRules: {
     properties: {
       min_text_height_ratio: {
@@ -25836,6 +25850,42 @@ const SCHEMAS: Record<string, object> = {
     description:
       'The two-line maximum of a scan (``kind=scan``) or of what is left of\none (``kind=resume``: remaining pages, the unused refresh quota and the\nLLM steps without an answer). ``available_modes`` lists ``byok`` only\nwhen both keys are ready and prices are configured; otherwise\n``byok_unavailable_code`` (and its ``byok_unavailable_params``) says\nwhy. ``max_usd`` is the sum of both lines.',
   },
+  raise_marketing_test_cap_200: {
+    properties: {
+      media_budget: { type: 'string' },
+      max_small_rounds: { type: 'integer' },
+      spent: { type: 'string' },
+      remaining_budget: { type: 'string' },
+      rounds_used: { type: 'integer' },
+      remaining_rounds: { type: 'integer' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'media_budget',
+      'max_small_rounds',
+      'spent',
+      'remaining_budget',
+      'rounds_used',
+      'remaining_rounds',
+    ],
+    description:
+      "The test's money and rounds: what it may spend and use, what it has and what is left.",
+  },
+  raise_marketing_test_cap_request: {
+    properties: {
+      media_budget: {
+        anyOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }],
+      },
+      max_small_rounds: { type: 'integer', maximum: 20, minimum: 1 },
+      note: { type: 'string', maxLength: 1000, default: '' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['media_budget', 'max_small_rounds'],
+    description:
+      "Raising a ladder test's cap (#320): the new total media budget and maximum number of rounds. Neither may be\nlower than now, and at least one is higher.",
+  },
   recluster_competitor_scan_202: {
     properties: {
       scan_id: { type: 'string' },
@@ -29438,6 +29488,14 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['quote_competitor_scan_resume_200'],
     ],
     [
+      'raise_marketing_test_cap_200',
+      VALIDATOR_FUNCTIONS['raise_marketing_test_cap_200'],
+    ],
+    [
+      'raise_marketing_test_cap_request',
+      VALIDATOR_FUNCTIONS['raise_marketing_test_cap_request'],
+    ],
+    [
       'recluster_competitor_scan_202',
       VALIDATOR_FUNCTIONS['recluster_competitor_scan_202'],
     ],
@@ -30305,6 +30363,11 @@ export const REQUEST_VALIDATORS = {
     'publish_library_entry_request'
   ] as ValidateFunction<
     DomainOperationMap['publish_library_entry']['requestBody']
+  >,
+  raise_marketing_test_cap: VALIDATOR_FUNCTIONS[
+    'raise_marketing_test_cap_request'
+  ] as ValidateFunction<
+    DomainOperationMap['raise_marketing_test_cap']['requestBody']
   >,
   reconcile_competitor_scan: VALIDATOR_FUNCTIONS[
     'reconcile_competitor_scan_request'

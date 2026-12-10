@@ -992,6 +992,33 @@ test("starting a ladder test's next round posts the quote with the test's revisi
   });
 });
 
+test("raising a ladder test's cap posts the new numbers with the test's revision as If-Match and an intent id (#320)", async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  const result = await gateway.raiseMarketingTestCap({
+    workspaceSlug: 'acme',
+    actionInstanceId: 'ladder-cap:mp_test',
+    testId: 'mp_test',
+    expectedRevision: 3,
+    body: { media_budget: '5000', max_small_rounds: 4, note: 'More room' },
+  });
+  expect(result.kind).toBe('ok');
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(init.method).toBe('POST');
+  expect(path).toBe('/api/domain/v1/w/acme/marketing/tests/mp_test/cap');
+  const headers = init.headers as Record<string, string>;
+  expect(headers['If-Match']).toBe('3');
+  // The BFF derives the command's Idempotency-Key from the intent id.
+  expect(headers['X-Intent-Id']).toBeTruthy();
+  expect(JSON.parse(init.body as string)).toEqual({
+    media_budget: '5000',
+    max_small_rounds: 4,
+    note: 'More room',
+  });
+});
+
 test('starting a ladder test posts the quote to the ideas with their revision as If-Match (#318)', async () => {
   const fetchMock = jest
     .fn()
