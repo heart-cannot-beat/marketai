@@ -23,9 +23,12 @@ ROUND_THREE_VERSIONS = 3
 #: What a click-through rate has to reach when adds to cart are not recorded.
 CTR_REFERENCE = Decimal("0.01")
 QUOTE_VERSION = "marketing-ladder-quote-v1"
+ROUND_QUOTE_VERSION = "marketing-ladder-round-quote-v1"
 COMPARES = {"screen_angles": "claims", "match_expressions": "expressions", "optimize_elements": "elements"}
 ORDERS_PER_GROUP = EvaluationProtocol().min_purchases
 ONE_DAY_CLICK, SEVEN_DAY_CLICK = "1d_click", "7d_click_1d_view"
+#: The close reason of a round a ladder test closes itself when its next round starts; the public close never takes it.
+NEXT_ROUND = "next_round"
 
 
 @dataclass(frozen=True)
@@ -82,6 +85,19 @@ def quote_hash(ideas_revision: int, passed, answers, conditions: dict, checks: d
                            estimate])
 
 
+def round_quote_hash(test_revision: int, ideas_revision: int | None, ads, answers, conditions: dict, checks: dict,
+                     protocol, plan, cap: dict) -> str:
+    """What starting the next round must still match (#320): the test's and the ideas' revisions, each ad of the
+    round and the intent its image was made from, the answers (the claims added back in any order), the conditions
+    after the first round's (with the start date and time zone), the check maximum, the protocol, the plan written
+    from them and the cap then in effect (total budget, rounds, spent)."""
+    return service.digest([ROUND_QUOTE_VERSION, test_revision, ideas_revision,
+                           sorted([ad.asset_version_id, ad.intent_hash] for ad in ads),
+                           {**answers.model_dump(mode="json"), "claim_ids": sorted(set(answers.claim_ids))},
+                           conditions, checks, protocol.model_dump(mode="json"), plan,
+                           {key: cap[key] for key in ("media_budget", "max_small_rounds", "spent")}])
+
+
 def quote(session, ctx, ideas_row, answers) -> dict:
     """``MarketingLadderQuote``: what the claims round of these ideas' passed ads compares, whether the money is
     enough, what the three rounds cost and when the first result is due. Reads only.
@@ -99,8 +115,7 @@ def quoted(session, ctx, ideas_row, answers):
     """The quote, and what starting takes from it: the passed ads with their images and recipes (``pairs``,
     ``kept``), the plan, the round to freeze and the three rounds' estimate. Starting runs this same computation,
     so the hash it confirms covers exactly what it starts."""
-    from pydantic import ValidationError
-    from . import ad_test_plans as plans, ad_tests, ideas_export, ideas_qc
+    from . import ad_test_plans as plans, ad_tests, ideas_qc
     from .ideas_contracts import Ideas
     from .workflow_contracts import FreezeRound
     service.ensure_active(session, ctx)
@@ -118,16 +133,13 @@ def quoted(session, ctx, ideas_row, answers):
     elif claims < 2:
         reason = "passed_claims_too_few"
     else:
-        statuses = ideas_export.statuses(session, ctx, ideas_row, pairs)
-        refused = [{"asset_version_id": ad.asset_version_id, **{k: statuses[ad.asset_version_id][k] for k in ("status", "reasons")}}
-                   for ad in passed if statuses[ad.asset_version_id]["status"] != "exportable"]
+        refused = ad_tests.not_exportable(session, ctx, ideas_row, pairs, passed)
         reason = "ads_not_exportable" if refused else None
-    modes = {ad.execution_mode for ad in passed}
-    if reason is None and len(modes) > 1:
+    mode, mixed = ad_tests.one_mode(passed)
+    if reason is None and mixed:
         reason = "passed_ads_execution_mixed"
-    mode = next(iter(modes)) if len(modes) == 1 else None
 
-    delivery = ad_tests._delivery(session, ctx, ideas_row, answers, protocol)
+    delivery = ad_tests.delivery(session, ctx, ideas_row, answers, protocol)
     if reason is None and mode == "byok" and delivery.start < delivery.today:  # a real round's rules are set before it starts
         reason = "start_date_past"
     if reason is None and not delivery.landing:
@@ -148,15 +160,13 @@ def quoted(session, ctx, ideas_row, answers):
                            need=MIN_ADDS_TO_CART) if items else None
     plan = freeze = None
     if reason is None:
-        try:
+        def build():
             plan = plans.build_claims_round_plan(ideas_row, passed, answers, conditions, rules)
             plans.check_plan(ideas_row, plan)
-            freeze = FreezeRound(start_date=delivery.start, end_date=delivery.end, account_timezone=delivery.timezone,
-                                 execution_mode=mode, protocol=protocol, attribution_window=rules.attribution_window)
-        except ValidationError as exc:
-            reason, plan_error, plan = "plan_invalid", exc.errors()[0]["type"], None
-        except service.MarketingError as exc:
-            reason, plan_error, plan = "plan_invalid", exc.code, None
+            return plan
+        plan, freeze, reason, plan_error = ad_tests.written(build, lambda _plan: FreezeRound(
+            start_date=delivery.start, end_date=delivery.end, account_timezone=delivery.timezone, execution_mode=mode,
+            protocol=protocol, attribution_window=rules.attribution_window))
     checks = ad_tests.checks_quote(session, ctx, mode or "byok", len(passed))
     if reason is None and not checks["available"]:
         reason = "checks_unavailable"
@@ -279,11 +289,25 @@ def outcomes(inputs: dict, result: dict) -> dict | None:
         outcome_of = "passed" if any(g["business_status"] == "passes" for g in found) else "none_passed"
     else:
         outcome_of = "winner" if any(g["outcome"] == "won" for g in groups) else "no_conclusion"
+
+    def raw(item: dict) -> Decimal | None:
+        """A group's own numbers without an estimate: spend per add or per order, or clicks per impression."""
+        totals = item["totals"]
+        top, bottom = ((totals.get("clicks"), totals.get("impressions")) if metric == "ctr"
+                       else (totals["spend"], totals.get("adds_to_cart" if adds_round else "purchases")))
+        if top is None or bottom is None or Decimal(bottom) == 0:
+            return None
+        return Decimal(top) / Decimal(bottom)
+
+    # The best two groups that did not lose (L5 ruling 2): those with an estimate first, by it; then those short of
+    # data by their own numbers, a group with nothing to divide by left out.
+    short = [(raw(g), g) for g in found if g["estimate"] is None and outcome(g) != "lost"]
+    ranked = [g for g in estimated if outcome(g) != "lost"] + [
+        g for _, g in sorted(((value, g) for value, g in short if value is not None), key=lambda pair: sign * pair[0])]
     return {"result": outcome_of, "relative_status": result["relative_status"],
             "why_not_separated": why_not_separated(protocol, result["relative_status"], found),
             "limitations": result["limitations"], "groups": groups,
-            "top_two": [g["id"].removeprefix("group:") for g in estimated
-                       if outcome(g) != "lost"][:2]}
+            "top_two": [g["id"].removeprefix("group:") for g in ranked][:2]}
 
 
 def next_steps(latest: dict) -> tuple[list[str], str | None]:
@@ -335,12 +359,66 @@ def evaluated(session, ctx, row):
     return evaluation, outcomes(evaluation.input_json, evaluation.result_json)
 
 
-def cap(session, ctx, test, rounds) -> dict:
-    """What the test may spend and how many rounds it may use, read from its first round's plan, and what is left."""
-    from .workflow import project_spend
+def orders_passed(session, ctx, test) -> bool:
+    """Whether a group of any elements round of this test passed by orders (design §5.5, E10): the latest
+    evaluation of each elements round, once mature, read as ``standing`` reads it (``outcomes``: ``passed`` when a
+    group's ``business_status`` is ``passes``). An ad that met the goal on its own while its group did not does
+    not count. Whether the numbers came from real delivery is the caller's to check."""
+    from .workflow import scoped
+    from .workflow_models import MarketingRoundRecord
+    for row in scoped(session, ctx, MarketingRoundRecord, project_id=test.id):
+        if COMPARES.get(row.snapshot_json["plan"]["stage"]) != "elements":
+            continue
+        _, read = evaluated(session, ctx, row)
+        if read is not None and read["result"] == "passed":
+            return True
+    return False
+
+
+def asset_only(session, ctx, test, row) -> bool:
+    """Whether a ladder test's round may close as ``asset_only``, the test ending with only these ads (design §5.5,
+    E10): its numbers come from real delivery (BYOK) and a group of any elements round of the test passed by orders
+    (``orders_passed``). Read once the round's latest report is evaluated. "Stop here" closes with it when true,
+    and the public close of a ladder round refuses ``asset_only`` when false."""
+    return row.execution_mode == "byok" and orders_passed(session, ctx, test)
+
+
+def latest(session, ctx, test) -> SimpleNamespace:
+    """The test's rounds oldest first (``rows``), the latest (``row``) with its latest evaluation and what it says
+    (``evaluation``, ``read``: None until mature), whether that evaluation still reads the round's latest report
+    (``current``) and the keys ``next_steps`` reads (``view``). Unlike ``round_view`` it reads neither the ads
+    changed since nor the quality-check list."""
+    from .workflow import evaluation_current, scoped
+    from .workflow_models import MarketingRoundRecord
+    rows = sorted(scoped(session, ctx, MarketingRoundRecord, project_id=test.id), key=lambda r: r.ordinal)
+    row = rows[-1]
+    evaluation, read = evaluated(session, ctx, row)
+    current = bool(evaluation) and evaluation_current(session, ctx, row, evaluation)
+    view = {"state": row.state, "result": read["result"] if read else None, "current": current,
+            "compares": COMPARES[row.snapshot_json["plan"]["stage"]], "top_two": read["top_two"] if read else []}
+    return SimpleNamespace(rows=rows, row=row, evaluation=evaluation, read=read, current=current, view=view)
+
+
+def limits(session, ctx, test, rounds) -> tuple[Decimal, int]:
+    """The test's total media budget and maximum number of rounds: the highest of each over its raises -- a raise
+    never lowers either (the table's ``raised`` check), so that is the latest raise, whatever order two raises in
+    the same instant are read in --, else its first round's plan."""
+    from sqlalchemy import select
+    from .models import MarketingTestCapChangeRecord as Change
+    changes = session.scalars(select(Change).where(Change.workspace_id == ctx.workspace_id,
+                                                   Change.project_id == test.id)).all()
+    if changes:
+        return (max(Decimal(change.media_budget) for change in changes),
+                max(change.max_small_rounds for change in changes))
     first = min(rounds, key=lambda r: r.ordinal).snapshot_json["plan"]
-    budget, spent = Decimal(first["media_budget"]), project_spend(session, ctx, rounds)
-    limit = first["rules"]["max_small_rounds"]
+    return Decimal(first["media_budget"]), first["rules"]["max_small_rounds"]
+
+
+def cap(session, ctx, test, rounds) -> dict:
+    """What the test may spend and how many rounds it may use (see ``limits``), and what is left."""
+    from .workflow import project_spend
+    budget, limit = limits(session, ctx, test, rounds)
+    spent = project_spend(session, ctx, rounds)
     return {"media_budget": money(budget), "max_small_rounds": limit, "spent": money(spent),
             "remaining_budget": money(max(Decimal(0), budget - spent)), "rounds_used": len(rounds),
             "remaining_rounds": max(0, limit - len(rounds))}
@@ -393,14 +471,18 @@ def round_view(session, ctx, test, row) -> dict:
             "changed_ads": ad_test_progress.changed_ads(session, ctx, test, row)}
 
 
+def ensure_ladder(test) -> None:
+    """A test that is not a ladder test is ``marketing_ladder_not_found`` (404) on every ladder path."""
+    if not is_ladder(test):
+        raise service.MarketingError("marketing_ladder_not_found", "这个测试不是按主张、讲法、元素一层一层往下比的测试。", 404)
+
+
 def ladder_dict(session, ctx, test) -> dict:
     """``MarketingLadder``: a ladder test with each round's outcome, what may follow the latest, the cap and the
     standing. A test that is not a ladder test is ``marketing_ladder_not_found``."""
-    from .service import MarketingError
     from .workflow import scoped
     from .workflow_models import MarketingRoundRecord
-    if not is_ladder(test):
-        raise MarketingError("marketing_ladder_not_found", "这个测试不是按主张、讲法、元素一层一层往下比的测试。", 404)
+    ensure_ladder(test)
     rows = sorted(scoped(session, ctx, MarketingRoundRecord, project_id=test.id), key=lambda r: r.ordinal)
     views = [round_view(session, ctx, test, row) for row in rows]
     latest, steps = rows[-1], next_steps(views[-1])

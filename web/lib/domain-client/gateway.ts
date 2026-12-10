@@ -1335,6 +1335,40 @@ export interface DomainGateway {
     workspaceSlug: string;
     testId: string;
   }): Promise<DomainResultFor<'get_marketing_ladder'>>;
+  /** What the next round of a ladder test compares, whether its budget is enough and fits what is left, and what starting costs at most (#320). `answers.claim_ids`, the claims added back to new claims, goes as a repeated query key. */
+  getMarketingLadderRoundQuote(params: {
+    workspaceSlug: string;
+    testId: string;
+    answers: DomainOperationMap['get_marketing_ladder_round_quote']['queryParams'];
+  }): Promise<DomainResultFor<'get_marketing_ladder_round_quote'>>;
+  /** Start the next round of a ladder test with the quote the page shows: the latest round closes, the new one is frozen with its ads and "look together" checks; `expectedRevision` is the test's (#320). */
+  startMarketingLadderRound(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    testId: string;
+    expectedRevision?: number;
+    body: DomainOperationMap['start_marketing_ladder_round']['requestBody'];
+  }): Promise<
+    DomainResultFor<'start_marketing_ladder_round'> | ReconciliationRequired
+  >;
+  /** Raise a ladder test's total media budget and maximum number of rounds; `expectedRevision` is the test's, which goes up by one (#320). */
+  raiseMarketingTestCap(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    testId: string;
+    expectedRevision?: number;
+    body: DomainOperationMap['raise_marketing_test_cap']['requestBody'];
+  }): Promise<
+    DomainResultFor<'raise_marketing_test_cap'> | ReconciliationRequired
+  >;
+  /** Stop a ladder test here: its latest round closes and the test ends, with only these ads when a group passed by orders with real delivery; `expectedRevision` is the test's, which goes up by one (#320). */
+  endMarketingLadder(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    testId: string;
+    expectedRevision?: number;
+    body: DomainOperationMap['end_marketing_ladder']['requestBody'];
+  }): Promise<DomainResultFor<'end_marketing_ladder'> | ReconciliationRequired>;
   /** After the "look together" checks: the round's review of each kept ad, with evidence, and its ad package (#250). */
   completeMarketingTestStart(params: {
     workspaceSlug: string;
@@ -2905,13 +2939,18 @@ export class DefaultDomainGateway implements DomainGateway {
     });
   }
 
-  /** Appends only the defined entries of `params` as a `?`-prefixed query string — omitted (`undefined`) filters are never sent, matching the optional-query-param contract in `operation-map.ts`. */
+  /** Appends only the defined entries of `params` as a `?`-prefixed query string — omitted (`undefined`) filters are never sent, matching the optional-query-param contract in `operation-map.ts`. A list is sent as its key repeated once per value, as the BFF forwards it. */
   private buildQuery(
-    params: Record<string, string | number | boolean | undefined>
+    params: Record<
+      string,
+      string | number | boolean | readonly string[] | undefined
+    >
   ): string {
     const qs = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {
-      if (value !== undefined) {
+      if (Array.isArray(value)) {
+        for (const item of value) qs.append(key, item);
+      } else if (value !== undefined) {
         qs.set(key, String(value));
       }
     }
@@ -5884,6 +5923,43 @@ export class DefaultDomainGateway implements DomainGateway {
     );
   }
 
+  async getMarketingLadderRoundQuote(params: {
+    workspaceSlug: string;
+    testId: string;
+    answers: DomainOperationMap['get_marketing_ladder_round_quote']['queryParams'];
+  }): Promise<DomainResultFor<'get_marketing_ladder_round_quote'>> {
+    return this.sendSafe<'get_marketing_ladder_round_quote'>(
+      buildBffPath('get_marketing_ladder_round_quote', {
+        slug: params.workspaceSlug,
+        test_id: params.testId,
+      }) + this.buildQuery(params.answers)
+    );
+  }
+
+  async startMarketingLadderRound(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    testId: string;
+    expectedRevision?: number;
+    body: DomainOperationMap['start_marketing_ladder_round']['requestBody'];
+  }): Promise<
+    DomainResultFor<'start_marketing_ladder_round'> | ReconciliationRequired
+  > {
+    return this.runCommand(
+      'start_marketing_ladder_round',
+      params.actionInstanceId,
+      buildBffPath('start_marketing_ladder_round', {
+        slug: params.workspaceSlug,
+        test_id: params.testId,
+      }),
+      'POST',
+      params.body,
+      201,
+      'created',
+      { ifMatch: params.expectedRevision }
+    );
+  }
+
   async completeMarketingTestStart(params: {
     workspaceSlug: string;
     actionInstanceId: string;
@@ -5897,6 +5973,54 @@ export class DefaultDomainGateway implements DomainGateway {
       'complete_marketing_test_start',
       params.actionInstanceId,
       buildBffPath('complete_marketing_test_start', {
+        slug: params.workspaceSlug,
+        test_id: params.testId,
+      }),
+      'POST',
+      params.body,
+      200,
+      'ok',
+      { ifMatch: params.expectedRevision }
+    );
+  }
+
+  async raiseMarketingTestCap(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    testId: string;
+    expectedRevision?: number;
+    body: DomainOperationMap['raise_marketing_test_cap']['requestBody'];
+  }): Promise<
+    DomainResultFor<'raise_marketing_test_cap'> | ReconciliationRequired
+  > {
+    return this.runCommand(
+      'raise_marketing_test_cap',
+      params.actionInstanceId,
+      buildBffPath('raise_marketing_test_cap', {
+        slug: params.workspaceSlug,
+        test_id: params.testId,
+      }),
+      'POST',
+      params.body,
+      200,
+      'ok',
+      { ifMatch: params.expectedRevision }
+    );
+  }
+
+  async endMarketingLadder(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    testId: string;
+    expectedRevision?: number;
+    body: DomainOperationMap['end_marketing_ladder']['requestBody'];
+  }): Promise<
+    DomainResultFor<'end_marketing_ladder'> | ReconciliationRequired
+  > {
+    return this.runCommand(
+      'end_marketing_ladder',
+      params.actionInstanceId,
+      buildBffPath('end_marketing_ladder', {
         slug: params.workspaceSlug,
         test_id: params.testId,
       }),

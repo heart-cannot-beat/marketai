@@ -30,7 +30,9 @@ function tsQueryParamsType(operation: any): string {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .map(
       (p: any) =>
-        `${JSON.stringify(p.name)}${p.required ? '' : '?'}: string`
+        `${JSON.stringify(p.name)}${p.required ? '' : '?'}: ${
+          p.schema?.type === 'array' ? 'string[]' : 'string'
+        }`
     )
     .join('; ')} }`;
 }

@@ -455,3 +455,46 @@ class LadderPackageTests(LadderFixtures):
         with tenant_session(self.context) as session:
             self.assertNotIn("ladder", session.get(MarketingHandoffRecord, handoff_id).manifest_json)
         self.assertNotIn("ad set per group", self.exported(handoff_id)["README.txt"].decode())
+
+
+class LadderAttributionSettingTests(LadderRoundFixtures):
+    """#320: every round of a ladder test checks Meta's attribution setting column against the round's window."""
+    SETTING = "Attribution setting"
+    ONE_DAY = "1-day click"
+    SEVEN_DAY = "7-day click or 1-day view"
+
+    def orders_issues(self, test_id, round_id, setting):
+        """The test's own report preview of an orders round whose export names ``setting``; its issues."""
+        row = self.round_row(round_id)
+        text = f"date,ad_id,spend,impressions,clicks,purchases,purchase_value,{self.SETTING}\n" + "".join(
+            f"{day},{b['ad_id']},{10 + index},10000,100,10,300,{setting}\n"
+            for index, day in enumerate(days(date(2025, 1, 1), 7)) for b in row["bindings"])
+        body = self.csv(row, csv_text=text)
+        preview = self.client.post(f"/api/v1/marketing/tests/{test_id}/rounds/{round_id}/report/preview",
+                                   headers=self.headers(row["revision"]), json={**body, "source_mode": "customer_file"})
+        self.assertEqual(preview.status_code, 201, preview.text)
+        return preview.json()["issues"]
+
+    def test_an_orders_round_of_a_ladder_names_a_one_day_click_export(self):
+        test_id, row = self.bound_test()
+        self.make_ladder(test_id)
+        issues = self.orders_issues(test_id, row["id"], self.ONE_DAY)
+        self.assertEqual({i["code"] for i in issues}, {"row_attribution_mismatch"})
+        self.assertEqual(issues[0]["params"], {"expected": self.SEVEN_DAY, "found": self.ONE_DAY})
+
+    def test_a_ctr_round_of_a_ladder_names_a_seven_day_export(self):
+        test_id, row = self.adds_round()
+        with tenant_session(self.context) as session:  # adds to cart not tracked: judged by click-through rate
+            record = session.get(MarketingRoundRecord, row["id"])
+            snapshot = record.snapshot_json
+            plan = {**snapshot["plan"], "rules": {**snapshot["plan"]["rules"], "business_metric": "ctr", "threshold": "0.01"}}
+            record.snapshot_json = {**snapshot, "plan": plan, "plan_hash": digest(plan)}
+        self.make_ladder(test_id)
+        preview, _ = self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 7), attribution=self.SEVEN_DAY)
+        self.assertEqual({i["code"] for i in preview["issues"]}, {"row_attribution_mismatch"})
+        self.assertEqual(preview["issues"][0]["params"], {"expected": self.ONE_DAY, "found": self.SEVEN_DAY})
+
+    def test_a_round_not_in_a_ladder_does_not_read_the_setting(self):
+        test_id, row = self.bound_test()
+        issues = self.orders_issues(test_id, row["id"], self.ONE_DAY)
+        self.assertNotIn("row_attribution_mismatch", {i["code"] for i in issues})

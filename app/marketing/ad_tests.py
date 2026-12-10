@@ -158,7 +158,7 @@ def quote(session, ctx, ideas_row, answers) -> dict:
     return _quoted(session, ctx, ideas_row, answers)[0]
 
 
-def _delivery(session, ctx, ideas_row, answers, protocol):
+def delivery(session, ctx, ideas_row, answers, protocol):
     """What a test quote and a ladder quote work out the same way from the answers: the ad account's time zone and
     today, the round's dates under ``protocol``, the landing page (the answer, else the product link) and the
     delivery conditions after the defaults."""
@@ -181,13 +181,41 @@ def _delivery(session, ctx, ideas_row, answers, protocol):
                            landing=landing, conditions=conditions)
 
 
+def not_exportable(session, ctx, ideas_row, pairs, ads) -> list[dict]:
+    """The ads whose image may not be exported, each with its status and reasons (what both quotes name as
+    ``not_exportable``)."""
+    from . import ideas_export
+    statuses = ideas_export.statuses(session, ctx, ideas_row, pairs)
+    return [{"asset_version_id": ad.asset_version_id, **{k: statuses[ad.asset_version_id][k] for k in ("status", "reasons")}}
+            for ad in ads if statuses[ad.asset_version_id]["status"] != "exportable"]
+
+
+def one_mode(ads) -> tuple[str | None, bool]:
+    """The one execution mode these ads share, and whether they mix more than one (then there is no one mode)."""
+    modes = {ad.execution_mode for ad in ads}
+    return (next(iter(modes)) if len(modes) == 1 else None), len(modes) > 1
+
+
+def written(build, freeze_of):
+    """Write the plan with ``build()`` (which also runs the plan's confirming check) and make the round to freeze
+    with ``freeze_of(plan)``. Returns ``(plan, freeze, reason, plan_error)``: ``reason`` is ``"plan_invalid"``
+    and ``plan_error`` the failing rule when either step is refused, else both None."""
+    from pydantic import ValidationError
+    try:
+        plan = build()
+        return plan, freeze_of(plan), None, None
+    except ValidationError as exc:
+        return None, None, "plan_invalid", exc.errors()[0]["type"]
+    except service.MarketingError as exc:
+        return None, None, "plan_invalid", exc.code
+
+
 def _quoted(session, ctx, ideas_row, answers):
     """The quote, and what starting the test takes from it: the kept ads with their images and recipes, the plan
     and the round to freeze. The start command (#249) runs this same computation, so the hash it confirms
     covers exactly what it starts."""
     from types import SimpleNamespace
-    from pydantic import ValidationError
-    from . import ad_test_plans as plans, ideas_export
+    from . import ad_test_plans as plans
     from .ideas_contracts import Ideas
     from .workflow_contracts import EvaluationProtocol, FreezeRound
     service.ensure_active(session, ctx)
@@ -201,20 +229,17 @@ def _quoted(session, ctx, ideas_row, answers):
     elif not kept:
         reason = "no_kept_ads"
     else:
-        statuses = ideas_export.statuses(session, ctx, ideas_row, pairs)
-        refused = [{"asset_version_id": ad.asset_version_id, **{k: statuses[ad.asset_version_id][k] for k in ("status", "reasons")}}
-                   for ad in kept if statuses[ad.asset_version_id]["status"] != "exportable"]
+        refused = not_exportable(session, ctx, ideas_row, pairs, kept)
         reason = "ads_not_exportable" if refused else None
-    modes = {ad.execution_mode for ad in kept}
-    if reason is None and len(modes) > 1:
+    mode, mixed = one_mode(kept)
+    if reason is None and mixed:
         reason = "ads_execution_mixed"
-    mode = next(iter(modes)) if len(modes) == 1 else None
 
-    delivery = _delivery(session, ctx, ideas_row, answers, protocol)
-    timezone, start, end, conclusion = delivery.timezone, delivery.start, delivery.end, delivery.conclusion
-    if reason is None and mode == "byok" and start < delivery.today:  # a real round's rules are set before it starts
+    when = delivery(session, ctx, ideas_row, answers, protocol)
+    timezone, start, end, conclusion = when.timezone, when.start, when.end, when.conclusion
+    if reason is None and mode == "byok" and start < when.today:  # a real round's rules are set before it starts
         reason = "start_date_past"
-    landing, conditions, currency = delivery.landing, delivery.conditions, delivery.conditions.currency
+    landing, conditions, currency = when.landing, when.conditions, when.conditions.currency
     if reason is None and not landing:
         reason = "landing_page_required"
 
@@ -230,15 +255,13 @@ def _quoted(session, ctx, ideas_row, answers):
     share = plans.estimate(len(items), answers.round_budget, answers.target_cost, protocol) if items else None
     plan = freeze = None
     if reason is None:
-        try:
+        def build():
             plan = plans.build_plan(ideas_row, kept, answers, conditions, protocol)
             plans.check_plan(ideas_row, plan)
-            freeze = FreezeRound(start_date=start, end_date=end, account_timezone=timezone, execution_mode=mode,
-                                 protocol=protocol, attribution_window=answers.attribution_window or plans.ATTRIBUTION_WINDOW)
-        except ValidationError as exc:
-            reason, plan_error, plan = "plan_invalid", exc.errors()[0]["type"], None
-        except service.MarketingError as exc:
-            reason, plan_error, plan = "plan_invalid", exc.code, None
+            return plan
+        plan, freeze, reason, plan_error = written(build, lambda _plan: FreezeRound(
+            start_date=start, end_date=end, account_timezone=timezone, execution_mode=mode, protocol=protocol,
+            attribution_window=answers.attribution_window or plans.ATTRIBUTION_WINDOW))
     checks = checks_quote(session, ctx, mode or "byok", len(kept))
     if reason is None and not checks["available"]:
         reason = "checks_unavailable"
@@ -341,7 +364,7 @@ def _start(session, ctx, ideas_row, revision: int, body, *, quoted_by, changed, 
             ad.asset_version_id for ad in made.kept):
         raise changed()
     if not quoted["available"]:
-        _refuse(quoted)
+        refuse(quoted)
     not_passed = sorted(ad.asset_version_id for ad in made.kept
                         if project_effective_review(session, ctx, ad.asset_version_id) in NOT_PASSED)
     if not_passed:
@@ -356,8 +379,8 @@ def _start(session, ctx, ideas_row, revision: int, body, *, quoted_by, changed, 
     session.flush()
     service.checkpoint(session, ctx, row, "confirm_plan")
     frozen = workflow.freeze(session, ctx, row, row.revision, made.freeze)
-    _attach_kept(session, ctx, ideas_row, frozen, made)
-    calls, maximum = _admit_checks(session, ctx, frozen, quoted)
+    attach_ads(session, ctx, ideas_row, frozen, made)
+    calls, maximum = admit_checks(session, ctx, frozen, quoted)
     append_event(session, event_type=event, resource_type="marketing_project", resource_id=row.id,
                  details={"source_project_id": ideas_row.id, "ideas_revision": ideas_row.revision,
                           "quote_hash": quoted["quote_hash"], "round_id": frozen.id,
@@ -367,7 +390,7 @@ def _start(session, ctx, ideas_row, revision: int, body, *, quoted_by, changed, 
     return row
 
 
-def _refuse(quoted) -> None:
+def refuse(quoted) -> None:
     """The quote's own reason as the start's refusal: the page shows the same quote, so it already says why."""
     reason = quoted["unavailable_reason"]
     if reason == "ads_not_exportable":
@@ -398,7 +421,7 @@ def _refuse(quoted) -> None:
     raise RuntimeError(f"Unknown quote refusal: {reason}")
 
 
-def _attach_kept(session, ctx, ideas_row, frozen, made) -> None:
+def attach_ads(session, ctx, ideas_row, frozen, made) -> None:
     """Each kept ad goes into the round as it is (plan E4, design §5.4): a reuse record naming the ideas, the ad,
     the intent its image was made from and the verification it stands on, under that intent's combination."""
     from app.generation.paid_execution import asset_blob_ref
@@ -430,7 +453,7 @@ def _attach_kept(session, ctx, ideas_row, frozen, made) -> None:
     session.flush()
 
 
-def _admit_checks(session, ctx, frozen, quoted):
+def admit_checks(session, ctx, frozen, quoted):
     """The "look together" check of every kept ad (plan E6): the round's own paired check, admitted by the API --
     one Operation, one single-attempt Job and, in BYOK, the reservation of its maximum each. It must be exactly
     what the quote put on the button; anything else refuses the start (``checks_unavailable``)."""
@@ -476,12 +499,16 @@ CANCEL_NOTE = {
 }
 
 
-def current_round(session, ctx, test) -> Round:
-    """The test's newest round: the one the start command froze, until a later round exists."""
+def current_round(session, ctx, test, round_id: str | None = None) -> Round:
+    """The test's newest round: the one the start command froze, until a later round exists. ``round_id`` is the
+    round the page shows, when it says: a ladder test's next round starts at the same revision as the one before,
+    so a page still on an earlier round is refused here (``stale_round_revision``, 409), not by the revision."""
     from .workflow import scoped
     rounds = sorted(scoped(session, ctx, Round, project_id=test.id), key=lambda r: r.ordinal)
     if not rounds:
         raise service.MarketingError("round_not_found", "找不到这轮测试。", 404)
+    if round_id is not None and round_id != rounds[-1].id:
+        raise service.MarketingError("stale_round_revision", "测试内容已更新，请刷新后重试。", 409)
     return rounds[-1]
 
 
@@ -498,7 +525,8 @@ def complete_start(session, ctx, test, revision: int, body) -> Round:
     package is requested as for any round (``workflow.create_handoff``); the Worker builds the ZIP. No check is
     admitted again, and the Worker writes none of this (plan E7).
 
-    ``revision`` is the round's. Refused with 409, writing nothing: the round ended (``round_closed``) or changed
+    ``revision`` is the round's, and ``body.round_id``, when sent, the round the page shows. Refused with 409,
+    writing nothing: the round ended (``round_closed``) or changed, or the test has a later round
     (``stale_round_revision``); a kept ad may no longer be exported (``ads_not_exportable``) or is not passed on the
     shared chain (``ad_review_rejected``); a check has no result yet -- running, or uncertain and being reconciled
     (``checks_running``); an accepted finding is not one of the newest check's (``check_changed``,
@@ -509,7 +537,7 @@ def complete_start(session, ctx, test, revision: int, body) -> Round:
     from . import ladder, workflow
     from .workflow_contracts import CreateHandoff
     service.ensure_active(session, ctx)
-    row = current_round(session, ctx, test)
+    row = current_round(session, ctx, test, body.round_id)
     if workflow.scoped(session, ctx, workflow.Handoff, round_id=row.id):
         return row
     workflow.mutate(session, ctx, row, revision)
@@ -729,14 +757,16 @@ def cancel(session, ctx, test, revision: int, body) -> Round:
     is, so the product has no test in progress and the kept ads can be taken to a new one. Meta has nothing yet.
 
     A "look together" check not yet sent stops (the Worker sends nothing for a round no longer in review, and its
-    reservation is released); one already sent or uncertain finishes or is reconciled as any check. ``revision``
-    is the round's. Refused with 409: the package is made -- the test has started; end it early instead
-    (``test_package_exists``) --, the round already ended (``round_closed``) or changed (``stale_round_revision``)."""
+    reservation is released); one already sent or uncertain finishes or is reconciled as any check. A ladder
+    test ends with it, as "stop here" ends one: the test's revision goes up by one and ``marketing.ladder_ended``
+    is written. ``revision`` is the round's, and ``body.round_id``, when sent, the round the page shows. Refused
+    with 409: the package is made -- the test has started; end it early instead (``test_package_exists``) --, the
+    round already ended (``round_closed``) or changed, or the test has a later round (``stale_round_revision``)."""
     from app.platform.audit import append_event
-    from . import workflow
+    from . import ladder, workflow
     from .workflow_contracts import CloseRound
     service.ensure_active(session, ctx)
-    row = current_round(session, ctx, test)
+    row = current_round(session, ctx, test, body.round_id)
     if workflow.scoped(session, ctx, workflow.Handoff, round_id=row.id):
         raise service.MarketingError("test_package_exists", "广告包已经生成，测试已经开始：要停下来，请记下最后投放的一天（提前结束）。", 409)
     workflow.mutate(session, ctx, row, revision)
@@ -747,6 +777,13 @@ def cancel(session, ctx, test, revision: int, body) -> Round:
     workflow.close(session, ctx, row, CloseRound(reason="user_stopped", note=note))
     append_event(session, event_type="marketing.test_cancelled", resource_type="marketing_project", resource_id=test.id,
                  details={"round_id": row.id, "note": note})
+    if ladder.is_ladder(test):  # the ladder ends here: what may follow it, read by the test's revision, changed
+        session.refresh(test)  # under the Workspace lock ``mutate`` took, as every ladder command reads it
+        test.revision += 1
+        append_event(session, event_type="marketing.ladder_ended", resource_type="marketing_project",
+                     resource_id=test.id,
+                     details={"round_id": row.id, "reason": "user_stopped",
+                              "evaluation_id": row.close_json["evaluation_id"], "revision": test.revision})
     session.flush()
     return row
 

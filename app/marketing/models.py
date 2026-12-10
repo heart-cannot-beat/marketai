@@ -1,7 +1,8 @@
 """Marketing planning aggregates and immutable revision history."""
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import (JSON, Boolean, CheckConstraint, DateTime, Index, ForeignKey, ForeignKeyConstraint, Integer, String, Text,
+from sqlalchemy import (JSON, Boolean, CheckConstraint, DateTime, Index, ForeignKey, ForeignKeyConstraint, Integer, Numeric, String, Text,
                         UniqueConstraint)
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -122,6 +123,33 @@ class MarketingAdQcMarkRecord(Base):
     asset_version_id: Mapped[str] = mapped_column(String(64), nullable=False)
     decision: Mapped[str] = mapped_column(String(16), nullable=False)
     reasons_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    actor_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class MarketingTestCapChangeRecord(Base):
+    """Append-only record of one raise of a ladder test's media budget and round cap (#320).
+
+    Never updated: a raise never lowers either number (``raised``), so the highest of each over a test's rows --
+    its latest raise -- is its cap, and earlier rows stay as history. A test with none keeps the cap of its first
+    round's plan.
+    """
+    __tablename__ = "marketing_test_cap_changes"
+    __table_args__ = (
+        Index("ix_marketing_test_cap_changes_project", "workspace_id", "project_id", "created_at"),
+        ForeignKeyConstraint(["workspace_id", "project_id"], ["marketing_projects.workspace_id", "marketing_projects.id"],
+                             ondelete="RESTRICT", name="fk_marketing_test_cap_change_project"),
+        CheckConstraint("media_budget >= from_media_budget AND max_small_rounds >= from_max_small_rounds AND "
+                        "(media_budget > from_media_budget OR max_small_rounds > from_max_small_rounds)", name="raised"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), nullable=False, index=True)
+    project_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    from_media_budget: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    media_budget: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    from_max_small_rounds: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_small_rounds: Mapped[int] = mapped_column(Integer, nullable=False)
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     actor_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

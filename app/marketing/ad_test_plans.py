@@ -177,6 +177,37 @@ LADDER_TEXT = {
         "coverage": 'The claim "{claim}" is tried with one way of telling it only; if its ads do worse, that does not show the claim itself does not work.',
         "group": "The passed ads that make this claim.",
         "style": "Hold the visual look the passed ads were made with; nothing about the style is tested.",
+        "expressions": {
+            "question": {
+                "cost_per_add_to_cart": 'Which of these {n} ways of telling "{claim}" gets adds to cart at the lowest cost?',
+                "ctr": 'Which of these {n} ways of telling "{claim}" gets the highest link click-through rate?',
+            },
+            "evidence": {
+                "cost_per_add_to_cart": ("Before a verdict each way of telling needs at least {adds} adds to cart, {clicks} clicks, "
+                                         "{impressions} impressions and {spend} {currency} of spend over at least {days} full days."),
+                "ctr": ("Before a verdict each way of telling needs at least {clicks} clicks, {impressions} impressions and "
+                        "{spend} {currency} of spend over at least {days} full days."),
+            },
+            "tier": {
+                "direction": "At the estimated cost the budget buys about {adds} adds to cart per way of telling, fewer than the {need} a verdict needs: this round can show a direction only.",
+                "rough": "At the estimated cost the budget buys about {adds} adds to cart per way of telling, under half the {need} a verdict needs: this round gives a rough read only.",
+            },
+            "ctr_limit": "Judged by link click-through rate because the store doesn't record adds to cart in Meta. Curious or exaggerated ways of telling tend to get more clicks.",
+            "group": "The passed ads that tell the claim this way.",
+            "one_image": 'The way of telling "{expression}" has one passed image only; a result may come from that image rather than the way of telling.',
+        },
+        "elements": {
+            "element": {"scene": "Scene (background)", "person": "Person", "headline": "Headline"},
+            "question": 'Of these {n} versions of "{expression}" that differ only in the {element}, which brings orders at a cost per order of {target} {currency} or less?',
+            "original": "Original",
+            "version": "{element}: {value}",
+            "group": {"original": "The images of the way of telling that won, unchanged.",
+                      "version": "The same ads with only the {element} changed."},
+            "held": "The claim and the way of telling",
+            "allowed_headline": "The headline given to Meta follows the headline on the image",
+            "scope": "The result says what changing the {element} did for these ads only.",
+            "baseline": "The original is the baseline; each group is also judged against the cost per order.",
+        },
     },
     "zh-CN": {
         "question": {
@@ -204,6 +235,35 @@ LADDER_TEXT = {
         "coverage": "主张“{claim}”只试了一种讲法，它的广告表现差也不能说明这个主张不行。",
         "group": "讲这个主张、通过质检的广告。",
         "style": "沿用通过质检的广告原有的画面风格；这一轮不测风格。",
+        "expressions": {
+            "question": {
+                "cost_per_add_to_cart": "主张“{claim}”的这 {n} 种讲法里，哪种的每次加购成本最低？",
+                "ctr": "主张“{claim}”的这 {n} 种讲法里，哪种的链接点击率最高？",
+            },
+            "evidence": {
+                "cost_per_add_to_cart": "下结论之前，每种讲法至少要有 {adds} 次加购、{clicks} 次点击、{impressions} 次展示、{spend} {currency} 花费，并投满 {days} 天。",
+                "ctr": "下结论之前，每种讲法至少要有 {clicks} 次点击、{impressions} 次展示、{spend} {currency} 花费，并投满 {days} 天。",
+            },
+            "tier": {
+                "direction": "按估计的成本，这笔预算每种讲法约能带来 {adds} 次加购，不到下结论需要的 {need} 次：这一轮只能看出方向。",
+                "rough": "按估计的成本，这笔预算每种讲法约能带来 {adds} 次加购，不到下结论需要的 {need} 次的一半：这一轮只能看个大概。",
+            },
+            "ctr_limit": "店铺没在 Meta 里记录加购，这一轮按链接点击率判。猎奇、夸张的讲法容易被点。",
+            "group": "用这种讲法讲这个主张、通过质检的广告。",
+            "one_image": "讲法“{expression}”只有一张通过质检的图，结果可能只是这一张图的原因，不一定是讲法的原因。",
+        },
+        "elements": {
+            "element": {"scene": "场景（背景）", "person": "人物", "headline": "标题"},
+            "question": "讲法“{expression}”只换{element}的这 {n} 个版本里，哪个能以每单不高于 {target} {currency} 的成本带来订单？",
+            "original": "原样",
+            "version": "{element}：{value}",
+            "group": {"original": "上一轮赢的那种讲法的图，原样不动。",
+                      "version": "同样的广告，只换了{element}。"},
+            "held": "主张和讲法",
+            "allowed_headline": "给 Meta 的标题跟着图上的标题变",
+            "scope": "结论只说明换{element}对这几张广告的作用。",
+            "baseline": "原样是基准；每组也按每单成本判断。",
+        },
     },
 }
 
@@ -329,39 +389,117 @@ def build_claims_round_plan(ideas_row, passed_ads, answers, conditions: Conditio
     by ``rules`` (cost per add to cart, or link click-through rate when adds to cart are not recorded).
     ``answers`` is a ``MarketingLadderAnswers``; ``conditions.media_budget`` is the whole test's budget."""
     from . import ladder
-    from .workflow_contracts import MIN_ADDS_TO_CART, min_adds_to_cart
     doc = Ideas.model_validate(ideas_row.ideas_json)
-    text = LADDER_TEXT[doc.strategy_language]
-    items = subjects(doc, passed_ads, "claims")
+    return build_ladder_plan(ideas_row, passed_ads, subjects(doc, passed_ads, "claims"), "screen_angles", answers,
+                             conditions, rules, unit_cost=answers.target_cost / ladder.ADDS_PER_ORDER)
+
+
+def build_ladder_plan(ideas_row, ads, items: list[dict], stage: str, answers, conditions: Conditions, rules: RoundRules,
+                      *, unit_cost: Decimal, element: str | None = None) -> TestPlan:
+    """The plan of one round of a ladder test (#320): claims (``screen_angles``), ways of telling of one claim
+    (``match_expressions``) or the versions of one way of telling that differ in ``element``
+    (``optimize_elements``; ``items[0]`` is the original, the rest its versions).
+
+    ``items`` has the shape of ``subjects``; ``unit_cost`` is the estimated cost of one add to cart (one order for
+    elements), which only writes the sentence about too little money. The group name of a version comes from its
+    combination's ``elements[element]``, the original's is a fixed label; the caller's titles are not used there."""
+    from .workflow_contracts import MIN_ADDS_TO_CART, min_adds_to_cart
+    if stage not in ("screen_angles", "match_expressions", "optimize_elements"):
+        raise ValueError(f"not a ladder stage: {stage}")
+    doc = Ideas.model_validate(ideas_row.ideas_json)
+    language = doc.strategy_language
+    base = LADDER_TEXT[language]
     currency, protocol, metric = conditions.currency, rules.protocol, rules.metric
-    adds = min_adds_to_cart(protocol.model_dump())
-    share = estimate(len(items), answers.round_budget, answers.target_cost / ladder.ADDS_PER_ORDER, protocol,
-                     need=MIN_ADDS_TO_CART)
+    angle = next(a for a in doc.angles if a.id == items[0]["angle_id"])
+    schedule_text = base["schedule"].format(days=answers.duration_days, lag=protocol.attribution_lag_days)
+    if stage == "optimize_elements":
+        return _elements_plan(ideas_row, doc, ads, items, answers, conditions, rules, unit_cost, element, angle,
+                              schedule_text)
+    part = base["expressions"] if stage == "match_expressions" else base
+    comparison = "expressions" if stage == "match_expressions" else "claims"
+    share = estimate(len(items), answers.round_budget, unit_cost, protocol, need=MIN_ADDS_TO_CART)
     tail = []
     if metric != "ctr" and share["tier"] != "enough":
-        tail.append(text["tier"][share["tier"]].format(adds=share["expected_orders"], need=MIN_ADDS_TO_CART))
+        tail.append(part["tier"][share["tier"]].format(adds=share["expected_orders"], need=MIN_ADDS_TO_CART))
     if metric == "ctr":
-        tail.append(text["ctr_limit"])
+        tail.append(part.get("ctr_limit", base["ctr_limit"]))
     threshold = f"{rules.threshold * 100:f}%" if metric == "ctr" else money(rules.threshold)
     document_rules = {"business_metric": metric, "threshold": rules.threshold,
-                      "business_goal": text["goal"][metric].format(threshold=threshold, currency=currency),
-                      "evidence_requirements": text["evidence"][metric].format(
-                          adds=adds, clicks=protocol.min_clicks, impressions=protocol.min_impressions,
-                          spend=money(protocol.min_spend), currency=currency, days=protocol.min_days),
-                      "evaluation_schedule": text["schedule"].format(days=answers.duration_days, lag=protocol.attribution_lag_days)}
-    return _write_plan(ideas_row, doc, passed_ads, "claims", items, answers, conditions,
-                       text["question"][metric].format(n=len(items)), document_rules, tail,
-                       words={"baseline": text["baseline"][metric], "coverage": text["coverage"],
-                              "group": {"claims": text["group"]}, "style": text["style"]})
+                      "business_goal": base["goal"][metric].format(threshold=threshold, currency=currency),
+                      "evidence_requirements": part["evidence"][metric].format(
+                          adds=min_adds_to_cart(protocol.model_dump()), clicks=protocol.min_clicks,
+                          impressions=protocol.min_impressions, spend=money(protocol.min_spend), currency=currency,
+                          days=protocol.min_days),
+                      "evaluation_schedule": schedule_text}
+    extra = []
+    if comparison == "expressions":
+        extra = [part["one_image"].format(expression=item["title"][:300]) for item in items
+                 if len(item["asset_version_ids"]) == 1]
+    return _write_plan(ideas_row, doc, ads, comparison, items, answers, conditions,
+                       part["question"][metric].format(n=len(items), claim=angle.proposition[:300]), document_rules,
+                       tail, words={"baseline": base["baseline"][metric], "coverage": base["coverage"],
+                                    "group": {comparison: part["group"]}, "style": base["style"]},
+                       stage=stage, extra_limitations=extra)
+
+
+def _elements_plan(ideas_row, doc: Ideas, ads, items, answers, conditions, rules, unit_cost, element, angle,
+                   schedule_text) -> TestPlan:
+    language = doc.strategy_language
+    text, step_two = LADDER_TEXT[language]["elements"], TEXT[language]
+    if element not in text["element"]:
+        raise ValueError(f"not an element of an ad: {element}")
+    if len(items) < 2:
+        raise ValueError("an elements round needs the original and at least one version")
+    label = text["element"][element]
+    protocol, currency = rules.protocol, conditions.currency
+    combos = {c.id: c for c in doc.combinations}
+    named = []
+    for n, item in enumerate(items):
+        if n == 0:
+            title = text["original"]
+        else:
+            value = combos[item["combination_ids"][0]].elements.get(element)
+            if not value:
+                raise ValueError(f"a version has no {element}")
+            title = text["version"].format(element=label, value=value)
+        named.append({**item, "title": title})
+    subject = "version" if language == "en-US" else "版本"
+    share = estimate(len(items), answers.round_budget, unit_cost, protocol)
+    tail = []
+    if share["tier"] != "enough":
+        tail.append(step_two["tier"][share["tier"]].format(orders=share["expected_orders"], subject=subject,
+                                                           need=protocol.min_purchases))
+    document_rules = {"business_metric": rules.metric, "threshold": rules.threshold,
+                      "business_goal": step_two["goal"].format(target=money(rules.threshold), currency=currency),
+                      "evidence_requirements": step_two["evidence"].format(
+                          subject=subject, purchases=protocol.min_purchases, clicks=protocol.min_clicks,
+                          impressions=protocol.min_impressions, spend=money(protocol.min_spend), currency=currency,
+                          days=protocol.min_days),
+                      "evaluation_schedule": schedule_text}
+    expression = next(e for e in angle.expressions if e.id == items[0]["expression_id"])
+    question_text = text["question"].format(expression=expression.name[:300], n=len(items), element=label,
+                                            target=money(rules.threshold), currency=currency)
+    return _write_plan(
+        ideas_row, doc, ads, "expressions", named, answers, conditions, question_text, document_rules, tail,
+        words={"baseline": text["baseline"]}, stage="optimize_elements", comparison_kind="specific_factor",
+        conclusion_scope="specific_factor", changed=[label],
+        allowed_changes=[text["allowed_headline"]] if element == "headline" else [],
+        extra_held=[text["held"]], extra_limitations=[text["scope"].format(element=label)],
+        rationales=[text["group"]["original"], *[text["group"]["version"].format(element=label)] * (len(items) - 1)])
 
 
 def _write_plan(ideas_row, doc: Ideas, kept_ads, comparison: Comparison, items: list[dict], answers,
                 conditions: Conditions, question_text: str, rules: dict, tail: list[str],
-                words: dict | None = None) -> TestPlan:
+                words: dict | None = None, stage: str | None = None, comparison_kind: str | None = None,
+                conclusion_scope: str | None = None, changed: list[str] | None = None,
+                allowed_changes: list[str] | None = None, extra_held: list[str] = (),
+                extra_limitations: list[str] = (), rationales: list[str] | None = None) -> TestPlan:
     """What ``build_plan`` and ``build_claims_round_plan`` share: the plan's body around the round's question and
     judging ``rules`` (business metric, threshold and the three texts), and the limitations after the common ones.
     ``words`` replaces the step-2 template's own wording (baseline, coverage, group, style) where a round says it
-    differently."""
+    differently. The keyword overrides (stage, kind of comparison, scope of the conclusion, what changes, what may
+    follow, extra held conditions and limitations, one rationale per group) are for the ladder's rounds; left out,
+    the plan is written as in step 2."""
     text = {**TEXT[doc.strategy_language], **(words or {})}
     currency = conditions.currency
     used = {cid for item in items for cid in item["combination_ids"]}
@@ -376,16 +514,18 @@ def _write_plan(ideas_row, doc: Ideas, kept_ads, comparison: Comparison, items: 
     # Comparing claims, a claim tried one way only is the plan's stated limit (#248).
     limited = [a for a in angles if len(a["expressions"]) < 2] if comparison == "claims" else []
     limitations = [text["scope"].format(n=len(kept_ads)),
-                   *(text["coverage"].format(claim=a["proposition"][:300]) for a in limited), *tail]
+                   *(text["coverage"].format(claim=a["proposition"][:300]) for a in limited), *extra_limitations, *tail]
     split = len(items) > 1
     document = {
-        "stage": STAGES[comparison], "question": question_text,
-        "comparison_kind": "business_retest" if comparison == "single" else "whole_combinations",
-        "changed": [text["changed"][comparison]],
-        "allowed_changes": [text["allowed"][comparison]] if comparison in text["allowed"] else [],
+        "stage": stage or STAGES[comparison], "question": question_text,
+        "comparison_kind": comparison_kind or ("business_retest" if comparison == "single" else "whole_combinations"),
+        "changed": changed or [text["changed"][comparison]],
+        "allowed_changes": (allowed_changes if allowed_changes is not None
+                            else [text["allowed"][comparison]] if comparison in text["allowed"] else []),
         # Visual style is held: every kept ad was made with the ideas' one style (``ideas.ideas_intent``).
-        "held_constant": [*text["held"], STYLE_LABEL[doc.strategy_language], *([text["held_split"]] if split else [])],
-        "limitations": limitations, "limited_expression_coverage": bool(limited), "conclusion_scope": "combination",
+        "held_constant": [*text["held"], STYLE_LABEL[doc.strategy_language], *extra_held,
+                          *([text["held_split"]] if split else [])],
+        "limitations": limitations, "limited_expression_coverage": bool(limited), "conclusion_scope": conclusion_scope or "combination",
         "audience": conditions.audience, "market": ideas_row.market, "ad_language": doc.ad_language,
         "strategy_language": doc.strategy_language, "language_confirmation_required": False,
         "placement": conditions.placement or text["placement"], "offer": conditions.offer or text["offer"],
@@ -399,7 +539,8 @@ def _write_plan(ideas_row, doc: Ideas, kept_ads, comparison: Comparison, items: 
         "executions_per_combination": 1,
         "angles": angles, "combinations": [c.model_dump(mode="json", exclude_unset=True) for c in combos],
         "groups": [{"id": group_id, "name": item["title"][:2000], "combination_ids": item["combination_ids"],
-                    "rationale": text["group"][comparison]} for group_id, item in zip(_group_ids(doc, len(items)), items)],
+                    "rationale": rationales[n] if rationales else text["group"][comparison]}
+                   for n, (group_id, item) in enumerate(zip(_group_ids(doc, len(items)), items))],
         "plan_review": [], "guiding_questions": [], "style_variation": "held",
         # The style notes reach the image model in English, as the ideas' own do.
         "style_notes": doc.style_notes or text["style"],

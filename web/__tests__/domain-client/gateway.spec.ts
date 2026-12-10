@@ -924,6 +924,145 @@ test('the ladder quote sends the four answers as the query, "false" included (#3
   });
 });
 
+test("the quote of a ladder test's next round sends its answers as the query (#320)", async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  await gateway.getMarketingLadderRoundQuote({
+    workspaceSlug: 'acme',
+    testId: 'mp_test',
+    answers: {
+      kind: 'expressions',
+      round_budget: '200',
+      duration_days: '7',
+      start_date: '2025-02-01',
+    },
+  });
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit?];
+  const url = new URL(path, 'https://local.test');
+  expect(init?.method ?? 'GET').toBe('GET');
+  expect(url.pathname).toBe(
+    '/api/domain/v1/w/acme/marketing/tests/mp_test/ladder/round-quote'
+  );
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    kind: 'expressions',
+    round_budget: '200',
+    duration_days: '7',
+    start_date: '2025-02-01',
+  });
+});
+
+test('the claims added back to new claims go as a repeated query key (#320)', async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  await gateway.getMarketingLadderRoundQuote({
+    workspaceSlug: 'acme',
+    testId: 'mp_test',
+    answers: {
+      kind: 'new_claims',
+      round_budget: '200',
+      duration_days: '7',
+      claim_ids: ['a3', 'a1'],
+    },
+  });
+  const [path] = fetchMock.mock.calls[0] as [string, RequestInit?];
+  const url = new URL(path, 'https://local.test');
+  expect(url.searchParams.getAll('claim_ids')).toEqual(['a3', 'a1']);
+  expect(url.searchParams.get('kind')).toBe('new_claims');
+});
+
+test("starting a ladder test's next round posts the quote with the test's revision as If-Match and an intent id (#320)", async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(201, {}));
+  const { gateway } = makeGateway(fetchMock);
+  const result = await gateway.startMarketingLadderRound({
+    workspaceSlug: 'acme',
+    actionInstanceId: 'ladder-round:mp_test',
+    testId: 'mp_test',
+    expectedRevision: 2,
+    body: {
+      answers: {
+        kind: 'elements',
+        round_budget: '600',
+        duration_days: 7,
+        element: 'scene',
+      },
+      quote_hash: 'b'.repeat(64),
+      asset_version_ids: ['av_1', 'av_2', 'av_3'],
+    },
+  });
+  expect(result.kind).toBe('created');
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(init.method).toBe('POST');
+  expect(path).toBe(
+    '/api/domain/v1/w/acme/marketing/tests/mp_test/ladder/rounds'
+  );
+  const headers = init.headers as Record<string, string>;
+  expect(headers['If-Match']).toBe('2');
+  // The BFF derives the command's Idempotency-Key from the intent id.
+  expect(headers['X-Intent-Id']).toBeTruthy();
+  expect(JSON.parse(init.body as string).answers).toEqual({
+    kind: 'elements',
+    round_budget: '600',
+    duration_days: 7,
+    element: 'scene',
+  });
+});
+
+test("raising a ladder test's cap posts the new numbers with the test's revision as If-Match and an intent id (#320)", async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  const result = await gateway.raiseMarketingTestCap({
+    workspaceSlug: 'acme',
+    actionInstanceId: 'ladder-cap:mp_test',
+    testId: 'mp_test',
+    expectedRevision: 3,
+    body: { media_budget: '5000', max_small_rounds: 4, note: 'More room' },
+  });
+  expect(result.kind).toBe('ok');
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(init.method).toBe('POST');
+  expect(path).toBe('/api/domain/v1/w/acme/marketing/tests/mp_test/cap');
+  const headers = init.headers as Record<string, string>;
+  expect(headers['If-Match']).toBe('3');
+  // The BFF derives the command's Idempotency-Key from the intent id.
+  expect(headers['X-Intent-Id']).toBeTruthy();
+  expect(JSON.parse(init.body as string)).toEqual({
+    media_budget: '5000',
+    max_small_rounds: 4,
+    note: 'More room',
+  });
+});
+
+test("stopping a ladder test here posts the note with the test's revision as If-Match and an intent id (#320)", async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  const result = await gateway.endMarketingLadder({
+    workspaceSlug: 'acme',
+    actionInstanceId: 'ladder-end:mp_test',
+    testId: 'mp_test',
+    expectedRevision: 4,
+    body: { note: 'Enough for now' },
+  });
+  expect(result.kind).toBe('ok');
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(init.method).toBe('POST');
+  expect(path).toBe('/api/domain/v1/w/acme/marketing/tests/mp_test/ladder/end');
+  const headers = init.headers as Record<string, string>;
+  expect(headers['If-Match']).toBe('4');
+  // The BFF derives the command's Idempotency-Key from the intent id.
+  expect(headers['X-Intent-Id']).toBeTruthy();
+  expect(JSON.parse(init.body as string)).toEqual({ note: 'Enough for now' });
+});
+
 test('starting a ladder test posts the quote to the ideas with their revision as If-Match (#318)', async () => {
   const fetchMock = jest
     .fn()

@@ -3606,10 +3606,35 @@ export interface paths {
     /**
      * Cancel Test
      * @description Cancel the test before its ad package is made: its round ends as stopped by the user and is kept, so the
-     *     product has no test in progress. ``If-Match`` names the round's revision; the response is the test, with its
-     *     own revision as the ETag.
+     *     product has no test in progress; a ladder test ends with it. ``If-Match`` names the round's revision and
+     *     ``round_id``, when sent, the round the page shows (a page on an earlier round of a ladder test is
+     *     ``stale_round_revision``); the response is the test, with its own revision as the ETag.
      */
     post: operations['cancel_marketing_test'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/marketing/tests/{test_id}/cap': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Raise Test Cap
+     * @description Raise a ladder test's total media budget and maximum number of rounds (#320). Neither may be lower than now,
+     *     at least one is higher, and the budget may not be under what the test has spent. Each raise is one record;
+     *     no frozen round changes. ``If-Match`` names the test's revision (the ladder's ETag), which goes up by one. The
+     *     response is the cap, with the new revision as its ETag. Replaying the same key returns the same cap. A test
+     *     that is not a ladder test is a 404 (``marketing_ladder_not_found``).
+     */
+    post: operations['raise_marketing_test_cap'];
     delete?: never;
     options?: never;
     head?: never;
@@ -3637,6 +3662,78 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/tests/{test_id}/ladder/end': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * End Ladder
+     * @description Stop a ladder test here (#320): its latest round closes and the test ends. The round closes with only these
+     *     ads (``asset_only``) when the test ran with real delivery and a group of an elements round passed by orders,
+     *     else as stopped by the user; a round with its ad package is evaluated first. ``If-Match`` names the test's
+     *     revision (the ladder's ETag), which goes up by one. The response is the ladder, with the new revision as its
+     *     ETag. Replaying the same key returns the same ladder. A test that is not a ladder test is a 404
+     *     (``marketing_ladder_not_found``).
+     */
+    post: operations['end_marketing_ladder'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/marketing/tests/{test_id}/ladder/round-quote': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Ladder Round Quote
+     * @description What the next round of a ladder test would compare -- the ways of telling of the claim that won, one
+     *     element of the way of telling that won, the best two again or new claims -- whether its budget is enough and
+     *     fits what the test has left, and what starting costs at most (#320). Reads only; a reason the round cannot
+     *     start is in the quote, not an error. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``).
+     */
+    get: operations['get_marketing_ladder_round_quote'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/marketing/tests/{test_id}/ladder/rounds': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Ladder Round
+     * @description Start the next round of a ladder test with the quote the page shows (#320): the latest round closes, the
+     *     new round's plan is confirmed and frozen with every one of its ads in it as it is, and the "look together"
+     *     check of each ad is admitted -- at most the quote's maximum. ``If-Match`` names the test's revision (the
+     *     ladder's ETag). The response is the ladder, with the test's new revision as its ETag. Replaying the same key
+     *     returns the same ladder. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``).
+     */
+    post: operations['start_marketing_ladder_round'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/tests/{test_id}/package': {
     parameters: {
       query?: never;
@@ -3650,8 +3747,9 @@ export interface paths {
      * Complete Test Start
      * @description Once every "look together" check has its result: record the round's review of each kept ad -- each passed
      *     check with the evidence it stands on, the findings the user accepted with their reason -- and request its ad
-     *     package. ``If-Match`` names the round's revision. Safe to send again: once the package exists, it is returned
-     *     whatever is sent.
+     *     package. ``If-Match`` names the round's revision and ``round_id``, when sent, the round the page shows (a
+     *     page on an earlier round of a ladder test is ``stale_round_revision``). Safe to send again: once the package
+     *     exists, it is returned whatever else is sent.
      */
     post: operations['complete_marketing_test_start'];
     delete?: never;
@@ -5859,6 +5957,7 @@ export interface components {
     /** @description Cancel a test before its ad package is made: its round ends as stopped by the user, kept as it is. */
     CancelMarketingTest: {
       note?: string | null;
+      round_id?: string | null;
     };
     CancelResult: {
       batch_id: string;
@@ -7328,6 +7427,7 @@ export interface components {
      */
     CompleteMarketingTestStart: {
       accepted_findings?: components['schemas']['AcceptedTestFindings'][];
+      round_id?: string | null;
     };
     ConceptResolutionActionRequest: {
       duplicate_group_hash: string;
@@ -8050,6 +8150,14 @@ export interface components {
       offer?: {
         [key: string]: unknown;
       };
+    };
+    /**
+     * @description Stopping a ladder test here (#320): the latest round closes and the test ends. ``note`` is what the closed
+     *     round says; left empty, it says "Stopped here." in the round's plan language.
+     */
+    EndMarketingLadder: {
+      /** @default  */
+      note: string;
     };
     /** @description The last day the ads ran; the evaluation takes it as the round's last day (#253). */
     EndMarketingTestRoundEarly: {
@@ -10998,6 +11106,21 @@ export interface components {
       qc_changed_after_start: components['schemas']['MarketingLadderQcChange'][];
       changed_ads: components['schemas']['MarketingTestChangedAd'][];
     };
+    /**
+     * @description What the next round of a ladder test asks (#320): which step, this round's budget, its days and start, and
+     *     for an elements round the one element that changes. Everything else -- audience, landing page, offer,
+     *     placements, currency, the ad account's time zone -- stays the first round's, and the cost per order is the
+     *     ladder's own. Read from the quote's query; starting the round sends the same answers with the quote hash.
+     */
+    MarketingLadderRoundAnswers: {
+      /** @enum {string} */
+      kind: 'expressions' | 'elements' | 'rerun_top_two' | 'new_claims';
+      round_budget: number | string;
+      duration_days: number;
+      start_date?: string | null;
+      element?: ('scene' | 'person' | 'headline') | null;
+      claim_ids?: string[];
+    };
     /** @description What one of the three rounds is estimated to cost and when its result is due. */
     MarketingLadderRoundEstimate: {
       ordinal: number;
@@ -11015,6 +11138,118 @@ export interface components {
         | '7d_click_1d_view';
       budget: string;
       days_to_result: number;
+    };
+    /**
+     * @description The next round of a ladder test before it starts (#320): what it compares, whether the money is enough
+     *     and what starting costs at most. Read-only. ``available`` false names the first reason in
+     *     ``unavailable_reason`` (a refused plan's code in ``plan_error``); ``subjects`` still lists the groups whenever
+     *     they can be made, and ``not_exportable`` and ``not_passed`` name each ad in the way.
+     */
+    MarketingLadderRoundQuote: {
+      available: boolean;
+      unavailable_reason:
+        | (
+            | 'ladder_ended'
+            | 'round_not_evaluated'
+            | 'step_not_available'
+            | 'ideas_not_ready'
+            | 'no_new_claims'
+            | 'ads_not_passed'
+            | 'ads_not_exportable'
+            | 'ladder_groups_too_few'
+            | 'passed_ads_execution_mixed'
+            | 'start_date_past'
+            | 'ladder_rounds_used_up'
+            | 'ladder_budget_short'
+            | 'plan_invalid'
+            | 'checks_unavailable'
+          )
+        | null;
+      plan_error: string | null;
+      not_exportable: components['schemas']['MarketingTestRefusedAd'][];
+      not_passed: string[];
+      test_revision: number;
+      ideas_revision: number | null;
+      ordinal: number;
+      /** @enum {string} */
+      kind: 'expressions' | 'elements' | 'rerun_top_two' | 'new_claims';
+      element: ('scene' | 'person' | 'headline') | null;
+      /** @enum {string} */
+      compares: 'claims' | 'expressions' | 'elements';
+      /** @enum {string} */
+      metric: 'cost_per_add_to_cart' | 'ctr' | 'cpa';
+      /** @enum {string} */
+      attribution_window:
+        | '1d_click'
+        | '7d_click'
+        | '1d_view'
+        | '1d_click_1d_view'
+        | '7d_click_1d_view';
+      attribution_lag_days: number;
+      /** @enum {string} */
+      execution_mode: 'byok' | 'mock';
+      question: string | null;
+      limitations: string[];
+      subjects: components['schemas']['MarketingLadderRoundSubject'][];
+      target_cost: string;
+      round_budget: string;
+      /** @enum {string} */
+      currency:
+        | 'AED'
+        | 'AUD'
+        | 'BRL'
+        | 'CAD'
+        | 'CHF'
+        | 'CNY'
+        | 'EUR'
+        | 'GBP'
+        | 'HKD'
+        | 'IDR'
+        | 'INR'
+        | 'JPY'
+        | 'KRW'
+        | 'MXN'
+        | 'MYR'
+        | 'NZD'
+        | 'PHP'
+        | 'PLN'
+        | 'SAR'
+        | 'SEK'
+        | 'SGD'
+        | 'THB'
+        | 'TWD'
+        | 'USD'
+        | 'VND'
+        | 'ZAR';
+      duration_days: number;
+      min_adds_to_cart: number | null;
+      min_purchases: number | null;
+      estimated_cost: string;
+      /** @enum {string} */
+      estimate_source: 'last_round' | 'target';
+      tier: ('enough' | 'direction' | 'rough') | null;
+      needed_budget: string | null;
+      suggested_subjects: number | null;
+      cap: components['schemas']['MarketingLadderCap'];
+      /** Format: date */
+      start_date: string;
+      /** Format: date */
+      end_date: string;
+      /** Format: date */
+      conclusion_date: string;
+      account_timezone: string;
+      checks: components['schemas']['MarketingTestChecks'];
+      quote_hash: string;
+    };
+    /** @description One group of the next round: a claim, a way of telling it, the original or one version of an element. */
+    MarketingLadderRoundSubject: {
+      title: string;
+      angle_id: string;
+      expression_id: string | null;
+      combination_ids: string[];
+      asset_version_ids: string[];
+      budget: string;
+      expected: number;
     };
     /** @description What the whole test has found so far: groups that passed by orders, else the latest winner's groups. */
     MarketingLadderStanding: {
@@ -12574,6 +12809,16 @@ export interface components {
       state: string;
       checks?: components['schemas']['QcCheckSummary'][];
     };
+    /**
+     * @description Raising a ladder test's cap (#320): the new total media budget and maximum number of rounds. Neither may be
+     *     lower than now, and at least one is higher.
+     */
+    RaiseMarketingTestCap: {
+      media_budget: number | string;
+      max_small_rounds: number;
+      /** @default  */
+      note: string;
+    };
     ReadabilityRules: {
       /** @default 0.03 */
       min_text_height_ratio: number;
@@ -13112,7 +13357,8 @@ export interface components {
         | 'asset_only'
         | 'no_qualified'
         | 'insufficient_evidence'
-        | 'user_stopped';
+        | 'user_stopped'
+        | 'next_round';
       note: string;
       evaluation_id: string | null;
       plan_hash: string;
@@ -13316,6 +13562,15 @@ export interface components {
     /** @description The ladder start command: what the user saw on the quote -- the answers, its hash and the passed ads. */
     StartMarketingLadder: {
       answers: components['schemas']['MarketingLadderAnswers'];
+      quote_hash: string;
+      asset_version_ids: string[];
+    };
+    /**
+     * @description Starting the next round of a ladder test: what the user saw on its quote -- the answers, its hash and the
+     *     round's ads.
+     */
+    StartMarketingLadderRound: {
+      answers: components['schemas']['MarketingLadderRoundAnswers'];
       quote_hash: string;
       asset_version_ids: string[];
     };
@@ -21641,6 +21896,44 @@ export interface operations {
       };
     };
   };
+  raise_marketing_test_cap: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match'?: string | null;
+        'Idempotency-Key': string;
+      };
+      path: {
+        test_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RaiseMarketingTestCap'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingLadderCap'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
   get_marketing_ladder: {
     parameters: {
       query?: never;
@@ -21654,6 +21947,120 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingLadder'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  end_marketing_ladder: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match'?: string | null;
+        'Idempotency-Key': string;
+      };
+      path: {
+        test_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['EndMarketingLadder'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingLadder'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  get_marketing_ladder_round_quote: {
+    parameters: {
+      query: {
+        kind: 'expressions' | 'elements' | 'rerun_top_two' | 'new_claims';
+        round_budget: number | string;
+        duration_days: number;
+        start_date?: string | null;
+        element?: ('scene' | 'person' | 'headline') | null;
+        claim_ids?: string[];
+      };
+      header?: never;
+      path: {
+        test_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingLadderRoundQuote'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  start_marketing_ladder_round: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match'?: string | null;
+        'Idempotency-Key': string;
+      };
+      path: {
+        test_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StartMarketingLadderRound'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
         headers: {
           [name: string]: unknown;
         };

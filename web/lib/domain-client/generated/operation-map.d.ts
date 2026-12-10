@@ -643,6 +643,12 @@ export type DomainOperationMap = {
     requestBody: components['schemas']['EditProject'];
     successResponses: { 200: components['schemas']['MarketingProjectDetail'] };
   };
+  end_marketing_ladder: {
+    pathParams: { test_id: string };
+    queryParams: Record<string, never>;
+    requestBody: components['schemas']['EndMarketingLadder'];
+    successResponses: { 200: components['schemas']['MarketingLadder'] };
+  };
   end_marketing_test_round_early: {
     pathParams: { test_id: string; round_id: string };
     queryParams: Record<string, never>;
@@ -971,6 +977,21 @@ export type DomainOperationMap = {
     };
     requestBody: never;
     successResponses: { 200: components['schemas']['MarketingLadderQuote'] };
+  };
+  get_marketing_ladder_round_quote: {
+    pathParams: { test_id: string };
+    queryParams: {
+      kind: string;
+      round_budget: string;
+      duration_days: string;
+      start_date?: string;
+      element?: string;
+      claim_ids?: string[];
+    };
+    requestBody: never;
+    successResponses: {
+      200: components['schemas']['MarketingLadderRoundQuote'];
+    };
   };
   get_marketing_project: {
     pathParams: { project_id: string };
@@ -1681,6 +1702,12 @@ export type DomainOperationMap = {
     requestBody: never;
     successResponses: { 200: components['schemas']['CompetitorScanQuote'] };
   };
+  raise_marketing_test_cap: {
+    pathParams: { test_id: string };
+    queryParams: Record<string, never>;
+    requestBody: components['schemas']['RaiseMarketingTestCap'];
+    successResponses: { 200: components['schemas']['MarketingLadderCap'] };
+  };
   recluster_competitor_scan: {
     pathParams: { scan_id: string };
     queryParams: Record<string, never>;
@@ -1897,6 +1924,12 @@ export type DomainOperationMap = {
     queryParams: Record<string, never>;
     requestBody: components['schemas']['StartMarketingLadder'];
     successResponses: { 201: components['schemas']['MarketingTestDetail'] };
+  };
+  start_marketing_ladder_round: {
+    pathParams: { test_id: string };
+    queryParams: Record<string, never>;
+    requestBody: components['schemas']['StartMarketingLadderRound'];
+    successResponses: { 201: components['schemas']['MarketingLadder'] };
   };
   start_marketing_planning: {
     pathParams: { project_id: string };

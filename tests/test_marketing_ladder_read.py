@@ -72,8 +72,9 @@ class LadderReadTests(LadderReadFixtures):
         self.assertEqual((g1["outcome"], g1["remaining"], g1["reason_codes"], g1["estimate"]),
                          ("not_yet", 6, ["insufficient_adds_to_cart"], None))
         self.assertEqual(g2["outcome"], "retry_later")
-        self.assertEqual((first["why_not_separated"], first["top_two"]), ("short_of_data", ["g2"]))
-        self.assertEqual((found["next_steps"], found["recommended_step"]), (["new_claims", "end"], None))
+        # A group short of data still ranks, after those with an estimate, by its own numbers (#320 ruling 2).
+        self.assertEqual((first["why_not_separated"], first["top_two"]), ("short_of_data", ["g2", "g1"]))
+        self.assertEqual((found["next_steps"], found["recommended_step"]), (["rerun_top_two", "new_claims", "end"], None))
 
     def test_a_report_after_the_evaluation_leaves_only_the_end(self):
         test_id, row = self.evaluated_ladder({"g1": "20"})

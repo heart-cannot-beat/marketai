@@ -135,8 +135,8 @@ class TestLocalizationMigration(unittest.TestCase):
             # zzv254a1b2c3 (a test round's recorded deviations, #254),
             # zzv252a1b2c3 (a test round's Meta ad matches changed by a new record, #252) and
             # zzx315a1b2c3 (ad QC marks, #315) follows zzw250a1b2c3 (a test round's review record without a shared review, #250).
-            # zzy318a1b2c3 (ladder tests, #318) follows zzx315a1b2c3 (ad QC marks, #315).
-            self.assertIn("zzy318a1b2c3", revisions)
+            # zzz320a1b2c3 (test cap changes, #320) follows zzy318a1b2c3 (ladder tests, #318).
+            self.assertIn("zzz320a1b2c3", revisions)
 
     def test_downgrade_and_upgrade(self):
         up = self._alembic("upgrade", "head")

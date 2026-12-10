@@ -1575,6 +1575,20 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: true,
   },
   {
+    operationId: 'end_marketing_ladder',
+    method: 'POST',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/end',
+    fastapiPathTemplate: '/api/v1/marketing/tests/{test_id}/ladder/end',
+    pathParams: ['test_id'],
+    querySchema: null,
+    requestBodyValidator: REQUEST_VALIDATORS.end_marketing_ladder,
+    requestMediaTypes: ['application/json'],
+    maxRequestBytes: 65536,
+    maxResponseBytes: 262144,
+    requiresIdempotency: true,
+    forwardConditionalHeaders: true,
+  },
+  {
     operationId: 'end_marketing_test_round_early',
     method: 'POST',
     bffPattern:
@@ -2351,6 +2365,40 @@ export const DOMAIN_ALLOWLIST = [
     requestMediaTypes: [],
     maxRequestBytes: 0,
     maxResponseBytes: 131072,
+    requiresIdempotency: false,
+    forwardConditionalHeaders: false,
+  },
+  {
+    operationId: 'get_marketing_ladder_round_quote',
+    method: 'GET',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/round-quote',
+    fastapiPathTemplate: '/api/v1/marketing/tests/{test_id}/ladder/round-quote',
+    pathParams: ['test_id'],
+    querySchema: z
+      .object({
+        kind: z.enum([
+          'expressions',
+          'elements',
+          'rerun_top_two',
+          'new_claims',
+        ]),
+        round_budget: z.string(),
+        duration_days: z.coerce.number().int().min(7).max(90),
+        start_date: z.string().optional(),
+        element: z.string().optional(),
+        claim_ids: z
+          .preprocess(
+            (v) => (v === undefined || Array.isArray(v) ? v : [v]),
+            z.array(z.string()).max(12)
+          )
+          .optional(),
+      })
+      .strict(),
+    requestBodyValidator: null,
+    requestMediaTypes: [],
+    maxRequestBytes: 0,
+    maxResponseBytes: 65536,
     requiresIdempotency: false,
     forwardConditionalHeaders: false,
   },
@@ -4391,6 +4439,20 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: false,
   },
   {
+    operationId: 'raise_marketing_test_cap',
+    method: 'POST',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/tests/:test_id/cap',
+    fastapiPathTemplate: '/api/v1/marketing/tests/{test_id}/cap',
+    pathParams: ['test_id'],
+    querySchema: null,
+    requestBodyValidator: REQUEST_VALIDATORS.raise_marketing_test_cap,
+    requestMediaTypes: ['application/json'],
+    maxRequestBytes: 65536,
+    maxResponseBytes: 65536,
+    requiresIdempotency: true,
+    forwardConditionalHeaders: true,
+  },
+  {
     operationId: 'recluster_competitor_scan',
     method: 'POST',
     bffPattern: '/api/domain/v1/w/:slug/competitor-scans/:scan_id/recluster',
@@ -4906,6 +4968,20 @@ export const DOMAIN_ALLOWLIST = [
     requestMediaTypes: ['application/json'],
     maxRequestBytes: 65536,
     maxResponseBytes: 65536,
+    requiresIdempotency: true,
+    forwardConditionalHeaders: true,
+  },
+  {
+    operationId: 'start_marketing_ladder_round',
+    method: 'POST',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/rounds',
+    fastapiPathTemplate: '/api/v1/marketing/tests/{test_id}/ladder/rounds',
+    pathParams: ['test_id'],
+    querySchema: null,
+    requestBodyValidator: REQUEST_VALIDATORS.start_marketing_ladder_round,
+    requestMediaTypes: ['application/json'],
+    maxRequestBytes: 65536,
+    maxResponseBytes: 262144,
     requiresIdempotency: true,
     forwardConditionalHeaders: true,
   },

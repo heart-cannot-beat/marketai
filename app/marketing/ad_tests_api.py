@@ -13,10 +13,11 @@ from app.generation.v1_router import _idempotency_key, _resource_command
 from app.platform.etag import extract_if_match, set_etag
 from app.platform.http_identity import request_tenant_context
 from app.platform.tenancy import TenantContext
-from . import ad_test_schedule, ad_tests, ideas, ladder, workflow
-from .ad_tests_contracts import (EndMarketingTestRoundEarly, MarketingClaimResults, MarketingLadder, MarketingLadderAnswers, MarketingLadderQuote,
+from . import ad_test_schedule, ad_tests, ideas, ladder, ladder_rounds, workflow
+from .ad_tests_contracts import (EndMarketingLadder, EndMarketingTestRoundEarly, MarketingClaimResults, MarketingLadder, MarketingLadderAnswers, MarketingLadderQuote,
+    MarketingLadderCap, MarketingLadderRoundAnswers, MarketingLadderRoundQuote, RaiseMarketingTestCap,
     MarketingTestAnswers, MarketingTestDetail, MarketingTestHistory, MarketingTestQuote, MarketingTestResult, MarketingTestRoundSchedule, MoveMarketingTestStart,
-    StartMarketingLadder, StartMarketingTest)
+    StartMarketingLadder, StartMarketingLadderRound, StartMarketingTest)
 from .service import MarketingError
 
 router = APIRouter(prefix="/marketing/tests", tags=["marketing"])
@@ -46,6 +47,77 @@ def get_ladder(test_id: str, response: Response, ctx: TenantContext = Depends(re
     that is not a ladder test is a 404 (``marketing_ladder_not_found``)."""
     with tenant_session(ctx) as session:
         test = ad_tests.get_test(session, ctx, test_id)
+        set_etag(response, test.revision)
+        return ladder.ladder_dict(session, ctx, test)
+
+
+
+@router.get("/{test_id}/ladder/round-quote", operation_id="get_marketing_ladder_round_quote",
+            response_model=MarketingLadderRoundQuote)
+def get_ladder_round_quote(test_id: str, answers: Annotated[MarketingLadderRoundAnswers, Query()],
+                           ctx: TenantContext = Depends(request_tenant_context)):
+    """What the next round of a ladder test would compare -- the ways of telling of the claim that won, one
+    element of the way of telling that won, the best two again or new claims -- whether its budget is enough and
+    fits what the test has left, and what starting costs at most (#320). Reads only; a reason the round cannot
+    start is in the quote, not an error. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``)."""
+    with tenant_session(ctx) as session:
+        return ladder_rounds.quote(session, ctx, ad_tests.get_test(session, ctx, test_id), answers)
+
+
+@router.post("/{test_id}/ladder/rounds", operation_id="start_marketing_ladder_round", response_model=MarketingLadder,
+             status_code=201, openapi_extra={"x-marketai-idempotent": True})
+def start_ladder_round(test_id: str, body: StartMarketingLadderRound, request: Request, response: Response,
+                       ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key),
+                       if_match: str | None = Header(default=None, alias="If-Match")):
+    """Start the next round of a ladder test with the quote the page shows (#320): the latest round closes, the
+    new round's plan is confirmed and frozen with every one of its ads in it as it is, and the "look together"
+    check of each ad is admitted -- at most the quote's maximum. ``If-Match`` names the test's revision (the
+    ladder's ETag). The response is the ladder, with the test's new revision as its ETag. Replaying the same key
+    returns the same ladder. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``)."""
+    revision = extract_if_match(request)
+    with tenant_session(ctx) as session:
+        test = _resource_command(session, ctx, request, key, "marketing.ladder.round", body.model_dump(mode="json"),
+            lambda s: ladder_rounds.start(s, ctx, ad_tests.get_test(s, ctx, test_id), revision, body),
+            lambda s, resource: ad_tests.get_test(s, ctx, resource))
+        set_etag(response, test.revision)
+        return ladder.ladder_dict(session, ctx, test)
+
+
+@router.post("/{test_id}/cap", operation_id="raise_marketing_test_cap", response_model=MarketingLadderCap,
+             openapi_extra={"x-marketai-idempotent": True})
+def raise_test_cap(test_id: str, body: RaiseMarketingTestCap, request: Request, response: Response,
+                   ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key),
+                   if_match: str | None = Header(default=None, alias="If-Match")):
+    """Raise a ladder test's total media budget and maximum number of rounds (#320). Neither may be lower than now,
+    at least one is higher, and the budget may not be under what the test has spent. Each raise is one record;
+    no frozen round changes. ``If-Match`` names the test's revision (the ladder's ETag), which goes up by one. The
+    response is the cap, with the new revision as its ETag. Replaying the same key returns the same cap. A test
+    that is not a ladder test is a 404 (``marketing_ladder_not_found``)."""
+    revision = extract_if_match(request)
+    with tenant_session(ctx) as session:
+        test = _resource_command(session, ctx, request, key, "marketing.ladder.cap", body.model_dump(mode="json"),
+            lambda s: ladder_rounds.raise_cap(s, ctx, ad_tests.get_test(s, ctx, test_id), revision, body),
+            lambda s, resource: ad_tests.get_test(s, ctx, resource))
+        set_etag(response, test.revision)
+        return ladder.cap(session, ctx, test, ladder.latest(session, ctx, test).rows)
+
+
+@router.post("/{test_id}/ladder/end", operation_id="end_marketing_ladder", response_model=MarketingLadder,
+             openapi_extra={"x-marketai-idempotent": True})
+def end_ladder(test_id: str, body: EndMarketingLadder, request: Request, response: Response,
+               ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key),
+               if_match: str | None = Header(default=None, alias="If-Match")):
+    """Stop a ladder test here (#320): its latest round closes and the test ends. The round closes with only these
+    ads (``asset_only``) when the test ran with real delivery and a group of an elements round passed by orders,
+    else as stopped by the user; a round with its ad package is evaluated first. ``If-Match`` names the test's
+    revision (the ladder's ETag), which goes up by one. The response is the ladder, with the new revision as its
+    ETag. Replaying the same key returns the same ladder. A test that is not a ladder test is a 404
+    (``marketing_ladder_not_found``)."""
+    revision = extract_if_match(request)
+    with tenant_session(ctx) as session:
+        test = _resource_command(session, ctx, request, key, "marketing.ladder.end", body.model_dump(mode="json"),
+            lambda s: ladder_rounds.end(s, ctx, ad_tests.get_test(s, ctx, test_id), revision, body),
+            lambda s, resource: ad_tests.get_test(s, ctx, resource))
         set_etag(response, test.revision)
         return ladder.ladder_dict(session, ctx, test)
 
@@ -321,8 +393,9 @@ def complete_test_start(test_id: str, body: CompleteMarketingTestStart, request:
                         if_match: str | None = Header(default=None, alias="If-Match")):
     """Once every "look together" check has its result: record the round's review of each kept ad -- each passed
     check with the evidence it stands on, the findings the user accepted with their reason -- and request its ad
-    package. ``If-Match`` names the round's revision. Safe to send again: once the package exists, it is returned
-    whatever is sent."""
+    package. ``If-Match`` names the round's revision and ``round_id``, when sent, the round the page shows (a
+    page on an earlier round of a ladder test is ``stale_round_revision``). Safe to send again: once the package
+    exists, it is returned whatever else is sent."""
     revision = extract_if_match(request)
     with tenant_session(ctx) as session:
         def run(s):
@@ -341,8 +414,9 @@ def cancel_test(test_id: str, body: CancelMarketingTest, request: Request, respo
                 ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key),
                 if_match: str | None = Header(default=None, alias="If-Match")):
     """Cancel the test before its ad package is made: its round ends as stopped by the user and is kept, so the
-    product has no test in progress. ``If-Match`` names the round's revision; the response is the test, with its
-    own revision as the ETag."""
+    product has no test in progress; a ladder test ends with it. ``If-Match`` names the round's revision and
+    ``round_id``, when sent, the round the page shows (a page on an earlier round of a ladder test is
+    ``stale_round_revision``); the response is the test, with its own revision as the ETag."""
     revision = extract_if_match(request)
     with tenant_session(ctx) as session:
         def run(s):

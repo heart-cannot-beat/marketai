@@ -3,7 +3,7 @@ import asyncio
 import io
 import json
 import zipfile
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock, patch
 from sqlalchemy import select
 
@@ -342,3 +342,29 @@ class TestMarketingWorkflow(MarketingWorkflowFixtures):
             old = self.client.get(f"/api/v1/marketing/rounds/{history[0]['id']}")
             self.assertEqual(old.status_code, 200, old.text)
             self.assertEqual(old.json()["data"]["close"]["reason"], "asset_only")
+
+    def test_asset_only_outside_a_ladder_still_reads_single_ads(self):
+        """A plan-first round whose own ads met the goal with real delivery still closes with only these ads: a
+        ladder test asks for a group that passed by orders (#320), and only a ladder test does."""
+        self.paid_setup()
+        prices = json.dumps({"openai": {config.OPENAI_IMAGE_MODEL: {"1K": "0.30", "2K": "0.50"}}})
+        with patch.object(config, "GENERATION_MAX_COSTS_JSON", prices):
+            project = self.confirmed()
+            self.generate(project, provider="openai")
+            with patch("app.marketing.workflow.utcnow", return_value=datetime(2024, 12, 31, tzinfo=timezone.utc)):
+                row = self.start_round(project, mode="byok")
+        for asset in row["assets"]:
+            row = self.command(row, "reviews", {"asset_version_id": asset["asset_version_id"], "quality": "approved",
+                "checks": {k: "pass" for k in asset["required_checks"]}, "note": "Checked product, proposition and copy"}, 201)
+        row = self.command(row, "handoff", {"asset_version_ids": [a["asset_version_id"] for a in row["assets"]]}, 202)
+        asyncio.run(execute_export(self.context, row["handoff"]["id"], self.blobs))
+        row = self.client.get(f"/api/v1/marketing/projects/{project['id']}/workflow").json()["current"]
+        for index, entry in enumerate(row["handoff"]["entries"]):
+            row = self.command(row, "bindings", {"entry_id": entry["entry_id"], "ad_account_id": "act_123",
+                                                 "ad_id": str(1000 + index), "conditions_match": True}, 201)
+        row = self.command(row, "metrics/preview", self.csv(row, source_mode="customer_file"), 201)
+        row = self.command(row, "metrics/confirm", {"batch_id": row["batches"][-1]["id"]})
+        row = self.command(row, "evaluate")
+        self.assertEqual((row["execution_mode"], len(row["evaluation"]["qualified_asset_version_ids"])), ("byok", 5))
+        row = self.command(row, "close", {"reason": "asset_only", "note": "These ads met the goal on their own"})
+        self.assertEqual((row["state"], row["close"]["reason"]), ("closed", "asset_only"))

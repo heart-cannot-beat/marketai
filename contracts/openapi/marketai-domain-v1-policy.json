@@ -1210,6 +1210,12 @@
     "maxResponseBytes": 131072,
     "forwardConditionalHeaders": false
   },
+  "get_marketing_ladder_round_quote": {
+    "bffPattern": "/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/round-quote",
+    "maxRequestBytes": 0,
+    "maxResponseBytes": 65536,
+    "forwardConditionalHeaders": false
+  },
   "list_marketing_claim_results": {
     "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas/:project_id/claim-results",
     "maxRequestBytes": 0,
@@ -1220,6 +1226,24 @@
     "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas/:project_id/ladder",
     "maxRequestBytes": 65536,
     "maxResponseBytes": 65536,
+    "forwardConditionalHeaders": true
+  },
+  "raise_marketing_test_cap": {
+    "bffPattern": "/api/domain/v1/w/:slug/marketing/tests/:test_id/cap",
+    "maxRequestBytes": 65536,
+    "maxResponseBytes": 65536,
+    "forwardConditionalHeaders": true
+  },
+  "start_marketing_ladder_round": {
+    "bffPattern": "/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/rounds",
+    "maxRequestBytes": 65536,
+    "maxResponseBytes": 262144,
+    "forwardConditionalHeaders": true
+  },
+  "end_marketing_ladder": {
+    "bffPattern": "/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/end",
+    "maxRequestBytes": 65536,
+    "maxResponseBytes": 262144,
     "forwardConditionalHeaders": true
   },
   "start_marketing_test": {

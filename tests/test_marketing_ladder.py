@@ -83,6 +83,17 @@ def claims_plan(ads, *, tracked=True, language="en-US"):
     return ad_test_plans.build_claims_round_plan(ideas_row(language), kept(*ads), answers,
                                                  conditions(media_budget=Decimal("3600")), rules)
 
+#: digest(claims_plan(ads, tracked=..., language=...).model_dump(mode="json")), on the branch before L5 (33cae4d).
+CLAIMS_BEFORE_L5 = {
+    ("en-US", True, ("c1", "c3")): "ba38e7cfb684ffd4208c6c4a6ff5af817effa165dd46d9278d233ff81e872463",
+    ("en-US", True, ("c1", "c2", "c3")): "33c2b1e364ca77206aa57a5e2e2c072f0651eba19766bb8454148f848dc98cc2",
+    ("en-US", False, ("c1", "c3")): "0fcbc9aa6e975b0a6038da28d3608bac56f8bdd8a044005e2ae127f727a95d02",
+    ("en-US", False, ("c1", "c2", "c3")): "60494ff3b5361fc0b7fa8fee2810d97ee5610111020881431a09060b53b92f37",
+    ("zh-CN", True, ("c1", "c3")): "09592d2ec43f2ad87af6ece616ca492e07bcff0f0559d8c722c4348eaed105c8",
+    ("zh-CN", True, ("c1", "c2", "c3")): "ea478a2d34a738cbbeb41779bac91671dc5b03351c9b113cde810615ad882467",
+    ("zh-CN", False, ("c1", "c3")): "28ac62a4050d7ae1918244e7113895ea62601a6c31c3f1918b79f2c8336858f4",
+    ("zh-CN", False, ("c1", "c2", "c3")): "9cb6994851fbdfe5d40174e4ae0101a3aab9b1f15e04b0eabf730f066e94fae3"}
+
 
 class ClaimsRoundPlanTests(unittest.TestCase):
     def test_the_step_two_plan_is_byte_for_byte_as_before(self):
@@ -147,6 +158,134 @@ class ClaimsRoundPlanTests(unittest.TestCase):
         untracked = limitations(False, Decimal("100"))
         self.assertFalse(any(t.startswith(prefix) for t in untracked for prefix in short), untracked)
         self.assertIn(ad_test_plans.LADDER_TEXT["en-US"]["ctr_limit"], untracked)
+
+
+ELEMENT_WORDS = {"en-US": {"scene": ("Scene (background)", "driveway", "garage"), "headline": ("Headline", "Charge on the go", "One brick")},
+                 "zh-CN": {"scene": ("场景（背景）", "车道", "车库"), "headline": ("标题", "Charge on the go", "One brick")}}
+
+
+def ladder_row(language="en-US"):
+    """The ideas row with, of the first claim's first way of telling (c1), versions that change one element."""
+    row = ideas_row(language)
+    combos = row.ideas_json["combinations"]
+    c1 = next(c for c in combos if c["id"] == "c1")
+    for cid, elements, headline in (("c1s1", {"scene": ELEMENT_WORDS[language]["scene"][1]}, None),
+                                    ("c1s2", {"scene": ELEMENT_WORDS[language]["scene"][2]}, None),
+                                    ("c1h1", {"headline": ELEMENT_WORDS[language]["headline"][1]},
+                                     ELEMENT_WORDS[language]["headline"][1]),
+                                    ("c1h2", {"headline": ELEMENT_WORDS[language]["headline"][2]},
+                                     ELEMENT_WORDS[language]["headline"][2])):
+        combos.append({**c1, "id": cid, "elements": elements, **({"headline": headline} if headline else {})})
+    return row
+
+
+def ladder_plan(stage, ads, *, tracked=True, language="en-US", budget="400", element=None, items=None, row=None):
+    answers = MarketingLadderAnswers(target_cost=Decimal("40"), round_budget=Decimal(budget), duration_days=7,
+                                     adds_to_cart_tracked=tracked)
+    rules = ladder.round_rules(stage, adds_to_cart_tracked=tracked, target_cost=Decimal("40"))
+    row = row or ladder_row(language)
+    ads = kept(*(("c1",) * len(ads) if element else ads))  # a version is another passed ad of c1
+    doc = ad_test_plans.Ideas.model_validate(row.ideas_json)
+    if items is None:
+        kind = {"screen_angles": "claims", "match_expressions": "expressions"}[stage]
+        items = ad_test_plans.subjects(doc, ads, kind)
+    unit = Decimal("40") if stage == "optimize_elements" else Decimal("10")
+    return ad_test_plans.build_ladder_plan(row, ads, items, stage, answers, conditions(media_budget=Decimal("3600")),
+                                           rules, unit_cost=unit, element=element)
+
+
+def version_items(*cids):
+    """The original (c1) first, then one version per combination id, built by hand as the caller will."""
+    return [{"kind": "ad", "title": "caller title", "angle_id": "a1", "expression_id": "e1", "combination_ids": [cid],
+             "asset_version_ids": [f"av_{n}"]} for n, cid in enumerate(("c1", *cids), 1)]
+
+
+class LadderPlanTests(unittest.TestCase):
+    def test_the_claims_round_plan_is_unchanged(self):
+        for (language, tracked, ads), expected in CLAIMS_BEFORE_L5.items():
+            plan = claims_plan(ads, tracked=tracked, language=language)
+            self.assertEqual(digest(plan.model_dump(mode="json")), expected, (language, tracked, ads))
+            self.assertEqual(plan.model_dump(), ladder_plan("screen_angles", ads, tracked=tracked, language=language).model_dump())
+
+    def test_a_ways_of_telling_round(self):
+        for language, question, group in (
+                ("en-US", 'Which of these 2 ways of telling "One charger replaces three" gets adds to cart at the lowest cost?',
+                 "The passed ads that tell the claim this way."),
+                ("zh-CN", "主张“一个充电器顶三个”的这 2 种讲法里，哪种的每次加购成本最低？", "用这种讲法讲这个主张、通过质检的广告。")):
+            plan = ladder_plan("match_expressions", ("c1", "c1", "c2", "c2"), language=language)
+            self.assertEqual((plan.stage, plan.comparison_kind, plan.conclusion_scope, plan.executions_per_combination),
+                             ("match_expressions", "whole_combinations", "combination", 1))
+            self.assertEqual(plan.rules.business_metric, "cost_per_add_to_cart")
+            self.assertEqual(plan.question, question)
+            self.assertEqual([g.name for g in plan.groups], [f"讲法 e{n}" if language == "zh-CN" else f"Telling e{n}" for n in (1, 2)])
+            self.assertEqual([g.rationale for g in plan.groups], [group, group])
+            self.assertFalse(plan.limited_expression_coverage)
+            ad_test_plans.check_plan(ladder_row(language), plan)
+
+    def test_a_way_of_telling_with_one_image_is_a_stated_limit(self):
+        for language, name, line in (
+                ("en-US", "Telling e2", 'The way of telling "Telling e2" has one passed image only; a result may come from that image rather than the way of telling.'),
+                ("zh-CN", "讲法 e2", "讲法“讲法 e2”只有一张通过质检的图，结果可能只是这一张图的原因，不一定是讲法的原因。")):
+            plan = ladder_plan("match_expressions", ("c1", "c1", "c2"), language=language)
+            self.assertIn(line, plan.limitations)
+            self.assertEqual(len([t for t in plan.limitations if "one passed image" in t or "只有一张" in t]), 1)
+            both = ladder_plan("match_expressions", ("c1", "c1", "c2", "c2"), language=language)
+            self.assertNotIn(line, both.limitations)
+
+    def test_an_elements_round_changes_one_element(self):
+        for language, original, scope in (("en-US", "Original", "The result says what changing the Scene (background) did for these ads only."),
+                                          ("zh-CN", "原样", "结论只说明换场景（背景）对这几张广告的作用。")):
+            label, first, second = ELEMENT_WORDS[language]["scene"]
+            colon = ": " if language == "en-US" else "："
+            plan = ladder_plan("optimize_elements", ("c1", "c1s1", "c1s2"), language=language, element="scene",
+                               items=version_items("c1s1", "c1s2"))
+            self.assertEqual((plan.stage, plan.comparison_kind, plan.conclusion_scope, plan.executions_per_combination),
+                             ("optimize_elements", "specific_factor", "specific_factor", 1))
+            self.assertEqual(plan.changed, [label])
+            self.assertEqual((plan.rules.business_metric, plan.rules.threshold), ("cpa", Decimal("40")))
+            self.assertEqual([g.name for g in plan.groups], [original, f"{label}{colon}{first}", f"{label}{colon}{second}"])
+            self.assertIn(scope, plan.limitations)
+            self.assertIn(label, plan.question)
+            self.assertIs(bool(languages.CJK.search(plan.question)), language == "zh-CN")
+            if language == "en-US":  # the image brief checks want English element values; the group name shows them as stored
+                ad_test_plans.check_plan(ladder_row(language), plan)
+
+    def test_a_headline_round_lets_the_copy_follow(self):
+        for language, allowed in (("en-US", "The headline given to Meta follows the headline on the image"),
+                                  ("zh-CN", "给 Meta 的标题跟着图上的标题变")):
+            headline = ladder_plan("optimize_elements", ("c1", "c1h1", "c1h2"), language=language, element="headline",
+                                   items=version_items("c1h1", "c1h2"))
+            self.assertEqual(headline.allowed_changes, [allowed])
+            scene = ladder_plan("optimize_elements", ("c1", "c1s1", "c1s2"), language=language, element="scene",
+                                items=version_items("c1s1", "c1s2"))
+            self.assertEqual(scene.allowed_changes, [])
+
+    def test_a_short_budget_names_the_unit_and_the_subject(self):
+        ways = ladder_plan("match_expressions", ("c1", "c1", "c2", "c2"), budget="100")
+        self.assertTrue(any("about 5 adds to cart per way of telling" in t for t in ways.limitations), ways.limitations)
+        ways_zh = ladder_plan("match_expressions", ("c1", "c1", "c2", "c2"), budget="100", language="zh-CN")
+        self.assertTrue(any("每种讲法约能带来 5 次加购" in t for t in ways_zh.limitations), ways_zh.limitations)
+        for language, phrase in (("en-US", "orders per version"), ("zh-CN", "每个版本约能带来")):
+            elements = ladder_plan("optimize_elements", ("c1", "c1s1", "c1s2"), budget="100", language=language,
+                                   element="scene", items=version_items("c1s1", "c1s2"))
+            self.assertTrue(any(phrase in t for t in elements.limitations), elements.limitations)
+
+    def test_an_untracked_ways_round_is_judged_by_clicks_and_says_so(self):
+        plan = ladder_plan("match_expressions", ("c1", "c1", "c2", "c2"), tracked=False)
+        self.assertEqual(plan.rules.business_metric, "ctr")
+        self.assertIn(ad_test_plans.LADDER_TEXT["en-US"]["expressions"]["ctr_limit"], plan.limitations)
+        self.assertIn("link click-through rate", plan.question)
+
+    def test_a_round_that_is_not_a_ladder_stage_or_has_no_such_element_is_refused(self):
+        with self.assertRaises(ValueError):
+            ladder_plan("confirm_combination", ("c1",), items=[])
+        with self.assertRaises(ValueError):
+            ladder_plan("optimize_elements", ("c1", "c1s1"), element="colour", items=version_items("c1s1"))
+
+    def test_both_languages_have_the_same_keys(self):
+        def keys(node):
+            return {k: keys(v) for k, v in node.items()} if isinstance(node, dict) else None
+        self.assertEqual(keys(ad_test_plans.LADDER_TEXT["en-US"]), keys(ad_test_plans.LADDER_TEXT["zh-CN"]))
 
 
 MANIFEST = {"currency": "USD", "attribution_window": "7d_click_1d_view", "execution_mode": "byok",
@@ -258,11 +397,13 @@ class LadderMigrationDowngradeTests(unittest.TestCase):
                 self.insert(connection, "mp_1", "ads_first", ladder_json='{"version": 1}')
 
 
-def group(gid, status, estimate=None, low=None, high=None, *, spend="100", adds=None, purchases="0", reasons=()):
+def group(gid, status, estimate=None, low=None, high=None, *, spend="100", adds=None, purchases="0", reasons=(),
+          clicks=0, impressions=0):
     """One group of an evaluation result, made by hand."""
     return {"id": f"group:{gid}", "kind": "group", "label": gid.upper(), "entry_ids": [], "business_status": status,
             "estimate": estimate, "interval_low": low, "interval_high": high, "reason_codes": list(reasons),
-            "totals": {"spend": spend, "purchases": purchases, **({"adds_to_cart": adds} if adds is not None else {})}}
+            "totals": {"spend": spend, "purchases": purchases, "clicks": clicks, "impressions": impressions,
+                       **({"adds_to_cart": adds} if adds is not None else {})}}
 
 
 def judged(metric, relative_status, groups, relative=(), *, protocol=None):
@@ -321,6 +462,34 @@ class LadderOutcomeTests(unittest.TestCase):
         self.assertEqual(found["top_two"], ["a", "b"])
         latest = judged_round(1, "claims", found["result"], top_two=found["top_two"])
         self.assertIn("rerun_top_two", ladder.next_steps(latest)[0])
+
+    SHORT = (group("b", "insufficient", spend="100", adds="10", reasons=["insufficient_adds_to_cart"]),
+             group("c", "insufficient", spend="100", adds="5", reasons=["insufficient_adds_to_cart"]),
+             group("d", "insufficient", spend="100", adds="0", reasons=["insufficient_adds_to_cart"]))
+
+    def test_groups_short_of_data_rank_after_estimated_ones_by_their_raw_numbers(self):  # L5 ruling 2
+        found = judged("cost_per_add_to_cart", "insufficient", [
+            group("a", "passes", "2.0", "1.5", "2.6", adds="50"), *self.SHORT])
+        self.assertEqual(picked(found, "outcome"), [("a", "retry_later"), ("b", "not_yet"), ("c", "not_yet"),
+                                                    ("d", "not_yet")])
+        self.assertEqual(found["top_two"], ["a", "b"])
+
+    def test_a_round_where_every_group_is_short_still_has_a_top_two(self):
+        found = judged("cost_per_add_to_cart", "insufficient", list(self.SHORT))
+        self.assertEqual((found["result"], found["top_two"]), ("no_conclusion", ["b", "c"]))
+        latest = judged_round(1, "claims", found["result"], top_two=found["top_two"])
+        self.assertEqual(ladder.next_steps(latest), (["rerun_top_two", "new_claims", "end"], None))
+
+    def test_a_ctr_round_ranks_groups_short_of_data_by_clicks_over_impressions(self):
+        found = judged("ctr", "insufficient", [
+            group("a", "insufficient", clicks=30, impressions=1000, reasons=["insufficient_clicks"]),
+            group("b", "insufficient", clicks=50, impressions=1000, reasons=["insufficient_clicks"]),
+            group("c", "insufficient", reasons=["no_impressions"])])
+        self.assertEqual(found["top_two"], ["b", "a"])
+        orders = judged("cpa", "insufficient", [
+            group("a", "insufficient", spend="300", purchases="6"), group("b", "insufficient", spend="200", purchases="5"),
+            group("c", "insufficient", spend="100", purchases="0")])
+        self.assertEqual(orders["top_two"], ["b", "a"])
 
     def test_a_group_is_lost_when_only_the_two_compared_bounds_are_known(self):
         found = judged("cost_per_add_to_cart", "no_clear_difference", [

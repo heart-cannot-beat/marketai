@@ -144,6 +144,10 @@ describe('DomainGateway operation coverage', () => {
     // 284 -> 285: starting a ladder test `start_marketing_ladder` (#318).
     // 285 -> 286: reading a ladder test `get_marketing_ladder` (#319).
     // 286 -> 287: claim results of ladder tests `list_marketing_claim_results` (#319).
-    expect(DOMAIN_ALLOWLIST.length).toBe(287);
+    // 287 -> 288: quote of a ladder test's next round `get_marketing_ladder_round_quote` (#320).
+    // 288 -> 289: next round of a ladder test `start_marketing_ladder_round` (#320).
+    // 289 -> 290: raise a ladder test's cap `raise_marketing_test_cap` (#320).
+    // 290 -> 291: end a ladder test `end_marketing_ladder` (#320).
+    expect(DOMAIN_ALLOWLIST.length).toBe(291);
   });
 });

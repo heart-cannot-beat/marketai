@@ -149,7 +149,7 @@ def preview(session, ctx, row, body):
     bindings = {b.ad_id: b for b in round_bindings(session, ctx, row)}
     for expected in sorted({b.ad_account_id for b in bindings.values()} - {metadata["ad_account_id"]}):
         issue(0, "ad_account_id", "report_account_mismatch", expected=expected, found=metadata["ad_account_id"])
-    rows, mapping = metrics.read_rows(row, body, bindings, issue)
+    rows, mapping = metrics.read_rows(row, body, bindings, issue, ladder_round=metrics.ladder_test_round(session, ctx, row))
     if mapping is not None:
         metadata["resolved_mapping"] = mapping
     record = Batch(id=new_id("mmb"), workspace_id=ctx.workspace_id, round_id=row.id, replaces_id=None,

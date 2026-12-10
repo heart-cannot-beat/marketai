@@ -98,6 +98,34 @@ describe('generated query schemas', () => {
     expect(schema.safeParse(base).success).toBe(false);
   });
 
+  test('a repeated query key is a list, one value or many (get_marketing_ladder_round_quote)', () => {
+    const quote = DOMAIN_ALLOWLIST.find(
+      (e) => e.operationId === 'get_marketing_ladder_round_quote'
+    );
+    expect(quote).toBeDefined();
+    const schema = quote!.querySchema!;
+    const base = {
+      kind: 'new_claims',
+      round_budget: '200',
+      duration_days: '7',
+    };
+    const claims = (value?: string | string[]) => {
+      const result = schema.safeParse(
+        value === undefined ? base : { ...base, claim_ids: value }
+      );
+      return result.success
+        ? (result.data as { claim_ids?: string[] }).claim_ids
+        : 'invalid';
+    };
+    // The proxy hands over a single value as a plain string and repeated ones as an array.
+    expect(claims('a3')).toEqual(['a3']);
+    expect(claims(['a3', 'a1'])).toEqual(['a3', 'a1']);
+    expect(claims()).toBeUndefined();
+    expect(claims(Array.from({ length: 13 }, (_, n) => `a${n}`))).toBe(
+      'invalid'
+    );
+  });
+
   test('limit defaults to 50 when omitted', () => {
     const schema = listEntries!.querySchema!;
     const result = schema.safeParse({});
