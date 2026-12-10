@@ -32,7 +32,15 @@ ORIGINAL = "c1_1"
 
 
 class DeliveringImages(FakeImages):
-    """The fake image provider of a BYOK edit: it reports the reference bytes it received, as the real adapters do."""
+    """The fake image provider of a BYOK edit: it reports the reference bytes it received, as the real adapters do.
+
+    It goes on counting from the fake it replaces (``calls``), so no picture it makes has the bytes of one made
+    before: an edit whose output equals a picture already in its source's asset is that picture again
+    (``paid_execution``), not a new ad, and which edit runs first follows the random ids."""
+
+    def __init__(self, calls=0):
+        super().__init__()
+        self.calls = calls
 
     async def execute(self, request):
         made = await super().execute(request)
@@ -303,7 +311,7 @@ class ElementVersionsImages(WaysWon):
         if mode == "byok":  # the fake model answers the drafting with the Controlled Mock's example addition
             self.planning_answers.insert(0, ideas.example_addition)
         if mode == "byok":
-            self.images = DeliveringImages()
+            self.images = DeliveringImages(self.images.calls)
         hash_ = self.client.get("/api/v1/marketing/capabilities").json()["paid"]["quote_hash"] if mode == "byok" else ""
         self.add(project, {"kind": "element_versions", "angle_id": quote["claim_id"], "expression_id": quote["expression_id"],
                            "element": element, "count": count}, mode=mode, quote_hash=hash_)
