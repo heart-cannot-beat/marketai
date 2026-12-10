@@ -99,8 +99,7 @@ def quoted(session, ctx, ideas_row, answers):
     """The quote, and what starting takes from it: the passed ads with their images and recipes (``pairs``,
     ``kept``), the plan, the round to freeze and the three rounds' estimate. Starting runs this same computation,
     so the hash it confirms covers exactly what it starts."""
-    from pydantic import ValidationError
-    from . import ad_test_plans as plans, ad_tests, ideas_export, ideas_qc
+    from . import ad_test_plans as plans, ad_tests, ideas_qc
     from .ideas_contracts import Ideas
     from .workflow_contracts import FreezeRound
     service.ensure_active(session, ctx)
@@ -118,16 +117,13 @@ def quoted(session, ctx, ideas_row, answers):
     elif claims < 2:
         reason = "passed_claims_too_few"
     else:
-        statuses = ideas_export.statuses(session, ctx, ideas_row, pairs)
-        refused = [{"asset_version_id": ad.asset_version_id, **{k: statuses[ad.asset_version_id][k] for k in ("status", "reasons")}}
-                   for ad in passed if statuses[ad.asset_version_id]["status"] != "exportable"]
+        refused = ad_tests.not_exportable(session, ctx, ideas_row, pairs, passed)
         reason = "ads_not_exportable" if refused else None
-    modes = {ad.execution_mode for ad in passed}
-    if reason is None and len(modes) > 1:
+    mode, mixed = ad_tests.one_mode(passed)
+    if reason is None and mixed:
         reason = "passed_ads_execution_mixed"
-    mode = next(iter(modes)) if len(modes) == 1 else None
 
-    delivery = ad_tests._delivery(session, ctx, ideas_row, answers, protocol)
+    delivery = ad_tests.delivery(session, ctx, ideas_row, answers, protocol)
     if reason is None and mode == "byok" and delivery.start < delivery.today:  # a real round's rules are set before it starts
         reason = "start_date_past"
     if reason is None and not delivery.landing:
@@ -148,15 +144,13 @@ def quoted(session, ctx, ideas_row, answers):
                            need=MIN_ADDS_TO_CART) if items else None
     plan = freeze = None
     if reason is None:
-        try:
+        def build():
             plan = plans.build_claims_round_plan(ideas_row, passed, answers, conditions, rules)
             plans.check_plan(ideas_row, plan)
-            freeze = FreezeRound(start_date=delivery.start, end_date=delivery.end, account_timezone=delivery.timezone,
-                                 execution_mode=mode, protocol=protocol, attribution_window=rules.attribution_window)
-        except ValidationError as exc:
-            reason, plan_error, plan = "plan_invalid", exc.errors()[0]["type"], None
-        except service.MarketingError as exc:
-            reason, plan_error, plan = "plan_invalid", exc.code, None
+            return plan
+        plan, freeze, reason, plan_error = ad_tests.written(build, lambda _plan: FreezeRound(
+            start_date=delivery.start, end_date=delivery.end, account_timezone=delivery.timezone, execution_mode=mode,
+            protocol=protocol, attribution_window=rules.attribution_window))
     checks = ad_tests.checks_quote(session, ctx, mode or "byok", len(passed))
     if reason is None and not checks["available"]:
         reason = "checks_unavailable"
