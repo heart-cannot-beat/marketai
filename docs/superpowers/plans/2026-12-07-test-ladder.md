@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-07-test-ladder-design.md`](../specs/2026-12-07-test-ladder-design.md)（上位设计：[新开头设计](../specs/2026-11-16-ads-first-opening-design.md)、[第 2 步设计](../specs/2026-11-21-ads-first-step-2-take-to-test-design.md)、ADR 0018、ADR 0019）
 
-**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L4 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
+**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L5 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
 
 ## Global Constraints
 
@@ -97,7 +97,7 @@
   预计出结果的日期 = `end_date + attribution_lag_days + 1`：7 天的加购轮是第 10 天，订单轮是第 16 天。
 - **E6 每轮的分组和方案模板**（在 `app/marketing/ad_test_plans.py` 里加函数，L3 加第 1 轮，L5 加后面几轮）：
   - **比主张**：`screen_angles`、`whole_combinations`。每个有通过图的主张一组，组里放它全部通过的图；只有 1 张的照旧标 `limited_expression_coverage`。
-  - **比讲法**：`match_expressions`、`whole_combinations`。赢的主张下，每种有通过图的讲法一组，`executions_per_combination = 2`。
+  - **比讲法**：`match_expressions`、`whole_combinations`。赢的主张下，每种有通过图的讲法一组。每种讲法 2 张图由放进来的图保证；梯子的每一轮都写 `executions_per_combination = 1`，测试的轮次不出图（L5 待确认 1）。
   - **比元素**：`optimize_elements`、`specific_factor`。`changed` 只写换掉的那个元素，`conclusion_scope = "specific_factor"`。原样的组合一组，每个元素版本的组合各一组。
   - **前两名再比一轮**：上一轮按点估计排在前两名的组，图不变，阶段和上一轮相同。
   - **换新主张重测**：还没进过任何一轮的新主张，加上上一轮比主张时排在前两名的主张。
@@ -141,8 +141,8 @@
 | L4 | `list_marketing_claim_results` | `GET /marketing/ideas/{project_id}/claim-results` |
 | L5 | `get_marketing_ladder_round_quote` | `GET /marketing/tests/{test_id}/ladder/round-quote` |
 | L5 | `start_marketing_ladder_round` | `POST /marketing/tests/{test_id}/ladder/rounds`（幂等，If-Match 测试的修订号） |
-| L5 | `raise_marketing_test_cap` | `POST /marketing/tests/{test_id}/cap`（幂等） |
-| L5 | `end_marketing_ladder` | `POST /marketing/tests/{test_id}/ladder/end`（幂等） |
+| L5 | `raise_marketing_test_cap` | `POST /marketing/tests/{test_id}/cap`（幂等，If-Match 测试的修订号；L5 待确认 3） |
+| L5 | `end_marketing_ladder` | `POST /marketing/tests/{test_id}/ladder/end`（幂等，If-Match 测试的修订号；L5 待确认 3） |
 | L6 | `get_marketing_ladder_generation_quote` | `GET /marketing/tests/{test_id}/ladder/generation-quote?kind=expressions\|elements` |
 
 L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to_cart`，带上它时，每个比较对象多返回 `adds_to_cart` 和 `cost_per_add_to_cart`。
@@ -1883,4 +1883,637 @@ L2 不加接口：`get_marketing_test_progress` 加查询参数 `include_adds_to
   ```bash
   git add app contracts web tests/test_marketing_ladder_read.py
   git commit -m "一层一层往下测：广告想法的每个主张在哪一轮、是什么结果"
+  ```
+
+---
+
+## L5：后端：开下一轮、提高上限、先到这里
+
+一轮出结果以后，用户在同一个测试里往下走：比讲法、比元素、前两名再比一轮、换新主张重测；钱或轮数不够时提高上限；任何时候先到这里。这一块加一张表（上限记录）和四个接口。开下一轮在一个事务里关上一轮、写一版新方案、冻结、挂进图片、受理“一起看”的检查；之后照第 2 步，由 `complete_marketing_test_start` 生成广告包。F3、F4 读它画页面。
+
+**待确认：**
+1. **每个组合的执行数留 1。** E6 写比讲法时 `executions_per_combination = 2`，但这个数是“每个组合要出几张图”：测试的轮次不出图，第 1 轮写 1 正是为了不让测试板等一个出图位置。L5 的每一轮都写 1。“每种讲法 2 张图”由放进来的图保证（L6 出图），一种讲法只有 1 张通过的图时，方案写一句局限（Task 5.4）。同意后在 E6 里注明。
+2. **没凑够数据的组也能排进“前两名”（L4 终审 #7）。** 没凑够数据的组没有点估计，L4 的 `top_two` 不排它们；一轮钱不够、每组都没凑够时，就没有“前两名再比一轮”，比讲法的一轮只剩“先到这里”。设计 §5.5 的“成绩最好的两组”没说要凑够数据，而这正是最需要把钱集中到两组上的时候。L5 改成：有点估计的组按点估计排在前；其余没输的组按原始数字（加购轮是花费 ÷ 加购，订单轮是花费 ÷ 订单，点击率轮是点击 ÷ 展示）排在后面；分母是 0 的不排（Task 5.5）。
+3. **提高上限、先到这里也带 If-Match。** E13 只给开下一轮写了 If-Match。另外两个命令也改变“这个测试接下来能做什么”，用测试的修订号（`get_marketing_ladder` 的 ETag）挡住另一个标签页刚开的一轮。两个命令都把修订号加 1。同意后改 E13。
+
+**Files:**
+- Create: `app/marketing/ladder_rounds.py`（下一轮的分组、报价、开轮、提高上限、先到这里）。
+- Modify:
+  - `app/marketing/ladder.py`：`limits`、`latest`、`orders_passed`、`round_quote_hash`、`NEXT_ROUND`；`cap` 改读 `limits`；`outcomes` 的 `top_two`（待确认 2）。
+  - `app/marketing/ad_tests.py`：报价和开始共用的几处改成公开函数（Task 5.1）。
+  - `app/marketing/ad_test_plans.py`：`build_ladder_plan`、`LADDER_TEXT` 的比讲法和比元素。
+  - `app/marketing/workflow.py`：`freeze` 读梯子测试的最新上限；`close` 为梯子测试按组判 `asset_only`。
+  - `app/marketing/metrics.py`：梯子测试的每一轮都查 Meta 的归因设置列。
+  - `app/marketing/models.py`、新迁移 `migrations/versions/zzz320a1b2c3_marketing_test_cap_changes.py`、`deploy/postgres/domain-tenant-roles.sql`、`tests/test_postgres_rls.py`。
+  - `app/marketing/workflow_contracts.py`：`RoundClose.reason` 多一个值 `"next_round"`。
+  - `app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`。
+  - 策略文件、`gateway.ts`、两个网关测试、两套文案；重新生成 OpenAPI 和网页的生成文件。
+- Test：`tests/test_marketing_ladder.py`（不走接口）、新建 `tests/test_marketing_ladder_rounds.py`（走接口）、`tests/test_marketing_ladder_cap.py`（新建）、`tests/test_marketing_adds_to_cart.py`（归因设置）。
+- 迁移一个；接口 287 → 291。
+
+**Interfaces:**
+- Consumes：
+  - L4：`ladder.outcomes`、`next_steps`、`evaluated`、`cap`、`ladder_dict`、`COMPARES`；合同 `MarketingLadder`、`MarketingLadderCap`；夹具 `tests.test_marketing_ladder_read.LadderReading`。
+  - L3：`ladder.round_rules`、`ADDS_PER_ORDER`、`ORDERS_PER_GROUP`、`quoted`；`ad_test_plans.build_claims_round_plan`、`_write_plan`、`LADDER_TEXT`、`subjects`、`estimate`、`check_plan`；错误代码 `passed_ad_review_rejected`、`passed_ads_execution_mixed`；夹具 `tests.test_marketing_ladder_start.LadderFixtures`（`pass_ads`、`ladder_quote`、`start_ladder`、`exported`）。
+  - L1：`ideas_qc.passed_ads`、`ideas_qc.current`。
+  - 第 2 步：`ad_tests.get_test`、`kept_ad`、`checks_quote`、`complete_start`、`_delivery`、`_attach_kept`、`_admit_checks`、`_refuse`；`workflow.freeze`、`close`、`mutate`、`serialize_workspace`、`evaluate`、`project_spend`、`scoped`；`service.checkpoint`；`plan_review.stored_plan`；夹具 `tests.test_marketing_test_package.PackageCommands`（`answer_checks`、`package_test`）、`tests.test_marketing_test_schedule`（`ScheduleFixtures`、`days`）、`tests.test_marketing_adds_to_cart.AddsToCartRoundFixtures`（`adds_report`）。
+- Produces（F3、F4 用这些名字）：
+  - 表 `marketing_test_cap_changes`、模型 `MarketingTestCapChangeRecord`。
+  - `ladder.limits(session, ctx, test, rounds) -> tuple[Decimal, int]`：最新的总预算和最多几轮。
+  - `ladder.latest(session, ctx, test) -> SimpleNamespace`：`rows`、`row`、`evaluation`、`read`、`current`、`view`；`view` 是 `next_steps` 要的那几个键。
+  - `ladder.orders_passed(session, ctx, test) -> bool`。
+  - `ad_test_plans.build_ladder_plan(ideas_row, ads, items, stage, answers, conditions, rules, *, unit_cost, element=None) -> TestPlan`。
+  - `ladder_rounds.quote(session, ctx, test, answers) -> dict`、`start(session, ctx, test, revision, body) -> MarketingProjectRecord`、`raise_cap(session, ctx, test, revision, body) -> MarketingProjectRecord`、`end(session, ctx, test, revision, body) -> MarketingProjectRecord`。
+  - 合同：`MarketingLadderRoundAnswers`、`MarketingLadderRoundSubject`、`MarketingLadderRoundQuote`、`StartMarketingLadderRound`、`RaiseMarketingTestCap`、`EndMarketingLadder`。
+  - 接口：
+    - `get_marketing_ladder_round_quote`：`GET /marketing/tests/{test_id}/ladder/round-quote`；
+    - `start_marketing_ladder_round`：`POST /marketing/tests/{test_id}/ladder/rounds`（幂等，If-Match 测试的修订号，201，回应 `MarketingLadder`）；
+    - `raise_marketing_test_cap`：`POST /marketing/tests/{test_id}/cap`（幂等，If-Match，回应 `MarketingLadderCap`）；
+    - `end_marketing_ladder`：`POST /marketing/tests/{test_id}/ladder/end`（幂等，If-Match，回应 `MarketingLadder`）；
+    - 网页：`gateway.getMarketingLadderRoundQuote`、`startMarketingLadderRound`、`raiseMarketingTestCap`、`endMarketingLadder`。
+
+**这一块定下的：**
+- **代码放在哪。** 开轮、提高上限、先到这里放在新模块 `ladder_rounds.py`，它在模块顶上 import `ad_test_plans`、`ad_tests`、`ideas`、`ideas_qc`、`ladder`、`workflow`。`ladder.py` 仍只放规则和读模型，照 L4 在函数里面才 import `workflow` 等模块。`workflow.close`、`workflow.freeze` 在函数里面 import `ladder`。
+- **下一轮问什么。** 只问 `kind`、这一轮的预算、天数（至少 7 天）、开始日期（默认明天）；`kind == "elements"` 时还问换哪种元素（`"scene" | "person" | "headline"`）。其余都照第 1 轮冻结的方案和轮次：受众、落地页、优惠、版位、币种、广告账户时区。目标每单成本取 `ladder_json["target_cost"]`，判法照 `ladder.round_rules`（E5）。
+- **能不能开**（报价的 `unavailable_reason`，按这个顺序取第一个）：
+  1. `ladder_ended`：最近一轮已经关了（测试结束了）。
+  2. `round_not_evaluated`：最近一轮没有当前的、成熟的评估（没评估、没成熟、或评估之后又传了报表）。
+  3. `step_not_available`：`kind` 不在 `next_steps` 里。例如没有赢家时比讲法、比讲法之后换新主张、比主张之后比元素。
+  4. `ideas_not_ready`：来源的广告想法不在了或没准备好。
+  5. `no_new_claims`：换新主张重测，但没有一个“还没进过这个测试任何一轮”、有通过图的主张。
+  6. `ads_not_passed`：要带进这一轮的图有的已经不是通过（前两名再比一轮、比元素的原样），在 `not_passed` 里列出。
+  7. `ads_not_exportable`（Review Focus 3）：在 `not_exportable` 里逐张列出和原因，页面指向“下载前核对”。不悄悄去掉。
+  8. `ladder_groups_too_few`：不到 2 组。
+  9. `passed_ads_execution_mixed`：图里有和这个测试不同的投放方式（示例和真实）。
+  10. `start_date_past`：真实投放的开始日期早于今天。
+  11. `ladder_rounds_used_up`：已用的轮数到了上限。
+  12. `ladder_budget_short`（Review Focus 5）：这一轮的预算超过剩下的总预算。报价里有 `cap`，页面写出“还剩多少、这一轮要多少”。
+  13. `plan_invalid`（`plan_error` 写出代码）、`checks_unavailable`。
+- **每种下一轮的组**（E6 细化，图都按“现在通过质检”取，`ideas_qc.passed_ads`）：
+  - **比讲法**（`match_expressions`）：最近一轮（比主张）赢的那组，取它第一个组合的 `angle_id`；这个主张下每种有通过图的讲法一组，组里是这种讲法全部通过的图（`subjects(doc, ads, "expressions")`）。
+  - **比元素**（`optimize_elements`）：
+    - **原样**一组：最近一次“有赢家”的比讲法轮里，赢的那组冻结时的图（这一轮复用记录里、组合在这组 `combination_ids` 里的图），一张不多一张不少。
+    - **每个版本**一组：通过的图里，组合和原样同一个主张、同一种讲法，不是原样的组合，并且 `elements` 里有选定的这个元素。一个组合一组。
+    - 第二次比元素（换一种元素）时，原样还是比讲法赢的那组的图。
+  - **前两名再比一轮**：阶段和最近一轮相同。组是最近一轮 `top_two` 那两组：名字、组合照冻结方案，图是那一轮冻结时这两组的图。
+  - **换新主张重测**（`screen_angles`）：
+    - 新主张：有通过图、并且没进过这个测试任何一轮比主张的主张；
+    - 加上最近一轮 `top_two` 那两组的主张；
+    - 每个主张一组，组里是它全部通过的图。
+  - 主张或组合已经从广告想法里删掉的图，导出状态是“需要重出”，由 `ads_not_exportable` 列出；分组和组名只用还在广告想法里的主张、讲法和组合。
+- **估钱**（E12）：
+  - 比主张、比讲法的轮次每组要 `MIN_ADDS_TO_CART` 次加购，订单轮每组要 `ORDERS_PER_GROUP` 单。
+  - 每次加购的估计成本：
+    - 比讲法：取最近一轮赢的那组的花费 ÷ 加购；
+    - 前两名再比、换新主张：取最近一轮全部组的花费之和 ÷ 加购之和；
+    - 最近一轮不是加购轮，或加购是 0：用目标每单成本 ÷ `ADDS_PER_ORDER`。
+  - 订单轮用目标每单成本。
+  - 报价写出 `estimated_cost` 和它从哪来（`estimate_source`：`"last_round"` 或 `"target"`）。
+- **上限**（E9）：
+  - 新表 `marketing_test_cap_changes`，只追加。每次提高一条：`from_media_budget`、`media_budget`、`from_max_small_rounds`、`max_small_rounds`、`note`、`actor_id`、`created_at`。
+  - `ladder.limits` 取最新一条；没有记录时取第 1 轮快照方案的 `media_budget`、`rules.max_small_rounds`。
+  - `ladder.cap`、下一轮的报价、`workflow.freeze`（只对梯子测试）都读 `limits`。`plan_first` 和第 2 步的测试照旧读第 1 轮。
+  - 下一轮方案里的 `media_budget`、`rules.max_small_rounds` 写当时的上限。
+  - 提高上限：两个数都不能比现在低（`cap_lowered`），至少一个要提高（`cap_not_raised`），总预算不能低于已经花掉的（`cap_below_spent`，参数是已花的钱）；测试结束了不能提（`ladder_ended`）。冻结的快照不改写。
+- **开下一轮的一个事务**（E8）：
+  1. 锁工作区和测试；测试的修订号要等于 If-Match（`stale_marketing_revision`）。
+  2. 重算报价；hash 和图要和请求一致（`ladder_round_quote_changed`）；报价不可用时，按它的原因拒绝。
+  3. 图在共享的审核链上被判为不通过：`passed_ad_review_rejected`。
+  4. 用内部原因 `"next_round"` 关上最近一轮：先 `workflow.mutate` 加这一轮的修订号，再 `workflow.close`。`CloseRound` 不加这个值，公开的结束接口照旧收不到它；回应里的 `RoundClose.reason` 加上它，否则读这一轮会过不了回应校验。
+  5. 测试的 `plan_json` 换成新方案，修订号加 1，`service.checkpoint(..., "confirm_plan")`。
+  6. `workflow.freeze` 冻结新的一轮。
+  7. 挂进图片，受理“一起看”的检查。
+  8. 审计事件 `marketing.ladder_round_started`。
+
+  同一个幂等键重放返回同一个结果。另一个标签页带旧修订号再点，得到 `stale_marketing_revision`（Review Focus 4）。
+- **先到这里**（E10）：
+  - 关上最近一轮。有广告包时，先评估这一轮，让它最新的数字算进去。
+  - 原因：`execution_mode == "byok"` 且 `ladder.orders_passed` 为真时是 `asset_only`，否则是 `user_stopped`。
+  - `orders_passed` 看这个测试每一轮比元素的最近一次成熟评估（和 L4 的 `standing` 读同一个结果），有一组 `business_status == "passes"` 就是真。单张广告达标、组没达标不算。
+  - `workflow.close` 对梯子测试的 `asset_only` 也按这一条判，`plan_first` 和第 2 步的测试照旧按单张广告。不写 `completed`、不写 `confirmed_combinations`。
+  - 修订号加 1；审计事件 `marketing.ladder_ended`。
+- **关上的那一轮写的话**（`close_json["note"]`），按方案的策略语言：
+  - 开下一轮：`"Closed to start round {n}."` / `"开第 {n} 轮时关上这一轮。"`；
+  - 先到这里，用户没写时：`"Stopped here."` / `"先到这里。"`。
+- **新错误代码**（两套文案都加 `error-<code>`）：`ladder_ended`、`round_not_evaluated`、`step_not_available`、`no_new_claims`、`ads_not_passed`、`ladder_groups_too_few`、`ladder_budget_short`、`ladder_rounds_used_up`、`ladder_round_quote_changed`、`cap_not_raised`、`cap_lowered`、`cap_below_spent`。写本文时这些代码都没用过。
+- **Review Focus：** 3 在 Task 5.5、5.6；4 在 Task 5.6；5 在 Task 5.5、5.7。
+
+### Task 5.1：报价和开始共用的几处（只整理，行为不变）
+
+L3 的 `ladder.quoted` 重复了 `ad_tests._quoted` 约 40 行，还调用了私有的 `ad_tests._delivery`（L3 终审 #4）。下一轮的报价是第三处，先把共同的部分拿出来。
+
+**Files:** 改 `app/marketing/ad_tests.py`、`app/marketing/ladder.py`。
+**Interfaces:** 产出（Task 5.5、5.6 用）：
+- 改名：`ad_tests.delivery`（原 `_delivery`）、`ad_tests.attach_ads`（原 `_attach_kept`）、`ad_tests.admit_checks`（原 `_admit_checks`）、`ad_tests.refuse`（原 `_refuse`）。
+- 新函数：
+  - `ad_tests.not_exportable(session, ctx, ideas_row, pairs, ads) -> list[dict]`：不能导出的图和原因，就是现在两处的 `refused`；
+  - `ad_tests.one_mode(ads) -> tuple[str | None, bool]`：唯一的投放方式，以及是否混了两种；
+  - `ad_tests.written(build, freeze_of) -> tuple[TestPlan | None, FreezeRound | None, str | None, str | None]`：调 `build()` 写方案、`check_plan`、再 `freeze_of(plan)`；返回方案、冻结、`"plan_invalid"` 或 None、`plan_error`。`ValidationError` 和 `MarketingError` 的处理照现在两处。
+
+- [ ] **Step 1: 确认现有测试是绿的**
+
+  Run: `python -m pytest tests/test_marketing_test_quote.py tests/test_marketing_test_start.py tests/test_marketing_ladder_start.py tests/test_marketing_test_package.py -q`
+  Expected: PASS（记下通过的条数）
+
+- [ ] **Step 2: 改名，抽出三个函数，两处报价改用它们**
+
+  - `ad_tests._quoted` 和 `ladder.quoted` 都改用 `delivery`、`not_exportable`、`one_mode`、`written`。
+  - `_start` 改用 `attach_ads`、`admit_checks`、`refuse`。
+  - 报价的字段、hash 的输入和顺序、拒绝的代码和文字都不变。
+
+- [ ] **Step 3: 跑同样的测试**
+
+  Run: 同 Step 1，再加 `python -c "import app.marketing.ad_test_schedule"`
+  Expected: PASS，条数和 Step 1 一样；测试文件一行没改
+
+- [ ] **Step 4: 提交**
+
+  ```bash
+  git add app/marketing/ad_tests.py app/marketing/ladder.py
+  git commit -m "一层一层往下测：报价和开始共用的几处改成公开函数"
+  ```
+
+### Task 5.2：梯子测试的每一轮都查 Meta 的归因设置
+
+L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都要在 Meta 里换一次归因设置，所以梯子测试的每一轮都查：订单轮（比元素，“点击后 7 天、浏览后 1 天”），以及不记录加购、按点击率判的轮次（“点击后 1 天”）。`plan_first` 和第 2 步的测试不读这一列，行为不变。
+
+**Files:** 改 `app/marketing/metrics.py`；测试 `tests/test_marketing_adds_to_cart.py`。
+**Interfaces:** 用 `ladder.is_ladder`。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_adds_to_cart.py` 新类 `LadderAttributionSettingTests(LadderRoundFixtures)`，从 `tests.test_marketing_ladder_start` import）
+  - `test_an_orders_round_of_a_ladder_names_a_one_day_click_export`：
+    - 一轮订单轮（`bound_test()` 的测试）`make_ladder` 之后，预检一份 Attribution setting 列写 `1-day click` 的报表；
+    - 报出 `row_attribution_mismatch`，参数 `expected == "7-day click or 1-day view"`、`found == "1-day click"`。
+  - `test_a_ctr_round_of_a_ladder_names_a_seven_day_export`：
+    - 一轮点击率轮（`adds_round()` 后把快照的 `business_metric` 改成 `"ctr"`、`attribution_window` 保持 `"1d_click"`）`make_ladder`；
+    - 写 `7-day click or 1-day view` 的报表报出同一个问题，`expected == "1-day click"`。
+  - `test_a_round_not_in_a_ladder_does_not_read_the_setting`：同一份 `1-day click` 的报表，没有 `make_ladder` 的订单轮，没有 `row_attribution_mismatch`。
+
+- [ ] **Step 2: 跑测试，确认前两条失败**
+
+  Run: `python -m pytest tests/test_marketing_adds_to_cart.py -k LadderAttributionSetting -v`
+  Expected: 前两条 FAIL（没有报出 `row_attribution_mismatch`），第三条 PASS
+
+- [ ] **Step 3: `metrics.preview` 读梯子测试的归因设置**
+  - 查不查归因设置列，从“这一轮是加购轮”改成“这一轮属于梯子测试”。项目用 `session.get(MarketingProjectRecord, row.project_id)`，照 `workflow.full_report_round`。
+  - 加购列仍只在加购轮读、只在加购轮必填。
+
+- [ ] **Step 4: 跑测试**
+
+  Run: `python -m pytest tests/test_marketing_adds_to_cart.py tests/test_marketing_metrics.py tests/test_marketing_test_reports.py -q`
+  Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app/marketing/metrics.py tests/test_marketing_adds_to_cart.py
+  git commit -m "一层一层往下测：梯子测试的每一轮都查报表的归因设置"
+  ```
+
+### Task 5.3：上限记录（表、迁移、冻结时读最新上限）
+
+**Files:**
+- 改 `app/marketing/models.py`（`MarketingTestCapChangeRecord`）、`app/marketing/ladder.py`（`limits`；`cap` 改用它）、`app/marketing/workflow.py`（`freeze`）。
+- 新迁移 `migrations/versions/zzz320a1b2c3_marketing_test_cap_changes.py`（`down_revision = "zzy318a1b2c3"`；开工前确认 head）。
+- 改 `deploy/postgres/domain-tenant-roles.sql`、`tests/test_postgres_rls.py`。
+- 测试 `tests/test_marketing_ladder_cap.py`（新建）。
+
+**Interfaces:** 产出 `MarketingTestCapChangeRecord`、`ladder.limits(session, ctx, test, rounds) -> tuple[Decimal, int]`。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ladder_cap.py`，`class LadderLimitTests(LadderReadFixtures)`，用 `evaluated_ladder` 或 `adds_round` + `make_ladder` 得到一个梯子测试；上限记录在测试里直接写进表）
+  - `test_without_a_change_the_cap_is_the_first_rounds_plan`：`ladder(test_id)["cap"]` 的 `media_budget`、`max_small_rounds` 是第 1 轮方案的数。
+  - `test_the_latest_change_is_the_cap`：写两条记录（300 → 500、3 轮 → 4 轮，再 500 → 800），`cap["media_budget"] == "800.00"`、`cap["max_small_rounds"] == 4`、`remaining_rounds` 跟着变。
+  - `test_freezing_a_ladder_round_reads_the_latest_cap`：
+    - 在一个 session 里：梯子测试的第 1 轮关上，`plan_json` 写一版 `small_round_budget` 超过“第 1 轮方案的总预算 − 已花”的方案，修订号加 1；
+    - 没有记录时 `workflow.freeze` 抛 `big_round_budget`；写一条足够的记录后冻结成功，`ordinal == 2`。
+  - `test_a_test_that_is_not_a_ladder_ignores_cap_changes`：同样的做法用不是梯子的测试，写了记录也照旧抛 `big_round_budget`。
+  - 迁移：`tests/test_postgres_rls.py` 照 `AD_QC_MARKS` 登记新表（`NEW_WORKSPACE_OWNED`）；迁移的 downgrade 有记录时拒绝，照 L1。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder_cap.py -v`
+  Expected: FAIL，收集时 `ImportError: cannot import name 'MarketingTestCapChangeRecord'`
+
+- [ ] **Step 3: 表、迁移、`limits`、`cap`、`freeze`**
+  - 表 `marketing_test_cap_changes`，照 L1 的 `marketing_ad_qc_marks`：
+    - 列：`id`、`workspace_id`、`project_id`（工作区复合外键到 `marketing_projects`，`RESTRICT`）、`from_media_budget`、`media_budget`（`Numeric(14, 2)`）、`from_max_small_rounds`、`max_small_rounds`（整数）、`note`（`Text`，默认空）、`actor_id`、`created_at`；
+    - 索引 `ix_marketing_test_cap_changes_project (workspace_id, project_id, created_at)`；
+    - 检查约束 `raised`：两个数都不低于原来的，并且至少一个更高；
+    - RLS 强制、`tenant_isolation`；API 角色 `SELECT, INSERT`，Worker 和只读角色 `SELECT`；同步改 `domain-tenant-roles.sql`。
+  - `ladder.limits`：取这个测试最新一条记录（`created_at`、`id` 倒序）；没有时取最早一轮快照方案的数。
+  - `ladder.cap` 改用 `limits`，字段不变。
+  - `workflow.freeze`：项目是梯子测试时，总预算和轮数上限来自 `ladder.limits`；币种仍和第 1 轮比；错误代码不变。
+
+- [ ] **Step 4: 跑测试**
+
+  Run: `python -m pytest tests/test_marketing_ladder_cap.py tests/test_marketing_ladder_read.py tests/test_marketing_workflow.py tests/test_postgres_rls.py -q`
+  Expected: PASS（PostgreSQL 的用例在本地跳过，CI 里跑）
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app/marketing migrations deploy tests/test_marketing_ladder_cap.py tests/test_postgres_rls.py
+  git commit -m "一层一层往下测：上限记录，梯子测试冻结时按最新的上限"
+  ```
+
+### Task 5.4：下一轮的方案模板
+
+**Files:** 改 `app/marketing/ad_test_plans.py`；测试 `tests/test_marketing_ladder.py`。
+**Interfaces:**
+- 产出 `ad_test_plans.build_ladder_plan(ideas_row, ads, items, stage, answers, conditions, rules, *, unit_cost: Decimal, element: str | None = None) -> TestPlan`：
+  - `items` 是组，形状同 `subjects()` 的结果（`title`、`angle_id`、`expression_id`、`combination_ids`、`asset_version_ids`）；
+  - `answers` 有 `round_budget`、`duration_days`、`target_cost`；
+  - `unit_cost` 是估计的每次加购成本或每单成本，用来写钱不够的那句话。
+- `build_claims_round_plan` 改成调用它（`stage="screen_angles"`、`unit_cost = target_cost / ADDS_PER_ORDER`），写出的方案不变。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ladder.py` 新类 `LadderPlanTests(unittest.TestCase)`，用这个文件已有的广告想法文档造 `ideas_row`）
+  - `test_the_claims_round_plan_is_unchanged`：`build_claims_round_plan(...)` 和 `build_ladder_plan(..., "screen_angles", unit_cost=target_cost / ADDS_PER_ORDER)` 的 `model_dump()` 相同；L3 现有的方案测试一条不改照样通过。
+  - `test_a_ways_of_telling_round`：两种讲法、每种 2 张：
+    - `stage == "match_expressions"`、`comparison_kind == "whole_combinations"`、`conclusion_scope == "combination"`、`executions_per_combination == 1`；
+    - `rules.business_metric == "cost_per_add_to_cart"`，问题是 `'主张“{claim}”的这 2 种讲法里，哪种的每次加购成本最低？'`；
+    - 组名是讲法的名字，组的说明是 `"用这种讲法讲这个主张、通过质检的广告。"`。
+  - `test_a_way_of_telling_with_one_image_is_a_stated_limit`：一种讲法只有 1 张图时，`limitations` 里有 `'讲法“{name}”只有一张通过质检的图，结果可能只是这一张图的原因，不一定是讲法的原因。'`。
+  - `test_an_elements_round_changes_one_element`：原样 1 组加 2 个场景版本：
+    - `stage == "optimize_elements"`、`comparison_kind == "specific_factor"`、`conclusion_scope == "specific_factor"`；
+    - `changed == ["场景（背景）"]`；`rules.business_metric == "cpa"`、`threshold == target_cost`；
+    - 组名 `["原样", "场景（背景）：车道", "场景（背景）：车库"]`；
+    - `limitations` 里有 `"结论只说明换场景（背景）对这几张广告的作用。"`。
+  - `test_a_headline_round_lets_the_copy_follow`：换标题时 `allowed_changes == ["给 Meta 的标题跟着图上的标题变"]`；换场景、人物时为空。
+  - `test_a_short_budget_names_the_unit_and_the_subject`：比讲法、预算不够时，限制里有“每种讲法约能带来 N 次加购”；比元素不够时用第 2 步的句子，主语是“版本”。
+  - 英文的同样各断言一条（`strategy_language == "en-US"` 的文档）。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py -k LadderPlan -v`
+  Expected: FAIL，`AttributeError: module 'app.marketing.ad_test_plans' has no attribute 'build_ladder_plan'`
+
+- [ ] **Step 3: `LADDER_TEXT` 加两节，`_write_plan` 接受阶段的写法，写 `build_ladder_plan`**
+
+  - `LADDER_TEXT[lang]["expressions"]`：比讲法的文字，键 `question`、`evidence`（都按 `cost_per_add_to_cart` / `ctr`）、`tier`、`group`、`one_image`。英文：
+    - question：`'Which of these {n} ways of telling "{claim}" gets adds to cart at the lowest cost?'`；`'Which of these {n} ways of telling "{claim}" gets the highest link click-through rate?'`
+    - evidence：照比主张的两句，把 “each claim” 换成 “each way of telling”。
+    - tier：照比主张的两句，把 “per claim” 换成 “per way of telling”。
+    - group：`"The passed ads that tell the claim this way."`
+    - one_image：`'The way of telling "{expression}" has one passed image only; a result may come from that image rather than the way of telling.'`
+  - 中文：
+    - question：`'主张“{claim}”的这 {n} 种讲法里，哪种的每次加购成本最低？'`；`'主张“{claim}”的这 {n} 种讲法里，哪种的链接点击率最高？'`
+    - evidence、tier：照比主张的句子，“每个主张”换成“每种讲法”。
+    - group：`"用这种讲法讲这个主张、通过质检的广告。"`
+    - one_image：`'讲法“{expression}”只有一张通过质检的图，结果可能只是这一张图的原因，不一定是讲法的原因。'`
+  - `LADDER_TEXT[lang]["elements"]`：
+    - `element`：英文 `{"scene": "Scene (background)", "person": "Person", "headline": "Headline"}`；中文 `{"scene": "场景（背景）", "person": "人物", "headline": "标题"}`。
+    - `question`：英文 `'Of these {n} versions of "{expression}" that differ only in the {element}, which brings orders at a cost per order of {target} {currency} or less?'`；中文 `'讲法“{expression}”只换{element}的这 {n} 个版本里，哪个能以每单不高于 {target} {currency} 的成本带来订单？'`。
+    - `original`：`"Original"` / `"原样"`。`version`：`"{element}: {value}"` / `"{element}：{value}"`。
+    - `group`：原样 `"The images of the way of telling that won, unchanged."` / `"上一轮赢的那种讲法的图，原样不动。"`；版本 `"The same ads with only the {element} changed."` / `"同样的广告，只换了{element}。"`。
+    - `held`：`"The claim and the way of telling"` / `"主张和讲法"`。
+    - `allowed_headline`：`"The headline given to Meta follows the headline on the image"` / `"给 Meta 的标题跟着图上的标题变"`。
+    - `scope`：`"The result says what changing the {element} did for these ads only."` / `"结论只说明换{element}对这几张广告的作用。"`。
+    - `baseline`：`"The original is the baseline; each group is also judged against the cost per order."` / `"原样是基准；每组也按每单成本判断。"`。
+    - 目标、证据、钱不够、日程照第 2 步的 `TEXT`，主语是 `"version"` / `"版本"`。
+  - `_write_plan` 接受关键字参数，覆盖 `stage`、`comparison_kind`、`conclusion_scope`、`changed`、`allowed_changes` 和多出来的保持条件、限制。默认值就是现在的写法，第 2 步和比主张的方案不变。
+  - `build_ladder_plan`：
+    - `screen_angles` 走比主张的写法；
+    - `match_expressions` 用 `"expressions"` 一节，限制加上每种只有一张图的讲法；
+    - `optimize_elements` 用 `"elements"` 一节，`changed` 只有选定的元素，原样组排第一。
+    - 每一轮 `executions_per_combination = 1`（待确认 1）。
+
+- [ ] **Step 4: 跑测试**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py tests/test_marketing_ladder_start.py tests/test_marketing_test_quote.py -q`
+  Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app/marketing/ad_test_plans.py tests/test_marketing_ladder.py
+  git commit -m "一层一层往下测：比讲法、比元素、再比一轮和新主张的方案模板"
+  ```
+
+### Task 5.5：下一轮的报价（`get_marketing_ladder_round_quote`）
+
+**Files:**
+- Create：`app/marketing/ladder_rounds.py`。
+- 改：`app/marketing/ladder.py`（`latest`、`round_quote_hash`、`outcomes` 的 `top_two`）、`app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`、策略文件、`gateway.ts`、两个网关测试、两套文案；重新生成。
+- 测试：`tests/test_marketing_ladder.py`（`top_two`）、`tests/test_marketing_ladder_rounds.py`（新建）。
+
+**Interfaces:**
+- 产出：
+  - `ladder.latest(session, ctx, test) -> SimpleNamespace(rows, row, evaluation, read, current, view)`：`view = {"state", "result", "current", "compares", "top_two"}`，`next_steps(view)` 直接可用；不算改过的图和质检列表。
+  - `ladder.round_quote_hash(...) -> str`，版本字符串 `"marketing-ladder-round-quote-v1"`。
+  - `ladder_rounds.quote(session, ctx, test, answers) -> dict`、`ladder_rounds.quoted(session, ctx, test, answers) -> tuple[dict, SimpleNamespace]`（`made` 有 `ideas_row`、`pairs`、`kept`、`plan`、`freeze`、`latest`）。
+  - 合同：
+    - `MarketingLadderRoundAnswers`：`kind: Literal["expressions", "elements", "rerun_top_two", "new_claims"]`、`round_budget`（同 `MarketingLadderAnswers`）、`duration_days: int = Field(ge=7, le=90)`、`start_date: date | None = None`、`element: Literal["scene", "person", "headline"] | None = None`。`kind == "elements"` 时必须有 `element`，否则不能有（`model_validator`，422）。
+    - `MarketingLadderRoundSubject`：`title`、`angle_id`、`expression_id: str | None`、`combination_ids`、`asset_version_ids`、`budget`、`expected: int`（加购轮、点击率轮是加购次数，订单轮是订单数）。
+    - `MarketingLadderRoundQuote`：
+      - `available`、`unavailable_reason`（“能不能开”的 14 个值之一，或 None）、`plan_error`；
+      - `not_exportable: list[MarketingTestRefusedAd]`、`not_passed: list[str]`；
+      - `test_revision`、`ideas_revision`、`ordinal`（这一轮是第几轮）、`kind`、`element`、`compares`、`metric`、`attribution_window`、`attribution_lag_days`、`execution_mode`；
+      - `question`、`limitations`、`subjects`；
+      - `target_cost`、`round_budget`、`currency`、`duration_days`、`min_adds_to_cart: int | None`、`min_purchases: int | None`；
+      - `estimated_cost`、`estimate_source: Literal["last_round", "target"]`、`tier`、`needed_budget`、`suggested_subjects`；
+      - `cap: MarketingLadderCap`（开这一轮之前的）；
+      - `start_date`、`end_date`、`conclusion_date`、`account_timezone`、`checks: MarketingTestChecks`、`quote_hash`。
+  - 接口 `get_marketing_ladder_round_quote`、`gateway.getMarketingLadderRoundQuote({workspaceSlug, testId, answers})`。
+
+- [ ] **Step 1: `top_two` 的失败测试**（`tests/test_marketing_ladder.py` 的 `LadderOutcomeTests`）
+  - `test_groups_short_of_data_rank_after_estimated_ones_by_their_raw_numbers`：加购轮，a 有点估计 2.0；b 没凑够、花费 100 加购 10；c 没凑够、花费 100 加购 5；d 没凑够、加购 0：`top_two == ["a", "b"]`。
+  - `test_a_round_where_every_group_is_short_still_has_a_top_two`：b、c、d 同上，没有 a：`top_two == ["b", "c"]`，`next_steps` 给 `rerun_top_two`。
+  - 点击率轮的一条：没凑够的组按点击 ÷ 展示从高到低排。
+  - 已有的 `test_a_lost_group_never_makes_the_top_two` 照旧通过。
+
+- [ ] **Step 2: 报价的失败测试**（`tests/test_marketing_ladder_rounds.py`）
+
+  夹具 `class NextRoundFixtures(LadderReading, LadderFixtures)`：
+  - `claims_round(adds_by_claim: dict[str, str], *, mode="mock") -> tuple[dict, dict]`：
+    - 通过 `c1_1`、`c1_2`（主张 `a1` 的两种讲法）和 `c2_1`、`c2_2`（`a2`），开梯子：开始日期 2025-01-01，7 天；
+    - 回答检查、生成广告包；每个广告包条目绑一个 Meta 广告；
+    - 传 7 天报表，`adds_by_claim` 里写的主张每个 Meta 广告每天那么多次加购，其余每天 4 次；
+    - 评估；返回 `(test, project)`。
+    - 照 `ScheduleFixtures`、`PackageCommands`、`AddsToCartRoundFixtures.adds_report` 组合。
+  - `round_quote(test_id, expect=200, **answers) -> dict`：默认 `kind="expressions"`、`round_budget="200"`、`duration_days=7`、`start_date="2025-02-01"`；
+  - `add_version(project, base, element, value) -> str`：在广告想法里加一个组合（复制 `base`，新编号，`elements = {element: value}`），给它一张图并标为通过；返回组合编号。
+
+  测试（每条都断言回应能过 `MarketingLadderRoundQuote.model_validate`）：
+  - `test_after_a_claim_wins_its_ways_of_telling_are_quoted`：`claims_round({"a1": "20"})`：
+    - 比讲法可用，`compares == "expressions"`、`metric == "cost_per_add_to_cart"`、`attribution_window == "1d_click"`、`ordinal == 2`；
+    - 两组是 `c1_1`、`c1_2` 的讲法，每组 1 张图，`limitations` 有两句“只有一张通过质检的图”；
+    - `estimate_source == "last_round"`，`estimated_cost` 是 a1 那组的花费 ÷ 加购。
+  - `test_without_a_winner_the_ways_of_telling_are_not_available`：`claims_round({})`（加购一样多）：比讲法 `step_not_available`；前两名再比一轮可用，两组的图就是第 1 轮那两组的图；比元素 `step_not_available`。
+  - `test_new_claims_bring_the_top_two_and_the_claims_never_tested`：
+    - `claims_round({})` 之后再通过 `c3_1`：换新主张重测可用，三组 `a1`、`a2`、`a3`；
+    - 不通过 `c3_1` 时：`no_new_claims`。
+  - `test_a_lost_claim_is_not_carried_into_new_claims`：三个主张的第 1 轮里 a3 输了：换新主张重测的组里没有 a3（用 `outcomes` 的单元测试覆盖排序，这一条只看组）。
+  - `test_an_ad_of_the_winning_claim_that_may_not_be_exported_is_named`（Review Focus 3）：
+    - `claims_round({"a1": "20"})` 之后，让 `c1_2` 的图不能导出（核对时改了它引用的事实，照 `tests/test_marketing_test_start.py` 的 `test_ads_that_may_not_be_exported_are_refused_and_named`）；
+    - `unavailable_reason == "ads_not_exportable"`，`not_exportable` 只有这一张，带 `status`、`reasons`；`subjects` 照样列出两组，没有悄悄少一张。
+  - `test_a_round_over_the_remaining_budget_says_how_much_is_left`（Review Focus 5）：
+    - 开梯子时给一个小的总预算（`media_budget` 回答）；报表花掉一些以后，读 `ladder(test_id)["cap"]` 的 `remaining_budget`，记为 R；
+    - `round_budget` 比 R 多一分：`ladder_budget_short`，报价的 `cap["remaining_budget"] == R`、`round_budget` 是请求的数；
+    - `round_budget` 等于 R：可用。
+  - `test_rounds_used_up_are_refused_before_the_budget`：`max_small_rounds=1` 的梯子：`ladder_rounds_used_up`。
+  - 比元素的报价要先有一轮评估过的比讲法，测试放在 Task 5.6（那时才能开第 2 轮）；这一步的代码照样写全。
+  - `test_the_round_must_be_evaluated_and_current`：
+    - 刚开的梯子（没评估）：`round_not_evaluated`；
+    - 评估之后又传一份报表：`round_not_evaluated`。
+  - `test_an_ended_ladder_has_no_next_round`：最近一轮关了：`ladder_ended`。
+  - `test_quoting_writes_nothing`：照 L3 的同名测试，数轮次、方案修订、复用、检查、预留。
+  - `test_the_hash_covers_the_test_the_ideas_the_ads_and_the_answers`：改预算、改天数、改 `kind`、多通过一张图、测试的修订号变了，hash 都变。
+  - `NextRoundQuoteAccessTests`：
+    - 另一个工作区读这个测试的报价，和 `new_id("mp")` 的 `(status, code, detail)` 一样，都是 `(404, "marketing_test_not_found")`；
+    - 本工作区不是梯子的测试：`(404, "marketing_ladder_not_found")`。
+  - `kind="elements"` 不带 `element`，或者别的 `kind` 带了 `element`：422。
+
+- [ ] **Step 3: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder.py -k top_two -v` 和 `python -m pytest tests/test_marketing_ladder_rounds.py -v`
+  Expected: `top_two` 两条 FAIL；接口的测试收集时 `ImportError: cannot import name 'MarketingLadderRoundQuote'`
+
+- [ ] **Step 4: `top_two`、`latest`、报价和接口**
+  - `ladder.outcomes`：`top_two` 照待确认 2。
+  - `ladder.latest`：最新一轮、`evaluated`、`evaluation_current`。
+  - `ladder_rounds.quoted`：
+    - 照“能不能开”的顺序；
+    - 组照“每种下一轮的组”；
+    - 估钱照“估钱”；
+    - 方案用 `build_ladder_plan`；
+    - 冻结用 `FreezeRound`：日期由 `ad_test_plans.schedule`，时区取第 1 轮，投放方式取最近一轮，判法照 `round_rules`；
+    - 检查用 `ad_tests.checks_quote`。
+  - hash 覆盖：
+    - 测试的修订号、广告想法的修订号；
+    - 每张图和它的出图意图；
+    - 回答、解析后的条件（含开始日期和时区）；
+    - 检查的最高费用、协议、方案；
+    - 当时的上限（`media_budget`、`max_small_rounds`、已花的钱）。
+  - 路由 `@router.get("/{test_id}/ladder/round-quote", operation_id="get_marketing_ladder_round_quote", response_model=MarketingLadderRoundQuote)`：
+    - 先 `ad_tests.get_test`，不是梯子的测试 `marketing_ladder_not_found`（照 `ladder_dict`）；
+    - 不带 ETag。
+  - 新错误代码在这一步只出现在 `unavailable_reason` 里；文案键照“新错误代码”一次加全，Task 5.6–5.8 用到。
+  - 六步：
+    1. 策略文件照 `get_marketing_ladder_quote`，`maxResponseBytes` 65536；
+    2. `gateway.ts` 照 `getMarketingLadderQuote`；
+    3. 计数 287 → 288，注释 ``// 287 -> 288: quote of a ladder test's next round `get_marketing_ladder_round_quote` (#320).``；
+    4. `gateway.spec.ts` 一条：GET `/api/domain/v1/w/acme/marketing/tests/mp_test/ladder/round-quote?kind=expressions&...`。
+
+- [ ] **Step 5: 跑测试和整体检查**
+
+  Run:
+  1. `python -m pytest tests/test_marketing_ladder.py tests/test_marketing_ladder_rounds.py tests/test_marketing_ladder_read.py tests/test_marketing_ladder_start.py -q`
+  2. `cd web && npm test -- __tests__/domain-client`
+  3. `make verify`、`make web-verify`
+
+  Expected: PASS；退出码 0
+
+- [ ] **Step 6: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_ladder.py tests/test_marketing_ladder_rounds.py
+  git commit -m "一层一层往下测：下一轮的报价（比讲法、比元素、再比一轮、换新主张）"
+  ```
+
+### Task 5.6：开下一轮（`start_marketing_ladder_round`）
+
+**Files:** 改 `app/marketing/ladder_rounds.py`、`app/marketing/ladder.py`（`NEXT_ROUND`）、`app/marketing/workflow_contracts.py`（`RoundClose`）、`ad_tests_api.py`、`ad_tests_contracts.py`、策略文件、`gateway.ts`、两个网关测试；重新生成。测试 `tests/test_marketing_ladder_rounds.py`。
+**Interfaces:**
+- 用 Task 5.5 的 `quoted`，Task 5.1 的 `attach_ads`、`admit_checks`。
+- 产出：
+  - `ladder.NEXT_ROUND = "next_round"`；
+  - `ladder_rounds.start(session, ctx, test, revision, body) -> MarketingProjectRecord`；
+  - 合同 `StartMarketingLadderRound`：`answers: MarketingLadderRoundAnswers`、`quote_hash`、`asset_version_ids`（同 `StartMarketingLadder`）；
+  - `RoundClose.reason` 的类型是 `CloseRound` 的五个值加 `"next_round"`；`CloseRound` 不变；
+  - 接口 `start_marketing_ladder_round` 和 `gateway.startMarketingLadderRound`。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ladder_rounds.py`）
+
+  夹具加：
+  - `start_round(test_id, quote=None, expect=201, key=None, revision=None, **answers) -> dict`；
+  - `round_result(test_id, by_group: dict[str, dict]) -> dict`：照 `claims_round` 给当前这一轮回答检查、生成广告包、绑 Meta 广告、传报表、评估；`by_group` 按组名给每天的 `adds_to_cart` 或 `purchases`。
+  - `test_one_command_closes_the_round_and_opens_the_next_in_the_same_test`：`claims_round({"a1": "20"})` 之后开比讲法：
+    - 回应过 `MarketingLadder`，ETag `"2"`，没有 `Location`；
+    - 第 1 轮 `state == "closed"`、`close.reason == "next_round"`、`note == "开第 2 轮时关上这一轮。"`（读这一轮的接口回应能过校验）；
+    - 第 2 轮冻结：`stage == "match_expressions"`、`attribution_window == "1d_click"`、`protocol.attribution_lag_days == 2`；
+    - 第 2 轮方案的 `media_budget`、`max_small_rounds` 是当时的上限；
+    - 每张图一条复用记录（来源是这个广告想法），每张图一个“一起看”的检查；
+    - 测试的修订号是 2，有 `confirm_plan` 的修订记录；
+    - 审计 `marketing.ladder_round_started` 带 `previous_round_id`、`kind`；
+    - `ladder(test_id)["rounds"]` 有两轮，`current_round_id` 是第 2 轮。
+  - `test_the_new_round_gets_its_package_like_the_first`：第 2 轮回答检查、`package_test`：广告包的 `ladder` 是 `{"compares": "expressions", ..., "attribution_window": "1d_click"}`。
+  - `test_the_same_key_replays_the_same_round`（Review Focus 4）：同一个键再发一次，返回同一个结果，只有两轮。
+  - `test_another_tab_with_the_old_revision_opens_nothing`（Review Focus 4）：换一个键、带修订号 1 再发：409 `stale_marketing_revision`；还是两轮、检查和预留没有多。
+  - `test_two_clicks_at_once_open_one_round`（Review Focus 4）：照 L3 的 `test_two_starts_at_once_open_one_ladder`，两个线程、两个键、同一个修订号：一个 201、一个 409；两轮、一份检查。
+  - `test_a_changed_quote_is_refused`：报价之后又通过一张图：409 `ladder_round_quote_changed`，什么也没写。
+  - `test_each_unavailable_reason_refuses_the_start`：`ads_not_exportable`（`params.ads` 列出那张图，Review Focus 3）、`ladder_budget_short`（`params` 有 `remaining_budget`、`round_budget`，Review Focus 5）、`step_not_available`：都是 409，什么也没写。
+  - `test_an_ad_rejected_on_the_shared_review_chain_is_refused`：409 `passed_ad_review_rejected`。
+  - `test_an_elements_round_compares_the_original_with_versions_of_one_element`：
+    - 第 1 轮 a1 赢，开比讲法，第 2 轮的结果是 c1_1 那组赢（`round_result`）；
+    - `add_version(project, "c1_1", "scene", "driveway")`、`add_version(..., "garage")`，再加一个 `person` 的版本；
+    - 比元素、`element="scene"`：三组，原样的图是第 2 轮 c1_1 那组冻结时的图，两个场景版本各一组；人物版本不在里面；
+    - `metric == "cpa"`、`attribution_window == "7d_click_1d_view"`、`min_purchases == 20`、`estimate_source == "target"`。
+    - 原样那张图后来被打回：`ads_not_passed`，`not_passed` 列出它。
+  - `test_the_public_close_does_not_take_next_round`：`POST /api/v1/marketing/rounds/{round_id}/close` 带 `reason: "next_round"`：422。
+  - `StartNextRoundAccessTests`：另一个工作区开这个测试的下一轮，和不存在的编号一样 404；本工作区非梯子的测试 `marketing_ladder_not_found`；两种都什么也没写。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder_rounds.py -k "Start or start" -v`
+  Expected: FAIL，收集时 `ImportError: cannot import name 'StartMarketingLadderRound'`
+
+- [ ] **Step 3: `start`、`RoundClose`、接口**
+  - `ladder_rounds.start` 照“开下一轮的一个事务”。
+  - 报价不可用时按原因拒绝：
+    - 已有代码的（`ads_not_exportable`、`checks_unavailable`、`plan_invalid`、`ideas_not_ready`、`passed_ads_execution_mixed`、`start_date_past`）用 `ad_tests.refuse` 的同一句话；
+    - 新代码各写一句，参数：`ads_not_passed` 带 `asset_version_ids`，`ladder_budget_short` 带 `remaining_budget`、`round_budget`，`ladder_rounds_used_up` 带 `max_small_rounds`。
+  - 关上一轮用 `workflow.close(session, ctx, row, SimpleNamespace(reason=ladder.NEXT_ROUND, note=...))`。
+  - 路由照 `start_marketing_ladder`：`@router.post("/{test_id}/ladder/rounds", operation_id="start_marketing_ladder_round", response_model=MarketingLadder, status_code=201, openapi_extra={"x-marketai-idempotent": True})`。
+    - `_resource_command` 的名字 `"marketing.ladder.round"`，重放读回测试；
+    - 回应 `ladder.ladder_dict`，ETag 是测试的修订号。
+  - 六步：
+    1. 策略文件照 `start_marketing_ladder`，`maxResponseBytes` 262144；
+    2. `gateway.ts` 照 `startMarketingLadder`；
+    3. 计数 288 → 289，注释 ``// 288 -> 289: next round of a ladder test `start_marketing_ladder_round` (#320).``；
+    4. `gateway.spec.ts` 一条，带 `If-Match` 和 `Idempotency-Key`。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: 同 Task 5.5 的 Step 5，再加 `python -m pytest tests/test_marketing_test_package.py tests/test_marketing_workflow.py -q`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_ladder_rounds.py
+  git commit -m "一层一层往下测：在同一个测试里开下一轮"
+  ```
+
+### Task 5.7：提高上限（`raise_marketing_test_cap`）
+
+**Files:** 改 `app/marketing/ladder_rounds.py`、`ad_tests_api.py`、`ad_tests_contracts.py`、策略文件、`gateway.ts`、两个网关测试；重新生成。测试 `tests/test_marketing_ladder_cap.py`。
+**Interfaces:**
+- 产出：
+  - `ladder_rounds.raise_cap(session, ctx, test, revision, body) -> MarketingProjectRecord`；
+  - 合同 `RaiseMarketingTestCap`：`media_budget: Decimal`（同 `MarketingLadderAnswers.media_budget`，必填）、`max_small_rounds: int = Field(ge=1, le=20)`、`note: str = Field(default="", max_length=1000)`；
+  - 接口 `raise_marketing_test_cap` 和 `gateway.raiseMarketingTestCap`。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ladder_cap.py` 新类 `RaiseCapTests(NextRoundFixtures)`，夹具 `raise_cap(test_id, media_budget, max_small_rounds, expect=200, key=None, revision=None, note="")`）
+  - `test_raising_the_cap_lets_the_next_round_start`（Review Focus 5）：
+    - 照 Task 5.5 的 Review Focus 5 那一条，`round_budget` 比剩下的多，是 `ladder_budget_short`；
+    - 总预算提高 500：回应过 `MarketingLadderCap`，`media_budget` 多了 500、`remaining_budget` 跟着多 500，ETag 加 1；
+    - 新的报价可用，开下一轮 201；第 2 轮冻结成功（`workflow.freeze` 读的是新的上限）；
+    - 第 1 轮的快照一个字节没变。
+  - `test_each_raise_is_recorded`：
+    - 两次提高各一条记录：`from_media_budget`、`media_budget`、`from_max_small_rounds`、`max_small_rounds`、`actor_id`、`note`；
+    - 审计 `marketing.ladder_cap_raised` 带前后的数。
+  - `test_more_rounds_lift_rounds_used_up`：`max_small_rounds=1` 的梯子提到 2，报价不再是 `ladder_rounds_used_up`。
+  - `test_a_cap_may_only_go_up_and_not_below_the_spend`：
+    - 降总预算或轮数：`cap_lowered`；
+    - 和现在一样：`cap_not_raised`；
+    - 造一个花掉的钱比总预算多的梯子（总预算等于第 1 轮的预算，报表花得更多）：提到介于总预算和已花之间的数是 `cap_below_spent`，`params.spent` 是已花的钱；
+    - 都是 409，没有记录。
+  - `test_the_revision_and_the_key`：
+    - 旧修订号：409 `stale_marketing_revision`；
+    - 同一个键重放：同一个结果、一条记录。
+  - `test_an_ended_ladder_cannot_be_raised`：`ladder_ended`。
+  - `RaiseCapAccessTests`：
+    - 另一个工作区提这个测试的上限，和不存在的编号一样 404；
+    - 非梯子的测试 `marketing_ladder_not_found`；
+    - 都没有记录。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder_cap.py -k RaiseCap -v`
+  Expected: FAIL，收集时 `ImportError: cannot import name 'RaiseMarketingTestCap'`
+
+- [ ] **Step 3: `raise_cap` 和接口**
+  - 锁工作区和测试，修订号要等于 If-Match；照“上限”的规则拒绝。
+  - 写一条记录；测试修订号加 1；审计事件。
+  - 路由 `@router.post("/{test_id}/cap", operation_id="raise_marketing_test_cap", response_model=MarketingLadderCap, openapi_extra={"x-marketai-idempotent": True})`：
+    - `_resource_command` 的名字 `"marketing.ladder.cap"`；
+    - 回应 `ladder.cap`，ETag 是测试的修订号。
+  - 六步：
+    1. 策略文件 `maxResponseBytes` 65536；
+    2. `gateway.ts` 加 `raiseMarketingTestCap`；
+    3. 计数 289 → 290，注释 ``// 289 -> 290: raise a ladder test's cap `raise_marketing_test_cap` (#320).``；
+    4. `gateway.spec.ts` 一条。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: 同 Task 5.6 的 Step 4，再加 `tests/test_marketing_ladder_cap.py`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_ladder_cap.py
+  git commit -m "一层一层往下测：提高测试的总预算和轮数上限，每次留一条记录"
+  ```
+
+### Task 5.8：先到这里（`end_marketing_ladder`）
+
+**Files:** 改 `app/marketing/ladder.py`（`orders_passed`）、`app/marketing/workflow.py`（`close`）、`app/marketing/ladder_rounds.py`、`ad_tests_api.py`、`ad_tests_contracts.py`、策略文件、`gateway.ts`、两个网关测试；重新生成。测试 `tests/test_marketing_ladder_rounds.py`、`tests/test_marketing_workflow.py`。
+**Interfaces:**
+- 产出：
+  - `ladder.orders_passed(session, ctx, test) -> bool`；
+  - `ladder_rounds.end(session, ctx, test, revision, body) -> MarketingProjectRecord`；
+  - 合同 `EndMarketingLadder`：`note: str = Field(default="", max_length=1000)`；
+  - 接口 `end_marketing_ladder` 和 `gateway.endMarketingLadder`。
+
+- [ ] **Step 1: 写失败的测试**（夹具 `end_ladder(test_id, expect=200, key=None, revision=None, note="") -> dict`）
+
+  有比元素结果的梯子走真实的流程：`claims_round` → 开比讲法、`round_result` 让一种讲法赢 → `add_version` → 开比元素、`round_result` 写订单。BYOK 的用例照 `tests/test_marketing_workflow.py` 的 `test_byok_two_rounds_new_execution_can_confirm_reusable_combination`：开始时把 `utcnow` 拨回过去，开始日期才不算过去。
+  - `test_ending_without_an_orders_pass_stops_the_test`：`claims_round({"a1": "20"})` 之后先到这里：
+    - 最近一轮 `close.reason == "user_stopped"`、`note == "先到这里。"`；
+    - 回应过 `MarketingLadder`，`ended` 为真、`next_steps == []`；ETag 加 1；
+    - 审计 `marketing.ladder_ended` 带 `reason`。
+  - `test_a_group_that_passed_by_orders_ends_as_asset_only`：BYOK，比元素那一轮有一组达标：`asset_only`；`close` 里没有 `completed`，评估结果的 `confirmed_combinations` 为空。
+  - `test_an_earlier_elements_round_counts_too`：第 2 次比元素没有达标、第 1 次有一组达标：仍是 `asset_only`。
+  - `test_an_ad_that_passed_alone_is_not_a_group_that_passed`：单张广告达标、组没达标：`user_stopped`。
+  - `test_mock_numbers_end_as_user_stopped`：同样的达标，但是示例投放：`user_stopped`。
+  - `test_ending_before_the_package_stops_the_open_round`：刚开的第 2 轮（检查还没回来）先到这里：第 2 轮关上，`user_stopped`。
+  - `test_the_revision_the_key_and_an_ended_ladder`：
+    - 旧修订号：`stale_marketing_revision`；
+    - 同一个键重放：同一个结果；
+    - 已经结束再发：`ladder_ended`。
+  - `EndLadderAccessTests`：
+    - 另一个工作区结束这个测试，和不存在的编号一样 404；
+    - 非梯子的测试 `marketing_ladder_not_found`；
+    - 都没关任何一轮。
+  - `tests/test_marketing_workflow.py`：
+    - `test_asset_only_outside_a_ladder_still_reads_single_ads`：`plan_first` 的一轮按单张广告达标照样能以 `asset_only` 关上；
+    - `test_asset_only_in_a_ladder_needs_a_group_that_passed`：梯子测试的一轮用公开的结束接口写 `asset_only`，没有组达标时 `qualified_asset_required`。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder_rounds.py -k "End or end" tests/test_marketing_workflow.py -k asset_only -v`
+  Expected: FAIL，收集时 `ImportError: cannot import name 'EndMarketingLadder'`
+
+- [ ] **Step 3: `orders_passed`、`close`、`end` 和接口**
+  - `ladder.orders_passed`：照“先到这里”。
+  - `workflow.close`：项目是梯子测试、原因是 `asset_only` 时，要求 `row.execution_mode == "byok"` 且 `ladder.orders_passed`；否则照旧。错误代码不变（`qualified_asset_required`）。
+  - `ladder_rounds.end`：
+    - 锁、修订号；最近一轮关了是 `ladder_ended`；
+    - 有广告包时先 `workflow.evaluate`，再判原因；
+    - `workflow.mutate` 加这一轮的修订号，`workflow.close`；
+    - 测试修订号加 1；审计。
+  - 路由 `@router.post("/{test_id}/ladder/end", operation_id="end_marketing_ladder", response_model=MarketingLadder, openapi_extra={"x-marketai-idempotent": True})`：
+    - `_resource_command` 的名字 `"marketing.ladder.end"`；
+    - 回应 `ladder.ladder_dict`，ETag 是测试的修订号。
+  - 六步：
+    1. 策略文件 `maxResponseBytes` 262144；
+    2. `gateway.ts` 加 `endMarketingLadder`；
+    3. 计数 290 → 291，注释 ``// 290 -> 291: end a ladder test `end_marketing_ladder` (#320).``；
+    4. `gateway.spec.ts` 一条。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run:
+  1. `python -m pytest tests/test_marketing_ladder.py tests/test_marketing_ladder_rounds.py tests/test_marketing_ladder_cap.py tests/test_marketing_ladder_read.py tests/test_marketing_workflow.py -q`
+  2. `cd web && npm test -- __tests__/domain-client`
+  3. `make verify`、`make web-verify`
+
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests
+  git commit -m "一层一层往下测：先到这里，按订单达标的组让测试以只有这些广告达标结束"
   ```
