@@ -557,7 +557,7 @@ def _element_drafts(session, ctx, row, revision, settings, doc, kit, references,
     A version is another ad of the original's claim and way of telling that changes one element. Each draft edits
     its picture (reference image 1) into the version's picture, so the new image is a version of that picture's
     asset and an ad of the version. The pictures must be generated ads of these ideas, made in this execution mode,
-    of one ad the ideas still hold, and readable as an edit source."""
+    of one ad the ideas still hold that is its way of telling's first, and readable as an edit source."""
     from app.generation.draft import create_draft
     from app.generation.image_inputs import source_image
     from .ideas_revisions import _ad, _uploaded
@@ -569,10 +569,13 @@ def _element_drafts(session, ctx, row, revision, settings, doc, kit, references,
         raise service.MarketingError("external_creative_not_regenerable", "上传的图不能用来出版本，请选这个讲法出过的图。", 409)
     if any(version.execution_mode != mode for version, _ in bases):
         raise service.MarketingError("feedback_provider_invalid", "供应商、模型与原样图的出图模式不匹配。")
+    # The original is its way of telling's first ad (``start_addition``): the versions copy what they keep from it, so a
+    # picture of a version, or of any later ad of the way, is never an original.
     shown = {(intent_of(recipe).get("combination") or {}).get("id") for _, recipe in bases}
     original = next((c for c in doc.combinations if c.id in shown), None) if len(shown) == 1 else None
-    if original is None:
-        raise service.MarketingError("ideas_bases_invalid", "原样图要是同一张广告的图，而且这张广告还在广告想法里。", 409)
+    if original is None or original.id != next(c.id for c in doc.combinations if (c.angle_id, c.expression_id)
+                                                == (original.angle_id, original.expression_id)):
+        raise service.MarketingError("ideas_bases_invalid", "原样图要是同一种讲法第一张广告的图，而且这张广告还在广告想法里。", 409)
     for version, _ in bases:
         source_image(session, ctx, version.id, row.product_id, mode)  # the exact pixels the supplier will read
     versions = [c for c in doc.combinations if c.id != original.id and _version_element(c)

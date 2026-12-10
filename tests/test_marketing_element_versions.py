@@ -149,8 +149,15 @@ class ElementDraftTests(RevisionFixtures):
         project = self.finished()
         b1, _ = self.bases(project)
         self.assertEqual(self.prepare(project, 409, base_asset_version_ids=[b1])["code"], "element_versions_missing")
-        self.with_versions(project, "scene")
+        v1, _ = self.with_versions(project, "scene")
         ads = self.ads(project)
+        # A picture of a version is no original: the versions copy what they keep from the way's first ad.
+        before = {ad["asset_version_id"] for ad in self.read_ideas(project)["ads"]}
+        self.make(next(d["draft_id"] for d in self.prepare(project)["drafts"] if d["combination_id"] == v1))
+        [of_version] = self.new_ads(project, before)
+        self.assertEqual(of_version["combination_id"], v1)
+        self.assertEqual(self.prepare(project, 409, base_asset_version_ids=[of_version["asset_version_id"]])["code"],
+                         "ideas_bases_invalid")
         self.assertEqual(self.prepare(project, 404, base_asset_version_ids=["av_missing"])["code"], "ad_not_found")
         # A picture in another workspace is no ad of these ideas.
         owner = self.context
@@ -224,16 +231,29 @@ class ElementDraftTests(RevisionFixtures):
         project = self.finished()
         self.with_versions(project, "scene")
         bases = self.bases(project)
-        drafts = self.count(GenerationDraftRecord)
+        prepared = self.prepare(project, base_asset_version_ids=bases)
+        revision = self.read_ideas(project)["revision"]
+        counts = {model: self.count(model) for model in (GenerationDraftRecord, MarketingElementDraftRecord)}
+        self.assertEqual(counts[MarketingElementDraftRecord], 4)
+        with tenant_session(self.context) as session:
+            row = session.get(MarketingProjectRecord, project["id"])
+            session.expunge(row)
         owner = self.context
         self.context = self._make_context()
         theirs = self.with_ideas()
         refused = self.prepare(theirs, 404, base_asset_version_ids=bases)
         self.assertEqual(refused["code"], "ad_not_found")
-        mine = self.prepare(project, 404, revision=project["revision"], base_asset_version_ids=bases)
+        mine = self.prepare(project, 404, revision=revision, base_asset_version_ids=bases)
         self.assertEqual(mine["code"], "marketing_project_not_found")
         for model in (GenerationDraftRecord, MarketingElementDraftRecord):
             self.assertEqual(self.count(model), 0)
+        # None of this workspace's element drafts is visible from there, nor any of their drafts.
+        with tenant_session(self.context) as session:
+            self.assertEqual(ideas.prepared_drafts(session, self.context, row, revision, tuple(bases)), [])
+        draft_id = prepared["drafts"][0]["draft_id"]
+        self.assertEqual(self.client.get(f"/api/v1/generation/drafts/{draft_id}").status_code, 404)
+        preview = self.client.post(f"/api/v1/generation/drafts/{draft_id}/previews", headers=self.headers(1))
+        self.assertEqual(preview.status_code, 404, preview.text)
         self.context = owner
-        self.assertEqual(self.count(GenerationDraftRecord), drafts)
-        self.assertEqual(self.count(MarketingElementDraftRecord), 0)
+        self.assertEqual({model: self.count(model) for model in counts}, counts)
+        self.assertEqual(self.prepare(project, base_asset_version_ids=bases), prepared)
