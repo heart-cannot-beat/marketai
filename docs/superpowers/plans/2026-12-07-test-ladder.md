@@ -2819,7 +2819,7 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
     - `HeadlineVersion(value, headline)`；
     - `ElementVersionsAddition(versions: list[ElementVersion] 1–3)`、`HeadlineVersionsAddition(versions: list[HeadlineVersion] 1–3)`；
     - `ElementVersionsResult(combinations: list[CreativeCombination] 1–3)`；
-  - `PrepareIdeasGeneration.base_asset_version_ids: list[str] = Field(default_factory=list, max_length=4)`；
+  - `PrepareIdeasGeneration.base_asset_version_ids: list[str] | None = Field(default=None, max_length=4)`（None 或空列表都是不带原样图；写成 `| None = None`，生成的网页类型才是可选的）；
   - `ideas.generation_drafts(..., base_asset_version_ids=())`、`ideas.element_prompt(...)`、`ideas.element_selection_intent(session, ctx, project, link, draft) -> dict`、`ideas.pending_ads(session, ctx, row, *, with_source=False)`；
   - 表和模型 `marketing_element_drafts` / `MarketingElementDraftRecord`；
   - 报价：`MarketingLadderGenerationAnswers.kind` 加 `"elements"`、`element`；`MarketingLadderGenerationStep.step` 加 `"element_versions"`；新合同 `MarketingLadderElementVersionImages(combination_id, value, images, missing, missing_from)`；`MarketingLadderGenerationQuote` 加 `expression_id`、`element`、`base_asset_version_ids`、`versions`；
@@ -2918,7 +2918,7 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
     - 列：`id`、`workspace_id`、`project_id`、`plan_revision`、`combination_id`、`base_asset_version_id`、`draft_id`、`created_at`；
     - 唯一约束 `uq_marketing_element_draft (workspace_id, project_id, plan_revision, combination_id, base_asset_version_id)`；
     - 外键照 `marketing_generation_links`：项目、草稿，都是 RESTRICT。
-  - **合同**：`base_asset_version_ids` 每个 1–64 个字符，最多 4 个；有重复是 422 `ideas_bases_invalid`。
+  - **合同**：`base_asset_version_ids` 可空，每个 1–64 个字符，最多 4 个；有重复是 422 `ideas_bases_invalid`。
   - **`generation_drafts`**：
     - 不带原样图：一字不变，不写新表。
     - 带原样图，在今天的前置检查和模型检查之后：
