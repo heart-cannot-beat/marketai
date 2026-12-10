@@ -148,6 +148,7 @@ describe('DomainGateway operation coverage', () => {
     // 288 -> 289: next round of a ladder test `start_marketing_ladder_round` (#320).
     // 289 -> 290: raise a ladder test's cap `raise_marketing_test_cap` (#320).
     // 290 -> 291: end a ladder test `end_marketing_ladder` (#320).
-    expect(DOMAIN_ALLOWLIST.length).toBe(291);
+    // 291 -> 292: the ways-of-telling images' quote `get_marketing_ladder_generation_quote` (#317).
+    expect(DOMAIN_ALLOWLIST.length).toBe(292);
   });
 });

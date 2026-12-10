@@ -19,6 +19,8 @@ from .workflow_contracts import MIN_ADDS_TO_CART, EvaluationProtocol, min_adds_t
 #: An order costs about this many adds to cart; the first two rounds judge by the target cost divided by it.
 ADDS_PER_ORDER = 4
 ROUND_TWO_EXPRESSIONS = 4
+#: How many pictures each way of telling gets before the ways of telling are compared (#317).
+IMAGES_PER_WAY = 2
 ROUND_THREE_VERSIONS = 3
 #: What a click-through rate has to reach when adds to cart are not recorded.
 CTR_REFERENCE = Decimal("0.01")

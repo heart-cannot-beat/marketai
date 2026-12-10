@@ -1220,6 +1220,8 @@
   "error-ideas_full": "These ad ideas are full. You can't add more claims or ways of telling.",
   "error-ideas_addition_too_large": "A new claim can have at most 2 ways of telling it, one ad each.",
   "error-ideas_addition_target": "Choose the claim to add a way of telling to. A new claim needs none.",
+  "error-ideas_addition_count": "Only a way of telling can be added several at a time, with a set number of pictures each. A new claim is added on its own.",
+  "error-ideas_addition_count_mismatch": "The draft did not have the number of ways of telling you asked for, one ad each. Try adding them again.",
   "error-ad_needs_redo": "This ad needs remaking. Editing the image won't make it downloadable, so remake it with your notes instead.",
   "error-ad_not_reusable": "This ad hasn't been checked yet, so it can't go into a test. First check the facts, the product's look and the check results it relies on in your ad ideas; remake it if it needs it.",
   "error-ad_regenerate_on_ideas_page": "This image is an ad in your ad ideas, so the library can't regenerate it. To change it, use “Edit this ad” in your ad ideas; the new image also needs checking before it can be exported.",

@@ -765,3 +765,53 @@ class MarketingClaimResults(Document):
     """``list_marketing_claim_results``: the claims rounds each claim of these ideas reached, newest first."""
     project_id: str
     claims: list[MarketingClaimResult]
+
+
+class MarketingLadderGenerationAnswers(Document):
+    """What the pictures of the next round ask (#317), from the quote's query: which step (the ways of telling of
+    the claim that won; elements come later) and how many new ways of telling to add (0 only fills the ways it
+    already has with their pictures)."""
+    kind: Literal["expressions"]
+    count: int = Field(default=2, ge=0, le=3)
+
+
+class MarketingLadderGenerationStep(Document):
+    """One kind of separate paid call the page makes, with the most each may cost and all of them together."""
+    step: Literal["ways_of_telling", "images", "checks"]
+    quantity: int
+    unit_maximum: str
+    maximum_cost: str
+
+
+class MarketingLadderWayImages(Document):
+    """A way of telling of the claim, the combination that makes its pictures and how many it has and lacks."""
+    expression_id: str
+    combination_id: str
+    #: Its pictures that count: of this execution mode, not needing redo, not rejected, and those on the way.
+    images: int
+    missing: int
+    #: The way of telling has a combination in the latest round's frozen plan; false for one added since.
+    in_latest_round: bool
+
+
+class MarketingLadderGenerationQuote(Document):
+    """The most the pictures before the ways of telling are compared may cost (#317): one drafting call for the new
+    ways of telling, their pictures, the missing ones of the ways it has, and every picture's check. Each is a
+    separate paid call the page makes under its own quote; this is only the number on the button, with no hash.
+    Read-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code for the money) and the steps
+    are empty until the claim's ways of telling are known."""
+    test_id: str
+    kind: Literal["expressions"]
+    #: The claim that won the latest round; None until it is known.
+    claim_id: str | None
+    count: int
+    images_each: int
+    available: bool
+    unavailable_reason: str | None
+    execution_mode: Literal["byok", "mock"]
+    maximum_cost: str
+    currency: Literal["USD"]
+    image_provider: str
+    image_model: str
+    ways_of_telling: list[MarketingLadderWayImages]
+    steps: list[MarketingLadderGenerationStep]

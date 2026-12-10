@@ -2330,6 +2330,27 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: true,
   },
   {
+    operationId: 'get_marketing_ladder_generation_quote',
+    method: 'GET',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/generation-quote',
+    fastapiPathTemplate:
+      '/api/v1/marketing/tests/{test_id}/ladder/generation-quote',
+    pathParams: ['test_id'],
+    querySchema: z
+      .object({
+        kind: z.string(),
+        count: z.coerce.number().int().min(0).max(3).optional().default(2),
+      })
+      .strict(),
+    requestBodyValidator: null,
+    requestMediaTypes: [],
+    maxRequestBytes: 0,
+    maxResponseBytes: 65536,
+    requiresIdempotency: false,
+    forwardConditionalHeaders: false,
+  },
+  {
     operationId: 'get_marketing_ladder_quote',
     method: 'GET',
     bffPattern:

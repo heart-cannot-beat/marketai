@@ -13,9 +13,9 @@ from app.generation.v1_router import _idempotency_key, _resource_command
 from app.platform.etag import extract_if_match, set_etag
 from app.platform.http_identity import request_tenant_context
 from app.platform.tenancy import TenantContext
-from . import ad_test_schedule, ad_tests, ideas, ladder, ladder_rounds, workflow
+from . import ad_test_schedule, ad_tests, ideas, ladder, ladder_generation, ladder_rounds, workflow
 from .ad_tests_contracts import (EndMarketingLadder, EndMarketingTestRoundEarly, MarketingClaimResults, MarketingLadder, MarketingLadderAnswers, MarketingLadderQuote,
-    MarketingLadderCap, MarketingLadderRoundAnswers, MarketingLadderRoundQuote, RaiseMarketingTestCap,
+    MarketingLadderCap, MarketingLadderGenerationAnswers, MarketingLadderGenerationQuote, MarketingLadderRoundAnswers, MarketingLadderRoundQuote, RaiseMarketingTestCap,
     MarketingTestAnswers, MarketingTestDetail, MarketingTestHistory, MarketingTestQuote, MarketingTestResult, MarketingTestRoundSchedule, MoveMarketingTestStart,
     StartMarketingLadder, StartMarketingLadderRound, StartMarketingTest)
 from .service import MarketingError
@@ -62,6 +62,18 @@ def get_ladder_round_quote(test_id: str, answers: Annotated[MarketingLadderRound
     start is in the quote, not an error. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``)."""
     with tenant_session(ctx) as session:
         return ladder_rounds.quote(session, ctx, ad_tests.get_test(session, ctx, test_id), answers)
+
+
+@router.get("/{test_id}/ladder/generation-quote", operation_id="get_marketing_ladder_generation_quote",
+            response_model=MarketingLadderGenerationQuote)
+def get_ladder_generation_quote(test_id: str, answers: Annotated[MarketingLadderGenerationAnswers, Query()],
+                                ctx: TenantContext = Depends(request_tenant_context)):
+    """The most the pictures before the ways of telling are compared may cost -- a drafting call for new ways of
+    telling of the claim that won, their pictures, the missing ones of the ways it has, and their checks (#317).
+    Each is a separate paid call the page makes under its own quote. Reads only; a reason it cannot go on is in
+    the quote, not an error. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``)."""
+    with tenant_session(ctx) as session:
+        return ladder_generation.quote(session, ctx, ad_tests.get_test(session, ctx, test_id), answers)
 
 
 @router.post("/{test_id}/ladder/rounds", operation_id="start_marketing_ladder_round", response_model=MarketingLadder,

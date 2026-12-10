@@ -420,11 +420,17 @@ class IdeasAddition(Document):
     # The user's own claim or way of telling, in their words ("add my own claim").
     note: str = Field(default="", max_length=1000)
     guiding_answers: list[IdeasGuidingAnswer] = Field(default_factory=list, max_length=3)
+    # ``expression`` only: how many ways of telling to add in this one call, and how many pictures each will
+    # get. The call writes no picture; ``executions`` only tells the model to leave room for that many.
+    count: int = Field(default=1, ge=1, le=3)
+    executions: int = Field(default=1, ge=1, le=2)
 
     @model_validator(mode="after")
     def target(self):
         if (self.kind == "expression") != (self.angle_id is not None):
             raise PydanticCustomError("ideas_addition_target", "追加讲法要指明主张；追加主张不指明主张")
+        if self.kind != "expression" and (self.count != 1 or self.executions != 1):
+            raise PydanticCustomError("ideas_addition_count", "只有追加讲法可以一次加几种、每种画几张")
         return self
 
 
@@ -450,6 +456,13 @@ class ExpressionAddition(Document):
     """What a drafting call adds to an existing claim (#200): one way of telling it and its ad."""
     expression: Expression
     combination: CreativeCombination
+
+
+class ExpressionsAddition(Document):
+    """What a drafting call adds to an existing claim when it adds several ways of telling it at once: each
+    way of telling with its one ad."""
+    expressions: list[Expression] = Field(min_length=1, max_length=3)
+    combinations: list[CreativeCombination] = Field(min_length=1, max_length=3)
 
 
 class PrepareIdeasFeedback(Document):

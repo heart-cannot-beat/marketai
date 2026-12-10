@@ -958,6 +958,14 @@ export type DomainOperationMap = {
     requestBody: never;
     successResponses: { 200: components['schemas']['MarketingLadder'] };
   };
+  get_marketing_ladder_generation_quote: {
+    pathParams: { test_id: string };
+    queryParams: { kind: string; count?: string };
+    requestBody: never;
+    successResponses: {
+      200: components['schemas']['MarketingLadderGenerationQuote'];
+    };
+  };
   get_marketing_ladder_quote: {
     pathParams: { project_id: string };
     queryParams: {

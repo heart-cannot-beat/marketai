@@ -3687,6 +3687,29 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/tests/{test_id}/ladder/generation-quote': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Ladder Generation Quote
+     * @description The most the pictures before the ways of telling are compared may cost -- a drafting call for new ways of
+     *     telling of the claim that won, their pictures, the missing ones of the ways it has, and their checks (#317).
+     *     Each is a separate paid call the page makes under its own quote. Reads only; a reason it cannot go on is in
+     *     the quote, not an error. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``).
+     */
+    get: operations['get_marketing_ladder_generation_quote'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/tests/{test_id}/ladder/round-quote': {
     parameters: {
       query?: never;
@@ -9659,6 +9682,10 @@ export interface components {
       /** @default  */
       note: string;
       guiding_answers?: components['schemas']['IdeasGuidingAnswer'][];
+      /** @default 1 */
+      count: number;
+      /** @default 1 */
+      executions: number;
     };
     /** @description What an ``ideas`` call adds instead of drafting the whole ideas (#200). */
     IdeasCallAddition: {
@@ -10928,6 +10955,40 @@ export interface components {
       remaining_rounds: number;
     };
     /**
+     * @description The most the pictures before the ways of telling are compared may cost (#317): one drafting call for the new
+     *     ways of telling, their pictures, the missing ones of the ways it has, and every picture's check. Each is a
+     *     separate paid call the page makes under its own quote; this is only the number on the button, with no hash.
+     *     Read-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code for the money) and the steps
+     *     are empty until the claim's ways of telling are known.
+     */
+    MarketingLadderGenerationQuote: {
+      test_id: string;
+      /** @constant */
+      kind: 'expressions';
+      claim_id: string | null;
+      count: number;
+      images_each: number;
+      available: boolean;
+      unavailable_reason: string | null;
+      /** @enum {string} */
+      execution_mode: 'byok' | 'mock';
+      maximum_cost: string;
+      /** @constant */
+      currency: 'USD';
+      image_provider: string;
+      image_model: string;
+      ways_of_telling: components['schemas']['MarketingLadderWayImages'][];
+      steps: components['schemas']['MarketingLadderGenerationStep'][];
+    };
+    /** @description One kind of separate paid call the page makes, with the most each may cost and all of them together. */
+    MarketingLadderGenerationStep: {
+      /** @enum {string} */
+      step: 'ways_of_telling' | 'images' | 'checks';
+      quantity: number;
+      unit_maximum: string;
+      maximum_cost: string;
+    };
+    /**
      * @description A compared group in a round's latest evaluation. ``adds_to_cart`` is set on adds-to-cart rounds,
      *     ``purchases`` and ``goal`` on orders rounds.
      *
@@ -11285,6 +11346,14 @@ export interface components {
       asset_version_ids: string[];
       budget: string;
       expected_adds_to_cart: number;
+    };
+    /** @description A way of telling of the claim, the combination that makes its pictures and how many it has and lacks. */
+    MarketingLadderWayImages: {
+      expression_id: string;
+      combination_id: string;
+      images: number;
+      missing: number;
+      in_latest_round: boolean;
     };
     MarketingProjectDetail: {
       id: string;
@@ -21990,6 +22059,40 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MarketingLadder'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  get_marketing_ladder_generation_quote: {
+    parameters: {
+      query: {
+        kind: 'expressions';
+        count?: number;
+      };
+      header?: never;
+      path: {
+        test_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingLadderGenerationQuote'];
         };
       };
       /** @description Validation Error */

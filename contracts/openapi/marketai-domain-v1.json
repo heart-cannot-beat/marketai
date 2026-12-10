@@ -13297,6 +13297,65 @@
         }
       }
     },
+    "/api/v1/marketing/tests/{test_id}/ladder/generation-quote": {
+      "get": {
+        "operationId": "get_marketing_ladder_generation_quote",
+        "summary": "Get Ladder Generation Quote",
+        "description": "The most the pictures before the ways of telling are compared may cost -- a drafting call for new ways of\ntelling of the claim that won, their pictures, the missing ones of the ways it has, and their checks (#317).\nEach is a separate paid call the page makes under its own quote. Reads only; a reason it cannot go on is in\nthe quote, not an error. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``).",
+        "parameters": [
+          {
+            "name": "test_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "expressions",
+              "type": "string"
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 3,
+              "minimum": 0,
+              "default": 2
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketingLadderGenerationQuote"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketing/tests/{test_id}/ladder/round-quote": {
       "get": {
         "operationId": "get_marketing_ladder_round_quote",
@@ -36298,6 +36357,18 @@
             },
             "type": "array",
             "maxItems": 3
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "default": 1
+          },
+          "executions": {
+            "type": "integer",
+            "maximum": 2.0,
+            "minimum": 1.0,
+            "default": 1
           }
         },
         "additionalProperties": false,
@@ -41466,6 +41537,127 @@
         ],
         "description": "The test's money and rounds: what it may spend and use, what it has and what is left."
       },
+      "MarketingLadderGenerationQuote": {
+        "properties": {
+          "test_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "const": "expressions"
+          },
+          "claim_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "count": {
+            "type": "integer"
+          },
+          "images_each": {
+            "type": "integer"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "byok",
+              "mock"
+            ]
+          },
+          "maximum_cost": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD"
+          },
+          "image_provider": {
+            "type": "string"
+          },
+          "image_model": {
+            "type": "string"
+          },
+          "ways_of_telling": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingLadderWayImages"
+            },
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingLadderGenerationStep"
+            },
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "test_id",
+          "kind",
+          "claim_id",
+          "count",
+          "images_each",
+          "available",
+          "unavailable_reason",
+          "execution_mode",
+          "maximum_cost",
+          "currency",
+          "image_provider",
+          "image_model",
+          "ways_of_telling",
+          "steps"
+        ],
+        "description": "The most the pictures before the ways of telling are compared may cost (#317): one drafting call for the new\nways of telling, their pictures, the missing ones of the ways it has, and every picture's check. Each is a\nseparate paid call the page makes under its own quote; this is only the number on the button, with no hash.\nRead-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code for the money) and the steps\nare empty until the claim's ways of telling are known."
+      },
+      "MarketingLadderGenerationStep": {
+        "properties": {
+          "step": {
+            "type": "string",
+            "enum": [
+              "ways_of_telling",
+              "images",
+              "checks"
+            ]
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "unit_maximum": {
+            "type": "string"
+          },
+          "maximum_cost": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "step",
+          "quantity",
+          "unit_maximum",
+          "maximum_cost"
+        ],
+        "description": "One kind of separate paid call the page makes, with the most each may cost and all of them together."
+      },
       "MarketingLadderGroup": {
         "properties": {
           "id": {
@@ -42811,6 +43003,35 @@
           "expected_adds_to_cart"
         ],
         "description": "One claim of the first round, with all its passed ads."
+      },
+      "MarketingLadderWayImages": {
+        "properties": {
+          "expression_id": {
+            "type": "string"
+          },
+          "combination_id": {
+            "type": "string"
+          },
+          "images": {
+            "type": "integer"
+          },
+          "missing": {
+            "type": "integer"
+          },
+          "in_latest_round": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expression_id",
+          "combination_id",
+          "images",
+          "missing",
+          "in_latest_round"
+        ],
+        "description": "A way of telling of the claim, the combination that makes its pictures and how many it has and lacks."
       },
       "MarketingProjectDetail": {
         "properties": {

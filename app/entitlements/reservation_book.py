@@ -261,10 +261,13 @@ class ReservationBook:
         guardrail: SpendGuardrailRecord,
         proposed_budget_amount: Decimal,
         now: datetime,
+        *,
+        per_operation: bool = True,
     ) -> None:
+        """``per_operation`` false leaves out the per-operation limit, for a total of several separate operations."""
         workspace_id = guardrail.workspace_id
 
-        if proposed_budget_amount > guardrail.per_operation_limit:
+        if per_operation and proposed_budget_amount > guardrail.per_operation_limit:
             raise GuardrailExceededError(
                 "per_operation_limit",
                 guardrail.per_operation_limit,

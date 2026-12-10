@@ -96,7 +96,8 @@ def _amount(value) -> str:
     return format(Decimal(str(value)).normalize(), "f")
 
 
-def check_budget(session: Session, ctx: TenantContext, amount: Decimal):
+def _spend_guardrail(session: Session, ctx: TenantContext):
+    """The Workspace's guardrail record, once it exists and both budgets are in USD."""
     guardrail = session.scalar(select(SpendGuardrailRecord).where(
         SpendGuardrailRecord.workspace_id == ctx.workspace_id,
     ))
@@ -105,19 +106,37 @@ def check_budget(session: Session, ctx: TenantContext, amount: Decimal):
         raise SelectionError("guardrail_required", "请先由工作区 Owner 配置生成预算上限。")
     if not workspace or workspace.budget_currency != "USD" or guardrail.budget_currency != "USD":
         raise SelectionError("currency_unsupported", "正式生成目前需要美元预算；其他币种尚未接入汇率报价。")
+    return guardrail
+
+
+def _check_workspace_limit(session: Session, guardrail, amount: Decimal, *, per_operation: bool = True) -> None:
+    try:
+        ReservationBook()._check_guardrails(session, guardrail, amount, utcnow(), per_operation=per_operation)
+    except GuardrailExceededError as exc:
+        raise SelectionError(
+            "budget_exceeded", "本次生成超过工作区预算上限或未结算成本上限。",
+            params={"limit": _amount(exc.limit_value), "amount": _amount(exc.proposed_value), "currency": "USD"},
+        ) from None
+
+
+def check_guardrail(session: Session, ctx: TenantContext, amount: Decimal):
+    """The Workspace's guardrail for ``amount`` alone: the record, the currency and the Workspace's 24-hour, period
+    and unsettled limits, without the platform cap or the per-operation limit. For a total made of several
+    separately admitted calls, each of which passes those (#317)."""
+    guardrail = _spend_guardrail(session, ctx)
+    _check_workspace_limit(session, guardrail, amount, per_operation=False)
+    return guardrail
+
+
+def check_budget(session: Session, ctx: TenantContext, amount: Decimal):
+    guardrail = _spend_guardrail(session, ctx)
     platform_max = min(config.MAX_COST_PER_RUN, config.MARKETAI_PLATFORM_MAX_PER_OPERATION)
     if amount > platform_max:
         raise SelectionError(
             "budget_exceeded", "本次生成超过平台单次成本上限。",
             params={"limit": _amount(platform_max), "amount": _amount(amount), "currency": "USD"},
         )
-    try:
-        ReservationBook()._check_guardrails(session, guardrail, amount, utcnow())
-    except GuardrailExceededError as exc:
-        raise SelectionError(
-            "budget_exceeded", "本次生成超过工作区预算上限或未结算成本上限。",
-            params={"limit": _amount(exc.limit_value), "amount": _amount(exc.proposed_value), "currency": "USD"},
-        ) from None
+    _check_workspace_limit(session, guardrail, amount)
     return guardrail
 
 

@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-07-test-ladder-design.md`](../specs/2026-12-07-test-ladder-design.md)（上位设计：[新开头设计](../specs/2026-11-16-ads-first-opening-design.md)、[第 2 步设计](../specs/2026-11-21-ads-first-step-2-take-to-test-design.md)、ADR 0018、ADR 0019）
 
-**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L5 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
+**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L6 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
 
 ## Global Constraints
 
@@ -123,7 +123,7 @@
 - **E10 先到这里**（L5）：`end_marketing_ladder` 关上还开着的那一轮。读这个测试的每一轮比元素（`optimize_elements`）的评估，不只读最近一轮；BYOK 模式下任何一轮里有 `business_status` 为 `"passes"` 的组，结束原因写 `asset_only`，否则写 `user_stopped`。现有的 `workflow.close`（`app/marketing/workflow.py:748`）按 `qualified_asset_version_ids`，也就是按单张广告判 `asset_only`；L5 只为梯子测试扩展这一个检查，改成按组，`plan_first` 和别的测试不变。不写 `completed`，也不写 `confirmed_combinations`（设计 §5.8）。
 - **E11 下一轮的出图**（L6、L7、F4）：
   - 页面依次调用现有的付费接口，每次调用由 API 受理、各自预留；按钮上的最高费用取 `get_marketing_ladder_generation_quote`，是这几次调用的上限之和。
-  - L6：追加讲法接受 `count`（1–3）和 `executions`（2）。已有的讲法补第 2 张，用现有的“原样再出一张”。
+  - L6：追加讲法接受 `count`（1–3）和 `executions`（2）。已有的讲法补第 2 张，用现有的“原样再出一张”。L6 细化：`executions` 只进起草的输入和提示词，不写进组合；第 2 张图是同一个组合的又一张广告；梯子上每种讲法 2 张是 `ladder.IMAGES_PER_WAY`（见 L6 一节）。
   - L7：追加 `{"kind": "element_versions", "claim_id", "expression_id", "element": "scene" | "person" | "headline", "count": 2}`，写出新的组合：`elements = {element: 值}`；换标题的版本连 `headline` 一起改，事实规则照旧。出图准备 `prepare_marketing_ideas_generation` 接受 `base_asset_version_ids`，拿原样的图作参考。
 - **E12 估算**（L3、L5）：
   - 加购轮每组 = 20 × 估计的加购成本；订单轮每组 = 20 × 目标每单成本。
@@ -2520,4 +2520,256 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
   ```bash
   git add app contracts web tests
   git commit -m "一层一层往下测：先到这里，按订单达标的组让测试以只有这些广告达标结束"
+  ```
+
+## L6：后端：比讲法的出图
+
+比主张有了赢家以后，比讲法之前要先出图：给赢的那个主张一次再想几种讲法，每种 2 张图，已有的讲法各补到 2 张。按钮上写“最多 $X”。这一块做两件事：追加讲法一次可以加 1–3 种，以及新接口 `get_marketing_ladder_generation_quote` 把这一串付费调用的上限加起来。出图本身不新加命令：页面（F4）依次调用现有的付费接口，每次调用由 API 受理、各自预留，和今天在广告想法页上一样。
+
+**这一块定下的：**
+1. **`executions` 管什么。** 图不是起草这一次调用出的：起草只写讲法和广告的文字；每张图是之后单独的一次出图调用。所以 `executions`（1–2）跟着追加的输入冻结下来，只做一件事：告诉模型每种新讲法要画 `executions` 张，`image_brief` 要给两种不同的画法留出空间（设计 §5.6“同一种讲法的两种画法”）。它不写进组合。`CreativeCombination.executions` 是改版前测试的字段，会进出图意图，也会进测试板的格子数。梯子上每种讲法要几张图，取常数 `ladder.IMAGES_PER_WAY = 2`。
+2. **第 2 张图是同一个组合的又一张广告，不是一个新组合。** 页面把这个组合的出图草稿再提交一次（`variants` 1），也就是现有的“不改，同样的再出一张”：一次一个 run、一份预留。同一种讲法下多一个组合，L7 会把它当成一个元素版本（`ladder_rounds.element_items`）。两张图在 L5 的分组里都在这种讲法那一组（`subjects(..., "expressions")` 按主张和讲法分组）。
+3. **合起来的报价不带 hash。** 没有哪个命令要确认它：起草的调用照旧确认 `paid.quote_hash`，出图照旧确认预览，检查照旧确认检查的报价。它只是按钮上的数。
+4. **钱的检查。** 每次调用单独受理，所以报价分两种检查：最贵的那一次调用不能超过单次上限（`check_budget`）；全部加起来不能超过工作区的预算和未结算上限（新的 `selection.check_guardrail`，从 `check_budget` 里拆出来，`check_budget` 的行为不变）。
+5. **报价的 `count` 可以是 0。** 讲法已经加好、图还没出齐时，页面用 `count=0` 只算还要补的图和检查。追加讲法本身的 `count` 是 1–3。
+
+**Files:**
+- Create：`app/marketing/ladder_generation.py`（下一轮出图的报价；L7 在这里加比元素）。
+- Modify：
+  - `app/marketing/ideas_contracts.py`：`IdeasAddition.count`、`executions`，新合同 `ExpressionsAddition`；
+  - `app/marketing/ideas.py`：`start_addition`、`added_ideas`、`example_addition`，新函数 `first_batch_running`；
+  - `app/marketing/planner.py`：`addition_prompt`、`planner_addition_schema`；
+  - `app/marketing/first_batch.py`：报价用的几处改成公开函数，行为不变；
+  - `app/generation/selection.py`：拆出 `check_guardrail`；
+  - `app/marketing/ladder.py`：`IMAGES_PER_WAY`；
+  - `app/marketing/ad_tests_api.py`、`app/marketing/ad_tests_contracts.py`；
+  - 策略文件、`gateway.ts`、两个网关测试、两套文案；重新生成 OpenAPI 和网页的生成文件。
+- Test：`tests/test_marketing_ideas_revisions.py`（追加）、新建 `tests/test_marketing_ladder_generation.py`。
+- 没有迁移；接口 291 → 292。
+
+**Interfaces:**
+- Consumes：
+  - L5：`ladder.latest`、`ladder.next_steps`、`ladder.ensure_ladder`、`ladder_rounds.source`、`ladder_rounds.quote`；夹具 `tests.test_marketing_ladder_rounds.NextRoundFixtures`（`started`、`today`、`play`）。
+  - L1：`ideas_qc.current`、`ideas_qc.passed_ads`。
+  - 第 2 步：`ad_tests.get_test`、`ad_tests.kept_ad`、`ideas_export.statuses`。
+  - 新开头：`ideas.pending_ads`、`ideas.project_ads`、`service.planner_capability`、`ai_qc.mode_capability`、`generation.selection.maximum_unit_cost`、`authorize_paid`、`check_budget`；夹具 `tests.test_marketing_ideas_revisions.RevisionFixtures`（`add`、`make`、`finished`、`drain`）。
+- Produces（F4、L7 用这些名字）：
+  - `IdeasAddition.count: int = Field(default=1, ge=1, le=3)`、`IdeasAddition.executions: int = Field(default=1, ge=1, le=2)`；
+  - 合同 `ExpressionsAddition`：`expressions: list[Expression] = Field(min_length=1, max_length=3)`、`combinations: list[CreativeCombination] = Field(min_length=1, max_length=3)`；
+  - `ladder.IMAGES_PER_WAY = 2`；
+  - `ideas.first_batch_running(session, ctx, row) -> bool`；
+  - `first_batch.planning_maximum`、`image_choice`、`image_unit`、`check_unit`、`money`（原来的 `_planning`、`_image`、`_image_unit`、`_check_unit`、`_money`）；
+  - `selection.check_guardrail(session, ctx, amount: Decimal) -> SpendGuardrailRecord`；
+  - `ladder_generation.quote(session, ctx, test, answers) -> dict`；
+  - 合同 `MarketingLadderGenerationAnswers`、`MarketingLadderGenerationStep`、`MarketingLadderWayImages`、`MarketingLadderGenerationQuote`；
+  - 接口 `get_marketing_ladder_generation_quote`（`GET /marketing/tests/{test_id}/ladder/generation-quote`）和 `gateway.getMarketingLadderGenerationQuote`。
+
+### Task 6.1：追加讲法一次加几种（`count`、`executions`）
+
+**Files:** 改 `app/marketing/ideas_contracts.py`、`ideas.py`、`planner.py`、两套文案；测试 `tests/test_marketing_ideas_revisions.py`。
+**Interfaces:**
+- 产出：`IdeasAddition.count`、`executions`（上面）；`ExpressionsAddition`；`ideas.first_batch_running`。
+- 规则：
+  - 只有 `kind == "expression"` 可以带 `count` 或 `executions` 不是 1；追加主张带了是 422，字段错误类型 `ideas_addition_count`（`PydanticCustomError`，和 `ideas_addition_target` 同一个校验器）。
+  - `count == 1 and executions == 1`：冻结的输入、提示词、模型看到的 schema、合并结果都和今天一字不差（`ExpressionAddition`、`"expression"`、`"combination"` 这些路径照旧）。冻结的 `addition` 只在不是 1 时才多 `count`、`executions` 两个键。
+  - `count > 1`：模型按 `ExpressionsAddition` 写 `count` 种讲法、每种正好 1 个组合。提示词写明种数，以及这几种的 `visual_mechanism` 要和这个主张已有的讲法、也要彼此都不同。`executions == 2` 时提示词多一句：每种新讲法会画 2 张不同的图，`image_brief` 写这种讲法的画面机制，不要锁死成唯一一种构图。
+  - `added_ideas`（`count > 1`）：讲法数或组合数不等于 `count`，或者组合没有一一对上这次的讲法，`MarketingError("ideas_addition_count_mismatch", fields=_fields("expressions"))`，调用记为 `planner_output_invalid`。画面机制重复照旧是 `expressions_not_distinct`，字段是 `expressions.{i}.visual_mechanism`；组合的语言是 `combinations.{i}...`。合并照今天的 id 规则，新讲法依次追加到这个主张后面。
+  - `start_addition`：
+    - `ideas_full` 改成 `len(angle.expressions) + count > MAX_EXPRESSIONS` 或 `len(doc.combinations) + count > MAX_COMBINATIONS`，参数不变；
+    - 首批还没完成的判断搬到 `first_batch_running`，代码照旧。
+    - 一次追加仍是一次起草调用、一份预留。
+  - 演示（mock）的 `example_addition`：`count > 1` 时按 `expression_catalog.ENTRIES` 的顺序，取 `count` 个这个主张还没有、彼此也不同的机制。
+  - 重试：`_addition_repair` 照旧按种类和主张找上一次被拒的追加；`count` 不同也算同一种追加。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ideas_revisions.py` 新类 `SeveralWaysTests(RevisionFixtures)`）
+  - `test_one_way_is_asked_exactly_as_before`：
+    - 用 `count=1, executions=1` 追加，和不带这两个字段追加，冻结的 `input_json["addition"]` 相同，也不含 `count`、`executions`；
+    - `planner.system_prompt("ideas", inputs)` 的 sha256 等于改动之前（测试里写死这个 digest，在未改的代码上算出来）。
+  - `test_two_ways_with_two_pictures_each_come_in_one_call`（mock）：
+    - 对 `a1` 追加 `count=2, executions=2`：202，一次起草调用；
+    - 做完以后 `a1` 多 2 种讲法、多 2 个组合，每个组合引用自己的讲法；已有的广告状态和内容不变；
+    - 两种新讲法的 `visual_mechanism` 归一化以后，彼此不同，和 `a1` 原有的也不同；
+    - 修订号加 2。
+  - `test_the_prompt_asks_for_the_count_and_two_pictures`：`count=3, executions=2` 的提示词写出 3 种、每种 2 张；schema 是 `ExpressionsAddition` 的。
+  - `test_two_new_ways_with_one_picture_mechanism_are_refused`：`patch("app.marketing.ideas.example_addition")` 让两种新讲法同一个机制：调用失败，`error_code == "planner_output_invalid"`，`validation_errors[0]` 的 `type` 是 `expressions_not_distinct`，`loc == ["expressions", "1", "visual_mechanism"]`（照现有测试读 `loc` 的方式）；广告想法没变。
+  - `test_a_draft_with_the_wrong_number_of_ways_is_refused`：要 2 种、模型写 1 种：`ideas_addition_count_mismatch`，广告想法没变。
+  - `test_the_count_is_checked_against_the_limits`：主张已有 7 种讲法时 `count=2` 是 409 `ideas_full`，没有调用。
+  - `test_only_a_way_of_telling_takes_a_count`：追加主张带 `count=2` 或 `executions=2` 是 422，`ideas_addition_count`；`count=4`、`executions=3` 是 422。
+  - `test_two_ways_are_quoted_and_reserved_once`（BYOK，照 `test_a_paid_addition_is_quoted_and_reserved_once`）：`count=2` 也只有一份预留，上限是 `paid.maximum_cost`。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ideas_revisions.py -k SeveralWays -v`
+  Expected: FAIL；新字段是 422 `extra_forbidden`（或 `Document` 不收多余字段时的同类错误）
+
+- [ ] **Step 3: 实现**
+  - 合同、`start_addition`、`added_ideas`、`addition_prompt`、`planner_addition_schema(kind, count=1)`、`example_addition`、`first_batch_running`，照上面的规则。
+  - 两套文案加 `error-ideas_addition_count` 和 `error-ideas_addition_count_mismatch`。
+  - 重新生成 OpenAPI 和网页的生成文件（请求体多了两个可选字段）。
+
+- [ ] **Step 4: 跑测试**
+
+  Run:
+  - `python -m pytest tests/test_marketing_ideas_revisions.py tests/test_marketing_expression_distinctness.py tests/test_marketing_ideas_planning.py -q`
+  - `python scripts/generate_openapi.py --check`
+  - `cd web && npx jest __tests__/locales`
+
+  Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_ideas_revisions.py
+  git commit -m "一层一层往下测：追加讲法一次可以加几种，并说明每种要画几张"
+  ```
+
+### Task 6.2：比讲法出图的报价（`get_marketing_ladder_generation_quote`）
+
+**Files:** 新建 `app/marketing/ladder_generation.py`；改 `first_batch.py`、`app/generation/selection.py`、`ladder.py`、`ad_tests_api.py`、`ad_tests_contracts.py`、策略文件、`gateway.ts`、两个网关测试；重新生成。测试 `tests/test_marketing_ladder_generation.py`（新建）。
+**Interfaces:**
+- 产出：
+  - `ladder_generation.quote(session, ctx, test, answers) -> dict`；
+  - 合同：
+    - `MarketingLadderGenerationAnswers`（查询参数）：`kind: Literal["expressions"]`（L7 加 `"elements"`）、`count: int = Field(default=2, ge=0, le=3)`；
+    - `MarketingLadderGenerationStep`：`step: Literal["ways_of_telling", "images", "checks"]`、`quantity: int`、`unit_maximum: str`、`maximum_cost: str`；
+    - `MarketingLadderWayImages`：`expression_id`、`combination_id`、`images: int`、`missing: int`；
+    - `MarketingLadderGenerationQuote`：`test_id`、`kind`、`claim_id: str | None`、`count`、`images_each`、`available`、`unavailable_reason: str | None`、`execution_mode: Literal["byok", "mock"]`、`maximum_cost`、`currency: Literal["USD"]`、`image_provider`、`image_model`、`ways_of_telling: list[MarketingLadderWayImages]`、`steps: list[MarketingLadderGenerationStep]`；
+  - 接口 `get_marketing_ladder_generation_quote`，网页 `gateway.getMarketingLadderGenerationQuote`。
+- 规则：
+  - 投放方式取最近一轮的 `execution_mode`。示例投放每一步都是 0，用 `image_choice("mock")`。
+  - 赢的主张：最近一轮读到的 `outcome == "won"` 那一组，取它第一个组合在这一轮冻结方案里的 `angle_id`（和 L5 比讲法的分组一样）。
+  - 每种讲法（这个主张在现在的广告想法里的每种讲法，按主张里的顺序）：
+    - `combination_id`：这种讲法在 `doc.combinations` 里的第一个组合，补图就用它；
+    - `images`：算这几种图：
+      - 已有的图：这种讲法任何一个组合的广告，投放方式和这个测试相同，`ideas_export.statuses` 不是 `needs_redo`，当前的质检记录不是 `rejected`；
+      - 正在出的图：`ideas.pending_ads` 里这些组合排队或在跑的，一个算一张；
+    - `missing = max(0, IMAGES_PER_WAY - images)`；
+    - `in_latest_round`：这种讲法有一个组合在最近一轮冻结的方案里（页面重新打开后，靠它分清哪几种是这一轮之后才加的）。
+  - 三步，总是三条：
+    - `ways_of_telling`：`count > 0` 时 1 次起草调用，单价是 `planning_maximum`；`count == 0` 时数量 0；
+    - `images`：`count × IMAGES_PER_WAY + Σ missing` 张，单价是 `image_unit(image_choice(mode))`；
+    - `checks`：单价是 `check_unit`。张数是三项相加：这个按钮要出的图（`images` 的张数）、正在出的图（`ideas.pending_ads` 里排队或在跑的，不分主张，出完就没检查过）、现在检查一次会查的图（这些广告想法里这个投放方式下出好了、还没有检查或检查没有完成的图，规则同 `ideas_checks.quote_and_inputs`；这里只数张数，不去拼每张的检查输入，所以比那一次多数一张也可能——产品照片失效而被跳过的）。页面的检查一次会把这几类图一起查，所以都要算进来。
+    - `maximum_cost` 是三步之和；不可用时是 `"0"`。
+  - `unavailable_reason`，按这个顺序取第一个：
+    1. `ladder_ended`
+    2. `round_not_evaluated`
+    3. `step_not_available`（`"expressions"` 不在 `next_steps` 里）
+    4. `ideas_not_ready`（来源的广告想法不在或没准备好）
+    5. `first_batch_running`
+    6. `planning_in_progress`（最近一次起草调用排队、在跑或待核对）
+    7. `ideas_full`（`count > 0`，照 Task 6.1 的算法）
+    8. 价钱：BYOK 且有图要出（`images` 张数大于 0）而出图的服务商（`image_provider`）没有可用的密钥，是 `openai_key_required`（和首批的报价用同一个代码）；然后是起草不可用的原因（只在 BYOK 且 `count > 0` 时看）、`image_unit` 的 `model_unavailable` / `price_unavailable`、检查不可用的原因；
+    9. 付费的检查（只在 BYOK）：
+       - `authorize_paid`；
+       - 最贵的一次调用过 `check_budget`：起草一次、出图一张一次，而检查是一次调用（页面一次把所有没检查的图交上去，按单价 × 检查张数记一次），所以取 起草（`count > 0` 时）、一张图、单价 × `checks` 张数（有的话）三者里最大的；
+       - 总数过 `check_guardrail`。
+       错误代码原样写进来。
+  - 1–4 时 `claim_id` 是 None（4 时是赢的主张）、`ways_of_telling`、`steps` 是空列表；5 以后照常算出各步，`maximum_cost` 是 `"0"`。
+  - 别的工作区的测试、不存在的编号是 404 `marketing_test_not_found`；自己的非梯子测试是 404 `marketing_ladder_not_found`（`ladder.ensure_ladder`）。只读，不写任何东西。
+
+- [ ] **Step 1: 写失败的测试**（`tests/test_marketing_ladder_generation.py`，类 `GenerationQuoteTests(NextRoundFixtures, RevisionFixtures)`，夹具 `generation_quote(test_id, expect=200, **query)`；有 `c1` 赢的比主张轮，照 `test_marketing_ladder_rounds.py` 里比讲法那几条的做法）
+  - `test_two_new_ways_and_the_second_pictures`（mock）：`count=2`：
+    - `claim_id` 是赢的主张，`images_each == 2`；
+    - `ways_of_telling` 列出这个主张原有的两种讲法，各 `images == 1`、`missing == 1`；
+    - `steps` 依次是 `ways_of_telling` 1、`images` 6、`checks` 6；`maximum_cost == "0"`；`image_provider == "mock"`。
+  - `test_the_byok_maximum_adds_up_each_call`（BYOK，照 `RevisionFixtures.finished("byok")` 的环境）：
+    - `ways_of_telling.unit_maximum` 等于 `GET /marketing/capabilities` 的 `paid.maximum_cost`；
+    - `images.unit_maximum` 等于 `maximum_unit_cost("openai", config.OPENAI_IMAGE_MODEL, "1K")`；
+    - `checks.unit_maximum` 等于检查报价的单价；
+    - `maximum_cost` 是三步之和。
+  - `test_pictures_on_the_way_and_rejected_ones`：
+    - 给原有讲法的组合再出一张（`make` 同一个草稿）：这种讲法 `images == 2`、`missing == 0`；
+    - 打回其中一张：`images == 1`；
+    - 一张在出（排队的 run item）：算一张。
+  - `test_count_zero_only_fills`：`count=0`：`ways_of_telling` 步数量 0，`images` 只有要补的张数。
+  - `test_why_it_is_not_available`：
+    - 比主张没有赢家（区间重叠）是 `step_not_available`；
+    - 评估之后又传了报表是 `round_not_evaluated`；
+    - 先到这里以后是 `ladder_ended`；
+    - 主张已有 7 种讲法、`count=2` 是 `ideas_full`；
+    - 一次起草在跑是 `planning_in_progress`；
+    - BYOK 没有出图价格是 `price_unavailable`；
+    - 工作区预算不够总数、但够每一次的是 `budget_exceeded`（`check_guardrail`）。
+    - 每条 `available` 都为假，`maximum_cost == "0"`。
+  - `test_check_budget_is_unchanged`：`selection.check_budget` 对超过单次上限、超过工作区上限的金额，错误代码和参数跟以前一样。
+  - `GenerationQuoteAccessTests`：
+    - 另一个工作区读这个测试，和不存在的编号一样 404 `marketing_test_not_found`；
+    - 自己的非梯子测试是 `marketing_ladder_not_found`；
+    - `kind=elements` 是 422；`count=4` 是 422。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder_generation.py -v`
+  Expected: FAIL，收集时 `ImportError`（合同还没有）
+
+- [ ] **Step 3: 实现**
+  - `first_batch.py` 的几个函数改名（只有这个文件在用），行为不变；`selection.check_guardrail` 从 `check_budget` 拆出：预算记录、币种、工作区上限，`check_budget` 调它再加单次上限。
+  - `ladder.IMAGES_PER_WAY = 2`；`ladder_generation.quote`；合同；路由：
+    ```python
+    @router.get("/{test_id}/ladder/generation-quote", operation_id="get_marketing_ladder_generation_quote",
+                response_model=MarketingLadderGenerationQuote)
+    ```
+    查询参数照 L5 的 `Annotated[MarketingLadderGenerationAnswers, Query()]`。
+  - 六步：
+    1. 策略文件 `maxResponseBytes` 65536；
+    2. `gateway.ts` 加 `getMarketingLadderGenerationQuote`；
+    3. 计数 291 → 292，注释 ``// 291 -> 292: the ways-of-telling images' quote `get_marketing_ladder_generation_quote` (#317).``；
+    4. `gateway.spec.ts` 一条（查询参数 `kind`、`count`）。
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run:
+  - `python -m pytest tests/test_marketing_ladder_generation.py tests/test_marketing_first_batch.py tests/test_generation_selection*.py -q`（最后一个按实际的文件名）
+  - `python scripts/generate_openapi.py --check`
+  - `make web-verify`
+
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add app contracts web tests/test_marketing_ladder_generation.py
+  git commit -m "一层一层往下测：比讲法出图的报价——新讲法、补齐每种 2 张和检查合起来的最高费用"
+  ```
+
+### Task 6.3：从报价走到比讲法的一轮（每种讲法 2 张）
+
+**Files:** 测试 `tests/test_marketing_ladder_generation.py`；只在这些测试暴露问题时改生产代码。
+**Interfaces:**
+- 消费：Task 6.1、6.2 的全部；L5 的 `get_marketing_ladder_round_quote`、`start_marketing_ladder_round`；第 2 步的 `answer_checks`、`package_test`。
+- 产出：夹具 `ExpressionsImages.make_expression_images(test_id, count=2, mode="mock") -> dict`，照 F4 会做的顺序走完一次（L7 的元素出图照这个写）：
+  1. 读报价；
+  2. 追加讲法（`count`、`executions=2`）并跑完；
+  3. 在新的修订号上准备出图草稿；
+  4. 按报价每个 `missing` 再出，新讲法每种出 2 张；
+  5. 开检查并跑完；
+  6. 核对、通过。
+
+- [ ] **Step 1: 写失败的测试**（类 `ExpressionsRoundTests(GenerationQuoteTests)`）
+  - `test_the_ways_of_telling_round_has_two_pictures_each`（mock）：
+    - 走完一次以后，L5 比讲法的报价可用，4 组（2 种原有、2 种新的），每组 `asset_version_ids` 2 张；方案的 `limitations` 里没有一张图的那一条；
+    - 开下一轮 201；冻结的轮次挂进 8 张图；
+    - 再读出图的报价（`count=0`）：每种讲法 `missing == 0`，`images` 步数量 0。
+  - `test_each_paid_call_is_reserved_on_its_own`（BYOK）：
+    - 走完一次：起草 1 份预留，每张图 1 份（6 张就是 6 份），检查照它自己的报价；
+    - 每份预留的上限之和不超过开头报价的 `maximum_cost`。
+  - `test_a_way_of_telling_whose_picture_was_rejected_gets_two`：原有讲法的那张图被打回，报价这种讲法 `missing == 2`；补齐以后比讲法的报价里这一组 2 张。
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+  Run: `python -m pytest tests/test_marketing_ladder_generation.py -k ExpressionsRound -v`
+  Expected: FAIL（夹具 `make_expression_images` 还没有）；夹具写好以后，如果仍失败，按失败的原因修生产代码，并在报告里写明
+
+- [ ] **Step 3: 写夹具；如有需要，修代码**
+
+- [ ] **Step 4: 跑测试和整体检查**
+
+  Run: `make verify PYTHON=… ALEMBIC=…`（全部）、`make web-verify`
+  Expected: PASS；退出码 0
+
+- [ ] **Step 5: 提交**
+
+  ```bash
+  git add tests/test_marketing_ladder_generation.py app
+  git commit -m "一层一层往下测：从出图报价走到比讲法的一轮，每种讲法两张图"
   ```

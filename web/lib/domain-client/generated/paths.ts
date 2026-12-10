@@ -1090,6 +1090,14 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: false,
   },
   {
+    operationId: 'get_marketing_ladder_generation_quote',
+    method: 'GET',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/generation-quote',
+    pathParams: ['test_id'],
+    requiresIdempotency: false,
+  },
+  {
     operationId: 'get_marketing_ladder_quote',
     method: 'GET',
     bffPattern:

@@ -74,13 +74,22 @@ function useAddition({ detail, commands, answers }: AdditionProps) {
     undefined
   );
   const blocked = additionBlocked(detail);
-  async function add(addition: Omit<IdeasAddition, 'guiding_answers'>) {
+  async function add(
+    addition: Omit<IdeasAddition, 'guiding_answers' | 'count' | 'executions'>
+  ) {
     if (quote.kind !== 'ok' || !quote.data.available || busy) return false;
     setBusy(true);
     setProblem(undefined);
     try {
+      // One way of telling with one picture, sent explicitly the way `note` is: the frozen input adds the keys only
+      // when they are not 1, so the server's result is the same as with the defaults.
       const outcome = await commands.addIdeas(
-        { ...addition, guiding_answers: answers.slice(0, 3) },
+        {
+          ...addition,
+          count: 1,
+          executions: 1,
+          guiding_answers: answers.slice(0, 3),
+        },
         quote.data.quote_hash
       );
       if (outcome.kind === 'done') return true;

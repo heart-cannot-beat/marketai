@@ -400,10 +400,19 @@ def addition_prompt(inputs):
         shape = ("一个新角度（购买主张），带1到2个表达，每个表达正好1个组合。新主张必须是ideas里还没有的购买理由，"
                  "proposition一句话，rationale说明为什么值得试，fact_ids和inference_ids只引用understanding里的id；"
                  "两个表达的visual_mechanism不得相同。")
+    elif wanted.get("count", 1) > 1:
+        count = wanted["count"]
+        shape = (f"给ideas里id为{wanted['angle_id']}的角度一次追加{count}种新表达，每种表达写正好1个组合："
+                 f"expressions正好{count}个，combinations正好{count}个，每个组合引用自己的表达。"
+                 "每个新表达的visual_mechanism必须和这个角度已有的每个表达都不同，这几种新表达的visual_mechanism彼此也必须不同；"
+                 "仅换词、换形容词、调整卖点顺序或引用不同事实都不算新表达，服务端会拒收。")
     else:
         shape = (f"给ideas里id为{wanted['angle_id']}的角度追加一个新表达，并为它写正好1个组合。"
                  "新表达的visual_mechanism必须和这个角度已有的每个表达都不同；仅换词、换形容词、调整卖点顺序或引用不同事实都不算新表达，"
                  "服务端会拒收。")
+    if wanted.get("executions", 1) > 1:
+        shape += (f"每种新表达之后会画{wanted['executions']}张不同的图：image_brief写这种表达的画面机制，"
+                  "不要把它锁死成唯一一种构图，要给同一种机制的不同画法留出空间。")
     return (f"You are a MarketAI marketing planner. Output complete JSON matching the schema. "
         f"Use {strategy_language} for strategy fields. "
         f"headline and body_copy MUST use {ad_language}. "
@@ -427,14 +436,15 @@ def addition_prompt(inputs):
         "如果有rejected_plan_feedback，它是此前被拒收的追加草稿与具体错误，尚未接受；据understanding修复后输出完整的追加内容。"
         "这不是测试方案：不要写预算、目标、周期、测试组或判断规则。"
         "不得宣称已有赢家或承诺效果。只输出 JSON。Schema:\n"
-        + json.dumps(planner_addition_schema(wanted["kind"]), ensure_ascii=False))
+        + json.dumps(planner_addition_schema(wanted["kind"], wanted.get("count", 1)), ensure_ascii=False))
 
 
-def planner_addition_schema(kind):
-    """``ClaimAddition`` or ``ExpressionAddition`` as the planner writes it: no competitor overlap (the
-    application sets it) and one ad per way of telling."""
-    from .ideas_contracts import ClaimAddition, ExpressionAddition
-    schema = (ClaimAddition if kind == "claim" else ExpressionAddition).model_json_schema()
+def planner_addition_schema(kind, count=1):
+    """``ClaimAddition``, ``ExpressionAddition`` or -- for ``count`` above 1 -- ``ExpressionsAddition`` as the
+    planner writes it: no competitor overlap (the application sets it) and one ad per way of telling."""
+    from .ideas_contracts import ClaimAddition, ExpressionAddition, ExpressionsAddition
+    model = ClaimAddition if kind == "claim" else ExpressionsAddition if count > 1 else ExpressionAddition
+    schema = model.model_json_schema()
     if "Angle" in schema["$defs"]:
         schema["$defs"]["Angle"]["properties"].pop("competitor_overlap", None)
     schema["$defs"]["CreativeCombination"]["properties"].pop("executions", None)
