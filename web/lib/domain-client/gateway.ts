@@ -1335,7 +1335,7 @@ export interface DomainGateway {
     workspaceSlug: string;
     testId: string;
   }): Promise<DomainResultFor<'get_marketing_ladder'>>;
-  /** What the next round of a ladder test compares, whether its budget is enough and fits what is left, and what starting costs at most (#320). */
+  /** What the next round of a ladder test compares, whether its budget is enough and fits what is left, and what starting costs at most (#320). `answers.claim_ids`, the claims added back to new claims, goes as a repeated query key. */
   getMarketingLadderRoundQuote(params: {
     workspaceSlug: string;
     testId: string;
@@ -2939,13 +2939,18 @@ export class DefaultDomainGateway implements DomainGateway {
     });
   }
 
-  /** Appends only the defined entries of `params` as a `?`-prefixed query string — omitted (`undefined`) filters are never sent, matching the optional-query-param contract in `operation-map.ts`. */
+  /** Appends only the defined entries of `params` as a `?`-prefixed query string — omitted (`undefined`) filters are never sent, matching the optional-query-param contract in `operation-map.ts`. A list is sent as its key repeated once per value, as the BFF forwards it. */
   private buildQuery(
-    params: Record<string, string | number | boolean | undefined>
+    params: Record<
+      string,
+      string | number | boolean | readonly string[] | undefined
+    >
   ): string {
     const qs = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {
-      if (value !== undefined) {
+      if (Array.isArray(value)) {
+        for (const item of value) qs.append(key, item);
+      } else if (value !== undefined) {
         qs.set(key, String(value));
       }
     }

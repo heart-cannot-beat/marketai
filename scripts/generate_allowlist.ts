@@ -43,6 +43,13 @@ function buildQuerySchemaExpr(params: QueryParamDef[]): string {
         zodType =
           'z.preprocess((v) => (v === "true" || v === "1" ? true : v === "false" || v === "0" ? false : v), z.boolean())';
         break;
+      case "array":
+        // A repeated key arrives as an array, a single one as a plain string (the proxy's getAll()): both are a
+        // list of strings, forwarded as the same repeated key.
+        zodType = `z.preprocess((v) => (v === undefined || Array.isArray(v) ? v : [v]), z.array(z.string())${
+          p.maxItems !== undefined ? `.max(${p.maxItems})` : ""
+        })`;
+        break;
       default:
         if (p.enum) {
           zodType = `z.enum(${JSON.stringify(p.enum)})`;

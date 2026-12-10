@@ -131,8 +131,9 @@ class MarketingAdQcMarkRecord(Base):
 class MarketingTestCapChangeRecord(Base):
     """Append-only record of one raise of a ladder test's media budget and round cap (#320).
 
-    Never updated: the latest row per test is its cap, earlier rows stay as history. A test with none keeps the
-    cap of its first round's plan.
+    Never updated: a raise never lowers either number (``raised``), so the highest of each over a test's rows --
+    its latest raise -- is its cap, and earlier rows stay as history. A test with none keeps the cap of its first
+    round's plan.
     """
     __tablename__ = "marketing_test_cap_changes"
     __table_args__ = (

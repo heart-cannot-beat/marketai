@@ -747,6 +747,13 @@ def evaluation_current(session, ctx, row, evaluation, *, _seen=None, _cache=None
 
 def close(session, ctx, row, body):
     evaluation = evaluate(session, ctx, row) if scoped(session, ctx, Handoff, round_id=row.id, state="ready") else None
+    close_evaluated(session, ctx, row, body, evaluation)
+
+
+def close_evaluated(session, ctx, row, body, evaluation):
+    """``close`` once the round's latest report is evaluated: ``evaluation`` is the one ``evaluate`` just returned,
+    None when the round has no ready package. A caller that reads the evaluation before it picks the reason
+    (a ladder's "stop here") closes with this, so the round is evaluated once."""
     result = evaluation.result_json if evaluation else {}
     if body.reason == "completed" and not result.get("confirmed_combinations"):
         raise MarketingError("reuse_evidence_required", "本轮仅确认具体素材或组合候选；可复用结论还需要跨小轮的新执行和新增投放证据。")
@@ -755,9 +762,9 @@ def close(session, ctx, row, body):
         project = get_round_project(session, ctx, row.project_id)
         # A ladder test ends with only these ads when a group of an elements round passed by orders (#320); a single
         # ad that passed alone is not enough. Every other test keeps reading its single ads.
-        passed = (ladder.orders_passed(session, ctx, project) if ladder.is_ladder(project)
-                  else bool(result.get("qualified_asset_version_ids")))
-        if row.execution_mode != "byok" or not passed:
+        allowed = (ladder.asset_only(session, ctx, project, row) if ladder.is_ladder(project)
+                   else row.execution_mode == "byok" and bool(result.get("qualified_asset_version_ids")))
+        if not allowed:
             raise MarketingError("qualified_asset_required", "尚无真实回传数据支持达标素材，请按证据不足或主动停止结束。")
     if body.reason == "no_qualified" and (row.execution_mode != "byok" or not result.get("all_assets_failed")):
         raise MarketingError("failure_evidence_required", "不能把未知或样本不足当作失败。")

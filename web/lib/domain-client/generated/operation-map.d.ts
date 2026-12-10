@@ -986,6 +986,7 @@ export type DomainOperationMap = {
       duration_days: string;
       start_date?: string;
       element?: string;
+      claim_ids?: string[];
     };
     requestBody: never;
     successResponses: {

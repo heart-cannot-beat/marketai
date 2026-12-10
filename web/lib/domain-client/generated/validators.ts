@@ -1628,6 +1628,12 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
           { type: 'null' },
         ],
       },
+      round_id: {
+        anyOf: [
+          { type: 'string', maxLength: 64, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',
@@ -3693,6 +3699,12 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
         items: { $ref: '#/components/schemas/AcceptedTestFindings' },
         type: 'array',
         maxItems: 60,
+      },
+      round_id: {
+        anyOf: [
+          { type: 'string', maxLength: 64, minLength: 1 },
+          { type: 'null' },
+        ],
       },
     },
     additionalProperties: false,
@@ -10666,6 +10678,11 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
           { type: 'null' },
         ],
       },
+      claim_ids: {
+        items: { type: 'string', maxLength: 64, minLength: 1 },
+        type: 'array',
+        maxItems: 12,
+      },
     },
     additionalProperties: false,
     type: 'object',
@@ -17478,6 +17495,12 @@ const SCHEMAS: Record<string, object> = {
           { type: 'null' },
         ],
       },
+      round_id: {
+        anyOf: [
+          { type: 'string', maxLength: 64, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',
@@ -17744,6 +17767,12 @@ const SCHEMAS: Record<string, object> = {
         items: { $ref: '#/components/schemas/AcceptedTestFindings' },
         type: 'array',
         maxItems: 60,
+      },
+      round_id: {
+        anyOf: [
+          { type: 'string', maxLength: 64, minLength: 1 },
+          { type: 'null' },
+        ],
       },
     },
     additionalProperties: false,

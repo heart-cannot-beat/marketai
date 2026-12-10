@@ -393,8 +393,9 @@ def complete_test_start(test_id: str, body: CompleteMarketingTestStart, request:
                         if_match: str | None = Header(default=None, alias="If-Match")):
     """Once every "look together" check has its result: record the round's review of each kept ad -- each passed
     check with the evidence it stands on, the findings the user accepted with their reason -- and request its ad
-    package. ``If-Match`` names the round's revision. Safe to send again: once the package exists, it is returned
-    whatever is sent."""
+    package. ``If-Match`` names the round's revision and ``round_id``, when sent, the round the page shows (a
+    page on an earlier round of a ladder test is ``stale_round_revision``). Safe to send again: once the package
+    exists, it is returned whatever else is sent."""
     revision = extract_if_match(request)
     with tenant_session(ctx) as session:
         def run(s):
@@ -413,8 +414,9 @@ def cancel_test(test_id: str, body: CancelMarketingTest, request: Request, respo
                 ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key),
                 if_match: str | None = Header(default=None, alias="If-Match")):
     """Cancel the test before its ad package is made: its round ends as stopped by the user and is kept, so the
-    product has no test in progress. ``If-Match`` names the round's revision; the response is the test, with its
-    own revision as the ETag."""
+    product has no test in progress; a ladder test ends with it. ``If-Match`` names the round's revision and
+    ``round_id``, when sent, the round the page shows (a page on an earlier round of a ladder test is
+    ``stale_round_revision``); the response is the test, with its own revision as the ETag."""
     revision = extract_if_match(request)
     with tenant_session(ctx) as session:
         def run(s):

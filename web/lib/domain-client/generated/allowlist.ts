@@ -2387,6 +2387,12 @@ export const DOMAIN_ALLOWLIST = [
         duration_days: z.coerce.number().int().min(7).max(90),
         start_date: z.string().optional(),
         element: z.string().optional(),
+        claim_ids: z
+          .preprocess(
+            (v) => (v === undefined || Array.isArray(v) ? v : [v]),
+            z.array(z.string()).max(12)
+          )
+          .optional(),
       })
       .strict(),
     requestBodyValidator: null,

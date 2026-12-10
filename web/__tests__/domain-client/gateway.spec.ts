@@ -953,6 +953,27 @@ test("the quote of a ladder test's next round sends its answers as the query (#3
   });
 });
 
+test('the claims added back to new claims go as a repeated query key (#320)', async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  await gateway.getMarketingLadderRoundQuote({
+    workspaceSlug: 'acme',
+    testId: 'mp_test',
+    answers: {
+      kind: 'new_claims',
+      round_budget: '200',
+      duration_days: '7',
+      claim_ids: ['a3', 'a1'],
+    },
+  });
+  const [path] = fetchMock.mock.calls[0] as [string, RequestInit?];
+  const url = new URL(path, 'https://local.test');
+  expect(url.searchParams.getAll('claim_ids')).toEqual(['a3', 'a1']);
+  expect(url.searchParams.get('kind')).toBe('new_claims');
+});
+
 test("starting a ladder test's next round posts the quote with the test's revision as If-Match and an intent id (#320)", async () => {
   const fetchMock = jest
     .fn()

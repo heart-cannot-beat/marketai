@@ -88,11 +88,12 @@ def quote_hash(ideas_revision: int, passed, answers, conditions: dict, checks: d
 def round_quote_hash(test_revision: int, ideas_revision: int | None, ads, answers, conditions: dict, checks: dict,
                      protocol, plan, cap: dict) -> str:
     """What starting the next round must still match (#320): the test's and the ideas' revisions, each ad of the
-    round and the intent its image was made from, the answers, the conditions after the first round's (with the
-    start date and time zone), the check maximum, the protocol, the plan written from them and the cap then in
-    effect (total budget, rounds, spent)."""
+    round and the intent its image was made from, the answers (the claims added back in any order), the conditions
+    after the first round's (with the start date and time zone), the check maximum, the protocol, the plan written
+    from them and the cap then in effect (total budget, rounds, spent)."""
     return service.digest([ROUND_QUOTE_VERSION, test_revision, ideas_revision,
-                           sorted([ad.asset_version_id, ad.intent_hash] for ad in ads), answers.model_dump(mode="json"),
+                           sorted([ad.asset_version_id, ad.intent_hash] for ad in ads),
+                           {**answers.model_dump(mode="json"), "claim_ids": sorted(set(answers.claim_ids))},
                            conditions, checks, protocol.model_dump(mode="json"), plan,
                            {key: cap[key] for key in ("media_budget", "max_small_rounds", "spent")}])
 
@@ -374,6 +375,14 @@ def orders_passed(session, ctx, test) -> bool:
     return False
 
 
+def asset_only(session, ctx, test, row) -> bool:
+    """Whether a ladder test's round may close as ``asset_only``, the test ending with only these ads (design §5.5,
+    E10): its numbers come from real delivery (BYOK) and a group of any elements round of the test passed by orders
+    (``orders_passed``). Read once the round's latest report is evaluated. "Stop here" closes with it when true,
+    and the public close of a ladder round refuses ``asset_only`` when false."""
+    return row.execution_mode == "byok" and orders_passed(session, ctx, test)
+
+
 def latest(session, ctx, test) -> SimpleNamespace:
     """The test's rounds oldest first (``rows``), the latest (``row``) with its latest evaluation and what it says
     (``evaluation``, ``read``: None until mature), whether that evaluation still reads the round's latest report
@@ -391,13 +400,16 @@ def latest(session, ctx, test) -> SimpleNamespace:
 
 
 def limits(session, ctx, test, rounds) -> tuple[Decimal, int]:
-    """The test's total media budget and maximum number of rounds: its latest raise, else its first round's plan."""
+    """The test's total media budget and maximum number of rounds: the highest of each over its raises -- a raise
+    never lowers either (the table's ``raised`` check), so that is the latest raise, whatever order two raises in
+    the same instant are read in --, else its first round's plan."""
     from sqlalchemy import select
     from .models import MarketingTestCapChangeRecord as Change
-    latest = session.scalars(select(Change).where(Change.workspace_id == ctx.workspace_id, Change.project_id == test.id)
-                             .order_by(Change.created_at.desc(), Change.id.desc()).limit(1)).first()
-    if latest is not None:
-        return Decimal(latest.media_budget), latest.max_small_rounds
+    changes = session.scalars(select(Change).where(Change.workspace_id == ctx.workspace_id,
+                                                   Change.project_id == test.id)).all()
+    if changes:
+        return (max(Decimal(change.media_budget) for change in changes),
+                max(change.max_small_rounds for change in changes))
     first = min(rounds, key=lambda r: r.ordinal).snapshot_json["plan"]
     return Decimal(first["media_budget"]), first["rules"]["max_small_rounds"]
 

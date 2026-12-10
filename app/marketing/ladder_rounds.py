@@ -58,7 +58,8 @@ def quote(session, ctx, test, answers) -> dict:
     would start in the past (``start_date_past``); no round is left (``ladder_rounds_used_up``); the round's budget
     is over what is left (``ladder_budget_short``); the plan fails a confirming check (``plan_invalid``, named in
     ``plan_error``) or the check cannot be admitted (``checks_unavailable``). A test that is not a ladder test is
-    ``marketing_ladder_not_found``."""
+    ``marketing_ladder_not_found``; a claim added back that may not come back is ``ladder_claim_not_retestable``
+    (409, ``params.claim_ids``)."""
     return quoted(session, ctx, test, answers)[0]
 
 
@@ -199,8 +200,9 @@ def start(session, ctx, test, revision: int, body) -> MarketingProjectRecord:
     ``revision`` is the test's (``get_marketing_ladder``'s ETag). Refused with 409, writing nothing: the test
     changed since -- another tab started a round (``stale_marketing_revision``); the round's ads, the answers,
     a default, the cap or the check maximum changed since the quote (``ladder_round_quote_changed``); the
-    quote's own reason (``refuse``); an ad is not passed on the Workspace's shared review chain
-    (``passed_ad_review_rejected``). A test that is not a ladder test is ``marketing_ladder_not_found`` (404)."""
+    quote's own reason (``refuse``); a claim added back may not come back (``ladder_claim_not_retestable``); an ad
+    is not passed on the Workspace's shared review chain (``passed_ad_review_rejected``). A test that is not a
+    ladder test is ``marketing_ladder_not_found`` (404)."""
     from app.generation.review import project_effective_review
     from .plan_review import stored_plan
     service.ensure_active(session, ctx)
@@ -243,6 +245,7 @@ def start(session, ctx, test, revision: int, body) -> MarketingProjectRecord:
                  resource_id=test.id,
                  details={"previous_round_id": previous.id, "round_id": frozen.id, "ordinal": frozen.ordinal,
                           "kind": body.answers.kind, "element": body.answers.element,
+                          "claim_ids": sorted(set(body.answers.claim_ids)),
                           "source_project_id": made.ideas_row.id, "ideas_revision": made.ideas_row.revision,
                           "quote_hash": quote["quote_hash"],
                           "asset_version_ids": sorted(ad.asset_version_id for ad in made.kept),
@@ -300,9 +303,9 @@ def raise_cap(session, ctx, test, revision: int, body) -> MarketingProjectRecord
 
 def end(session, ctx, test, revision: int, body) -> MarketingProjectRecord:
     """Stop a ladder test here (design §5.5, E10): its latest round closes, whatever state it is in, and the test
-    ends. A round with its ad package is evaluated first, so its latest report counts. The round closes as
+    ends. A round with its ad package is evaluated first, once, so its latest report counts. The round closes as
     ``asset_only`` when the test ran with real delivery (BYOK) and a group of any of its elements rounds passed by
-    orders (``ladder.orders_passed``), else as ``user_stopped``; never ``completed``, and no combination is
+    orders (``ladder.asset_only``), else as ``user_stopped``; never ``completed``, and no combination is
     confirmed as reusable. Its note is ``body.note``, or "Stopped here." in its plan's language. The test's
     revision goes up by one.
 
@@ -321,12 +324,13 @@ def end(session, ctx, test, revision: int, body) -> MarketingProjectRecord:
     if row.state == "closed":
         raise service.MarketingError("ladder_ended", "这个测试已经结束了。", 409)
     workflow.mutate(session, ctx, row, row.revision)
-    if workflow.scoped(session, ctx, workflow.Handoff, round_id=row.id, state="ready"):
-        workflow.evaluate(session, ctx, row)
-    reason = "asset_only" if row.execution_mode == "byok" and ladder.orders_passed(session, ctx, test) else "user_stopped"
+    # Evaluated once, before the reason is read, so the latest report counts; the close then takes this evaluation.
+    ready = workflow.scoped(session, ctx, workflow.Handoff, round_id=row.id, state="ready")
+    evaluation = workflow.evaluate(session, ctx, row) if ready else None
+    reason = "asset_only" if ladder.asset_only(session, ctx, test, row) else "user_stopped"
     language = row.snapshot_json["plan"].get("strategy_language")
     note = body.note or END_NOTE.get(language, END_NOTE["en-US"])
-    workflow.close(session, ctx, row, SimpleNamespace(reason=reason, note=note))
+    workflow.close_evaluated(session, ctx, row, SimpleNamespace(reason=reason, note=note), evaluation)
     test.revision += 1
     append_event(session, event_type="marketing.ladder_ended", resource_type="marketing_project", resource_id=test.id,
                  details={"round_id": row.id, "reason": reason, "evaluation_id": row.close_json["evaluation_id"],
@@ -435,8 +439,10 @@ def grouped(session, ctx, now, ideas_row, doc: Ideas, answers) -> SimpleNamespac
     stops the round.
 
     - ``expressions``: each way of telling the winning claim, with all its passed images;
-    - ``new_claims``: each claim with passed images that no claims round of the test has had, and the latest
-      round's best two claims, with all their passed images;
+    - ``new_claims``: each claim with passed images that no claims round of the test has had, the claims the user
+      adds back (``answers.claim_ids``: each one an earlier claims round had, still in the ideas with passed
+      images, else ``ladder_claim_not_retestable``, 409) and the latest round's best two claims, with all their
+      passed images; ``no_new_claims`` without a claim new to the test or added back;
     - ``rerun_top_two``: the latest round's best two groups, as it froze them (names, combinations, images);
     - ``elements``: ``element_items`` of the latest ways-of-telling round's winner."""
     passed_pairs = ideas_qc.passed_ads(session, ctx, ideas_row)
@@ -453,9 +459,16 @@ def grouped(session, ctx, now, ideas_row, doc: Ideas, answers) -> SimpleNamespac
             tested = {c["angle_id"] for r in now.rows if r.snapshot_json["plan"]["stage"] == "screen_angles"
                       for c in r.snapshot_json["plan"]["combinations"]}
             # A claim taken out of the ideas is never a new claim, so its images stay out of the round.
-            fresh = ({ad.angle_id for ad in passed} & {a.id for a in doc.angles}) - tested
-            reason = None if fresh else "no_new_claims"
-            claims = fresh | {angle_of[g["combination_ids"][0]] for g in plan["groups"] if g["id"] in now.read["top_two"]}
+            with_ads = {ad.angle_id for ad in passed} & {a.id for a in doc.angles}
+            fresh, back = with_ads - tested, set(answers.claim_ids)
+            refused = sorted(back - (with_ads & tested))
+            if refused:  # only a claim an earlier claims round had comes back, and only with passed images
+                raise service.MarketingError(
+                    "ladder_claim_not_retestable", "只有这个测试比过、还在广告想法里、有通过质检的图的主张才能加回来。",
+                    409, params={"claim_ids": refused})
+            reason = None if fresh or back else "no_new_claims"
+            claims = fresh | back | {angle_of[g["combination_ids"][0]] for g in plan["groups"]
+                                     if g["id"] in now.read["top_two"]}
         carried = [ad for ad in passed if ad.angle_id in claims]
         items = plans.subjects(doc, present(doc, carried), "expressions" if answers.kind == "expressions" else "claims")
     else:

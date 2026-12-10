@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.adapters.persistence.database import tenant_session
-from app.adapters.persistence.models import AuditEventRecord, new_id
+from app.adapters.persistence.models import AuditEventRecord, new_id, utcnow
 from app.marketing import workflow
 from app.marketing.models import MarketingProjectRecord, MarketingTestCapChangeRecord
 from app.marketing.service import MarketingError
@@ -52,6 +52,20 @@ class LadderLimitTests(LadderReadFixtures):
         self.raise_cap(test_id, ("500.00", 4), ("800.00", 4))
         cap = self.ladder(test_id)["cap"]
         self.assertEqual((cap["media_budget"], cap["max_small_rounds"], cap["remaining_rounds"]), ("800.00", 4, 3))
+
+    def test_two_raises_in_the_same_instant_read_as_the_higher(self):
+        test_id, _ = self.evaluated_ladder({})
+        now = utcnow()
+        with tenant_session(self.context) as session:  # the later raise has the lower id
+            for change_id, before, after in ((new_id("mcap_z"), ("300.00", 3), ("500.00", 4)),
+                                             (new_id("mcap_a"), ("500.00", 4), ("800.00", 5))):
+                session.add(MarketingTestCapChangeRecord(
+                    id=change_id, workspace_id=self.context.workspace_id, project_id=test_id,
+                    from_media_budget=Decimal(before[0]), media_budget=Decimal(after[0]),
+                    from_max_small_rounds=before[1], max_small_rounds=after[1], note="", actor_id="user-1",
+                    created_at=now))
+        cap = self.ladder(test_id)["cap"]
+        self.assertEqual((cap["media_budget"], cap["max_small_rounds"]), ("800.00", 5))
 
     def test_freezing_a_ladder_round_reads_the_latest_cap(self):
         test_id, _ = self.adds_round()
@@ -175,9 +189,17 @@ class RaiseCapTests(NextRoundFixtures):
         first_budget = Decimal(self.round_row(tight["current_round_id"])["snapshot"]["plan"]["media_budget"])
         spent = Decimal(self.ladder(tight["id"])["cap"]["spent"])
         self.assertGreater(spent, first_budget)
-        refused = self.raise_cap(tight["id"], (first_budget + spent) / 2, 5, expect=409)
+        between = ((first_budget + spent) / 2).quantize(Decimal("0.01"))
+        self.assertTrue(first_budget < between < spent)
+        refused = self.raise_cap(tight["id"], between, 5, expect=409)
         self.assertEqual((refused["code"], refused["params"]["spent"]), ("cap_below_spent", cap_money(spent)))
         self.assertEqual(self.records(tight["id"]), [])
+        # More rounds alone are not a total budget under the spend: the budget stays as it was.
+        raised = self.raise_cap(tight["id"], first_budget, 5)
+        self.assertEqual((Decimal(raised["media_budget"]), raised["max_small_rounds"], raised["spent"]),
+                         (first_budget, 5, cap_money(spent)))
+        self.assertEqual([(budget, rounds) for _, budget, _, rounds, _, _ in self.records(tight["id"])],
+                         [(first_budget, 5)])
 
     def test_the_revision_and_the_key(self):
         test, _ = self.claims_round({"a1": "20"})

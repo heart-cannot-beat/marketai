@@ -13037,7 +13037,7 @@
       "post": {
         "operationId": "cancel_marketing_test",
         "summary": "Cancel Test",
-        "description": "Cancel the test before its ad package is made: its round ends as stopped by the user and is kept, so the\nproduct has no test in progress. ``If-Match`` names the round's revision; the response is the test, with its\nown revision as the ETag.",
+        "description": "Cancel the test before its ad package is made: its round ends as stopped by the user and is kept, so the\nproduct has no test in progress; a ladder test ends with it. ``If-Match`` names the round's revision and\n``round_id``, when sent, the round the page shows (a page on an earlier round of a ladder test is\n``stale_round_revision``); the response is the test, with its own revision as the ETag.",
         "parameters": [
           {
             "name": "test_id",
@@ -13386,6 +13386,20 @@
                 }
               ]
             }
+          },
+          {
+            "name": "claim_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "maxItems": 12
+            }
           }
         ],
         "responses": {
@@ -13491,7 +13505,7 @@
       "post": {
         "operationId": "complete_marketing_test_start",
         "summary": "Complete Test Start",
-        "description": "Once every \"look together\" check has its result: record the round's review of each kept ad -- each passed\ncheck with the evidence it stands on, the findings the user accepted with their reason -- and request its ad\npackage. ``If-Match`` names the round's revision. Safe to send again: once the package exists, it is returned\nwhatever is sent.",
+        "description": "Once every \"look together\" check has its result: record the round's review of each kept ad -- each passed\ncheck with the evidence it stands on, the findings the user accepted with their reason -- and request its ad\npackage. ``If-Match`` names the round's revision and ``round_id``, when sent, the round the page shows (a\npage on an earlier round of a ladder test is ``stale_round_revision``). Safe to send again: once the package\nexists, it is returned whatever else is sent.",
         "parameters": [
           {
             "name": "test_id",
@@ -21469,6 +21483,18 @@
                 "type": "null"
               }
             ]
+          },
+          "round_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -27020,6 +27046,18 @@
             },
             "type": "array",
             "maxItems": 60
+          },
+          "round_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -42114,6 +42152,15 @@
                 "type": "null"
               }
             ]
+          },
+          "claim_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 12
           }
         },
         "additionalProperties": false,

@@ -4079,6 +4079,7 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
         'duration_days',
         'start_date',
         'element',
+        'claim_ids',
       ],
       requestMediaTypes: [],
       requiresIdempotency: false,

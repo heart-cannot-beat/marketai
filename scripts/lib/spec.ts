@@ -166,13 +166,15 @@ export function isIdempotent(operation: any): boolean {
 
 export interface QueryParamDef {
   name: string;
-  type: "string" | "integer" | "boolean";
+  type: "string" | "integer" | "boolean" | "array";
   required: boolean;
   enum?: string[];
   default?: unknown;
   minimum?: number;
   maximum?: number;
   isArray?: boolean; // repeated values via getAll()
+  /** For an array: how many values it may repeat (`maxItems`). Its items are strings. */
+  maxItems?: number;
 }
 
 /** Query parameter definitions (`in: "query"`) for an operation, in spec order. */
@@ -193,6 +195,7 @@ export function extractQueryParams(
         minimum: schema.minimum as number | undefined,
         maximum: schema.maximum as number | undefined,
         isArray: schema.type === "array",
+        maxItems: schema.maxItems as number | undefined,
       } as QueryParamDef;
     });
 }

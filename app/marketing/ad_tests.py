@@ -499,12 +499,16 @@ CANCEL_NOTE = {
 }
 
 
-def current_round(session, ctx, test) -> Round:
-    """The test's newest round: the one the start command froze, until a later round exists."""
+def current_round(session, ctx, test, round_id: str | None = None) -> Round:
+    """The test's newest round: the one the start command froze, until a later round exists. ``round_id`` is the
+    round the page shows, when it says: a ladder test's next round starts at the same revision as the one before,
+    so a page still on an earlier round is refused here (``stale_round_revision``, 409), not by the revision."""
     from .workflow import scoped
     rounds = sorted(scoped(session, ctx, Round, project_id=test.id), key=lambda r: r.ordinal)
     if not rounds:
         raise service.MarketingError("round_not_found", "找不到这轮测试。", 404)
+    if round_id is not None and round_id != rounds[-1].id:
+        raise service.MarketingError("stale_round_revision", "测试内容已更新，请刷新后重试。", 409)
     return rounds[-1]
 
 
@@ -521,7 +525,8 @@ def complete_start(session, ctx, test, revision: int, body) -> Round:
     package is requested as for any round (``workflow.create_handoff``); the Worker builds the ZIP. No check is
     admitted again, and the Worker writes none of this (plan E7).
 
-    ``revision`` is the round's. Refused with 409, writing nothing: the round ended (``round_closed``) or changed
+    ``revision`` is the round's, and ``body.round_id``, when sent, the round the page shows. Refused with 409,
+    writing nothing: the round ended (``round_closed``) or changed, or the test has a later round
     (``stale_round_revision``); a kept ad may no longer be exported (``ads_not_exportable``) or is not passed on the
     shared chain (``ad_review_rejected``); a check has no result yet -- running, or uncertain and being reconciled
     (``checks_running``); an accepted finding is not one of the newest check's (``check_changed``,
@@ -532,7 +537,7 @@ def complete_start(session, ctx, test, revision: int, body) -> Round:
     from . import ladder, workflow
     from .workflow_contracts import CreateHandoff
     service.ensure_active(session, ctx)
-    row = current_round(session, ctx, test)
+    row = current_round(session, ctx, test, body.round_id)
     if workflow.scoped(session, ctx, workflow.Handoff, round_id=row.id):
         return row
     workflow.mutate(session, ctx, row, revision)
@@ -752,14 +757,16 @@ def cancel(session, ctx, test, revision: int, body) -> Round:
     is, so the product has no test in progress and the kept ads can be taken to a new one. Meta has nothing yet.
 
     A "look together" check not yet sent stops (the Worker sends nothing for a round no longer in review, and its
-    reservation is released); one already sent or uncertain finishes or is reconciled as any check. ``revision``
-    is the round's. Refused with 409: the package is made -- the test has started; end it early instead
-    (``test_package_exists``) --, the round already ended (``round_closed``) or changed (``stale_round_revision``)."""
+    reservation is released); one already sent or uncertain finishes or is reconciled as any check. A ladder
+    test ends with it, as "stop here" ends one: the test's revision goes up by one and ``marketing.ladder_ended``
+    is written. ``revision`` is the round's, and ``body.round_id``, when sent, the round the page shows. Refused
+    with 409: the package is made -- the test has started; end it early instead (``test_package_exists``) --, the
+    round already ended (``round_closed``) or changed, or the test has a later round (``stale_round_revision``)."""
     from app.platform.audit import append_event
-    from . import workflow
+    from . import ladder, workflow
     from .workflow_contracts import CloseRound
     service.ensure_active(session, ctx)
-    row = current_round(session, ctx, test)
+    row = current_round(session, ctx, test, body.round_id)
     if workflow.scoped(session, ctx, workflow.Handoff, round_id=row.id):
         raise service.MarketingError("test_package_exists", "广告包已经生成，测试已经开始：要停下来，请记下最后投放的一天（提前结束）。", 409)
     workflow.mutate(session, ctx, row, revision)
@@ -770,6 +777,13 @@ def cancel(session, ctx, test, revision: int, body) -> Round:
     workflow.close(session, ctx, row, CloseRound(reason="user_stopped", note=note))
     append_event(session, event_type="marketing.test_cancelled", resource_type="marketing_project", resource_id=test.id,
                  details={"round_id": row.id, "note": note})
+    if ladder.is_ladder(test):  # the ladder ends here: what may follow it, read by the test's revision, changed
+        session.refresh(test)  # under the Workspace lock ``mutate`` took, as every ladder command reads it
+        test.revision += 1
+        append_event(session, event_type="marketing.ladder_ended", resource_type="marketing_project",
+                     resource_id=test.id,
+                     details={"round_id": row.id, "reason": "user_stopped",
+                              "evaluation_id": row.close_json["evaluation_id"], "revision": test.revision})
     session.flush()
     return row
 

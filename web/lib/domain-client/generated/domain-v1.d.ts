@@ -3606,8 +3606,9 @@ export interface paths {
     /**
      * Cancel Test
      * @description Cancel the test before its ad package is made: its round ends as stopped by the user and is kept, so the
-     *     product has no test in progress. ``If-Match`` names the round's revision; the response is the test, with its
-     *     own revision as the ETag.
+     *     product has no test in progress; a ladder test ends with it. ``If-Match`` names the round's revision and
+     *     ``round_id``, when sent, the round the page shows (a page on an earlier round of a ladder test is
+     *     ``stale_round_revision``); the response is the test, with its own revision as the ETag.
      */
     post: operations['cancel_marketing_test'];
     delete?: never;
@@ -3746,8 +3747,9 @@ export interface paths {
      * Complete Test Start
      * @description Once every "look together" check has its result: record the round's review of each kept ad -- each passed
      *     check with the evidence it stands on, the findings the user accepted with their reason -- and request its ad
-     *     package. ``If-Match`` names the round's revision. Safe to send again: once the package exists, it is returned
-     *     whatever is sent.
+     *     package. ``If-Match`` names the round's revision and ``round_id``, when sent, the round the page shows (a
+     *     page on an earlier round of a ladder test is ``stale_round_revision``). Safe to send again: once the package
+     *     exists, it is returned whatever else is sent.
      */
     post: operations['complete_marketing_test_start'];
     delete?: never;
@@ -5955,6 +5957,7 @@ export interface components {
     /** @description Cancel a test before its ad package is made: its round ends as stopped by the user, kept as it is. */
     CancelMarketingTest: {
       note?: string | null;
+      round_id?: string | null;
     };
     CancelResult: {
       batch_id: string;
@@ -7424,6 +7427,7 @@ export interface components {
      */
     CompleteMarketingTestStart: {
       accepted_findings?: components['schemas']['AcceptedTestFindings'][];
+      round_id?: string | null;
     };
     ConceptResolutionActionRequest: {
       duplicate_group_hash: string;
@@ -11115,6 +11119,7 @@ export interface components {
       duration_days: number;
       start_date?: string | null;
       element?: ('scene' | 'person' | 'headline') | null;
+      claim_ids?: string[];
     };
     /** @description What one of the three rounds is estimated to cost and when its result is due. */
     MarketingLadderRoundEstimate: {
@@ -22006,6 +22011,7 @@ export interface operations {
         duration_days: number;
         start_date?: string | null;
         element?: ('scene' | 'person' | 'headline') | null;
+        claim_ids?: string[];
       };
       header?: never;
       path: {

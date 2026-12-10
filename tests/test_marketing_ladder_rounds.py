@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
+from typing import get_args
 from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import func, select
@@ -25,7 +26,7 @@ from app.adapters.persistence.database import tenant_session
 from app.adapters.persistence.models import AuditEventRecord, new_id
 from app.entitlements.cost_models import SpendReservationRecord
 from app.generation.review import create_review
-from app.marketing import ad_test_plans, ladder, ladder_rounds
+from app.marketing import ad_test_plans, ladder, ladder_rounds, workflow
 from app.marketing.ai_qc_models import MarketingAIQCRecord
 from app.marketing.ideas_contracts import Ideas
 from app.marketing.models import MarketingProjectRecord, MarketingRevisionRecord
@@ -802,7 +803,9 @@ class EndLadderTests(NextRoundFixtures):
         group_of = {e["entry_id"]: e["group_id"] for e in played["handoff"]["entries"]}
         self.orders_report(test["id"], row["id"], days(date(2025, 3, 1), 7),
                            {b["ad_id"]: "5" if group_of[b["entry_id"]] == passing else "1" for b in played["bindings"]})
-        self.end_ladder(test["id"])
+        with patch.object(workflow, "evaluate", wraps=workflow.evaluate) as evaluating:
+            self.end_ladder(test["id"])
+        self.assertEqual(evaluating.call_count, 1)  # before the reason is read; the close takes that evaluation
         closed = self.round_read(row["id"])
         self.assertEqual(closed["close"]["reason"], "asset_only")
         self.assertNotEqual(closed["close"]["evaluation_id"], played["evaluation"]["id"])
@@ -892,6 +895,184 @@ class EndLadderAccessTests(NextRoundFixtures):
         self.assertFalse(self.ladder(test["id"])["ended"])
 
 
+class StaleTabTests(NextRoundFixtures):
+    """A tab that showed a round in review sends that round's revision; every new round starts at the same
+    revision, so only the round's id tells the next round apart (L5 final review)."""
+
+    def two_rounds(self) -> tuple[dict, dict, dict, dict]:
+        """A ladder whose first round was in review on a tab, then played, and whose second round has started: the
+        test, the ideas, and the first and second rounds as that tab and the server see them."""
+        test, project = self.started()
+        first = self.round_row(test["current_round_id"])  # as the tab read it, in review
+        plan = first["snapshot"]["plan"]
+        self.deliver(test["id"], {c["id"]: "20" for c in plan["combinations"] if c["angle_id"] == "a1"})
+        second = self.round_row(self.start_round(test["id"])["current_round_id"])
+        self.assertEqual((first["state"], second["revision"]), ("reviewing", first["revision"]))
+        return test, project, first, second
+
+    def post(self, test_id, path, body, revision):
+        return self.client.post(f"/api/v1/marketing/tests/{test_id}/{path}", json=body, headers=self.headers(revision))
+
+    def test_a_tab_on_an_earlier_round_neither_packages_nor_cancels_the_next(self):
+        test, project, first, second = self.two_rounds()
+        self.answer_checks(self.client.get(f"/api/v1/marketing/tests/{test['id']}").json())  # round 2 could be packaged
+        before = self.written(test["id"], project["id"])
+        for path, body in (("package", {"accepted_findings": [], "round_id": first["id"]}),
+                           ("cancel", {"note": None, "round_id": first["id"]})):
+            with self.subTest(path=path):
+                response = self.post(test["id"], path, body, first["revision"])
+                self.assertEqual((response.status_code, response.json()["code"]), (409, "stale_round_revision"),
+                                 response.text)
+                self.assertEqual(self.written(test["id"], project["id"]), before)
+        after = self.round_row(second["id"])
+        self.assertEqual((after["state"], after["revision"], after["close"], after["handoff"]),
+                         ("reviewing", second["revision"], None, None))
+        self.assertFalse(self.ladder(test["id"])["ended"])
+        self.assertEqual(self.audit_details(test["id"], "marketing.ladder_ended"), [])
+
+    def test_the_current_round_named_is_packaged_as_before(self):
+        test, _, _, second = self.two_rounds()
+        detail = self.client.get(f"/api/v1/marketing/tests/{test['id']}").json()
+        self.answer_checks(detail)
+        response = self.post(test["id"], "package", {"accepted_findings": [], "round_id": second["id"]}, second["revision"])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((response.json()["round_id"], self.handoff_ids(second["id"])),
+                         (second["id"], [response.json()["handoff_id"]]))
+
+    def test_cancelling_a_ladder_round_before_its_package_ends_the_ladder(self):
+        test, _, first, second = self.two_rounds()
+        revision = self.revision_of(test["id"])
+        response = self.post(test["id"], "cancel", {"note": None, "round_id": second["id"]}, second["revision"])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((self.revision_of(test["id"]), response.headers["etag"]), (revision + 1, f'"{revision + 1}"'))
+        closed = self.round_read(second["id"])
+        self.assertEqual((closed["state"], closed["close"]["reason"]), ("closed", "user_stopped"))
+        read = self.ladder(test["id"])
+        self.assertEqual((read["ended"], read["current_round_id"], read["revision"], read["next_steps"]),
+                         (True, second["id"], revision + 1, []))
+        [details] = self.audit_details(test["id"], "marketing.ladder_ended")
+        self.assertEqual(details, {"round_id": second["id"], "reason": "user_stopped", "evaluation_id": None,
+                                   "revision": revision + 1})
+        self.assertEqual(sorted(self.events(test["id"])[-2:]), ["marketing.ladder_ended", "marketing.test_cancelled"])
+        self.assertEqual(self.round_read(first["id"])["close"]["reason"], ladder.NEXT_ROUND)
+
+    def test_a_step_two_test_is_cancelled_as_before(self):
+        _, project = self.started()
+        for named in (False, True):
+            with self.subTest(named=named):
+                step_two, round_id = self.make_test(source=project["id"])
+                revision = self.round_row(round_id)["revision"]
+                body = {"note": None, **({"round_id": round_id} if named else {})}
+                response = self.post(step_two, "cancel", body, revision)
+                self.assertEqual((response.status_code, response.headers["etag"]), (200, '"1"'), response.text)
+                self.assertEqual(self.revision_of(step_two), 1)
+                self.assertEqual(self.round_row(round_id)["close"]["reason"], "user_stopped")
+                events = self.events(step_two)
+                self.assertEqual((events[-1], "marketing.ladder_ended" in events), ("marketing.test_cancelled", False))
+
+
+class AddBackClaimTests(NextRoundFixtures):
+    """Design §5.5: a claim that lost is not carried into new claims, and the user may add it back."""
+
+    def lost_a3(self) -> tuple[dict, dict]:
+        """A ladder of three claims whose first round a3 lost: a1 and a2 are its best two."""
+        test, project = self.claims_round({"a1": "20", "a2": "20"}, passed=(*CLAIMS_AB, "c3_1", "c3_2"))
+        outcome = {g["combination_ids"][0][:2]: g["outcome"] for g in self.ladder(test["id"])["rounds"][0]["groups"]}
+        self.assertEqual(outcome["c3"], "lost")
+        return test, project
+
+    def test_a_lost_claim_added_back_is_a_group_and_changes_the_hash(self):
+        test, project = self.lost_a3()
+        without = self.round_quote(test["id"], kind="new_claims")
+        self.assertEqual((without["unavailable_reason"], [s["angle_id"] for s in without["subjects"]]),
+                         ("no_new_claims", ["a1", "a2"]))
+        # Only a claim added back, no claim the test never had: the round may start.
+        quote, ads = self.round_quote(test["id"], kind="new_claims", claim_ids=["a3"]), self.ads(project)
+        self.assertEqual((quote["available"], quote["unavailable_reason"]), (True, None))
+        self.assertEqual([(s["angle_id"], sorted(s["asset_version_ids"])) for s in quote["subjects"]],
+                         [(claim, sorted(ads[c]["asset_version_id"] for c in (f"c{n}_1", f"c{n}_2")))
+                          for n, claim in ((1, "a1"), (2, "a2"), (3, "a3"))])
+        self.assertNotEqual(quote["quote_hash"], without["quote_hash"])
+        # The order the claims are named in is not part of the quote.
+        both = self.round_quote(test["id"], kind="new_claims", claim_ids=["a3", "a1"])
+        self.assertEqual(self.round_quote(test["id"], kind="new_claims", claim_ids=["a1", "a3"])["quote_hash"],
+                         both["quote_hash"])
+        started = self.start_round(test["id"], quote, kind="new_claims", claim_ids=["a3"])
+        second = self.round_row(started["current_round_id"])["snapshot"]["plan"]
+        self.assertEqual((second["stage"], len(second["groups"])), ("screen_angles", 3))
+        [details] = self.audit_details(test["id"], "marketing.ladder_round_started")
+        self.assertEqual(details["claim_ids"], ["a3"])
+
+    def test_only_a_claim_compared_before_with_passed_ads_comes_back(self):
+        test, project = self.claims_round({})
+        self.pass_ads(project, "c3_1")  # a3 is new to the test: it comes without being named
+        for named, refused in ((["a3"], ["a3"]), (["a1", "a9"], ["a9"]), (["a9", "a3", "a9"], ["a3", "a9"])):
+            with self.subTest(named=named):
+                found = self.round_quote(test["id"], 409, kind="new_claims", claim_ids=named)
+                self.assertEqual((found["code"], found["params"]), ("ladder_claim_not_retestable", {"claim_ids": refused}))
+        quote = self.round_quote(test["id"], kind="new_claims")
+        before = self.written(test["id"], project["id"])
+        stopped = self.start_round(test["id"], quote, expect=409, kind="new_claims", claim_ids=["a3"])
+        self.assertEqual(stopped["code"], "ladder_claim_not_retestable")
+        self.assertEqual(self.written(test["id"], project["id"]), before)
+
+    def test_a_lost_claim_without_passed_ads_does_not_come_back(self):
+        test, project = self.lost_a3()
+        self.pass_ads(project, "c3_1", "c3_2", decision="rejected")
+        found = self.round_quote(test["id"], 409, kind="new_claims", claim_ids=["a3"])
+        self.assertEqual((found["code"], found["params"]), ("ladder_claim_not_retestable", {"claim_ids": ["a3"]}))
+
+    def test_claims_are_added_back_to_new_claims_only(self):
+        test, _ = self.claims_round({})
+        for answers in ({"kind": "rerun_top_two"}, {"kind": "elements", "element": "scene"}):
+            with self.subTest(answers=answers):
+                refused = self.round_quote(test["id"], 422, claim_ids=["a1"], **answers)
+                self.assertIn("ladder_claim_ids_invalid", [e["code"] for e in refused["field_errors"]])
+
+
+class MoneyAndRerunTests(NextRoundFixtures):
+    def test_a_byok_next_round_reserves_each_check_and_an_end_before_its_package_releases_them(self):
+        test, _ = self.claims_round({"a1": "20"}, mode="byok")
+        quote = self.round_quote(test["id"])
+        with self.today(date(2025, 1, 20), "byok"):
+            second_id = self.start_round(test["id"], quote)["current_round_id"]
+        calls = self.paired_calls(second_id)
+
+        def reservations():
+            with tenant_session(self.context) as session:
+                return [session.scalars(select(SpendReservationRecord).where(
+                    SpendReservationRecord.workspace_id == self.context.workspace_id,
+                    SpendReservationRecord.job_id == call.job_id)).all() for call in calls]
+        self.assertEqual((len(calls), quote["checks"]["quantity"], quote["execution_mode"]), (2, 2, "byok"))
+        held = reservations()
+        self.assertEqual([[(r.state, r.execution_mode) for r in found] for found in held], [[("reserved", "byok")]] * 2)
+        self.assertEqual(sum(found[0].maximum_budget_amount for found in held), Decimal(quote["checks"]["maximum_cost"]))
+        self.end_ladder(test["id"])
+        # No check was sent: the Worker refuses a round no longer in review, and its reservation is released.
+        self.drain(job_types=("marketing.ai_qc",))
+        self.assertEqual({(c.state, c.error_code) for c in self.paired_calls(second_id)}, {("failed", "qc_admission_changed")})
+        self.assertEqual([[r.state for r in found] for found in reservations()], [["released"]] * 2)
+
+    def test_the_best_two_run_again_and_get_their_package(self):
+        test, _ = self.claims_round({})
+        first = self.ladder(test["id"])["rounds"][0]
+        quote = self.round_quote(test["id"], kind="rerun_top_two")
+        self.assertEqual((quote["available"], quote["compares"]), (True, "claims"))
+        started = self.start_round(test["id"], quote, kind="rerun_top_two")
+        second = self.round_row(started["current_round_id"])
+        plan = second["snapshot"]["plan"]
+        self.assertEqual((plan["stage"], [g["name"] for g in plan["groups"]], [g["combination_ids"] for g in plan["groups"]]),
+                         ("screen_angles", [g["label"] for g in first["groups"]],
+                          [g["combination_ids"] for g in first["groups"]]))
+        images = sorted(a["asset_version_id"] for g in first["groups"] for a in g["ads"])
+        self.assertEqual(sorted(link.asset_version_id for link in self.reuse_links(second["id"])), images)
+        self.assertEqual(sorted(call.asset_version_id for call in self.paired_calls(second["id"])), images)
+        detail = self.client.get(f"/api/v1/marketing/tests/{test['id']}").json()
+        self.answer_checks(detail)
+        self.package_test(detail)
+        self.assertEqual(self.round_row(second["id"])["state"], "handoff")
+
+
 def kept(asset_version_id, combination_id):
     angles = {"c1": ("a1", "e1"), "c1s1": ("a1", "e1"), "c1s2": ("a1", "e1"), "c1h1": ("a1", "e1"),
               "c1h2": ("a1", "e1"), "c2": ("a1", "e2"), "c3": ("a2", "e3")}
@@ -935,6 +1116,22 @@ class NextRoundAnswersTests(unittest.TestCase):
         for answers in ({"kind": "elements"}, {"kind": "new_claims", "element": "headline"}):
             with self.subTest(answers=answers), self.assertRaises(ValueError):
                 MarketingLadderRoundAnswers(**answers, **base)
+
+    def test_claim_ids_are_answered_for_new_claims_only(self):
+        base = {"round_budget": "200", "duration_days": 7}
+        self.assertEqual(MarketingLadderRoundAnswers(kind="new_claims", claim_ids=["a3"], **base).claim_ids, ["a3"])
+        self.assertEqual(MarketingLadderRoundAnswers(kind="expressions", **base).claim_ids, [])
+        for kind, extra in (("expressions", {}), ("rerun_top_two", {}), ("elements", {"element": "scene"})):
+            with self.subTest(kind=kind), self.assertRaises(ValueError) as caught:
+                MarketingLadderRoundAnswers(kind=kind, claim_ids=["a3"], **extra, **base)
+            self.assertEqual(caught.exception.errors()[0]["type"], "ladder_claim_ids_invalid")
+        with self.assertRaises(ValueError):
+            MarketingLadderRoundAnswers(kind="new_claims", claim_ids=[f"a{n}" for n in range(13)], **base)
+
+    def test_the_quote_names_each_reason_the_contract_has_in_its_order(self):
+        [reasons] = [arg for arg in get_args(MarketingLadderRoundQuote.model_fields["unavailable_reason"].annotation)
+                     if arg is not type(None)]
+        self.assertEqual(get_args(reasons), ladder_rounds.UNAVAILABLE)
 
     def test_each_reason_a_quote_gives_refuses_a_start_with_the_same_code(self):
         for reason in ladder_rounds.UNAVAILABLE:

@@ -432,6 +432,10 @@ class CompleteMarketingTestStart(Document):
     """After the checks (#250): record the round's review of each kept ad and make its ad package. The page sends
     it once every check has its result, with the findings the user accepted; it is safe to send again."""
     accepted_findings: list[AcceptedTestFindings] = Field(default_factory=list, max_length=60)
+    #: The round the page shows. A ladder test's next round starts at the same revision as the one before, so a
+    #: page still on an earlier round is told apart by this (``stale_round_revision``); left out, the test's
+    #: current round.
+    round_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class MarketingTestCheckEvidence(Document):
@@ -485,6 +489,9 @@ class CancelMarketingTest(Document):
     """Cancel a test before its ad package is made: its round ends as stopped by the user, kept as it is."""
     #: Why, e.g. an ad to swap or leave out; the round's close note (a short default without one).
     note: Text | None = None
+    #: The round the page shows; a page still on an earlier round of a ladder test is refused
+    #: (``stale_round_revision``). Left out, the test's current round.
+    round_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 LadderOutcome = Literal["won", "lost", "retry_later", "not_yet"]
@@ -638,11 +645,21 @@ class MarketingLadderRoundAnswers(Document):
     start_date: date | None = None
     #: The element an elements round changes: required for ``elements``, refused for any other kind.
     element: LadderElement | None = None
+    #: Claims an earlier claims round of this test had -- one that lost, say -- added back to new claims (design
+    #: §5.5): each still in the ideas with passed ads, else ``ladder_claim_not_retestable``. Only for
+    #: ``new_claims``; a repeated query parameter on the quote.
+    claim_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode="after")
     def element_only_for_elements(self):
         if (self.kind == "elements") != (self.element is not None):
             raise PydanticCustomError("ladder_element_invalid", "比元素要选换哪种元素；别的下一轮不选元素。")
+        return self
+
+    @model_validator(mode="after")
+    def claims_only_for_new_claims(self):
+        if self.claim_ids and self.kind != "new_claims":
+            raise PydanticCustomError("ladder_claim_ids_invalid", "只有换新主张重测时才能加回主张。")
         return self
 
 
