@@ -415,10 +415,177 @@ class GenerationQuoteAccessTests(GenerationFixtures):
 
     def test_the_answers_are_checked(self):
         test, _ = self.claims_won({"a1": "20"})
-        for query in ({"kind": "elements"}, {"kind": "expressions", "count": 4}, {"kind": "expressions", "count": -1}):
+        for query in ({"kind": "expressions", "count": 4}, {"kind": "expressions", "count": -1}):
             response = self.client.get(f"/api/v1/marketing/tests/{test['id']}/ladder/generation-quote", params=query)
             self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(MarketingLadderGenerationAnswers(kind="expressions").count, 2)
+
+
+class ElementsQuoteTests(ExpressionsImages):
+    """``kind=elements``: the versions of the way of telling that won the latest ways-of-telling round. The ladder is
+    the one of ``ExpressionsRoundTests`` played one round further: claim a1 won, its ways c1_1 and c1_2 have two
+    pictures each (or one, with ``pictures=1``), the ways round was played and c1_1 won."""
+
+    def ways_won(self, mode="mock", *, pictures=2, winner=True) -> tuple[dict, dict]:
+        test, project = self.claims_won({"a1": "20"}, mode=mode)
+        if pictures == 2:
+            self.make_expression_images(test["id"], count=0, mode=mode)
+        with self.today(date(2025, 1, 20), mode):
+            self.start_round(test["id"])
+        plan = self.round_row(self.ladder(test["id"])["current_round_id"])["snapshot"]["plan"]
+        [won] = [g["id"] for g in plan["groups"] if "c1_1" in g["combination_ids"]]
+        self.round_result(test["id"], {won: {"adds_to_cart": "20"}} if winner else {})
+        return test, project
+
+    def element_quote(self, test_id, expect=200, **query) -> dict:
+        response = self.client.get(f"/api/v1/marketing/tests/{test_id}/ladder/generation-quote",
+                                   params={"kind": "elements", "element": "scene", **query})
+        self.assertEqual(response.status_code, expect, response.text)
+        if expect == 200:
+            MarketingLadderGenerationQuote.model_validate(response.json())
+            self.assertNotIn("etag", response.headers)
+        return response.json()
+
+    def frozen(self, test_id) -> list[str]:
+        """The pictures of the winning group of the ways round, as it was frozen."""
+        with tenant_session(self.context) as session:
+            test = session.get(MarketingProjectRecord, test_id)
+            held, won = ladder_rounds.winning_ways(session, self.context, ladder.latest(session, self.context, test).rows)
+            return [image for cid, image in ladder_rounds.frozen_images(session, self.context, held) if cid in won["combination_ids"]]
+
+    def with_versions(self, project, element, count=2) -> list[str]:
+        """``count`` versions of the original (c1_1) changing ``element``, drafted by the Worker; their combination ids."""
+        before = {c["id"] for c in self.read_ideas(project)["ideas"]["combinations"]}
+        self.add(project, {"kind": "element_versions", "angle_id": "a1", "expression_id": "e1_1", "element": element,
+                           "count": count})
+        self.drain(job_types=("marketing.plan",))
+        after = self.read_ideas(project)
+        self.assertEqual(after["latest_call"]["state"], "succeeded", after["latest_call"])
+        return [c["id"] for c in after["ideas"]["combinations"] if c["id"] not in before]
+
+    def version_drafts(self, project, bases) -> list[dict]:
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/generation-drafts",
+                                    headers=self.headers(self.read_ideas(project)["revision"]),
+                                    json={"provider": "mock", "model": "mock-v1", "base_asset_version_ids": bases})
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()["drafts"]
+
+    def test_two_scene_versions_of_the_winning_way(self):
+        test, _ = self.ways_won()
+        quote = self.element_quote(test["id"], count=2)
+        bases = self.frozen(test["id"])
+        self.assertEqual(len(bases), 2)
+        self.assertEqual((quote["available"], quote["unavailable_reason"], quote["kind"], quote["element"], quote["count"],
+                          quote["execution_mode"], quote["claim_id"], quote["expression_id"]),
+                         (True, None, "elements", "scene", 2, "mock", "a1", "e1_1"))
+        self.assertEqual((quote["base_asset_version_ids"], quote["images_each"]), (bases, 2))
+        self.assertEqual((quote["versions"], quote["ways_of_telling"]), ([], []))
+        self.assertEqual([(s["step"], s["quantity"]) for s in quote["steps"]],
+                         [("element_versions", 1), ("images", 4), ("checks", 4)])  # every earlier picture is checked
+        self.assertEqual(quote["maximum_cost"], "0")
+
+    def test_versions_and_the_pictures_they_lack(self):
+        test, project = self.ways_won()
+        b1, b2 = self.frozen(test["id"])
+        v1, v2 = self.with_versions(project, "scene")
+        [person] = self.with_versions(project, "person", count=1)
+        drafts = self.version_drafts(project, [b1, b2])
+        self.assertEqual([(d["combination_id"]) for d in drafts], [v1, v1, v2, v2, person, person])
+        self.make(drafts[0]["draft_id"])  # (v1, b1) only
+        quote = self.element_quote(test["id"], count=2)
+        scene = {c["id"]: c["elements"]["scene"] for c in self.read_ideas(project)["ideas"]["combinations"] if "scene" in c["elements"]}
+        self.assertEqual(quote["versions"], [
+            {"combination_id": v1, "value": scene[v1], "images": 1, "missing": 1, "missing_from": [b2]},
+            {"combination_id": v2, "value": scene[v2], "images": 0, "missing": 2, "missing_from": [b1, b2]}])
+        self.assertEqual([(s["step"], s["quantity"]) for s in quote["steps"]],
+                         [("element_versions", 1), ("images", 2 * 2 + 3), ("checks", 2 * 2 + 3 + 1)])  # the made one is unchecked
+        self.assertEqual([(s["step"], s["quantity"]) for s in self.element_quote(test["id"], count=0)["steps"]],
+                         [("element_versions", 0), ("images", 3), ("checks", 4)])
+        self.assertEqual([v["combination_id"] for v in self.element_quote(test["id"], element="person")["versions"]], [person])
+        self.assertEqual(self.element_quote(test["id"], element="headline")["versions"], [])
+        # A picture on the way counts as made from its original picture.
+        self.submit(drafts[3]["draft_id"])  # (v2, b2)
+        by_version = {v["combination_id"]: v for v in self.element_quote(test["id"], count=0)["versions"]}
+        self.assertEqual((by_version[v2]["images"], by_version[v2]["missing_from"]), (1, [b1]))
+        self.assertEqual([(s["step"], s["quantity"]) for s in self.element_quote(test["id"], count=0)["steps"]],
+                         [("element_versions", 0), ("images", 2), ("checks", 4)])
+
+    def test_why_elements_are_not_available(self):
+        test, project = self.ways_won(pictures=1)
+        self.assertTrue(self.element_quote(test["id"])["available"])
+
+        def stuff(doc):  # 29 ads: two more do not fit
+            for n in range(29 - len(doc["combinations"])):
+                doc["combinations"].append({**deepcopy(doc["combinations"][0]), "id": f"c1_x{n}", "elements": {}})
+        self.edit_ideas(project, stuff)
+        full = self.element_quote(test["id"], count=2)
+        self.unavailable(full, "ideas_full")
+        self.assertEqual(full["base_asset_version_ids"], self.frozen(test["id"]))
+        self.assertTrue(self.element_quote(test["id"], count=1)["available"])
+        self.end_ladder(test["id"])
+        ended = self.element_quote(test["id"])
+        self.unavailable(ended, "ladder_ended")
+        self.assertEqual((ended["claim_id"], ended["base_asset_version_ids"], ended["steps"]), (None, [], []))
+
+    def test_the_latest_round_must_have_a_winning_way(self):
+        test, _ = self.claims_won({"a1": "20"})  # the latest round compares claims
+        self.unavailable(self.element_quote(test["id"]), "step_not_available")
+
+    def test_without_a_winning_way_there_is_nothing_to_version(self):
+        test, _ = self.ways_won(pictures=1, winner=False)
+        quote = self.element_quote(test["id"])
+        self.unavailable(quote, "step_not_available")
+        self.assertEqual((quote["claim_id"], quote["base_asset_version_ids"], quote["versions"], quote["steps"]), (None, [], [], []))
+
+    def test_a_missing_way_or_original_picture(self):
+        test, project = self.ways_won(pictures=1)
+        with tenant_session(self.context) as session:
+            session.get(MarketingProjectRecord, project["id"]).state = "input"
+        quote = self.element_quote(test["id"])
+        self.unavailable(quote, "ideas_not_ready")
+        self.assertEqual((quote["claim_id"], quote["versions"], quote["steps"]), ("a1", [], []))
+        with tenant_session(self.context) as session:
+            session.get(MarketingProjectRecord, project["id"]).state = "ready"
+        self.edit_ideas(project, lambda doc: doc["combinations"].__setitem__(
+            slice(None), [c for c in doc["combinations"] if c["id"] != "c1_1"]))
+        gone = self.element_quote(test["id"])
+        self.unavailable(gone, "ideas_not_ready")
+        self.assertEqual((gone["base_asset_version_ids"], gone["steps"]), ([], []))
+
+    def test_the_byok_maximum_adds_up_each_call(self):
+        test, _ = self.ways_won("byok", pictures=1)
+        quote = self.element_quote(test["id"], count=2)
+        self.assertEqual((quote["available"], quote["unavailable_reason"], quote["execution_mode"]), (True, None, "byok"))
+        planner = self.client.get("/api/v1/marketing/capabilities").json()["paid"]
+        with tenant_session(self.context) as session:
+            check = ai_qc.mode_capability(session, self.context, "byok")["unit_maximum"]
+        image = first_batch.money(selection.maximum_unit_cost("openai", config.OPENAI_IMAGE_MODEL, "1K"))
+        steps = {s["step"]: s for s in quote["steps"]}
+        self.assertEqual([s["step"] for s in quote["steps"]], ["element_versions", "images", "checks"])
+        self.assertEqual((steps["element_versions"]["unit_maximum"], steps["images"]["unit_maximum"],
+                          steps["checks"]["unit_maximum"]),
+                         (first_batch.money(Decimal(planner["maximum_cost"])), image, first_batch.money(Decimal(check))))
+        self.assertEqual((steps["images"]["quantity"], quote["images_each"]), (2, 1))
+        for step in steps.values():
+            self.assertEqual(Decimal(step["maximum_cost"]), Decimal(step["unit_maximum"]) * step["quantity"])
+        self.assertEqual(Decimal(quote["maximum_cost"]), sum(Decimal(s["maximum_cost"]) for s in steps.values()))
+        self.assertGreater(Decimal(quote["maximum_cost"]), 0)
+        with patch.object(config, "GENERATION_MAX_COSTS_JSON", "{}"):
+            missing = self.element_quote(test["id"], count=2)
+        self.unavailable(missing, "price_unavailable")
+        self.assertEqual([s["step"] for s in missing["steps"]], ["element_versions", "images", "checks"])
+
+    def test_elements_need_an_element(self):
+        test, _ = self.ways_won(pictures=1)
+        path = f"/api/v1/marketing/tests/{test['id']}/ladder/generation-quote"
+        for query in ({"kind": "elements"}, {"kind": "expressions", "element": "scene"}):
+            response = self.client.get(path, params=query)
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertIn("ladder_element_invalid", [e["code"] for e in response.json()["field_errors"]])
+        self.assertEqual(self.client.get(path, params={"kind": "elements", "element": "promo"}).status_code, 422)
+        plain = self.generation_quote(test["id"], kind="expressions")  # the new fields are empty
+        self.assertEqual((plain["expression_id"], plain["element"], plain["base_asset_version_ids"], plain["versions"]),
+                         (None, None, [], []))
 
 
 class CheckBudgetTests(MarketingPlanningFixtures):

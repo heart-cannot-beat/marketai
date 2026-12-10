@@ -185,13 +185,21 @@ PENDING_STATES = {"pending": "queued", "queued": "queued", "paused": "queued",
                   "running": "running", "qc_pending": "running", "uncertain": "running", "failed": "failed"}
 
 
-def pending_ads(session, ctx, row) -> list[dict]:
+def source_of(recipe) -> str | None:
+    """The picture a recipe edits (reference image 1): ``selection.source_image.asset_version_id``, else None."""
+    return ((((recipe.canonical_json or {}).get("selection") or {}).get("source_image")) or {}).get("asset_version_id")
+
+
+def pending_ads(session, ctx, row, *, with_source: bool = False) -> list[dict]:
     """Images of the current ideas still being made, oldest first, and the ads whose latest attempt failed.
 
     An attempt that produced an image is an ad (``project_ads``), never pending, even while the image is
     being checked or after a check stopped it. A failed attempt is reported only while it is the newest
     attempt at its ad: trying the ad again replaces it. Attempts at content the ideas no longer hold are
-    left out: redrafted ideas reuse combination ids, and nothing was made for the new content yet."""
+    left out: redrafted ideas reuse combination ids, and nothing was made for the new content yet.
+
+    ``with_source`` adds ``source_asset_version_id`` to each queued or running image: the picture its recipe edits
+    (``selection.source_image``), None for one made from scratch. The default output is the ``PendingAd`` one."""
     produced = (select(AssetVersionRecord.id).where(AssetVersionRecord.workspace_id == ctx.workspace_id,
                                                      AssetVersionRecord.producing_run_item_id == RunItemRecord.id)
                 .exists().label("produced"))
@@ -220,7 +228,10 @@ def pending_ads(session, ctx, row) -> list[dict]:
         state = "succeeded" if made else state
         latest[combination_id] = state
         if PENDING_STATES.get(state) in ("queued", "running"):
-            pending.append({"combination_id": combination_id, "state": PENDING_STATES[state]})
+            entry = {"combination_id": combination_id, "state": PENDING_STATES[state]}
+            if with_source:
+                entry["source_asset_version_id"] = source_of(recipe)
+            pending.append(entry)
     return pending + [{"combination_id": cid, "state": "failed"} for cid, state in latest.items() if state == "failed"]
 
 

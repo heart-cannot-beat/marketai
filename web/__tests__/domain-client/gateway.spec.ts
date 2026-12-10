@@ -961,7 +961,7 @@ test('the quote of the ways-of-telling images sends its kind and count as the qu
   await gateway.getMarketingLadderGenerationQuote({
     workspaceSlug: 'acme',
     testId: 'mp_test',
-    answers: { kind: 'expressions', count: '2' },
+    answers: { kind: 'elements', count: '2', element: 'scene' },
   });
   const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit?];
   const url = new URL(path, 'https://local.test');
@@ -970,8 +970,9 @@ test('the quote of the ways-of-telling images sends its kind and count as the qu
     '/api/domain/v1/w/acme/marketing/tests/mp_test/ladder/generation-quote'
   );
   expect(Object.fromEntries(url.searchParams)).toEqual({
-    kind: 'expressions',
+    kind: 'elements',
     count: '2',
+    element: 'scene',
   });
 });
 

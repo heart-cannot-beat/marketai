@@ -10960,17 +10960,37 @@ export interface components {
       remaining_rounds: number;
     };
     /**
-     * @description The most the pictures before the ways of telling are compared may cost (#317): one drafting call for the new
-     *     ways of telling, their pictures, the missing ones of the ways it has, and every picture's check. Each is a
-     *     separate paid call the page makes under its own quote; this is only the number on the button, with no hash.
-     *     Read-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code for the money) and the steps
-     *     are empty until the claim's ways of telling are known.
+     * @description A version of the original ad (#321) -- the way of telling that won, with one element changed -- how many
+     *     pictures it has and which of the original's pictures it lacks one made from.
+     */
+    MarketingLadderElementVersionImages: {
+      combination_id: string;
+      value: string;
+      images: number;
+      missing: number;
+      missing_from: string[];
+    };
+    /**
+     * @description The most the pictures before the ways of telling or the elements are compared may cost (#317, #321): one
+     *     drafting call for the new ways of telling or versions, their pictures, the missing ones of those it has, and
+     *     every picture's check. Each is a separate paid call the page makes under its own quote; this is only the number
+     *     on the button, with no hash. Read-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code
+     *     for the money) and the steps are empty until the claim's ways of telling (or the original's pictures) are known.
+     *
+     *     For ``elements`` the claim and way of telling are the ones that won the latest ways-of-telling round,
+     *     ``base_asset_version_ids`` the original's pictures that round was frozen with (still in the ideas; each version
+     *     gets one picture from each, so ``images_each`` is their number) and ``versions`` the versions with their
+     *     pictures; for ``expressions`` those four are None or empty.
      */
     MarketingLadderGenerationQuote: {
       test_id: string;
-      /** @constant */
-      kind: 'expressions';
+      /** @enum {string} */
+      kind: 'expressions' | 'elements';
       claim_id: string | null;
+      expression_id?: string | null;
+      element?: ('scene' | 'person' | 'headline') | null;
+      base_asset_version_ids?: string[];
+      versions?: components['schemas']['MarketingLadderElementVersionImages'][];
       count: number;
       images_each: number;
       available: boolean;
@@ -10988,7 +11008,7 @@ export interface components {
     /** @description One kind of separate paid call the page makes, with the most each may cost and all of them together. */
     MarketingLadderGenerationStep: {
       /** @enum {string} */
-      step: 'ways_of_telling' | 'images' | 'checks';
+      step: 'ways_of_telling' | 'element_versions' | 'images' | 'checks';
       quantity: number;
       unit_maximum: string;
       maximum_cost: string;
@@ -22081,8 +22101,9 @@ export interface operations {
   get_marketing_ladder_generation_quote: {
     parameters: {
       query: {
-        kind: 'expressions';
+        kind: 'expressions' | 'elements';
         count?: number;
+        element?: ('scene' | 'person' | 'headline') | null;
       };
       header?: never;
       path: {

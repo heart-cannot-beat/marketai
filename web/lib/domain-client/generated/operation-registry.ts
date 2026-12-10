@@ -4032,7 +4032,7 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
       method: 'GET',
       pathTemplate: '/api/v1/marketing/tests/{test_id}/ladder/generation-quote',
       pathParams: ['test_id'],
-      queryParams: ['kind', 'count'],
+      queryParams: ['kind', 'count', 'element'],
       requestMediaTypes: [],
       requiresIdempotency: false,
       maxRequestBytes: 0,

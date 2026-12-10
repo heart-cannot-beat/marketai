@@ -2339,8 +2339,9 @@ export const DOMAIN_ALLOWLIST = [
     pathParams: ['test_id'],
     querySchema: z
       .object({
-        kind: z.string(),
+        kind: z.enum(['expressions', 'elements']),
         count: z.coerce.number().int().min(0).max(3).optional().default(2),
+        element: z.string().optional(),
       })
       .strict(),
     requestBodyValidator: null,
