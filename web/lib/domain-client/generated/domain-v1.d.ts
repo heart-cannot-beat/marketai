@@ -2813,6 +2813,9 @@ export interface paths {
      * Prepare Ideas Generation
      * @description One generation draft per ad of these ideas; no fact or plan needs confirming first (ADR 0018, #191).
      *
+     *     With ``base_asset_version_ids`` (pictures of one ad), one draft per version of that ad and per picture, the
+     *     picture as the edit source, listed by version and then in the pictures' order (#321).
+     *
      *     Preview and submit each draft with ``create_generation_preview`` and ``submit_generation_run``; the
      *     images then appear under the ideas' ``ads`` (``pending`` while they are being made).
      */
@@ -12467,6 +12470,7 @@ export interface components {
       image_size: '1K' | '2K';
       /** @default 1 */
       variants: number;
+      base_asset_version_ids?: string[] | null;
     };
     /**
      * @description Per-combination detail inside a resolved preview.

@@ -150,7 +150,8 @@ class LibraryMigrationDowngradeTests(unittest.TestCase):
         # zzv252a1b2c3 (a test round's Meta ad matches changed by a new record, #252) and
         # zzx315a1b2c3 (ad QC marks, #315) follows zzw250a1b2c3 (a test round's review record without a shared review, #250).
         # zzz320a1b2c3 (test cap changes, #320) follows zzy318a1b2c3 (ladder tests, #318).
-        self.assertEqual(revision, "zzz320a1b2c3")
+        # zzza321a1b2c3 (element drafts, #321) follows zzz320a1b2c3.
+        self.assertEqual(revision, "zzza321a1b2c3")
         self.assertEqual(event_type, "library.withdrawal.affects_market_asset_binding")
 
 
@@ -266,7 +267,8 @@ class LibraryTemplatesDatasourcesMigrationTests(unittest.TestCase):
         # zzv252a1b2c3 (a test round's Meta ad matches changed by a new record, #252) and
         # zzx315a1b2c3 (ad QC marks, #315) follows zzw250a1b2c3 (a test round's review record without a shared review, #250).
         # zzz320a1b2c3 (test cap changes, #320) follows zzy318a1b2c3 (ladder tests, #318).
-        self.assertEqual(revision, "zzz320a1b2c3")
+        # zzza321a1b2c3 (element drafts, #321) follows zzz320a1b2c3.
+        self.assertEqual(revision, "zzza321a1b2c3")
 
     def test_new_tables_exist_at_head(self) -> None:
         with sqlite3.connect(self.database) as connection:

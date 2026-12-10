@@ -390,6 +390,15 @@ class PrepareIdeasGeneration(Document):
     image_size: Literal["1K", "2K"] = "1K"
     # Images per way of telling; the first batch makes one (step-1 plan, Global Constraints).
     variants: int = Field(default=1, ge=1, le=4)
+    # Pictures of one ad (the original) to make versions from (#321): one draft per version of that ad and per
+    # picture, the picture as the edit source. None or empty: one draft per ad of the ideas, as without it.
+    base_asset_version_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(default=None, max_length=4)
+
+    @model_validator(mode="after")
+    def _distinct_bases(self):
+        if self.base_asset_version_ids and len(set(self.base_asset_version_ids)) != len(self.base_asset_version_ids):
+            raise PydanticCustomError("ideas_bases_invalid", "同一张原样图只能列一次")
+        return self
 
 
 class IdeasGenerationDraft(Document):

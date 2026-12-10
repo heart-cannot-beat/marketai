@@ -13154,6 +13154,16 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       },
       image_size: { type: 'string', enum: ['1K', '2K'], default: '1K' },
       variants: { type: 'integer', maximum: 4, minimum: 1, default: 1 },
+      base_asset_version_ids: {
+        anyOf: [
+          {
+            items: { type: 'string', maxLength: 64, minLength: 1 },
+            type: 'array',
+            maxItems: 4,
+          },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',
@@ -25472,6 +25482,16 @@ const SCHEMAS: Record<string, object> = {
       },
       image_size: { type: 'string', enum: ['1K', '2K'], default: '1K' },
       variants: { type: 'integer', maximum: 4, minimum: 1, default: 1 },
+      base_asset_version_ids: {
+        anyOf: [
+          {
+            items: { type: 'string', maxLength: 64, minLength: 1 },
+            type: 'array',
+            maxItems: 4,
+          },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',

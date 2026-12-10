@@ -9328,7 +9328,7 @@
       "post": {
         "operationId": "prepare_marketing_ideas_generation",
         "summary": "Prepare Ideas Generation",
-        "description": "One generation draft per ad of these ideas; no fact or plan needs confirming first (ADR 0018, #191).\n\nPreview and submit each draft with ``create_generation_preview`` and ``submit_generation_run``; the\nimages then appear under the ideas' ``ads`` (``pending`` while they are being made).",
+        "description": "One generation draft per ad of these ideas; no fact or plan needs confirming first (ADR 0018, #191).\n\nWith ``base_asset_version_ids`` (pictures of one ad), one draft per version of that ad and per picture, the\npicture as the edit source, listed by version and then in the pictures' order (#321).\n\nPreview and submit each draft with ``create_generation_preview`` and ``submit_generation_run``; the\nimages then appear under the ideas' ``ads`` (``pending`` while they are being made).",
         "parameters": [
           {
             "name": "project_id",
@@ -46990,6 +46990,22 @@
             "maximum": 4.0,
             "minimum": 1.0,
             "default": 1
+          },
+          "base_asset_version_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,

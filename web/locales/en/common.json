@@ -1224,6 +1224,8 @@
   "error-ideas_addition_element": "Choose the way of telling and the element (scene, person or headline) to make versions of. Other additions need neither.",
   "error-expression_not_found": "We can't find that way of telling under this claim. Refresh and try again.",
   "error-element_versions_not_distinct": "The versions came out the same as each other or as the original. Try again.",
+  "error-ideas_bases_invalid": "Choose pictures of one ad that is still in your ad ideas, each once.",
+  "error-element_versions_missing": "This ad has no versions yet. Make the versions first, then their pictures.",
   "error-ideas_addition_count_mismatch": "The draft did not have the number of ways of telling you asked for, one ad each. Try adding them again.",
   "error-ad_needs_redo": "This ad needs remaking. Editing the image won't make it downloadable, so remake it with your notes instead.",
   "error-ad_not_reusable": "This ad hasn't been checked yet, so it can't go into a test. First check the facts, the product's look and the check results it relies on in your ad ideas; remake it if it needs it.",

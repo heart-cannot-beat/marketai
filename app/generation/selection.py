@@ -297,11 +297,22 @@ def resolve_selection(session: Session, ctx: TenantContext, draft) -> dict:
     marketing_feedback = None
     image_tool = None
     from app.marketing.feedback import resolve as resolve_feedback
-    from app.marketing.models import MarketingGenerationLinkRecord
+    from app.marketing.models import MarketingElementDraftRecord, MarketingGenerationLinkRecord
     from app.marketing.service import call_project, creative_intent, MarketingError
     link = session.scalar(select(MarketingGenerationLinkRecord).where(
         MarketingGenerationLinkRecord.workspace_id == ctx.workspace_id,
         MarketingGenerationLinkRecord.draft_id == draft.id))
+    # The draft of a version's picture, made from one of the original's pictures (#321).
+    element = None if link else session.scalar(select(MarketingElementDraftRecord).where(
+        MarketingElementDraftRecord.workspace_id == ctx.workspace_id,
+        MarketingElementDraftRecord.draft_id == draft.id))
+    if element:
+        from app.marketing.ideas import element_selection_intent, get_ideas_project
+        try:
+            project = get_ideas_project(session, ctx, element.project_id)
+        except MarketingError:
+            raise SelectionError("ideas_unavailable", "找不到关联的广告想法。") from None
+        marketing_intent = element_selection_intent(session, ctx, project, element, draft)
     if link:
         try:
             # The link names the project the draft was prepared for; that project's own flow decides the rule.
