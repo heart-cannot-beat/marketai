@@ -143,12 +143,21 @@ def preview(session, ctx, row, body):
     return record
 
 
-def read_rows(row, body, bindings, issue):
+def ladder_test_round(session, ctx, row):
+    """Whether ``row`` is a round of a ladder test (#320)."""
+    from . import ladder
+    from .models import MarketingProjectRecord as Project
+    project = session.get(Project, row.project_id)
+    return bool(project and project.workspace_id == ctx.workspace_id and ladder.is_ladder(project))
+
+
+def read_rows(row, body, bindings, issue, *, ladder_round=False):
     """Read the daily rows of ``body.csv_text`` against the frozen ``row``, sending each problem to ``issue``.
 
     Returns the rows read and the column each metric came from, or ``None`` for the columns when the file is
     not readable CSV. A plan-first preview and a test's full report (``ad_test_reports``) share this reading;
-    ``bindings`` maps each matched Meta ad ID to its binding."""
+    ``bindings`` maps each matched Meta ad ID to its binding.
+    ``ladder_round`` says the round belongs to a ladder test (``ladder_test_round``)."""
     rows, read = [], False
     try:
         reader = csv.DictReader(io.StringIO(body.csv_text.lstrip("\ufeff"), newline=""), strict=True)
@@ -159,8 +168,10 @@ def read_rows(row, body, bindings, issue):
         wanted = {name.strip().casefold() for name in META_EXPORT["attribution_column"]}
         attribution_header = next((f for f in fields if f.strip().casefold() in wanted), None)
         metric = row.snapshot_json["plan"]["rules"]["business_metric"]
-        # Only an add-to-cart round reads the add-to-cart column and Meta's attribution setting (#316).
+        # Only an add-to-cart round reads the add-to-cart column (#316). Every round of a ladder test, whatever it
+        # is judged by, also checks Meta's attribution setting against its window (#320); other rounds do not.
         adds_round = metric == "cost_per_add_to_cart"
+        checks_setting = adds_round or ladder_round
         known = ALIASES.keys() if adds_round else ALIASES.keys() - {"adds_to_cart"}
         for key, aliases in ALIASES.items():
             if key not in known:
@@ -188,6 +199,7 @@ def read_rows(row, body, bindings, issue):
         required = {"date", "ad_id", "spend", "impressions", "clicks"}
         if adds_round:
             required.add("adds_to_cart")
+        if checks_setting:
             window = row.snapshot_json["attribution_window"]
             expected_setting = META_EXPORT["attribution_values"].get(window, (window,))
             accepted_settings = {v.lower() for v in expected_setting}
@@ -212,7 +224,7 @@ def read_rows(row, body, bindings, issue):
             reported_attribution = record.get('attribution_window', '').strip()
             if reported_attribution and reported_attribution != body.attribution_window:
                 issue(number, 'attribution_window', 'row_attribution_mismatch', expected=body.attribution_window, found=reported_attribution)
-            if adds_round:
+            if checks_setting:
                 found_setting = str(record.get(attribution_header, "") if attribution_header else "").strip()
                 if found_setting and found_setting.lower() not in accepted_settings:
                     issue(number, 'attribution_window', 'row_attribution_mismatch',
