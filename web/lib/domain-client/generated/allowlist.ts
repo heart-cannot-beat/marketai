@@ -2355,6 +2355,34 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: false,
   },
   {
+    operationId: 'get_marketing_ladder_round_quote',
+    method: 'GET',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/round-quote',
+    fastapiPathTemplate: '/api/v1/marketing/tests/{test_id}/ladder/round-quote',
+    pathParams: ['test_id'],
+    querySchema: z
+      .object({
+        kind: z.enum([
+          'expressions',
+          'elements',
+          'rerun_top_two',
+          'new_claims',
+        ]),
+        round_budget: z.string(),
+        duration_days: z.coerce.number().int().min(7).max(90),
+        start_date: z.string().optional(),
+        element: z.string().optional(),
+      })
+      .strict(),
+    requestBodyValidator: null,
+    requestMediaTypes: [],
+    maxRequestBytes: 0,
+    maxResponseBytes: 65536,
+    requiresIdempotency: false,
+    forwardConditionalHeaders: false,
+  },
+  {
     operationId: 'get_marketing_project',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/projects/:project_id',

@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from .contracts import Document, Text
@@ -604,6 +604,108 @@ class MarketingLadder(Document):
     recommended_step: LadderStep | None = None
     cap: MarketingLadderCap
     standing: MarketingLadderStanding
+
+
+LadderRoundKind = Literal["expressions", "elements", "rerun_top_two", "new_claims"]
+LadderElement = Literal["scene", "person", "headline"]
+
+
+class MarketingLadderRoundAnswers(Document):
+    """What the next round of a ladder test asks (#320): which step, this round's budget, its days and start, and
+    for an elements round the one element that changes. Everything else -- audience, landing page, offer,
+    placements, currency, the ad account's time zone -- stays the first round's, and the cost per order is the
+    ladder's own. Read from the quote's query; starting the round sends the same answers with the quote hash."""
+    kind: LadderRoundKind
+    #: This round's budget, split evenly across its groups.
+    round_budget: Decimal = Field(gt=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
+    #: At least the protocol's ``min_days`` (7).
+    duration_days: int = Field(ge=7, le=90)
+    #: Tomorrow in the ad account's time zone when omitted.
+    start_date: date | None = None
+    #: The element an elements round changes: required for ``elements``, refused for any other kind.
+    element: LadderElement | None = None
+
+    @model_validator(mode="after")
+    def element_only_for_elements(self):
+        if (self.kind == "elements") != (self.element is not None):
+            raise PydanticCustomError("ladder_element_invalid", "比元素要选换哪种元素；别的下一轮不选元素。")
+        return self
+
+
+class MarketingLadderRoundSubject(Document):
+    """One group of the next round: a claim, a way of telling it, the original or one version of an element."""
+    #: The claim, the way of telling, the group's name in the rerun round, or the original / the version's element.
+    title: str
+    angle_id: str
+    expression_id: str | None
+    combination_ids: list[str]
+    asset_version_ids: list[str]
+    #: Its equal share of this round's budget.
+    budget: str
+    #: What that share buys at the estimated cost, rounded down: adds to cart (also on a click-through round),
+    #: or orders on an elements round.
+    expected: int
+
+
+class MarketingLadderRoundQuote(Document):
+    """The next round of a ladder test before it starts (#320): what it compares, whether the money is enough
+    and what starting costs at most. Read-only. ``available`` false names the first reason in
+    ``unavailable_reason`` (a refused plan's code in ``plan_error``); ``subjects`` still lists the groups whenever
+    they can be made, and ``not_exportable`` and ``not_passed`` name each ad in the way."""
+    available: bool
+    unavailable_reason: Literal[
+        "ladder_ended", "round_not_evaluated", "step_not_available", "ideas_not_ready", "no_new_claims",
+        "ads_not_passed", "ads_not_exportable", "ladder_groups_too_few", "passed_ads_execution_mixed",
+        "start_date_past", "ladder_rounds_used_up", "ladder_budget_short", "plan_invalid", "checks_unavailable"] | None
+    plan_error: str | None
+    #: The round's ads that may not be exported yet, with why: check them before download first.
+    not_exportable: list[MarketingTestRefusedAd]
+    #: The images a rerun or an elements round's original carries over that are no longer passed.
+    not_passed: list[str]
+    #: The test's revision, for ``If-Match`` when the round starts.
+    test_revision: int
+    #: None when the ideas the test came from are gone.
+    ideas_revision: int | None
+    #: The number this round would have.
+    ordinal: int
+    kind: LadderRoundKind
+    element: LadderElement | None
+    compares: Literal["claims", "expressions", "elements"]
+    metric: LadderMetric
+    attribution_window: AttributionWindow
+    attribution_lag_days: int
+    #: The latest round's: example data (``mock``) or real.
+    execution_mode: Literal["byok", "mock"]
+    #: The round's question and the plan's limits, as the plan writes them; None and empty while no plan is written.
+    question: str | None
+    limitations: list[str]
+    subjects: list[MarketingLadderRoundSubject]
+    #: The ladder's cost per order.
+    target_cost: str
+    round_budget: str
+    currency: MediaCurrency
+    duration_days: int
+    #: Adds to cart each group needs for a verdict, on a round judged by cost per add to cart.
+    min_adds_to_cart: int | None
+    #: Orders each group needs for a verdict, on an elements round.
+    min_purchases: int | None
+    #: The cost of one add to cart (one order on an elements round) the money is estimated at: the latest round's
+    #: (its winner's on a ways-of-telling round, all its groups' otherwise), else the cost per order's.
+    estimated_cost: str
+    estimate_source: Literal["last_round", "target"]
+    tier: Literal["enough", "direction", "rough"] | None
+    needed_budget: str | None
+    suggested_subjects: int | None
+    #: The test's cap before this round: what is left is what the round's budget must fit in.
+    cap: MarketingLadderCap
+    start_date: date
+    end_date: date
+    #: The day the round's result is due: the last day plus the attribution wait, plus one.
+    conclusion_date: date
+    #: The first round's.
+    account_timezone: str
+    checks: MarketingTestChecks
+    quote_hash: str
 
 
 class MarketingClaimRound(Document):

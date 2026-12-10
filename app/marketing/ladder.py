@@ -23,6 +23,7 @@ ROUND_THREE_VERSIONS = 3
 #: What a click-through rate has to reach when adds to cart are not recorded.
 CTR_REFERENCE = Decimal("0.01")
 QUOTE_VERSION = "marketing-ladder-quote-v1"
+ROUND_QUOTE_VERSION = "marketing-ladder-round-quote-v1"
 COMPARES = {"screen_angles": "claims", "match_expressions": "expressions", "optimize_elements": "elements"}
 ORDERS_PER_GROUP = EvaluationProtocol().min_purchases
 ONE_DAY_CLICK, SEVEN_DAY_CLICK = "1d_click", "7d_click_1d_view"
@@ -80,6 +81,18 @@ def quote_hash(ideas_revision: int, passed, answers, conditions: dict, checks: d
     return service.digest([QUOTE_VERSION, ideas_revision, sorted([ad.asset_version_id, ad.intent_hash] for ad in passed),
                            answers.model_dump(mode="json"), conditions, checks, protocol.model_dump(mode="json"), plan,
                            estimate])
+
+
+def round_quote_hash(test_revision: int, ideas_revision: int | None, ads, answers, conditions: dict, checks: dict,
+                     protocol, plan, cap: dict) -> str:
+    """What starting the next round must still match (#320): the test's and the ideas' revisions, each ad of the
+    round and the intent its image was made from, the answers, the conditions after the first round's (with the
+    start date and time zone), the check maximum, the protocol, the plan written from them and the cap then in
+    effect (total budget, rounds, spent)."""
+    return service.digest([ROUND_QUOTE_VERSION, test_revision, ideas_revision,
+                           sorted([ad.asset_version_id, ad.intent_hash] for ad in ads), answers.model_dump(mode="json"),
+                           conditions, checks, protocol.model_dump(mode="json"), plan,
+                           {key: cap[key] for key in ("media_budget", "max_small_rounds", "spent")}])
 
 
 def quote(session, ctx, ideas_row, answers) -> dict:
@@ -273,11 +286,25 @@ def outcomes(inputs: dict, result: dict) -> dict | None:
         outcome_of = "passed" if any(g["business_status"] == "passes" for g in found) else "none_passed"
     else:
         outcome_of = "winner" if any(g["outcome"] == "won" for g in groups) else "no_conclusion"
+
+    def raw(item: dict) -> Decimal | None:
+        """A group's own numbers without an estimate: spend per add or per order, or clicks per impression."""
+        totals = item["totals"]
+        top, bottom = ((totals.get("clicks"), totals.get("impressions")) if metric == "ctr"
+                       else (totals["spend"], totals.get("adds_to_cart" if adds_round else "purchases")))
+        if top is None or bottom is None or Decimal(bottom) == 0:
+            return None
+        return Decimal(top) / Decimal(bottom)
+
+    # The best two groups that did not lose (L5 ruling 2): those with an estimate first, by it; then those short of
+    # data by their own numbers, a group with nothing to divide by left out.
+    short = [(raw(g), g) for g in found if g["estimate"] is None and outcome(g) != "lost"]
+    ranked = [g for g in estimated if outcome(g) != "lost"] + [
+        g for _, g in sorted(((value, g) for value, g in short if value is not None), key=lambda pair: sign * pair[0])]
     return {"result": outcome_of, "relative_status": result["relative_status"],
             "why_not_separated": why_not_separated(protocol, result["relative_status"], found),
             "limitations": result["limitations"], "groups": groups,
-            "top_two": [g["id"].removeprefix("group:") for g in estimated
-                       if outcome(g) != "lost"][:2]}
+            "top_two": [g["id"].removeprefix("group:") for g in ranked][:2]}
 
 
 def next_steps(latest: dict) -> tuple[list[str], str | None]:
@@ -327,6 +354,22 @@ def evaluated(session, ctx, row):
     if evaluation is None:
         return None, None
     return evaluation, outcomes(evaluation.input_json, evaluation.result_json)
+
+
+def latest(session, ctx, test) -> SimpleNamespace:
+    """The test's rounds oldest first (``rows``), the latest (``row``) with its latest evaluation and what it says
+    (``evaluation``, ``read``: None until mature), whether that evaluation still reads the round's latest report
+    (``current``) and the keys ``next_steps`` reads (``view``). Unlike ``round_view`` it reads neither the ads
+    changed since nor the quality-check list."""
+    from .workflow import evaluation_current, scoped
+    from .workflow_models import MarketingRoundRecord
+    rows = sorted(scoped(session, ctx, MarketingRoundRecord, project_id=test.id), key=lambda r: r.ordinal)
+    row = rows[-1]
+    evaluation, read = evaluated(session, ctx, row)
+    current = bool(evaluation) and evaluation_current(session, ctx, row, evaluation)
+    view = {"state": row.state, "result": read["result"] if read else None, "current": current,
+            "compares": COMPARES[row.snapshot_json["plan"]["stage"]], "top_two": read["top_two"] if read else []}
+    return SimpleNamespace(rows=rows, row=row, evaluation=evaluation, read=read, current=current, view=view)
 
 
 def limits(session, ctx, test, rounds) -> tuple[Decimal, int]:
@@ -398,14 +441,18 @@ def round_view(session, ctx, test, row) -> dict:
             "changed_ads": ad_test_progress.changed_ads(session, ctx, test, row)}
 
 
+def ensure_ladder(test) -> None:
+    """A test that is not a ladder test is ``marketing_ladder_not_found`` (404) on every ladder path."""
+    if not is_ladder(test):
+        raise service.MarketingError("marketing_ladder_not_found", "这个测试不是按主张、讲法、元素一层一层往下比的测试。", 404)
+
+
 def ladder_dict(session, ctx, test) -> dict:
     """``MarketingLadder``: a ladder test with each round's outcome, what may follow the latest, the cap and the
     standing. A test that is not a ladder test is ``marketing_ladder_not_found``."""
-    from .service import MarketingError
     from .workflow import scoped
     from .workflow_models import MarketingRoundRecord
-    if not is_ladder(test):
-        raise MarketingError("marketing_ladder_not_found", "这个测试不是按主张、讲法、元素一层一层往下比的测试。", 404)
+    ensure_ladder(test)
     rows = sorted(scoped(session, ctx, MarketingRoundRecord, project_id=test.id), key=lambda r: r.ordinal)
     views = [round_view(session, ctx, test, row) for row in rows]
     latest, steps = rows[-1], next_steps(views[-1])

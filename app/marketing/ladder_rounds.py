@@ -1,0 +1,330 @@
+"""The next round of a ladder test (#320, ADR 0020, test-ladder design §5.5-§5.7): what it compares, what it
+costs and whether it can start.
+
+Once a round has its result the user goes on in the same test, by ``kind``: the ways of telling of the claim that
+won (``expressions``), one element of the way of telling that won (``elements``), the best two groups again
+(``rerun_top_two``) or new claims with the best two (``new_claims``). The round asks only its budget, its days,
+its start and, for elements, the element; the rest is the first round's, the cost per order the ladder's and the
+cap the test's latest (``ladder.limits``). Quoting reads only; starting the round runs the same computation and
+confirms its hash.
+"""
+from __future__ import annotations
+
+from datetime import timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+
+from app.adapters.persistence.models import utcnow
+
+from . import ad_test_plans as plans, ad_tests, ideas, ideas_qc, ladder, service, workflow
+from .ideas_contracts import Ideas
+from .models import MarketingProjectRecord
+from .reuse import IDEAS
+from .workflow_contracts import MIN_ADDS_TO_CART, FreezeRound
+from .workflow_models import MarketingCreativeReuseRecord as Reuse
+
+#: The stage of each kind of next round; a rerun keeps the stage of the round it runs again.
+STAGES = {"expressions": "match_expressions", "elements": "optimize_elements", "new_claims": "screen_angles"}
+#: Why a next round cannot start, in the order the quote checks them; the quote names the first that applies.
+UNAVAILABLE = ("ladder_ended", "round_not_evaluated", "step_not_available", "ideas_not_ready", "no_new_claims",
+               "ads_not_passed", "ads_not_exportable", "ladder_groups_too_few", "passed_ads_execution_mixed",
+               "start_date_past", "ladder_rounds_used_up", "ladder_budget_short", "plan_invalid", "checks_unavailable")
+NOTHING = SimpleNamespace(items=[], pairs=[], kept=[], not_passed=[], reason=None)
+
+
+def quote(session, ctx, test, answers) -> dict:
+    """``MarketingLadderRoundQuote``: what the next round of this ladder test compares, whether its budget is
+    enough, what the test has left and what starting costs at most. Reads only.
+
+    ``available`` is false with the first of ``UNAVAILABLE`` that applies: the test has ended (``ladder_ended``);
+    the latest round has no current, mature evaluation (``round_not_evaluated``); its result does not offer this
+    step (``step_not_available``); the ideas are gone or not ready (``ideas_not_ready``); no claim with passed ads
+    is new to the test (``no_new_claims``); an image carried over is no longer passed (``ads_not_passed``, named in
+    ``not_passed``); an ad may not be exported (``ads_not_exportable``, each named); fewer than two groups
+    (``ladder_groups_too_few``); an ad of the other execution mode (``passed_ads_execution_mixed``); a real round
+    would start in the past (``start_date_past``); no round is left (``ladder_rounds_used_up``); the round's budget
+    is over what is left (``ladder_budget_short``); the plan fails a confirming check (``plan_invalid``, named in
+    ``plan_error``) or the check cannot be admitted (``checks_unavailable``). A test that is not a ladder test is
+    ``marketing_ladder_not_found``."""
+    return quoted(session, ctx, test, answers)[0]
+
+
+def quoted(session, ctx, test, answers):
+    """The quote, and what starting the round takes from it (``made``): the ideas (``ideas_row``), the round's
+    ads with their images and recipes (``pairs``, ``kept``), the plan, the round to freeze and the latest round
+    as read (``latest``). Starting runs this same computation, so the hash it confirms covers what it starts."""
+    service.ensure_active(session, ctx)
+    ladder.ensure_ladder(test)
+    now = ladder.latest(session, ctx, test)
+    rows, row = now.rows, now.row
+    stage = row.snapshot_json["plan"]["stage"] if answers.kind == "rerun_top_two" else STAGES[answers.kind]
+    target = Decimal(test.ladder_json["target_cost"])
+    rules = ladder.round_rules(stage, adds_to_cart_tracked=test.ladder_json["adds_to_cart_tracked"], target_cost=target)
+    protocol, mode = rules.protocol, row.execution_mode
+    reason = None
+    if row.state == "closed":
+        reason = "ladder_ended"
+    elif now.read is None or not now.current:
+        reason = "round_not_evaluated"
+    elif answers.kind not in ladder.next_steps(now.view)[0]:
+        reason = "step_not_available"
+    ideas_row, doc = source(session, ctx, test)
+    if reason is None and doc is None:
+        reason = "ideas_not_ready"
+    found = grouped(session, ctx, now, ideas_row, doc, answers) if reason is None else NOTHING
+    reason = reason or found.reason
+    refused = ad_tests.not_exportable(session, ctx, ideas_row, found.pairs, found.kept) if found.kept else []
+    if reason is None and refused:
+        reason = "ads_not_exportable"
+    items = found.items
+    if reason is None and len(items) < 2:
+        reason = "ladder_groups_too_few"
+    if reason is None and any(ad.execution_mode != mode for ad in found.kept):
+        reason = "passed_ads_execution_mixed"
+    when = dates(rows[0], answers, protocol)
+    if reason is None and mode == "byok" and when.start < when.today:  # a real round's rules are set before it starts
+        reason = "start_date_past"
+    cap = ladder.cap(session, ctx, test, rows)
+    if reason is None and cap["remaining_rounds"] == 0:
+        reason = "ladder_rounds_used_up"
+    if reason is None and answers.round_budget > Decimal(cap["remaining_budget"]):
+        reason = "ladder_budget_short"
+
+    first = rows[0].snapshot_json["plan"]
+    # The next plan carries the cap in effect now; the rest of the delivery is the first round's.
+    conditions = plans.Conditions(audience=first["audience"], landing_page=first["landing_page"], offer=first["offer"],
+                                  placement=first["placement"], currency=first["currency"],
+                                  max_small_rounds=cap["max_small_rounds"], media_budget=Decimal(cap["media_budget"]))
+    orders = stage == "optimize_elements"
+    unit, estimate_source = estimated_cost(answers.kind, stage, now.read, target)
+    share = plans.estimate(len(items), answers.round_budget, unit, protocol,
+                           need=ladder.ORDERS_PER_GROUP if orders else MIN_ADDS_TO_CART) if items else None
+    plan = freeze = plan_error = None
+    if len(items) >= 2:  # the plan's question and limits show even when another reason stops the round
+        def build():
+            written = plans.build_ladder_plan(
+                ideas_row, found.kept[:sum(len(item["asset_version_ids"]) for item in items)], items, stage,
+                SimpleNamespace(round_budget=answers.round_budget, duration_days=answers.duration_days,
+                                target_cost=target), conditions, rules, unit_cost=unit, element=answers.element)
+            plans.check_plan(ideas_row, written)
+            return written
+        plan, freeze, invalid, plan_error = ad_tests.written(build, lambda _plan: FreezeRound(
+            start_date=when.start, end_date=when.end, account_timezone=when.timezone, execution_mode=mode,
+            protocol=protocol, attribution_window=rules.attribution_window))
+        reason = reason or invalid
+    if reason != "plan_invalid":
+        plan_error = None
+    checks = ad_tests.checks_quote(session, ctx, mode, len(found.kept))
+    if reason is None and not checks["available"]:
+        reason = "checks_unavailable"
+    resolved = {**plans.as_dict(conditions), "account_timezone": when.timezone, "start_date": when.start.isoformat(),
+                "attribution_window": rules.attribution_window, "execution_mode": mode}
+    digest = ladder.round_quote_hash(test.revision, ideas_row.revision if ideas_row else None, found.kept, answers,
+                                     resolved, checks, protocol, plan.model_dump(mode="json") if plan else None, cap)
+    made = SimpleNamespace(ideas_row=ideas_row, pairs=found.pairs, kept=found.kept, plan=plan, freeze=freeze, latest=now)
+    return {"available": reason is None, "unavailable_reason": reason, "plan_error": plan_error,
+            "not_exportable": refused, "not_passed": found.not_passed, "test_revision": test.revision,
+            "ideas_revision": ideas_row.revision if ideas_row else None, "ordinal": len(rows) + 1,
+            "kind": answers.kind, "element": answers.element, "compares": ladder.COMPARES[stage],
+            "metric": rules.metric, "attribution_window": rules.attribution_window,
+            "attribution_lag_days": protocol.attribution_lag_days, "execution_mode": mode,
+            "question": plan.question if plan else None, "limitations": list(plan.limitations) if plan else [],
+            "subjects": [{key: item[key] for key in ("title", "angle_id", "expression_id", "combination_ids",
+                                                     "asset_version_ids")}
+                         | {"budget": share["budget"], "expected": share["expected_orders"]} for item in items],
+            "target_cost": plans.money(target), "round_budget": plans.money(answers.round_budget),
+            "currency": conditions.currency, "duration_days": answers.duration_days,
+            "min_adds_to_cart": MIN_ADDS_TO_CART if rules.metric == "cost_per_add_to_cart" else None,
+            "min_purchases": ladder.ORDERS_PER_GROUP if orders else None,
+            "estimated_cost": plans.money(unit), "estimate_source": estimate_source,
+            "tier": share["tier"] if share else None, "needed_budget": share["needed_budget"] if share else None,
+            "suggested_subjects": share["suggested_subjects"] if share else None, "cap": cap,
+            "start_date": when.start, "end_date": when.end, "conclusion_date": when.conclusion,
+            "account_timezone": when.timezone,
+            "checks": {key: checks[key] for key in ("available", "unavailable_reason", "quantity", "maximum_cost", "currency")},
+            "quote_hash": digest}, made
+
+
+def refuse(quoted) -> None:
+    """The quote's own reason as the start's refusal (409): the page shows the same quote, so it already says why.
+    The reasons a ladder's first round shares are refused as ``ad_tests.refuse`` refuses them. Starting the next
+    round (#320's start) refuses with this."""
+    reason = quoted["unavailable_reason"]
+    if reason == "ladder_ended":
+        raise service.MarketingError("ladder_ended", "这个测试已经结束，不能再开下一轮。", 409)
+    if reason == "round_not_evaluated":
+        raise service.MarketingError("round_not_evaluated", "最近一轮还没有最新的结果：先看结果，再开下一轮。", 409)
+    if reason == "step_not_available":
+        raise service.MarketingError("step_not_available", "按最近一轮的结果，现在不能开这一种下一轮。", 409)
+    if reason == "no_new_claims":
+        raise service.MarketingError("no_new_claims", "还没有没测过的主张：先在广告想法里加主张、质检通过，再开这一轮。", 409)
+    if reason == "ads_not_passed":
+        raise service.MarketingError("ads_not_passed", "这一轮要带上的图有的已经不是通过。", 409,
+                                     params={"asset_version_ids": quoted["not_passed"]})
+    if reason == "ladder_groups_too_few":
+        raise service.MarketingError("ladder_groups_too_few", "这一轮不到两组，比不了。", 409)
+    if reason == "ladder_rounds_used_up":
+        raise service.MarketingError("ladder_rounds_used_up", "这个测试的轮数已经用完：先提高上限。", 409,
+                                     params={"max_small_rounds": quoted["cap"]["max_small_rounds"]})
+    if reason == "ladder_budget_short":
+        raise service.MarketingError("ladder_budget_short", "这一轮的预算超过了剩下的总预算：调低预算或先提高上限。", 409,
+                                     params={"remaining_budget": quoted["cap"]["remaining_budget"],
+                                             "round_budget": quoted["round_budget"]})
+    ad_tests.refuse(quoted)
+
+
+def source(session, ctx, test):
+    """The ideas the test came from and their ideas; the ideas are None when the row is gone, not ready or no
+    longer read by the contract."""
+    row = session.scalar(select(MarketingProjectRecord).where(
+        MarketingProjectRecord.workspace_id == ctx.workspace_id, MarketingProjectRecord.id == test.source_project_id,
+        MarketingProjectRecord.flow == ideas.FLOW))
+    if row is None or row.state != "ideas_ready" or not row.ideas_json:
+        return row, None
+    try:
+        return row, Ideas.model_validate(row.ideas_json)
+    except ValueError:
+        return row, None
+
+
+def dates(first, answers, protocol) -> SimpleNamespace:
+    """The round's start, last day and result day under ``protocol``, in the first round's ad account time zone;
+    the start is tomorrow there unless answered."""
+    timezone = first.timezone
+    today = utcnow().astimezone(ZoneInfo(timezone)).date()
+    start, end, conclusion = plans.schedule(answers.start_date or today + timedelta(days=1), answers.duration_days, protocol)
+    return SimpleNamespace(timezone=timezone, today=today, start=start, end=end, conclusion=conclusion)
+
+
+def estimated_cost(kind: str, stage: str, read: dict | None, target: Decimal) -> tuple[Decimal, str]:
+    """What one add to cart -- one order on an elements round -- is estimated to cost, and where that comes from
+    (E12): the latest round's spend over its adds (its winner's before the ways of telling, all its groups' for a
+    rerun or new claims); else, and on an elements round, the ladder's cost per order (over the adds it takes)."""
+    if stage == "optimize_elements":
+        return target, "target"
+    groups = [g for g in (read["groups"] if read else []) if g["adds_to_cart"] is not None
+              and (kind != "expressions" or g["outcome"] == "won")]
+    spend = sum((Decimal(g["spend"]) for g in groups), Decimal(0))
+    adds = sum((Decimal(g["adds_to_cart"]) for g in groups), Decimal(0))
+    if spend > 0 and adds > 0:
+        return spend / adds, "last_round"
+    return target / ladder.ADDS_PER_ORDER, "target"
+
+
+def present(doc: Ideas, ads) -> list:
+    """The ads whose claim and combination are still in the ideas: only they make groups and names (an ad of one
+    taken out needs making again, and ``ads_not_exportable`` names it)."""
+    angles, combos = {a.id for a in doc.angles}, {c.id for c in doc.combinations}
+    return [ad for ad in ads if ad.angle_id in angles and ad.combination_id in combos]
+
+
+def frozen_images(session, ctx, row) -> list[tuple[str, str]]:
+    """(combination id, image) of each ad a round was frozen with, in the order they were put in."""
+    links = sorted(workflow.scoped(session, ctx, Reuse, round_id=row.id), key=lambda link: (link.created_at, link.id))
+    return [(link.combination_id, link.asset_version_id) for link in links if (link.source_json or {}).get("kind") == IDEAS]
+
+
+def group_item(title: str, ads, *, expression: bool) -> dict:
+    """A group in the shape of ``ad_test_plans.subjects``: its name, claim (and way of telling), combinations and images."""
+    return {"title": title, "angle_id": ads[0].angle_id, "expression_id": ads[0].expression_id if expression else None,
+            "combination_ids": list(dict.fromkeys(ad.combination_id for ad in ads)),
+            "asset_version_ids": [ad.asset_version_id for ad in ads]}
+
+
+def element_items(doc: Ideas, original, passed, element: str) -> list[dict]:
+    """An elements round's groups (design §5.7): the original first -- exactly the images the winning way of
+    telling was frozen with, those still in the ideas -- then, in the ideas' order, one group per other
+    combination of the same claim and way of telling whose ``elements`` names ``element``, with all its passed
+    images. Without an original still in the ideas there are no groups."""
+    text = plans.LADDER_TEXT[doc.strategy_language]["elements"]
+    combos = {c.id: c for c in doc.combinations}
+    kept = present(doc, original)
+    if not kept:
+        return []
+    claim, taken = (kept[0].angle_id, kept[0].expression_id), {ad.combination_id for ad in original}
+    versions: dict[str, list] = {}
+    for ad in present(doc, passed):
+        if ((ad.angle_id, ad.expression_id) == claim and ad.combination_id not in taken
+                and combos[ad.combination_id].elements.get(element)):
+            versions.setdefault(ad.combination_id, []).append(ad)
+    order = list(combos)
+    return [group_item(text["original"], kept, expression=True)] + [
+        group_item(text["version"].format(element=text["element"][element], value=combos[cid].elements[element]),
+                   versions[cid], expression=True) for cid in sorted(versions, key=order.index)]
+
+
+def winning_ways(session, ctx, rows):
+    """The latest ways-of-telling round with a winner, and its winning group as read; ``(None, None)`` without one."""
+    for row in reversed(rows):
+        if row.snapshot_json["plan"]["stage"] != "match_expressions":
+            continue
+        _, read = ladder.evaluated(session, ctx, row)
+        won = next((g for g in (read["groups"] if read else []) if g["outcome"] == "won"), None)
+        if won is not None:
+            return row, won
+    return None, None
+
+
+def grouped(session, ctx, now, ideas_row, doc: Ideas, answers) -> SimpleNamespace:
+    """The next round's groups (``items``, in the shape of ``ad_test_plans.subjects``) and every ad it carries
+    (``kept``, with ``pairs`` of image and recipe): the groups' first, then any of a claim or combination taken out
+    of the ideas since. A rerun and an elements round's original carry the images their round was frozen with;
+    those no longer passed are ``not_passed``. ``reason`` is ``no_new_claims`` or ``ads_not_passed`` when either
+    stops the round.
+
+    - ``expressions``: each way of telling the winning claim, with all its passed images;
+    - ``new_claims``: each claim with passed images that no claims round of the test has had, and the latest
+      round's best two claims, with all their passed images;
+    - ``rerun_top_two``: the latest round's best two groups, as it froze them (names, combinations, images);
+    - ``elements``: ``element_items`` of the latest ways-of-telling round's winner."""
+    passed_pairs = ideas_qc.passed_ads(session, ctx, ideas_row)
+    passed = [ad_tests.kept_ad(*pair) for pair in passed_pairs]
+    pairs = {pair[0].id: pair for pair in passed_pairs}
+    plan = now.row.snapshot_json["plan"]
+    angle_of = {c["id"]: c["angle_id"] for c in plan["combinations"]}
+    reason, not_passed = None, []
+    if answers.kind in ("expressions", "new_claims"):
+        if answers.kind == "expressions":
+            won = next(g for g in now.read["groups"] if g["outcome"] == "won")
+            claims = {angle_of[won["combination_ids"][0]]}
+        else:
+            tested = {c["angle_id"] for r in now.rows if r.snapshot_json["plan"]["stage"] == "screen_angles"
+                      for c in r.snapshot_json["plan"]["combinations"]}
+            fresh = {ad.angle_id for ad in passed} - tested
+            reason = None if fresh else "no_new_claims"
+            claims = fresh | {angle_of[g["combination_ids"][0]] for g in plan["groups"] if g["id"] in now.read["top_two"]}
+        carried = [ad for ad in passed if ad.angle_id in claims]
+        items = plans.subjects(doc, present(doc, carried), "expressions" if answers.kind == "expressions" else "claims")
+    else:
+        known = {version.id: (version, recipe) for version, recipe in ideas.project_ads(session, ctx, ideas_row)}
+        if answers.kind == "rerun_top_two":
+            held_round, groups = now.row, [g for gid in now.read["top_two"] for g in plan["groups"] if g["id"] == gid]
+        else:
+            held_round, won = winning_ways(session, ctx, now.rows)
+            groups = [won] if won is not None else []
+        frozen = frozen_images(session, ctx, held_round) if held_round is not None else []
+        # Each group's images in the order of its frozen combinations, then as they were put in.
+        held = [[image for cid in g["combination_ids"] for combination, image in frozen if combination == cid]
+                for g in groups]
+        not_passed = [image for images in held for image in images if image not in pairs]
+        reason = "ads_not_passed" if not_passed else None
+        held_ads = [[ad_tests.kept_ad(*known[image]) for image in images if image in known] for images in held]
+        pairs = {**known, **pairs}
+        if answers.kind == "rerun_top_two":
+            by_ways = held_round.snapshot_json["plan"]["stage"] == "match_expressions"
+            items = [group_item(g["name"], present(doc, ads), expression=by_ways)
+                     for g, ads in zip(groups, held_ads) if present(doc, ads)]
+            carried = [ad for ads in held_ads for ad in ads]
+        else:
+            original = held_ads[0] if held_ads else []
+            items = element_items(doc, original, passed, answers.element)
+            versions = {image for item in items[1:] for image in item["asset_version_ids"]}
+            carried = original + [ad for ad in passed if ad.asset_version_id in versions]
+    by_id = {ad.asset_version_id: ad for ad in carried}
+    grouped_ids = [image for item in items for image in item["asset_version_ids"]]
+    kept = [by_id[image] for image in grouped_ids] + [ad for ad in carried if ad.asset_version_id not in set(grouped_ids)]
+    return SimpleNamespace(items=items, pairs=[pairs[ad.asset_version_id] for ad in kept], kept=kept,
+                           not_passed=not_passed, reason=reason)

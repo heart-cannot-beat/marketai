@@ -1335,6 +1335,12 @@ export interface DomainGateway {
     workspaceSlug: string;
     testId: string;
   }): Promise<DomainResultFor<'get_marketing_ladder'>>;
+  /** What the next round of a ladder test compares, whether its budget is enough and fits what is left, and what starting costs at most (#320). */
+  getMarketingLadderRoundQuote(params: {
+    workspaceSlug: string;
+    testId: string;
+    answers: DomainOperationMap['get_marketing_ladder_round_quote']['queryParams'];
+  }): Promise<DomainResultFor<'get_marketing_ladder_round_quote'>>;
   /** After the "look together" checks: the round's review of each kept ad, with evidence, and its ad package (#250). */
   completeMarketingTestStart(params: {
     workspaceSlug: string;
@@ -5881,6 +5887,19 @@ export class DefaultDomainGateway implements DomainGateway {
         slug: params.workspaceSlug,
         test_id: params.testId,
       })
+    );
+  }
+
+  async getMarketingLadderRoundQuote(params: {
+    workspaceSlug: string;
+    testId: string;
+    answers: DomainOperationMap['get_marketing_ladder_round_quote']['queryParams'];
+  }): Promise<DomainResultFor<'get_marketing_ladder_round_quote'>> {
+    return this.sendSafe<'get_marketing_ladder_round_quote'>(
+      buildBffPath('get_marketing_ladder_round_quote', {
+        slug: params.workspaceSlug,
+        test_id: params.testId,
+      }) + this.buildQuery(params.answers)
     );
   }
 

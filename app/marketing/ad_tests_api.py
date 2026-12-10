@@ -13,8 +13,9 @@ from app.generation.v1_router import _idempotency_key, _resource_command
 from app.platform.etag import extract_if_match, set_etag
 from app.platform.http_identity import request_tenant_context
 from app.platform.tenancy import TenantContext
-from . import ad_test_schedule, ad_tests, ideas, ladder, workflow
+from . import ad_test_schedule, ad_tests, ideas, ladder, ladder_rounds, workflow
 from .ad_tests_contracts import (EndMarketingTestRoundEarly, MarketingClaimResults, MarketingLadder, MarketingLadderAnswers, MarketingLadderQuote,
+    MarketingLadderRoundAnswers, MarketingLadderRoundQuote,
     MarketingTestAnswers, MarketingTestDetail, MarketingTestHistory, MarketingTestQuote, MarketingTestResult, MarketingTestRoundSchedule, MoveMarketingTestStart,
     StartMarketingLadder, StartMarketingTest)
 from .service import MarketingError
@@ -49,6 +50,18 @@ def get_ladder(test_id: str, response: Response, ctx: TenantContext = Depends(re
         set_etag(response, test.revision)
         return ladder.ladder_dict(session, ctx, test)
 
+
+
+@router.get("/{test_id}/ladder/round-quote", operation_id="get_marketing_ladder_round_quote",
+            response_model=MarketingLadderRoundQuote)
+def get_ladder_round_quote(test_id: str, answers: Annotated[MarketingLadderRoundAnswers, Query()],
+                           ctx: TenantContext = Depends(request_tenant_context)):
+    """What the next round of a ladder test would compare -- the ways of telling of the claim that won, one
+    element of the way of telling that won, the best two again or new claims -- whether its budget is enough and
+    fits what the test has left, and what starting costs at most (#320). Reads only; a reason the round cannot
+    start is in the quote, not an error. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``)."""
+    with tenant_session(ctx) as session:
+        return ladder_rounds.quote(session, ctx, ad_tests.get_test(session, ctx, test_id), answers)
 
 def _test_round(session, ctx, test_id, round_id):
     """The test and one of its rounds; a round of another test or project is not found."""

@@ -972,6 +972,20 @@ export type DomainOperationMap = {
     requestBody: never;
     successResponses: { 200: components['schemas']['MarketingLadderQuote'] };
   };
+  get_marketing_ladder_round_quote: {
+    pathParams: { test_id: string };
+    queryParams: {
+      kind: string;
+      round_budget: string;
+      duration_days: string;
+      start_date?: string;
+      element?: string;
+    };
+    requestBody: never;
+    successResponses: {
+      200: components['schemas']['MarketingLadderRoundQuote'];
+    };
+  };
   get_marketing_project: {
     pathParams: { project_id: string };
     queryParams: {

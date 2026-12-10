@@ -397,11 +397,13 @@ class LadderMigrationDowngradeTests(unittest.TestCase):
                 self.insert(connection, "mp_1", "ads_first", ladder_json='{"version": 1}')
 
 
-def group(gid, status, estimate=None, low=None, high=None, *, spend="100", adds=None, purchases="0", reasons=()):
+def group(gid, status, estimate=None, low=None, high=None, *, spend="100", adds=None, purchases="0", reasons=(),
+          clicks=0, impressions=0):
     """One group of an evaluation result, made by hand."""
     return {"id": f"group:{gid}", "kind": "group", "label": gid.upper(), "entry_ids": [], "business_status": status,
             "estimate": estimate, "interval_low": low, "interval_high": high, "reason_codes": list(reasons),
-            "totals": {"spend": spend, "purchases": purchases, **({"adds_to_cart": adds} if adds is not None else {})}}
+            "totals": {"spend": spend, "purchases": purchases, "clicks": clicks, "impressions": impressions,
+                       **({"adds_to_cart": adds} if adds is not None else {})}}
 
 
 def judged(metric, relative_status, groups, relative=(), *, protocol=None):
@@ -460,6 +462,34 @@ class LadderOutcomeTests(unittest.TestCase):
         self.assertEqual(found["top_two"], ["a", "b"])
         latest = judged_round(1, "claims", found["result"], top_two=found["top_two"])
         self.assertIn("rerun_top_two", ladder.next_steps(latest)[0])
+
+    SHORT = (group("b", "insufficient", spend="100", adds="10", reasons=["insufficient_adds_to_cart"]),
+             group("c", "insufficient", spend="100", adds="5", reasons=["insufficient_adds_to_cart"]),
+             group("d", "insufficient", spend="100", adds="0", reasons=["insufficient_adds_to_cart"]))
+
+    def test_groups_short_of_data_rank_after_estimated_ones_by_their_raw_numbers(self):  # L5 ruling 2
+        found = judged("cost_per_add_to_cart", "insufficient", [
+            group("a", "passes", "2.0", "1.5", "2.6", adds="50"), *self.SHORT])
+        self.assertEqual(picked(found, "outcome"), [("a", "retry_later"), ("b", "not_yet"), ("c", "not_yet"),
+                                                    ("d", "not_yet")])
+        self.assertEqual(found["top_two"], ["a", "b"])
+
+    def test_a_round_where_every_group_is_short_still_has_a_top_two(self):
+        found = judged("cost_per_add_to_cart", "insufficient", list(self.SHORT))
+        self.assertEqual((found["result"], found["top_two"]), ("no_conclusion", ["b", "c"]))
+        latest = judged_round(1, "claims", found["result"], top_two=found["top_two"])
+        self.assertEqual(ladder.next_steps(latest), (["rerun_top_two", "new_claims", "end"], None))
+
+    def test_a_ctr_round_ranks_groups_short_of_data_by_clicks_over_impressions(self):
+        found = judged("ctr", "insufficient", [
+            group("a", "insufficient", clicks=30, impressions=1000, reasons=["insufficient_clicks"]),
+            group("b", "insufficient", clicks=50, impressions=1000, reasons=["insufficient_clicks"]),
+            group("c", "insufficient", reasons=["no_impressions"])])
+        self.assertEqual(found["top_two"], ["b", "a"])
+        orders = judged("cpa", "insufficient", [
+            group("a", "insufficient", spend="300", purchases="6"), group("b", "insufficient", spend="200", purchases="5"),
+            group("c", "insufficient", spend="100", purchases="0")])
+        self.assertEqual(orders["top_two"], ["b", "a"])
 
     def test_a_group_is_lost_when_only_the_two_compared_bounds_are_known(self):
         found = judged("cost_per_add_to_cart", "no_clear_difference", [

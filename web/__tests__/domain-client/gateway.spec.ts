@@ -924,6 +924,35 @@ test('the ladder quote sends the four answers as the query, "false" included (#3
   });
 });
 
+test("the quote of a ladder test's next round sends its answers as the query (#320)", async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(200, {}));
+  const { gateway } = makeGateway(fetchMock);
+  await gateway.getMarketingLadderRoundQuote({
+    workspaceSlug: 'acme',
+    testId: 'mp_test',
+    answers: {
+      kind: 'expressions',
+      round_budget: '200',
+      duration_days: '7',
+      start_date: '2025-02-01',
+    },
+  });
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit?];
+  const url = new URL(path, 'https://local.test');
+  expect(init?.method ?? 'GET').toBe('GET');
+  expect(url.pathname).toBe(
+    '/api/domain/v1/w/acme/marketing/tests/mp_test/ladder/round-quote'
+  );
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    kind: 'expressions',
+    round_budget: '200',
+    duration_days: '7',
+    start_date: '2025-02-01',
+  });
+});
+
 test('starting a ladder test posts the quote to the ideas with their revision as If-Match (#318)', async () => {
   const fetchMock = jest
     .fn()

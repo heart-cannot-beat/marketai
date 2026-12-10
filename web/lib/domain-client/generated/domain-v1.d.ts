@@ -3637,6 +3637,29 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/tests/{test_id}/ladder/round-quote': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Ladder Round Quote
+     * @description What the next round of a ladder test would compare -- the ways of telling of the claim that won, one
+     *     element of the way of telling that won, the best two again or new claims -- whether its budget is enough and
+     *     fits what the test has left, and what starting costs at most (#320). Reads only; a reason the round cannot
+     *     start is in the quote, not an error. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``).
+     */
+    get: operations['get_marketing_ladder_round_quote'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/tests/{test_id}/package': {
     parameters: {
       query?: never;
@@ -11015,6 +11038,118 @@ export interface components {
         | '7d_click_1d_view';
       budget: string;
       days_to_result: number;
+    };
+    /**
+     * @description The next round of a ladder test before it starts (#320): what it compares, whether the money is enough
+     *     and what starting costs at most. Read-only. ``available`` false names the first reason in
+     *     ``unavailable_reason`` (a refused plan's code in ``plan_error``); ``subjects`` still lists the groups whenever
+     *     they can be made, and ``not_exportable`` and ``not_passed`` name each ad in the way.
+     */
+    MarketingLadderRoundQuote: {
+      available: boolean;
+      unavailable_reason:
+        | (
+            | 'ladder_ended'
+            | 'round_not_evaluated'
+            | 'step_not_available'
+            | 'ideas_not_ready'
+            | 'no_new_claims'
+            | 'ads_not_passed'
+            | 'ads_not_exportable'
+            | 'ladder_groups_too_few'
+            | 'passed_ads_execution_mixed'
+            | 'start_date_past'
+            | 'ladder_rounds_used_up'
+            | 'ladder_budget_short'
+            | 'plan_invalid'
+            | 'checks_unavailable'
+          )
+        | null;
+      plan_error: string | null;
+      not_exportable: components['schemas']['MarketingTestRefusedAd'][];
+      not_passed: string[];
+      test_revision: number;
+      ideas_revision: number | null;
+      ordinal: number;
+      /** @enum {string} */
+      kind: 'expressions' | 'elements' | 'rerun_top_two' | 'new_claims';
+      element: ('scene' | 'person' | 'headline') | null;
+      /** @enum {string} */
+      compares: 'claims' | 'expressions' | 'elements';
+      /** @enum {string} */
+      metric: 'cost_per_add_to_cart' | 'ctr' | 'cpa';
+      /** @enum {string} */
+      attribution_window:
+        | '1d_click'
+        | '7d_click'
+        | '1d_view'
+        | '1d_click_1d_view'
+        | '7d_click_1d_view';
+      attribution_lag_days: number;
+      /** @enum {string} */
+      execution_mode: 'byok' | 'mock';
+      question: string | null;
+      limitations: string[];
+      subjects: components['schemas']['MarketingLadderRoundSubject'][];
+      target_cost: string;
+      round_budget: string;
+      /** @enum {string} */
+      currency:
+        | 'AED'
+        | 'AUD'
+        | 'BRL'
+        | 'CAD'
+        | 'CHF'
+        | 'CNY'
+        | 'EUR'
+        | 'GBP'
+        | 'HKD'
+        | 'IDR'
+        | 'INR'
+        | 'JPY'
+        | 'KRW'
+        | 'MXN'
+        | 'MYR'
+        | 'NZD'
+        | 'PHP'
+        | 'PLN'
+        | 'SAR'
+        | 'SEK'
+        | 'SGD'
+        | 'THB'
+        | 'TWD'
+        | 'USD'
+        | 'VND'
+        | 'ZAR';
+      duration_days: number;
+      min_adds_to_cart: number | null;
+      min_purchases: number | null;
+      estimated_cost: string;
+      /** @enum {string} */
+      estimate_source: 'last_round' | 'target';
+      tier: ('enough' | 'direction' | 'rough') | null;
+      needed_budget: string | null;
+      suggested_subjects: number | null;
+      cap: components['schemas']['MarketingLadderCap'];
+      /** Format: date */
+      start_date: string;
+      /** Format: date */
+      end_date: string;
+      /** Format: date */
+      conclusion_date: string;
+      account_timezone: string;
+      checks: components['schemas']['MarketingTestChecks'];
+      quote_hash: string;
+    };
+    /** @description One group of the next round: a claim, a way of telling it, the original or one version of an element. */
+    MarketingLadderRoundSubject: {
+      title: string;
+      angle_id: string;
+      expression_id: string | null;
+      combination_ids: string[];
+      asset_version_ids: string[];
+      budget: string;
+      expected: number;
     };
     /** @description What the whole test has found so far: groups that passed by orders, else the latest winner's groups. */
     MarketingLadderStanding: {
@@ -21659,6 +21794,43 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MarketingLadder'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  get_marketing_ladder_round_quote: {
+    parameters: {
+      query: {
+        kind: 'expressions' | 'elements' | 'rerun_top_two' | 'new_claims';
+        round_budget: number | string;
+        duration_days: number;
+        start_date?: string | null;
+        element?: ('scene' | 'person' | 'headline') | null;
+      };
+      header?: never;
+      path: {
+        test_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingLadderRoundQuote'];
         };
       };
       /** @description Validation Error */

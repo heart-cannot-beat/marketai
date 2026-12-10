@@ -13147,6 +13147,121 @@
         }
       }
     },
+    "/api/v1/marketing/tests/{test_id}/ladder/round-quote": {
+      "get": {
+        "operationId": "get_marketing_ladder_round_quote",
+        "summary": "Get Ladder Round Quote",
+        "description": "What the next round of a ladder test would compare -- the ways of telling of the claim that won, one\nelement of the way of telling that won, the best two again or new claims -- whether its budget is enough and\nfits what the test has left, and what starting costs at most (#320). Reads only; a reason the round cannot\nstart is in the quote, not an error. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``).",
+        "parameters": [
+          {
+            "name": "test_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "expressions",
+                "elements",
+                "rerun_top_two",
+                "new_claims"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "round_budget",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0.0
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          {
+            "name": "duration_days",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 90,
+              "minimum": 7
+            }
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "element",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scene",
+                    "person",
+                    "headline"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketingLadderRoundQuote"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketing/tests/{test_id}/package": {
       "post": {
         "operationId": "complete_marketing_test_start",
@@ -41763,6 +41878,379 @@
           "days_to_result"
         ],
         "description": "What one of the three rounds is estimated to cost and when its result is due."
+      },
+      "MarketingLadderRoundQuote": {
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ladder_ended",
+                  "round_not_evaluated",
+                  "step_not_available",
+                  "ideas_not_ready",
+                  "no_new_claims",
+                  "ads_not_passed",
+                  "ads_not_exportable",
+                  "ladder_groups_too_few",
+                  "passed_ads_execution_mixed",
+                  "start_date_past",
+                  "ladder_rounds_used_up",
+                  "ladder_budget_short",
+                  "plan_invalid",
+                  "checks_unavailable"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "not_exportable": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingTestRefusedAd"
+            },
+            "type": "array"
+          },
+          "not_passed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "test_revision": {
+            "type": "integer"
+          },
+          "ideas_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ordinal": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "expressions",
+              "elements",
+              "rerun_top_two",
+              "new_claims"
+            ]
+          },
+          "element": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scene",
+                  "person",
+                  "headline"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "compares": {
+            "type": "string",
+            "enum": [
+              "claims",
+              "expressions",
+              "elements"
+            ]
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "cost_per_add_to_cart",
+              "ctr",
+              "cpa"
+            ]
+          },
+          "attribution_window": {
+            "type": "string",
+            "enum": [
+              "1d_click",
+              "7d_click",
+              "1d_view",
+              "1d_click_1d_view",
+              "7d_click_1d_view"
+            ]
+          },
+          "attribution_lag_days": {
+            "type": "integer"
+          },
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "byok",
+              "mock"
+            ]
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subjects": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingLadderRoundSubject"
+            },
+            "type": "array"
+          },
+          "target_cost": {
+            "type": "string"
+          },
+          "round_budget": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "AED",
+              "AUD",
+              "BRL",
+              "CAD",
+              "CHF",
+              "CNY",
+              "EUR",
+              "GBP",
+              "HKD",
+              "IDR",
+              "INR",
+              "JPY",
+              "KRW",
+              "MXN",
+              "MYR",
+              "NZD",
+              "PHP",
+              "PLN",
+              "SAR",
+              "SEK",
+              "SGD",
+              "THB",
+              "TWD",
+              "USD",
+              "VND",
+              "ZAR"
+            ]
+          },
+          "duration_days": {
+            "type": "integer"
+          },
+          "min_adds_to_cart": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "min_purchases": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimated_cost": {
+            "type": "string"
+          },
+          "estimate_source": {
+            "type": "string",
+            "enum": [
+              "last_round",
+              "target"
+            ]
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "enough",
+                  "direction",
+                  "rough"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needed_budget": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "suggested_subjects": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cap": {
+            "$ref": "#/components/schemas/MarketingLadderCap"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "conclusion_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "account_timezone": {
+            "type": "string"
+          },
+          "checks": {
+            "$ref": "#/components/schemas/MarketingTestChecks"
+          },
+          "quote_hash": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "available",
+          "unavailable_reason",
+          "plan_error",
+          "not_exportable",
+          "not_passed",
+          "test_revision",
+          "ideas_revision",
+          "ordinal",
+          "kind",
+          "element",
+          "compares",
+          "metric",
+          "attribution_window",
+          "attribution_lag_days",
+          "execution_mode",
+          "question",
+          "limitations",
+          "subjects",
+          "target_cost",
+          "round_budget",
+          "currency",
+          "duration_days",
+          "min_adds_to_cart",
+          "min_purchases",
+          "estimated_cost",
+          "estimate_source",
+          "tier",
+          "needed_budget",
+          "suggested_subjects",
+          "cap",
+          "start_date",
+          "end_date",
+          "conclusion_date",
+          "account_timezone",
+          "checks",
+          "quote_hash"
+        ],
+        "description": "The next round of a ladder test before it starts (#320): what it compares, whether the money is enough\nand what starting costs at most. Read-only. ``available`` false names the first reason in\n``unavailable_reason`` (a refused plan's code in ``plan_error``); ``subjects`` still lists the groups whenever\nthey can be made, and ``not_exportable`` and ``not_passed`` name each ad in the way."
+      },
+      "MarketingLadderRoundSubject": {
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "angle_id": {
+            "type": "string"
+          },
+          "expression_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "combination_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "asset_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "budget": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "angle_id",
+          "expression_id",
+          "combination_ids",
+          "asset_version_ids",
+          "budget",
+          "expected"
+        ],
+        "description": "One group of the next round: a claim, a way of telling it, the original or one version of an element."
       },
       "MarketingLadderStanding": {
         "properties": {
