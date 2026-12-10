@@ -296,6 +296,7 @@
   "ideas-unchecked-hint": "Some new images aren't checked yet. New images are checked only when you ask.",
   "ideas-adding-claim": "Thinking of another claim… It appears here when it's ready.",
   "ideas-adding-expression": "Thinking of another way of telling… It appears here when it's ready.",
+  "ideas-adding-element_versions": "Writing versions of this ad… They appear here when they're ready.",
   "ideas-adding-refused": "The last idea didn't come out right (for example, it repeated a way of telling the claim already has). Nothing changed; you can try again.",
   "ideas-adding-failed": "The last idea couldn't be drafted: {{reason}}",
   "ideas-uncertain": "Couldn't confirm whether that went through. Trying again won't do it twice.",
