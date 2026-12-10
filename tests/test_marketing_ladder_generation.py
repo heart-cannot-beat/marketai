@@ -23,7 +23,7 @@ from app.marketing import ad_test_plans, ai_qc, first_batch, ideas, ladder, ladd
 from app.marketing.ad_tests_contracts import MarketingLadderGenerationAnswers, MarketingLadderGenerationQuote
 from app.marketing.models import MarketingProjectRecord
 from tests.test_marketing_ladder_rounds import NextRoundFixtures
-from tests.test_marketing_ideas_checks import IdeasChecksFixtures
+from tests.test_marketing_ideas_checks import IMAGE_JOBS, IdeasChecksFixtures
 from tests.test_marketing_planning import MarketingPlanningFixtures
 from tests.test_marketing_ideas_revisions import RevisionFixtures
 from tests.test_marketing_test_schedule import days
@@ -513,6 +513,34 @@ class ElementsQuoteTests(WaysWon):
         self.assertEqual((by_version[v2]["images"], by_version[v2]["missing_from"]), (1, [b1]))
         self.assertEqual([(s["step"], s["quantity"]) for s in self.element_quote(test["id"], count=0)["steps"]],
                          [("element_versions", 0), ("images", 2), ("checks", 4)])
+
+    def test_a_corrected_version_picture_counts_for_its_original_picture(self):
+        test, project = self.ways_won()
+        b1, b2 = self.frozen(test["id"])
+        v1, _ = self.with_versions(project, "scene")
+        drafts = self.version_drafts(project, [b1, b2])
+        before = {ad["asset_version_id"] for ad in self.read_ideas(project)["ads"]}
+        self.make(drafts[0]["draft_id"])  # (v1, b1)
+        [from_b1] = [ad["asset_version_id"] for ad in self.read_ideas(project)["ads"] if ad["asset_version_id"] not in before]
+        self.make(drafts[1]["draft_id"])  # (v1, b2)
+
+        def v1_now():
+            return next((v["images"], v["missing_from"]) for v in self.element_quote(test["id"], count=0)["versions"]
+                        if v["combination_id"] == v1)
+        self.assertEqual(v1_now(), (2, []))
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ads/{from_b1}/qc",
+                                    json={"decision": "rejected", "reasons": ["unusable"], "note": ""},
+                                    headers={"Idempotency-Key": new_id("k")})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(v1_now(), (1, [b1]))
+        # The ideas page's correction of the rejected picture is made from it, so from b1 in the end: on its way and made.
+        correction = self.feedback(project, asset_version_id=from_b1)
+        self.submit(correction["draft_id"])
+        self.assertEqual(v1_now(), (2, []))
+        self.drain(job_types=IMAGE_JOBS)
+        [corrected] = [ad for ad in self.read_ideas(project)["ads"] if ad["origin"] == "corrected"]
+        self.assertEqual((corrected["combination_id"], corrected["source_asset_version_id"]), (v1, from_b1))
+        self.assertEqual(v1_now(), (2, []))
 
     def test_why_elements_are_not_available(self):
         test, project = self.ways_won(pictures=1)

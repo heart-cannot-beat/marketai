@@ -144,19 +144,42 @@ def unchecked(session, ctx, ideas_row, mode: str) -> int:
     return made + sum(1 for pending in ideas.pending_ads(session, ctx, ideas_row) if pending["state"] in ("queued", "running"))
 
 
+def edited_from(recipe) -> str | None:
+    """The picture an ad's image was made from: the edit source of a generated one (``ideas.source_of``), the
+    image a crop or rotation was made of, else None."""
+    return ideas.source_of(recipe) or ((recipe.canonical_json or {}).get("image_edit") or {}).get("source_asset_version_id")
+
+
 def counted_pictures(session, ctx, ideas_row, wanted, mode: str) -> list[tuple[str, str | None]]:
-    """(combination id, the picture it was edited from or None) of each picture that counts for the combinations
+    """(combination id, the picture it was first made from or None) of each picture that counts for the combinations
     ``wanted``: an ad made in this execution mode that does not need to be made again and is not rejected, and each
-    picture on the way (queued or running)."""
-    made = [(version, recipe) for version, recipe in ideas.project_ads(session, ctx, ideas_row)
-            if ad_tests.kept_ad(version, recipe).combination_id in wanted]
+    picture on the way (queued or running).
+
+    The picture it was made from is followed back through the ideas' ads while that is a picture of the same
+    combination: a correction, image tool, crop or rotation of a version's picture is made from that picture, so it
+    counts for the original picture that one was made from (#321)."""
+    ads = ideas.project_ads(session, ctx, ideas_row)
+    by_id = {version.id: recipe for version, recipe in ads}
+
+    def first_source(combination_id, source):
+        seen = set()
+        while source in by_id and source not in seen and \
+                (ideas.intent_of(by_id[source]).get("combination") or {}).get("id") == combination_id:
+            seen.add(source)
+            source = edited_from(by_id[source])
+        return source
+
+    made = [(version, recipe) for version, recipe in ads if ad_tests.kept_ad(version, recipe).combination_id in wanted]
     made = [pair for pair in made if ad_tests.kept_ad(*pair).execution_mode == mode]
     status = ideas_export.statuses(session, ctx, ideas_row, made) if made else {}
     marks = ideas_qc.current(session, ctx, ideas_row)
-    counted = [(ad_tests.kept_ad(version, recipe).combination_id, ideas.source_of(recipe)) for version, recipe in made
-               if status[version.id]["status"] != "needs_redo"
-               and (marks.get(version.id) is None or marks[version.id].decision != "rejected")]
-    return counted + [(pending["combination_id"], pending["source_asset_version_id"])
+    counted = []
+    for version, recipe in made:
+        if status[version.id]["status"] != "needs_redo" and (marks.get(version.id) is None
+                                                               or marks[version.id].decision != "rejected"):
+            combination_id = ad_tests.kept_ad(version, recipe).combination_id
+            counted.append((combination_id, first_source(combination_id, edited_from(recipe))))
+    return counted + [(pending["combination_id"], first_source(pending["combination_id"], pending["source_asset_version_id"]))
                       for pending in ideas.pending_ads(session, ctx, ideas_row, with_source=True)
                       if pending["state"] in ("queued", "running") and pending["combination_id"] in wanted]
 
