@@ -841,6 +841,22 @@ class ElementVersionsTests(RevisionFixtures):
         self.assertIn("headline", schema)
         self.assertNotIn("visual_brief", schema)
 
+    def test_only_versions_that_draw_a_picture_are_asked_for_an_image_brief(self):
+        """A headline version writes a value and a headline: a model that also wrote the image brief the shared
+        header asks for would be refused (``extra_forbidden``) and paid for again."""
+        project = self.finished()
+        ask = "Each combination needs image_brief"
+        self.add(project, self.version_addition("headline", 2))
+        headline = planner.system_prompt("ideas", self.calls(project["id"])[-1].input_json)
+        self.assertNotIn(ask, headline)
+        self.assertNotIn("image_brief", headline.split("Schema:\n")[1])
+        self.drain(job_types=("marketing.plan",))
+        self.add(project, self.version_addition("scene", 2))
+        self.assertIn(ask, planner.system_prompt("ideas", self.calls(project["id"])[-1].input_json))
+        self.drain(job_types=("marketing.plan",))
+        self.add(project, {"kind": "claim"})
+        self.assertIn(ask, planner.system_prompt("ideas", self.calls(project["id"])[-1].input_json))
+
     def test_element_versions_need_their_targets(self):
         project = self.finished()
         calls = len(self.calls(project["id"]))
