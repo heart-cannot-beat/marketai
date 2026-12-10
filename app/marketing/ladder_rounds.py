@@ -1,5 +1,5 @@
 """The next round of a ladder test (#320, ADR 0020, test-ladder design §5.5-§5.7): what it compares, what it
-costs and whether it can start.
+costs, whether it can start, and starting it.
 
 Once a round has its result the user goes on in the same test, by ``kind``: the ways of telling of the claim that
 won (``expressions``), one element of the way of telling that won (``elements``), the best two groups again
@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from app.adapters.persistence.models import utcnow
+from app.platform.audit import append_event
 
 from . import ad_test_plans as plans, ad_tests, ideas, ideas_qc, ladder, service, workflow
 from .ideas_contracts import Ideas
@@ -32,7 +33,14 @@ STAGES = {"expressions": "match_expressions", "elements": "optimize_elements", "
 UNAVAILABLE = ("ladder_ended", "round_not_evaluated", "step_not_available", "ideas_not_ready", "no_new_claims",
                "ads_not_passed", "ads_not_exportable", "ladder_groups_too_few", "passed_ads_execution_mixed",
                "start_date_past", "ladder_rounds_used_up", "ladder_budget_short", "plan_invalid", "checks_unavailable")
-NOTHING = SimpleNamespace(items=[], pairs=[], kept=[], not_passed=[], reason=None)
+#: The note of a round closed because the next one starts, in its plan's strategy language (``n``: the new round's number).
+NEXT_ROUND_NOTE = {"en-US": "Closed to start round {n}.", "zh-CN": "开第 {n} 轮时关上这一轮。"}
+
+
+def nothing() -> SimpleNamespace:
+    """``grouped`` when an earlier reason stops the round: no groups and no ads. Its lists reach the quote, so each
+    call has its own."""
+    return SimpleNamespace(items=[], pairs=[], kept=[], not_passed=[], reason=None)
 
 
 def quote(session, ctx, test, answers) -> dict:
@@ -74,7 +82,7 @@ def quoted(session, ctx, test, answers):
     ideas_row, doc = source(session, ctx, test)
     if reason is None and doc is None:
         reason = "ideas_not_ready"
-    found = grouped(session, ctx, now, ideas_row, doc, answers) if reason is None else NOTHING
+    found = grouped(session, ctx, now, ideas_row, doc, answers) if reason is None else nothing()
     reason = reason or found.reason
     refused = ad_tests.not_exportable(session, ctx, ideas_row, found.pairs, found.kept) if found.kept else []
     if reason is None and refused:
@@ -150,8 +158,8 @@ def quoted(session, ctx, test, answers):
 
 def refuse(quoted) -> None:
     """The quote's own reason as the start's refusal (409): the page shows the same quote, so it already says why.
-    The reasons a ladder's first round shares are refused as ``ad_tests.refuse`` refuses them. Starting the next
-    round (#320's start) refuses with this."""
+    The reasons a ladder's first round shares are refused as ``ad_tests.refuse`` refuses them. ``start`` refuses
+    with this."""
     reason = quoted["unavailable_reason"]
     if reason == "ladder_ended":
         raise service.MarketingError("ladder_ended", "这个测试已经结束，不能再开下一轮。", 409)
@@ -162,7 +170,7 @@ def refuse(quoted) -> None:
     if reason == "no_new_claims":
         raise service.MarketingError("no_new_claims", "还没有没测过的主张：先在广告想法里加主张、质检通过，再开这一轮。", 409)
     if reason == "ads_not_passed":
-        raise service.MarketingError("ads_not_passed", "这一轮要带上的图有的已经不是通过。", 409,
+        raise service.MarketingError("ads_not_passed", "这一轮要带上的图有的已经不再通过质检。", 409,
                                      params={"asset_version_ids": quoted["not_passed"]})
     if reason == "ladder_groups_too_few":
         raise service.MarketingError("ladder_groups_too_few", "这一轮不到两组，比不了。", 409)
@@ -174,6 +182,71 @@ def refuse(quoted) -> None:
                                      params={"remaining_budget": quoted["cap"]["remaining_budget"],
                                              "round_budget": quoted["round_budget"]})
     ad_tests.refuse(quoted)
+
+
+def start(session, ctx, test, revision: int, body) -> MarketingProjectRecord:
+    """Start the next round of a ladder test in the same test (design §5.5-§5.7, E8): one command, one transaction.
+
+    It closes the latest round with the internal reason ``next_round`` and a note in its plan's language; writes
+    the plan the quote wrote as the test's plan, confirmed as its next revision; freezes the new round with the
+    quoted dates, mode, protocol and the cap in effect now; puts each of its ads into it as it is, under the
+    combination its image was made from; and admits the "look together" check of each ad, reserving its maximum
+    in BYOK. The ideas and their ads are not changed, and no round's frozen snapshot is. Its ad package is then
+    made by ``ad_tests.complete_start``, as for the first round.
+
+    ``revision`` is the test's (``get_marketing_ladder``'s ETag). Refused with 409, writing nothing: the test
+    changed since -- another tab started a round (``stale_marketing_revision``); the round's ads, the answers,
+    a default, the cap or the check maximum changed since the quote (``ladder_round_quote_changed``); the
+    quote's own reason (``refuse``); an ad is not passed on the Workspace's shared review chain
+    (``passed_ad_review_rejected``). A test that is not a ladder test is ``marketing_ladder_not_found`` (404)."""
+    from app.generation.review import project_effective_review
+    from .plan_review import stored_plan
+    service.ensure_active(session, ctx)
+    ladder.ensure_ladder(test)
+    # One start at a time in a Workspace (PostgreSQL), and the test locked: its rounds, its cap and the quote are
+    # all read after both locks. SQLite serializes writers anyway.
+    workflow.serialize_workspace(session, ctx)
+    session.execute(select(MarketingProjectRecord.id).where(
+        MarketingProjectRecord.workspace_id == ctx.workspace_id, MarketingProjectRecord.id == test.id).with_for_update())
+    session.refresh(test)
+    if test.revision != revision:
+        raise service.MarketingError("stale_marketing_revision", "内容已更新，请刷新后重试。", 409)
+    quote, made = quoted(session, ctx, test, body.answers)
+    # The page sends the images of the groups it shows; any other image the round would carry is covered by the hash.
+    shown = sorted({image for subject in quote["subjects"] for image in subject["asset_version_ids"]})
+    if quote["quote_hash"] != body.quote_hash or sorted(set(body.asset_version_ids)) != shown:
+        raise service.MarketingError("ladder_round_quote_changed", "这一轮的广告或报价有变化，请看一眼再开始。", 409)
+    if not quote["available"]:
+        refuse(quote)
+    rejected = sorted(ad.asset_version_id for ad in made.kept
+                      if project_effective_review(session, ctx, ad.asset_version_id) in ad_tests.NOT_PASSED)
+    if rejected:
+        raise service.MarketingError(
+            "passed_ad_review_rejected", "有通过质检的广告在别处已被判为不通过，不能拿去测试。请打回它或换一张。", 409,
+            params={"asset_version_ids": rejected})
+
+    previous = made.latest.row
+    workflow.mutate(session, ctx, previous, previous.revision)
+    language = previous.snapshot_json["plan"].get("strategy_language")
+    note = NEXT_ROUND_NOTE.get(language, NEXT_ROUND_NOTE["en-US"]).format(n=quote["ordinal"])
+    workflow.close(session, ctx, previous, SimpleNamespace(reason=ladder.NEXT_ROUND, note=note))
+    test.plan_json = stored_plan(made.plan, None)
+    test.revision += 1
+    session.flush()
+    service.checkpoint(session, ctx, test, "confirm_plan")
+    frozen = workflow.freeze(session, ctx, test, test.revision, made.freeze)
+    ad_tests.attach_ads(session, ctx, made.ideas_row, frozen, made)
+    calls, maximum = ad_tests.admit_checks(session, ctx, frozen, quote)
+    append_event(session, event_type="marketing.ladder_round_started", resource_type="marketing_project",
+                 resource_id=test.id,
+                 details={"previous_round_id": previous.id, "round_id": frozen.id, "ordinal": frozen.ordinal,
+                          "kind": body.answers.kind, "element": body.answers.element,
+                          "source_project_id": made.ideas_row.id, "ideas_revision": made.ideas_row.revision,
+                          "quote_hash": quote["quote_hash"],
+                          "asset_version_ids": sorted(ad.asset_version_id for ad in made.kept),
+                          "check_ids": [call.id for call in calls], "maximum_cost": maximum})
+    session.flush()
+    return test
 
 
 def source(session, ctx, test):
@@ -293,7 +366,8 @@ def grouped(session, ctx, now, ideas_row, doc: Ideas, answers) -> SimpleNamespac
         else:
             tested = {c["angle_id"] for r in now.rows if r.snapshot_json["plan"]["stage"] == "screen_angles"
                       for c in r.snapshot_json["plan"]["combinations"]}
-            fresh = {ad.angle_id for ad in passed} - tested
+            # A claim taken out of the ideas is never a new claim, so its images stay out of the round.
+            fresh = ({ad.angle_id for ad in passed} & {a.id for a in doc.angles}) - tested
             reason = None if fresh else "no_new_claims"
             claims = fresh | {angle_of[g["combination_ids"][0]] for g in plan["groups"] if g["id"] in now.read["top_two"]}
         carried = [ad for ad in passed if ad.angle_id in claims]

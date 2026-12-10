@@ -27,6 +27,8 @@ ROUND_QUOTE_VERSION = "marketing-ladder-round-quote-v1"
 COMPARES = {"screen_angles": "claims", "match_expressions": "expressions", "optimize_elements": "elements"}
 ORDERS_PER_GROUP = EvaluationProtocol().min_purchases
 ONE_DAY_CLICK, SEVEN_DAY_CLICK = "1d_click", "7d_click_1d_view"
+#: The close reason of a round a ladder test closes itself when its next round starts; the public close never takes it.
+NEXT_ROUND = "next_round"
 
 
 @dataclass(frozen=True)

@@ -1912,6 +1912,12 @@ export type DomainOperationMap = {
     requestBody: components['schemas']['StartMarketingLadder'];
     successResponses: { 201: components['schemas']['MarketingTestDetail'] };
   };
+  start_marketing_ladder_round: {
+    pathParams: { test_id: string };
+    queryParams: Record<string, never>;
+    requestBody: components['schemas']['StartMarketingLadderRound'];
+    successResponses: { 201: components['schemas']['MarketingLadder'] };
+  };
   start_marketing_planning: {
     pathParams: { project_id: string };
     queryParams: Record<string, never>;

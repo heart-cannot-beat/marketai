@@ -4938,6 +4938,20 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: true,
   },
   {
+    operationId: 'start_marketing_ladder_round',
+    method: 'POST',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder/rounds',
+    fastapiPathTemplate: '/api/v1/marketing/tests/{test_id}/ladder/rounds',
+    pathParams: ['test_id'],
+    querySchema: null,
+    requestBodyValidator: REQUEST_VALIDATORS.start_marketing_ladder_round,
+    requestMediaTypes: ['application/json'],
+    maxRequestBytes: 65536,
+    maxResponseBytes: 262144,
+    requiresIdempotency: true,
+    forwardConditionalHeaders: true,
+  },
+  {
     operationId: 'start_marketing_planning',
     method: 'POST',
     bffPattern:

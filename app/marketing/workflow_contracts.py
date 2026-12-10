@@ -504,6 +504,9 @@ class FeedbackDraft(Document):
 
 
 class RoundClose(CloseRound):
+    #: ``CloseRound``'s reasons, and ``next_round``: a ladder test closes its latest round itself when the next one
+    #: starts (#320). The close command never takes it.
+    reason: Literal["completed", "asset_only", "no_qualified", "insufficient_evidence", "user_stopped", "next_round"]
     evaluation_id: str | None
     plan_hash: str
     execution_mode: Literal['byok', 'mock']

@@ -7565,6 +7565,33 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
+    'start_marketing_ladder_round',
+    {
+      operationId: 'start_marketing_ladder_round',
+      method: 'POST',
+      pathTemplate: '/api/v1/marketing/tests/{test_id}/ladder/rounds',
+      pathParams: ['test_id'],
+      queryParams: [],
+      requestMediaTypes: ['application/json'],
+      requiresIdempotency: true,
+      maxRequestBytes: 65536,
+      maxResponseBytes: 262144,
+      responses: {
+        ...COMMON_ERROR_RESPONSES,
+        201: {
+          mediaTypes: ['application/json'],
+          body: { validatorId: 'start_marketing_ladder_round_201' },
+          locationShapes: [],
+        },
+        422: {
+          mediaTypes: ['application/problem+json'],
+          body: { validatorId: 'problem_details' },
+          locationShapes: [],
+        },
+      },
+    },
+  ],
+  [
     'start_marketing_planning',
     {
       operationId: 'start_marketing_planning',

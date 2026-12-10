@@ -3660,6 +3660,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/tests/{test_id}/ladder/rounds': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Ladder Round
+     * @description Start the next round of a ladder test with the quote the page shows (#320): the latest round closes, the
+     *     new round's plan is confirmed and frozen with every one of its ads in it as it is, and the "look together"
+     *     check of each ad is admitted -- at most the quote's maximum. ``If-Match`` names the test's revision (the
+     *     ladder's ETag). The response is the ladder, with the test's new revision as its ETag. Replaying the same key
+     *     returns the same ladder. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``).
+     */
+    post: operations['start_marketing_ladder_round'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/tests/{test_id}/package': {
     parameters: {
       query?: never;
@@ -11021,6 +11045,20 @@ export interface components {
       qc_changed_after_start: components['schemas']['MarketingLadderQcChange'][];
       changed_ads: components['schemas']['MarketingTestChangedAd'][];
     };
+    /**
+     * @description What the next round of a ladder test asks (#320): which step, this round's budget, its days and start, and
+     *     for an elements round the one element that changes. Everything else -- audience, landing page, offer,
+     *     placements, currency, the ad account's time zone -- stays the first round's, and the cost per order is the
+     *     ladder's own. Read from the quote's query; starting the round sends the same answers with the quote hash.
+     */
+    MarketingLadderRoundAnswers: {
+      /** @enum {string} */
+      kind: 'expressions' | 'elements' | 'rerun_top_two' | 'new_claims';
+      round_budget: number | string;
+      duration_days: number;
+      start_date?: string | null;
+      element?: ('scene' | 'person' | 'headline') | null;
+    };
     /** @description What one of the three rounds is estimated to cost and when its result is due. */
     MarketingLadderRoundEstimate: {
       ordinal: number;
@@ -13247,7 +13285,8 @@ export interface components {
         | 'asset_only'
         | 'no_qualified'
         | 'insufficient_evidence'
-        | 'user_stopped';
+        | 'user_stopped'
+        | 'next_round';
       note: string;
       evaluation_id: string | null;
       plan_hash: string;
@@ -13451,6 +13490,15 @@ export interface components {
     /** @description The ladder start command: what the user saw on the quote -- the answers, its hash and the passed ads. */
     StartMarketingLadder: {
       answers: components['schemas']['MarketingLadderAnswers'];
+      quote_hash: string;
+      asset_version_ids: string[];
+    };
+    /**
+     * @description Starting the next round of a ladder test: what the user saw on its quote -- the answers, its hash and the
+     *     round's ads.
+     */
+    StartMarketingLadderRound: {
+      answers: components['schemas']['MarketingLadderRoundAnswers'];
       quote_hash: string;
       asset_version_ids: string[];
     };
@@ -21831,6 +21879,44 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MarketingLadderRoundQuote'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  start_marketing_ladder_round: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match'?: string | null;
+        'Idempotency-Key': string;
+      };
+      path: {
+        test_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StartMarketingLadderRound'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingLadder'];
         };
       };
       /** @description Validation Error */

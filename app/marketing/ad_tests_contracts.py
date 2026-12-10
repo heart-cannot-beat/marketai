@@ -632,6 +632,15 @@ class MarketingLadderRoundAnswers(Document):
         return self
 
 
+class StartMarketingLadderRound(Document):
+    """Starting the next round of a ladder test: what the user saw on its quote -- the answers, its hash and the
+    round's ads."""
+    answers: MarketingLadderRoundAnswers
+    quote_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    #: The ads of the quote's groups, in any order.
+    asset_version_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(max_length=200)
+
+
 class MarketingLadderRoundSubject(Document):
     """One group of the next round: a claim, a way of telling it, the original or one version of an element."""
     #: The claim, the way of telling, the group's name in the rerun round, or the original / the version's element.

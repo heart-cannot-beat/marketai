@@ -13262,6 +13262,81 @@
         }
       }
     },
+    "/api/v1/marketing/tests/{test_id}/ladder/rounds": {
+      "post": {
+        "operationId": "start_marketing_ladder_round",
+        "summary": "Start Ladder Round",
+        "description": "Start the next round of a ladder test with the quote the page shows (#320): the latest round closes, the\nnew round's plan is confirmed and frozen with every one of its ads in it as it is, and the \"look together\"\ncheck of each ad is admitted -- at most the quote's maximum. ``If-Match`` names the test's revision (the\nladder's ETag). The response is the ladder, with the test's new revision as its ETag. Replaying the same key\nreturns the same ladder. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``).",
+        "parameters": [
+          {
+            "name": "test_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartMarketingLadderRound"
+              }
+            }
+          }
+        },
+        "x-marketai-idempotent": true,
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketingLadder"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketing/tests/{test_id}/package": {
       "post": {
         "operationId": "complete_marketing_test_start",
@@ -41825,6 +41900,69 @@
         ],
         "description": "One round of a ladder test as read now: its latest evaluation's outcome, or none until it is mature."
       },
+      "MarketingLadderRoundAnswers": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "expressions",
+              "elements",
+              "rerun_top_two",
+              "new_claims"
+            ]
+          },
+          "round_budget": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "duration_days": {
+            "type": "integer",
+            "maximum": 90.0,
+            "minimum": 7.0
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "element": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scene",
+                  "person",
+                  "headline"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "round_budget",
+          "duration_days"
+        ],
+        "description": "What the next round of a ladder test asks (#320): which step, this round's budget, its days and start, and\nfor an elements round the one element that changes. Everything else -- audience, landing page, offer,\nplacements, currency, the ad account's time zone -- stays the first round's, and the cost per order is the\nladder's own. Read from the quote's query; starting the round sends the same answers with the quote hash."
+      },
       "MarketingLadderRoundEstimate": {
         "properties": {
           "ordinal": {
@@ -49920,7 +50058,8 @@
               "asset_only",
               "no_qualified",
               "insufficient_evidence",
-              "user_stopped"
+              "user_stopped",
+              "next_round"
             ]
           },
           "note": {
@@ -50592,6 +50731,34 @@
           "asset_version_ids"
         ],
         "description": "The ladder start command: what the user saw on the quote -- the answers, its hash and the passed ads."
+      },
+      "StartMarketingLadderRound": {
+        "properties": {
+          "answers": {
+            "$ref": "#/components/schemas/MarketingLadderRoundAnswers"
+          },
+          "quote_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "asset_version_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 200
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "answers",
+          "quote_hash",
+          "asset_version_ids"
+        ],
+        "description": "Starting the next round of a ladder test: what the user saw on its quote -- the answers, its hash and the\nround's ads."
       },
       "StartMarketingTest": {
         "properties": {

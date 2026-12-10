@@ -17,7 +17,7 @@ from . import ad_test_schedule, ad_tests, ideas, ladder, ladder_rounds, workflow
 from .ad_tests_contracts import (EndMarketingTestRoundEarly, MarketingClaimResults, MarketingLadder, MarketingLadderAnswers, MarketingLadderQuote,
     MarketingLadderRoundAnswers, MarketingLadderRoundQuote,
     MarketingTestAnswers, MarketingTestDetail, MarketingTestHistory, MarketingTestQuote, MarketingTestResult, MarketingTestRoundSchedule, MoveMarketingTestStart,
-    StartMarketingLadder, StartMarketingTest)
+    StartMarketingLadder, StartMarketingLadderRound, StartMarketingTest)
 from .service import MarketingError
 
 router = APIRouter(prefix="/marketing/tests", tags=["marketing"])
@@ -62,6 +62,26 @@ def get_ladder_round_quote(test_id: str, answers: Annotated[MarketingLadderRound
     start is in the quote, not an error. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``)."""
     with tenant_session(ctx) as session:
         return ladder_rounds.quote(session, ctx, ad_tests.get_test(session, ctx, test_id), answers)
+
+
+@router.post("/{test_id}/ladder/rounds", operation_id="start_marketing_ladder_round", response_model=MarketingLadder,
+             status_code=201, openapi_extra={"x-marketai-idempotent": True})
+def start_ladder_round(test_id: str, body: StartMarketingLadderRound, request: Request, response: Response,
+                       ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key),
+                       if_match: str | None = Header(default=None, alias="If-Match")):
+    """Start the next round of a ladder test with the quote the page shows (#320): the latest round closes, the
+    new round's plan is confirmed and frozen with every one of its ads in it as it is, and the "look together"
+    check of each ad is admitted -- at most the quote's maximum. ``If-Match`` names the test's revision (the
+    ladder's ETag). The response is the ladder, with the test's new revision as its ETag. Replaying the same key
+    returns the same ladder. A test that is not a ladder test is a 404 (``marketing_ladder_not_found``)."""
+    revision = extract_if_match(request)
+    with tenant_session(ctx) as session:
+        test = _resource_command(session, ctx, request, key, "marketing.ladder.round", body.model_dump(mode="json"),
+            lambda s: ladder_rounds.start(s, ctx, ad_tests.get_test(s, ctx, test_id), revision, body),
+            lambda s, resource: ad_tests.get_test(s, ctx, resource))
+        set_etag(response, test.revision)
+        return ladder.ladder_dict(session, ctx, test)
+
 
 def _test_round(session, ctx, test_id, round_id):
     """The test and one of its rounds; a round of another test or project is not found."""

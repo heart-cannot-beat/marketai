@@ -953,6 +953,45 @@ test("the quote of a ladder test's next round sends its answers as the query (#3
   });
 });
 
+test("starting a ladder test's next round posts the quote with the test's revision as If-Match and an intent id (#320)", async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async () => jsonResponse(201, {}));
+  const { gateway } = makeGateway(fetchMock);
+  const result = await gateway.startMarketingLadderRound({
+    workspaceSlug: 'acme',
+    actionInstanceId: 'ladder-round:mp_test',
+    testId: 'mp_test',
+    expectedRevision: 2,
+    body: {
+      answers: {
+        kind: 'elements',
+        round_budget: '600',
+        duration_days: 7,
+        element: 'scene',
+      },
+      quote_hash: 'b'.repeat(64),
+      asset_version_ids: ['av_1', 'av_2', 'av_3'],
+    },
+  });
+  expect(result.kind).toBe('created');
+  const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(init.method).toBe('POST');
+  expect(path).toBe(
+    '/api/domain/v1/w/acme/marketing/tests/mp_test/ladder/rounds'
+  );
+  const headers = init.headers as Record<string, string>;
+  expect(headers['If-Match']).toBe('2');
+  // The BFF derives the command's Idempotency-Key from the intent id.
+  expect(headers['X-Intent-Id']).toBeTruthy();
+  expect(JSON.parse(init.body as string).answers).toEqual({
+    kind: 'elements',
+    round_budget: '600',
+    duration_days: 7,
+    element: 'scene',
+  });
+});
+
 test('starting a ladder test posts the quote to the ideas with their revision as If-Match (#318)', async () => {
   const fetchMock = jest
     .fn()
