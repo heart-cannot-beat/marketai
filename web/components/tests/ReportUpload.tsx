@@ -229,6 +229,7 @@ export function ReportUpload({
       });
     });
   };
+  const lines = report ? issueLines(report.issues) : [];
 
   return (
     <div className="space-y-5" data-testid="report-upload">
@@ -409,7 +410,7 @@ export function ReportUpload({
           {report.issues.length > 0 ? (
             <div className="space-y-2" role="alert">
               <p className="text-sm font-semibold text-red-700 dark:text-red-300">
-                {t('run-report-issues', { count: report.issues.length })}
+                {t('run-report-issues', { count: lines.length })}
               </p>
               {report.issues.some(
                 (issue) => issue.field === 'adds_to_cart'
@@ -419,7 +420,7 @@ export function ReportUpload({
                 </p>
               )}
               <ul className="max-h-64 space-y-1 overflow-y-auto text-sm">
-                {issueLines(report.issues).map((line, i) => (
+                {lines.map((line, i) => (
                   <li key={i}>{line}</li>
                 ))}
               </ul>

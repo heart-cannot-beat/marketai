@@ -1219,6 +1219,17 @@ describe('sending the report back on a ladder round', () => {
     expect(items[1]).toHaveTextContent('Row 2');
   });
 
+  it('counts the lines it shows in the heading, not the raw problems', async () => {
+    const preview = await uploadWith([
+      mismatch(1),
+      mismatch(1),
+      mismatch(3),
+      { row: 2, field: 'spend', code: 'missing_value' },
+    ]);
+    expect(preview).toHaveTextContent('2 problems to fix');
+    expect(within(preview).getAllByRole('listitem')).toHaveLength(2);
+  });
+
   it('says "1 row" for a single row, even when it was reported twice', async () => {
     const preview = await uploadWith([mismatch(4), mismatch(4)]);
     const items = within(preview).getAllByRole('listitem');
