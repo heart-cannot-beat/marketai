@@ -1,4 +1,6 @@
 import { useId, useState } from 'react';
+import { useRouter } from 'next/router';
+import classNames from 'classnames';
 import { useTranslation } from 'next-i18next';
 import type { TestInProgress as Run } from '@/hooks/tests/useTestInProgress';
 import type { UseLadder } from '@/hooks/tests/useLadder';
@@ -8,17 +10,33 @@ import { LADDER_WINDOWS } from '@/lib/tests/ladder-start';
 import {
   estimateText,
   type LadderRound,
+  type LadderStep,
   type MarketingLadder,
 } from '@/lib/tests/ladder-run';
+import { BUTTON, PRESSED } from '@/components/ideas/PaidImageAction';
 import { packageReady } from '@/lib/tests/test-in-progress';
 import { LadderEnd } from './LadderEnd';
 import { LadderProgress } from './LadderProgress';
+import { LadderNextRound } from './LadderNextRound';
 import { LadderRoundResult, roundSentence } from './LadderRoundResult';
 import { NoPackage, RoundSections, SECTION } from './RunSections';
 
 /** The metric alone starts the line, so its first letter is a capital. */
 const sentenceCase = (text: string) =>
   text.charAt(0).toUpperCase() + text.slice(1);
+
+const OPEN_STEPS: readonly string[] = [
+  'expressions',
+  'elements',
+  'rerun_top_two',
+  'new_claims',
+];
+/** The step the address names, or none for a value that is not a step. */
+function openStepOf(value: string | string[] | undefined): LadderStep | null {
+  return typeof value === 'string' && OPEN_STEPS.includes(value)
+    ? (value as LadderStep)
+    : null;
+}
 
 /**
  * The ladder test's page (test ladder design §5.4-§5.11): the round that is
@@ -31,13 +49,17 @@ export function LadderRun({
   ladder,
   end,
   takeHref,
+  ideasHref,
 }: {
   run: Run;
   ladder: MarketingLadder;
   end: UseLadder['end'];
   takeHref: string;
+  /** The product's ad ideas page: new claims and the new ads' review are there. */
+  ideasHref: string;
 }) {
   const { t } = useTranslation('tests');
+  const router = useRouter();
   const rounds = ladder.rounds;
   const latest = rounds[rounds.length - 1];
   const previous = rounds[rounds.length - 2];
@@ -65,6 +87,58 @@ export function LadderRun({
   const groups = run.progress?.comparisons.length ?? latest.groups.length;
   const changedAfterStart = latest.qc_changed_after_start.length;
 
+  // The next round opens inside its step card; which one is the address's
+  // `next`, so a refresh or coming back from the ideas page keeps it open.
+  // Only where the step cards are shown: not ended, a current result.
+  const stepsShown = !ended && Boolean(latest.result) && latest.current;
+  const openStep = stepsShown ? openStepOf(router.query.next) : null;
+  const renderStep = stepsShown
+    ? (step: LadderStep) => {
+        if (step === 'end') return null;
+        const open = openStep === step;
+        const kind =
+          step === 'elements' && latest.compares === 'elements'
+            ? 'elements-again'
+            : step;
+        return (
+          <>
+            <button
+              type="button"
+              className={classNames(
+                open ? PRESSED : BUTTON,
+                'min-h-11 w-full sm:w-auto'
+              )}
+              aria-expanded={open}
+              onClick={() => {
+                const rest = { ...router.query };
+                delete rest.next;
+                delete rest.element;
+                void router.replace(
+                  {
+                    pathname: router.pathname,
+                    query: open ? rest : { ...rest, next: step },
+                  },
+                  undefined,
+                  { shallow: true }
+                );
+              }}
+            >
+              {open ? t('ladder-step-close') : t(`ladder-step-open-${kind}`)}
+            </button>
+            {open && (
+              <LadderNextRound
+                ladder={ladder}
+                step={step}
+                run={run}
+                takeHref={takeHref}
+                ideasHref={ideasHref}
+              />
+            )}
+          </>
+        );
+      }
+    : undefined;
+
   const latestResult = (
     <div className={SECTION}>
       <LadderRoundResult
@@ -74,6 +148,7 @@ export function LadderRun({
         due={run.result!.mature}
         onSeeResult={() => void see()}
         seeing={run.busy}
+        renderStep={renderStep}
         next={
           ended
             ? undefined

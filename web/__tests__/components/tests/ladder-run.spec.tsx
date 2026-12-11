@@ -27,13 +27,26 @@ import type { TestProgress, TestResult } from '@/lib/tests/test-in-progress';
  * follow, "Stop here", the standing once ended, and the earlier rounds. A
  * step-2 test (no ladder) keeps today's page.
  */
+let mockQuery: Record<string, string> = {};
+const mockReplace = jest.fn();
 jest.mock('next/router', () => ({
   useRouter: () => ({
+    pathname: '/w/[slug]/p/[productId]/tests/[testId]',
     asPath: '/w/acme/p/prod_home/tests/mp_test',
-    query: {},
+    query: mockQuery,
     push: jest.fn(),
-    replace: jest.fn(),
+    replace: mockReplace,
   }),
+}));
+// The open step's own card is F4.5's next-round spec; here only that it opens.
+jest.mock('@/components/tests/LadderNextRound', () => ({
+  LadderNextRound: ({
+    step,
+    ideasHref,
+  }: {
+    step: string;
+    ideasHref: string;
+  }) => <div data-testid={`next-round-${step}`} data-ideas={ideasHref} />,
 }));
 jest.mock('@/components/workspace/WorkspaceProvider', () => ({
   useWorkspace: () => ({
@@ -389,6 +402,7 @@ function renderPage() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockQuery = {};
   env.testLadderEnabled = true;
   mockGateway.listMarketingTests.mockResolvedValue(
     ok({ product_id: 'prod_home', tests: [], earlier_tests: [] })
@@ -1507,5 +1521,162 @@ describe('sending the report back on a ladder round', () => {
     expect(items[0]).toHaveTextContent(
       '1 row uses the “7-day click or 1-day view”'
     );
+  });
+});
+
+describe('the next-step cards open into the next round (F4.5)', () => {
+  const read = (extra: Partial<LadderRound> = {}) =>
+    ladderRound({ ...READ, id: 'mr_1', ordinal: 1, ...extra });
+  const mature = resultOf({
+    mature: true,
+    evaluation_id: 'ev_1',
+    current: true,
+  } as never);
+  const STEPS = ['expressions', 'elements', 'rerun_top_two', 'new_claims'];
+  const withSteps = (rounds = [read()], extra: Partial<MarketingLadder> = {}) =>
+    ladderOf(rounds, { next_steps: [...STEPS, 'end'] as never, ...extra });
+  const openButton = (kind: string) =>
+    within(screen.getByTestId(`ladder-next-${kind}`)).queryByRole('button');
+
+  it('gives each step but the end its own button, tall enough, closed at first', async () => {
+    arrange({ ladder: withSteps(), result: mature });
+    renderPage();
+    await page();
+    const labels: Record<string, string> = {
+      expressions: 'Compare ways of telling',
+      elements: 'Compare elements',
+      rerun_top_two: 'Rerun the top two',
+      new_claims: 'Test new claims',
+    };
+    for (const kind of STEPS) {
+      const button = within(
+        screen.getByTestId(`ladder-next-${kind}`)
+      ).getByRole('button', { name: labels[kind] });
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      expect(button.className).toContain('min-h-11');
+    }
+    // The end is "Stop here", never a step card.
+    expect(screen.queryByTestId('ladder-next-end')).toBeNull();
+    expect(screen.queryByTestId('next-round-expressions')).toBeNull();
+  });
+
+  it('opening a step writes next to the address, keeping the other keys', async () => {
+    mockQuery = { tab: 'x' };
+    arrange({ ladder: withSteps(), result: mature });
+    renderPage();
+    await page();
+    fireEvent.click(openButton('rerun_top_two')!);
+    expect(mockReplace).toHaveBeenCalledWith(
+      {
+        pathname: '/w/[slug]/p/[productId]/tests/[testId]',
+        query: { tab: 'x', next: 'rerun_top_two' },
+      },
+      undefined,
+      { shallow: true }
+    );
+  });
+
+  it('opens the step the address names, with the ideas link, and the others stay closed', async () => {
+    mockQuery = { next: 'new_claims' };
+    arrange({ ladder: withSteps(), result: mature });
+    renderPage();
+    await page();
+    expect(screen.getByTestId('next-round-new_claims')).toHaveAttribute(
+      'data-ideas',
+      '/w/acme/p/prod_home/ideas'
+    );
+    expect(screen.queryByTestId('next-round-expressions')).toBeNull();
+    const button = openButton('new_claims')!;
+    expect(button).toHaveTextContent('Close');
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(openButton('expressions')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('opening another step replaces the first and drops the element; closing removes both', async () => {
+    mockQuery = { next: 'elements', element: 'scene', tab: 'x' };
+    arrange({ ladder: withSteps(), result: mature });
+    renderPage();
+    await page();
+    expect(screen.getByTestId('next-round-elements')).toBeInTheDocument();
+    fireEvent.click(openButton('expressions')!);
+    expect(mockReplace).toHaveBeenLastCalledWith(
+      {
+        pathname: '/w/[slug]/p/[productId]/tests/[testId]',
+        query: { tab: 'x', next: 'expressions' },
+      },
+      undefined,
+      { shallow: true }
+    );
+    fireEvent.click(openButton('elements')!);
+    expect(mockReplace).toHaveBeenLastCalledWith(
+      {
+        pathname: '/w/[slug]/p/[productId]/tests/[testId]',
+        query: { tab: 'x' },
+      },
+      undefined,
+      { shallow: true }
+    );
+  });
+
+  it('ignores an unknown next', async () => {
+    mockQuery = { next: 'end' };
+    arrange({ ladder: withSteps(), result: mature });
+    renderPage();
+    await page();
+    expect(screen.queryByTestId(/^next-round-/)).toBeNull();
+    mockQuery = { next: 'bogus' };
+  });
+
+  it('after a round of elements, the elements step reads "Change another element"', async () => {
+    arrange({
+      ladder: withSteps([read({ compares: 'elements', metric: 'cpa' })]),
+      result: mature,
+    });
+    renderPage();
+    await page();
+    expect(
+      within(screen.getByTestId('ladder-next-elements')).getByRole('button', {
+        name: 'Change another element',
+      })
+    ).toBeInTheDocument();
+    expect(openButton('expressions')).toHaveTextContent(
+      'Compare ways of telling'
+    );
+  });
+
+  it('has no buttons once the ladder has ended', async () => {
+    mockQuery = { next: 'expressions' };
+    arrange({
+      ladder: withSteps([read({ state: 'closed' })], { ended: true }),
+      result: mature,
+    });
+    renderPage();
+    await page();
+    expect(screen.queryByTestId('ladder-next-steps')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    expect(screen.queryByTestId(/^next-round-/)).toBeNull();
+  });
+
+  it('has no buttons while the round has no result', async () => {
+    mockQuery = { next: 'expressions' };
+    arrange({ ladder: withSteps([ladderRound()]) });
+    renderPage();
+    await page();
+    expect(screen.queryByTestId('ladder-next-steps')).toBeNull();
+    expect(screen.queryByTestId(/^next-round-/)).toBeNull();
+  });
+
+  it('has no buttons when the result is not the current one', async () => {
+    mockQuery = { next: 'expressions' };
+    arrange({
+      ladder: withSteps([read({ current: false })]),
+      result: mature,
+    });
+    renderPage();
+    await page();
+    expect(
+      screen.queryByRole('button', { name: /Compare|Rerun|Test new/ })
+    ).toBeNull();
+    expect(screen.queryByTestId(/^next-round-/)).toBeNull();
   });
 });

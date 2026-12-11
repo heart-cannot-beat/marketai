@@ -768,5 +768,16 @@
   "ladder-cap-help": "提高上限会留一条记录；已经开过的轮次不变。",
   "ladder-cap-raise": "提高上限",
   "ladder-cap-raised": "上限已提高到 {{budget}}、最多 {{count}} 轮。",
-  "ladder-cap-raised_one": "上限已提高到 {{budget}}、最多 {{count}} 轮。"
+  "ladder-cap-raised_one": "上限已提高到 {{budget}}、最多 {{count}} 轮。",
+  "ladder-step-open-expressions": "比讲法",
+  "ladder-step-open-elements": "比元素",
+  "ladder-step-open-elements-again": "换一种元素",
+  "ladder-step-open-rerun_top_two": "前两名再比一轮",
+  "ladder-step-open-new_claims": "换新主张重测",
+  "ladder-step-close": "收起",
+  "ladder-round-new-claims-body": "先到广告想法页加新主张，给它的图质检。这一轮带上新主张和上一轮成绩最好的两个。",
+  "ladder-round-new-claims-link": "去加新主张",
+  "ladder-round-add-back": "加回上一轮的其他主张（可不选）",
+  "ladder-round-rerun-body": "成绩最好的两组原样再比一轮：{{names}}。",
+  "ladder-cancel-ends-test": "这是梯子测试的后面一轮：取消它，整个测试就结束了，前几轮的结果留着，之后不能再开下一轮。"
 }

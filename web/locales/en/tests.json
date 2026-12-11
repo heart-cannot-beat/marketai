@@ -768,5 +768,16 @@
   "ladder-cap-help": "Raising the cap is recorded; rounds already started don’t change.",
   "ladder-cap-raise": "Raise the cap",
   "ladder-cap-raised": "The cap is now {{budget}} over at most {{count}} rounds.",
-  "ladder-cap-raised_one": "The cap is now {{budget}} over at most {{count}} round."
+  "ladder-cap-raised_one": "The cap is now {{budget}} over at most {{count}} round.",
+  "ladder-step-open-expressions": "Compare ways of telling",
+  "ladder-step-open-elements": "Compare elements",
+  "ladder-step-open-elements-again": "Change another element",
+  "ladder-step-open-rerun_top_two": "Rerun the top two",
+  "ladder-step-open-new_claims": "Test new claims",
+  "ladder-step-close": "Close",
+  "ladder-round-new-claims-body": "First add new claims on the ad ideas page and review their ads. This round takes the new claims and the last round’s two best.",
+  "ladder-round-new-claims-link": "Add claims",
+  "ladder-round-add-back": "Add back other claims from the last round (optional)",
+  "ladder-round-rerun-body": "The two best groups compete again with the same ads: {{names}}.",
+  "ladder-cancel-ends-test": "This is a later round of the ladder: cancelling it ends the whole test. Earlier rounds’ results stay, and no further round can start."
 }

@@ -5,6 +5,7 @@ import classNames from 'classnames';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { AdThumbnail } from '@/components/ideas/AdCard';
 import { BUTTON, PRIMARY } from '@/components/ideas/PaidImageAction';
+import { useLadder } from '@/hooks/tests/useLadder';
 import { useStartProgress, type StartStage } from '@/hooks/tests/useTestStart';
 import env from '@/lib/env';
 import { errorMessage } from '@/lib/i18n/domain-errors';
@@ -51,6 +52,10 @@ export function TestStartProgress({
   const { t } = useTranslation('tests');
   const router = useRouter();
   const progress = useStartProgress(testId);
+  // Off (switch off) it asks for nothing. A ladder's later round is cancelled
+  // with the whole test, which the help says.
+  const { ladder } = useLadder(testId);
+  const laterRound = (ladder?.rounds.length ?? 0) > 1;
   const { stage, round } = progress;
   const [confirming, setConfirming] = useState(false);
   // A package that was ready before this page opened has been handed out:
@@ -334,7 +339,11 @@ export function TestStartProgress({
         <div className="space-y-2 border-t border-gray-200 pt-4 dark:border-gray-700">
           <p className="text-sm text-gray-600 dark:text-gray-400">
             {t(
-              env.testLadderEnabled ? 'ladder-cancel-help' : 'take-cancel-help'
+              !env.testLadderEnabled
+                ? 'take-cancel-help'
+                : laterRound
+                  ? 'ladder-cancel-ends-test'
+                  : 'ladder-cancel-help'
             )}
           </p>
           {confirming ? (
