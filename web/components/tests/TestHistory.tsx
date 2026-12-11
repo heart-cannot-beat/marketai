@@ -4,7 +4,9 @@ import classNames from 'classnames';
 import { BUTTON, PRIMARY } from '@/components/ideas/PaidImageAction';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
+import { useIdeasQcRead } from '@/hooks/ideas/useIdeasQc';
 import { useMemberNames, useTestHistory } from '@/hooks/tests/useTestHistory';
+import env from '@/lib/env';
 import { formatDate, formatDateTime } from '@/lib/i18n/format';
 import {
   productViewHref,
@@ -80,6 +82,17 @@ export function TestHistory({ product }: { product: WorkspaceProduct }) {
     product.productId
   );
   const running = history ? runningTest(history) : null;
+  // With the ladder on, what can go to a test is what passed review, not
+  // what was kept; off, nothing is read (the hook cannot be conditional).
+  const ladder = env.testLadderEnabled;
+  const ideasProjectId = product.ideas?.projectId ?? '';
+  const { passedCount } = useIdeasQcRead(
+    ideasProjectId,
+    ladder && Boolean(ideasProjectId)
+  );
+  const hasAdsToTest = ladder
+    ? (passedCount ?? 0) > 0
+    : (product.ideas?.keptCount ?? 0) > 0;
   const people = useMemberNames();
 
   let body;
@@ -103,7 +116,7 @@ export function TestHistory({ product }: { product: WorkspaceProduct }) {
     body = (
       <div className={SECTION} data-testid="history-empty">
         <p className={classNames('max-w-prose text-sm', MUTED)}>
-          {t('history-empty')}
+          {t(ladder ? 'history-empty-ladder' : 'history-empty')}
         </p>
         <GuardedLink
           href={productViewHref(slug, product.productId, 'ideas')}
@@ -158,13 +171,13 @@ export function TestHistory({ product }: { product: WorkspaceProduct }) {
     >
       {t('history-open-running')}
     </GuardedLink>
-  ) : history && (product.ideas?.keptCount ?? 0) > 0 ? (
+  ) : history && hasAdsToTest ? (
     <GuardedLink
       href={takeToTestHref(slug, product.productId)}
       className={classNames(PRIMARY, 'w-full sm:w-auto')}
       data-testid="history-take-to-test"
     >
-      {t('history-take-to-test')}
+      {t(ladder ? 'history-take-to-test-passed' : 'history-take-to-test')}
     </GuardedLink>
   ) : null;
 

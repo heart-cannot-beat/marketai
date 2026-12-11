@@ -1,11 +1,13 @@
 import { useTranslation } from 'next-i18next';
+import { GuardedLink } from '@/components/workspace/GuardedLink';
 import type { QcCounts } from '@/lib/ideas/qc';
 
 /**
  * The bottom bar while the test ladder is on (design §5.2): how many pictures
  * passed the quality check and how many claims they stand for, how many are
- * not looked at yet, and the way into the check before downloading. No
- * "take to test" here: the ladder's start page comes later (F2).
+ * not looked at yet, the way into the check before downloading, and "take to
+ * test": a link to the ladder's start page once something passed and the
+ * marks are read, otherwise a button that cannot be used (as `KeptBar`).
  */
 export function QcBar({
   counts,
@@ -14,6 +16,7 @@ export function QcBar({
   failed = false,
   onRetry,
   onCheck,
+  testHref,
 }: {
   counts: QcCounts;
   problem: string | null;
@@ -23,6 +26,7 @@ export function QcBar({
   failed?: boolean;
   onRetry?: () => void;
   onCheck: () => void;
+  testHref: string;
 }) {
   const { t } = useTranslation('ideas');
   return (
@@ -81,6 +85,24 @@ export function QcBar({
           >
             {t('ideas-download-images')}
           </button>
+          {counts.passed > 0 && !loading && !failed ? (
+            <GuardedLink
+              href={testHref}
+              className="flex min-h-12 flex-1 items-center justify-center rounded-lg bg-white px-5 text-sm font-semibold text-gray-900 sm:flex-none"
+              data-testid="ideas-take-to-test"
+            >
+              {t('ideas-take-to-test')}
+            </GuardedLink>
+          ) : (
+            <button
+              type="button"
+              className="min-h-12 flex-1 rounded-lg bg-white px-5 text-sm font-semibold text-gray-900 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+              disabled
+              data-testid="ideas-take-to-test"
+            >
+              {t('ideas-take-to-test')}
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -990,15 +990,18 @@ describe('IdeasPage: the quality check, switch on (test ladder)', () => {
     env.testLadderEnabled = false;
   });
 
-  it('shows Pass and Reject on each picture instead of Keep, and no take-to-test link', async () => {
+  it('shows Pass and Reject on each picture instead of Keep, and no take-to-test link until one passes', async () => {
     await renderQc();
     expect(screen.queryByRole('button', { name: 'Keep this one' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Kept' })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Pass' })).toHaveLength(4);
     expect(screen.getAllByRole('button', { name: 'Reject' })).toHaveLength(4);
     expect(screen.queryByTestId('ideas-kept-bar')).toBeNull();
-    expect(screen.queryByTestId('ideas-take-to-test')).toBeNull();
-    expect(screen.queryByText('Take to test')).toBeNull();
+    // Nothing passed: the same words, but a button that cannot be used.
+    const take = within(bar()).getByTestId('ideas-take-to-test');
+    expect(take.tagName).toBe('BUTTON');
+    expect(take).toBeDisabled();
+    expect(take).toHaveTextContent('Take to test');
     expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledWith({
       workspaceSlug: 'acme',
       projectId: 'mp_secret',
@@ -1239,6 +1242,38 @@ describe('IdeasPage: the quality check, details (test ladder)', () => {
     expect(passed).toHaveAttribute('aria-disabled', 'true');
     passed.focus();
     expect(passed).toHaveFocus();
+  });
+
+  it('links to the take-to-test page once a picture passed', async () => {
+    const detail = ideasDetail();
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(detail, { av_1: { state: 'passed' } }))
+    );
+    await renderPage(detail);
+    await waitFor(() =>
+      expect(bar()).toHaveTextContent('1 passed review, comparing 1 claim')
+    );
+    const take = within(bar()).getByTestId('ideas-take-to-test');
+    expect(take.tagName).toBe('A');
+    expect(take).toHaveAttribute('href', '/w/acme/p/prod_home/take-to-test');
+    expect(take).toHaveTextContent('Take to test');
+  });
+
+  it('keeps take-to-test unusable while the marks are read or cannot be read', async () => {
+    mockGateway.listMarketingIdeasQc.mockReturnValue(new Promise(() => {}));
+    const loading = await renderPage();
+    expect(within(bar()).getByTestId('ideas-take-to-test')).toBeDisabled();
+    loading.unmount();
+
+    mockGateway.listMarketingIdeasQc.mockReset();
+    mockGateway.listMarketingIdeasQc.mockResolvedValueOnce(
+      refusal('workspace_unavailable', 503)
+    );
+    await renderPage();
+    await within(bar()).findByRole('alert');
+    const take = within(bar()).getByTestId('ideas-take-to-test');
+    expect(take.tagName).toBe('BUTTON');
+    expect(take).toBeDisabled();
   });
 
   it('shows no counts and waits to pass or reject while the first read is on its way', async () => {

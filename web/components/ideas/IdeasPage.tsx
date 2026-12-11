@@ -662,6 +662,7 @@ function IdeasProject({
             setQcProblem(null);
             setScreen({ kind: 'check' });
           }}
+          testHref={takeToTestHref(current.slug, product.productId)}
         />
       ) : (
         <KeptBar
