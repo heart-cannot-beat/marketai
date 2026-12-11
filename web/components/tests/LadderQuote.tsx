@@ -88,10 +88,13 @@ function Verdict({ quote }: { quote: LadderQuote }) {
     <div className="space-y-3" data-testid="test-verdict">
       <TierBar tier={quote.tier} />
       <p className="text-sm">
-        {counted &&
-          `${t('ladder-adds-expected', {
-            count: quote.subjects[0].expected_adds_to_cart,
-          })}. `}
+        {counted && (
+          <>
+            {t('ladder-adds-expected', {
+              count: quote.subjects[0].expected_adds_to_cart,
+            })}{' '}
+          </>
+        )}
         {t(`ladder-tier-${quote.tier}-body`)}
       </p>
       {counted && quote.min_adds_to_cart !== null && (

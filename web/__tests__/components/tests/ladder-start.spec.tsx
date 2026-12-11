@@ -4,6 +4,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { LadderQuotePanel } from '@/components/tests/LadderQuote';
 import type { UseLadderQuote } from '@/hooks/tests/useTestQuote';
+import { readNamespace } from '../../locales/locale-files';
 import type { LadderQuote } from '@/lib/tests/ladder-start';
 
 /**
@@ -162,8 +163,29 @@ describe('ladder quote panel', () => {
       okState(ladderQuote({ metric: 'ctr', min_adds_to_cart: null }))
     );
     expect(screen.getByTestId('test-verdict')).toBeInTheDocument();
-    expect(screen.queryByText(/adds to cart/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/may bring about/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/A verdict needs at least/)
+    ).not.toBeInTheDocument();
   });
+
+  it('reads the expected adds and the tier body as two complete sentences', () => {
+    renderPanel(okState(ladderQuote()));
+    expect(screen.getByTestId('test-verdict')).toHaveTextContent(
+      "Each claim may bring about 24 adds to cart. Round 1's money should be enough to tell the claims apart."
+    );
+  });
+
+  it.each(['en', 'zh-CN'])(
+    'keeps the full stop of the verdict sentence in the %s string',
+    (locale) => {
+      const strings = readNamespace(locale, 'tests');
+      const stop = locale === 'en' ? '.' : '\u3002';
+      for (const key of ['ladder-adds-expected', 'ladder-adds-expected_one']) {
+        expect(String(strings.get(key)).endsWith(stop)).toBe(true);
+      }
+    }
+  );
 
   it('writes no minimum when the quote has none, but keeps the expected adds', () => {
     renderPanel(okState(ladderQuote({ min_adds_to_cart: null })));
