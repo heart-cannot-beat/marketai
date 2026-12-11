@@ -117,61 +117,56 @@ export function LadderRun({
         </p>
       )}
 
-      {ended ? (
-        <>
-          <Standing ladder={ladder} />
-          {latest.result && latestResult}
-        </>
-      ) : (
-        <>
-          <div
-            className="space-y-1 rounded-xl border-2 border-sky-600 bg-sky-50 p-4 text-sky-950 dark:border-sky-400 dark:bg-sky-950 dark:text-sky-100"
-            role="note"
-            data-testid="ladder-attribution"
-          >
-            <p className="font-semibold">
-              {t('ladder-run-attribution', {
-                window: windowLabel(latest.attribution_window),
-              })}
-            </p>
-            {previous &&
-              previous.attribution_window !== latest.attribution_window && (
-                <p className="font-semibold">
-                  {t('ladder-run-attribution-changed', {
-                    previous: windowLabel(previous.attribution_window),
-                  })}
-                </p>
-              )}
-          </div>
+      {ended && <Standing ladder={ladder} />}
 
-          {changedAfterStart > 0 && (
-            <p
-              className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
-              role="status"
-              data-testid="ladder-qc-changed"
-            >
-              {t('ladder-qc-changed', { count: changedAfterStart })}
-            </p>
-          )}
-
-          {packageReady(round) ? (
-            <RoundSections
-              run={run}
-              resultSection={latestResult}
-              stepResultBody={
-                latest.metric === 'cpa'
-                  ? undefined
-                  : t('ladder-run-step-result-body')
-              }
-              metric={latest.metric}
-            />
-          ) : (
-            <NoPackage round={round} takeHref={takeHref} />
-          )}
-
-          <LadderEnd onEnd={end} onEnded={() => void run.refresh()} />
-        </>
+      {!ended && (
+        <div
+          className="space-y-1 rounded-xl border-2 border-sky-600 bg-sky-50 p-4 text-sky-950 dark:border-sky-400 dark:bg-sky-950 dark:text-sky-100"
+          role="note"
+          data-testid="ladder-attribution"
+        >
+          <p className="font-semibold">
+            {t('ladder-run-attribution', {
+              window: windowLabel(latest.attribution_window),
+            })}
+          </p>
+          {previous &&
+            previous.attribution_window !== latest.attribution_window && (
+              <p className="font-semibold">
+                {t('ladder-run-attribution-changed', {
+                  previous: windowLabel(previous.attribution_window),
+                })}
+              </p>
+            )}
+        </div>
       )}
+
+      {!ended && changedAfterStart > 0 && (
+        <p
+          className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+          role="status"
+          data-testid="ladder-qc-changed"
+        >
+          {t('ladder-qc-changed', { count: changedAfterStart })}
+        </p>
+      )}
+
+      {packageReady(round) ? (
+        <RoundSections
+          run={run}
+          resultSection={ended && !latest.result ? null : latestResult}
+          stepResultBody={
+            latest.metric === 'cpa'
+              ? undefined
+              : t('ladder-run-step-result-body')
+          }
+          metric={latest.metric}
+        />
+      ) : (
+        <NoPackage round={round} takeHref={takeHref} />
+      )}
+
+      {!ended && <LadderEnd onEnd={end} onEnded={() => void run.refresh()} />}
 
       <Earlier rounds={rounds.slice(0, -1).reverse()} ladder={ladder} />
     </div>
@@ -295,6 +290,7 @@ function Earlier({
                   round={round}
                   currency={ladder.currency}
                   due
+                  showSentence={false}
                 />
               </div>
             </details>

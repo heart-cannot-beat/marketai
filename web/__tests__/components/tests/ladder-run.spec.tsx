@@ -552,6 +552,9 @@ describe('a ladder test on a later round', () => {
     expect(rounds[0]).toHaveTextContent('Round 2: no clear winner');
     expect(rounds[1]).toHaveTextContent('Round 1: “Charges in 20 minutes” won');
     // Folded; opened, they hold the group cards and no buttons.
+    // The sentence is on the summary only, not repeated inside.
+    for (const r of rounds)
+      expect(within(r).getAllByText(/^Round \d: /)).toHaveLength(1);
     expect(rounds[1].tagName).toBe('DETAILS');
     expect(rounds[1]).not.toHaveAttribute('open');
     expect(within(rounds[1]).getAllByTestId('ladder-group')).toHaveLength(2);
@@ -1049,6 +1052,25 @@ describe('an ended test', () => {
     renderPage();
     await page();
     expect(screen.queryByTestId('ladder-standing')).toBeNull();
+  });
+});
+
+describe('stopped mid-round', () => {
+  it('still shows the numbers so far and the standing when the round closed with no result', async () => {
+    arrange({
+      ladder: ladderOf([ladderRound({ state: 'closed', result: null })], {
+        ended: true,
+        standing: { kind: 'none', metric: null, groups: [] },
+      }),
+    });
+    renderPage();
+    await page();
+    expect(screen.getByTestId('test-numbers')).toBeInTheDocument();
+    expect(screen.getByTestId('ladder-standing')).toHaveTextContent(
+      'This test found no leading combination.'
+    );
+    expect(screen.queryByRole('button', { name: 'Stop here' })).toBeNull();
+    expect(screen.queryByTestId('ladder-attribution')).toBeNull();
   });
 });
 

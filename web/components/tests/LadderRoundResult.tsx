@@ -71,6 +71,8 @@ export interface LadderRoundResultProps {
   next?: { steps: LadderStep[]; recommended: LadderStep | null };
   /** What goes inside each next-step card (round 4's "Start round N"). */
   renderStep?: (step: LadderStep) => ReactNode;
+  /** The one-line sentence heading; an earlier round's fold already shows it. */
+  showSentence?: boolean;
 }
 
 /**
@@ -87,6 +89,7 @@ export function LadderRoundResult({
   seeing,
   next,
   renderStep,
+  showSentence = true,
 }: LadderRoundResultProps) {
   const { t, i18n } = useTranslation('tests');
   const { t: tc } = useTranslation('common');
@@ -182,7 +185,7 @@ export function LadderRoundResult({
     <section
       className="space-y-4"
       data-testid="ladder-round-result"
-      aria-labelledby={`${id}-title`}
+      aria-labelledby={showSentence ? `${id}-title` : undefined}
     >
       {!round.current && (
         <div className="space-y-2">
@@ -192,9 +195,11 @@ export function LadderRoundResult({
           {seeButton(t('run-result-see-again'))}
         </div>
       )}
-      <h3 id={`${id}-title`} className="text-lg font-semibold">
-        {sentence()}
-      </h3>
+      {showSentence && (
+        <h3 id={`${id}-title`} className="text-lg font-semibold">
+          {sentence()}
+        </h3>
+      )}
       {why && <p className="text-sm">{why}</p>}
       <p className="text-sm text-gray-600 dark:text-gray-400">
         {t('ladder-result-scope')}
