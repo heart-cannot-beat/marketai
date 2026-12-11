@@ -11,15 +11,21 @@ import { BUTTON, PRESSED } from './PaidImageAction';
  */
 export function QcButtons({
   mark,
+  adId,
   blocked = false,
   busy = false,
+  disabled = false,
   onPass,
   onReject,
 }: {
   mark: QcMark;
+  /** The picture's id: the Reject button carries it so the page can return focus to it. */
+  adId?: string;
   /** The automatic check stopped this picture (`needs_redo`). */
   blocked?: boolean;
   busy?: boolean;
+  /** The marks are not known yet (still loading, or the read failed). */
+  disabled?: boolean;
   onPass: () => void;
   onReject: () => void;
 }) {
@@ -30,20 +36,24 @@ export function QcButtons({
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap gap-2 [&>button]:flex-1">
+        {/* A passed picture's Pass stays reachable (aria-disabled, no-op) so a
+            keyboard user lands on "Passed"; a blocked one is not clickable. */}
         <button
           type="button"
           aria-pressed={passed}
+          aria-disabled={passed || blocked ? true : undefined}
           aria-describedby={blocked ? why : undefined}
-          disabled={busy || blocked || passed}
+          disabled={busy || disabled}
           className={passed ? PRESSED : BUTTON}
-          onClick={onPass}
+          onClick={passed || blocked ? undefined : onPass}
         >
           {passed ? t('qc-passed') : t('qc-pass')}
         </button>
+        {/* Reject opens a screen, so it is not a toggle. */}
         <button
           type="button"
-          aria-pressed={rejected}
-          disabled={busy}
+          disabled={busy || disabled}
+          data-qc-reject={adId}
           className={rejected ? PRESSED : BUTTON}
           onClick={onReject}
         >

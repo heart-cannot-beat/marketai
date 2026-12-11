@@ -624,6 +624,8 @@ describe('EditAd: the quality check (test ladder)', () => {
     expect(within(edit).queryByText(/Kept/)).toBeNull();
     expect(within(edit).getByText(/Draft · Rejected/)).toBeInTheDocument();
     expect(within(edit).getByText(/Draft · Passed/)).toBeInTheDocument();
+    expect(within(edit).getByText(/pass the one you want/)).toBeInTheDocument();
+    expect(within(edit).queryByText(/keep the one you want/)).toBeNull();
 
     mockGateway.recordMarketingAdQc.mockResolvedValue(
       ok(qcState(detail, { av_1: { state: 'passed' } }))
@@ -650,8 +652,25 @@ describe('EditAd: the quality check (test ladder)', () => {
       })
     );
     expect(
-      await screen.findByRole('button', { name: '← Back to the ad ideas' })
+      await screen.findByRole('button', { name: '← Back to this ad' })
     ).toBeInTheDocument();
     expect(screen.queryByTestId('edit-ad')).toBeNull();
+  });
+
+  it('goes back to this ad after rejecting from it, and the way back says so', async () => {
+    const detail = ideasDetail({ ads: [ad('av_1', 'c1')], pending: [] });
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    await openEdit(0, detail);
+    const edit = screen.getByTestId('edit-ad');
+    await waitFor(() =>
+      expect(within(edit).getByRole('button', { name: 'Reject' })).toBeEnabled()
+    );
+    fireEvent.click(within(edit).getByRole('button', { name: 'Reject' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: '← Back to this ad' })
+    );
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Edit this ad' })
+    ).toBeInTheDocument();
   });
 });

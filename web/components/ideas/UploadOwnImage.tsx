@@ -31,10 +31,13 @@ export function UploadOwnImage({
   detail,
   commands,
   onClose,
+  passed,
 }: {
   detail: IdeasDetail;
   commands: Pick<IdeasCommands, 'placeUpload'>;
   onClose: () => void;
+  /** Test ladder: the intro speaks of review, not keeping. */
+  passed?: boolean;
 }) {
   const { t } = useTranslation('ideas');
   const ids = {
@@ -145,7 +148,7 @@ export function UploadOwnImage({
         {t('upload-title')}
       </h2>
       <p className="text-sm text-gray-600 dark:text-gray-400">
-        {t('upload-intro')}
+        {t(passed ? 'upload-intro-passed' : 'upload-intro')}
       </p>
       <label htmlFor={ids.place} className="block text-sm font-medium">
         {t('upload-where')}

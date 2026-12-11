@@ -977,6 +977,9 @@ describe('IdeasPage: the quality check, switch on (test ladder)', () => {
     await waitFor(() =>
       expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalled()
     );
+    await waitFor(() =>
+      expect(within(bar()).queryByText('Loading your reviews…')).toBeNull()
+    );
     return view;
   }
 
@@ -1006,7 +1009,7 @@ describe('IdeasPage: the quality check, switch on (test ladder)', () => {
     const detail = ideasDetail();
     await renderQc(detail);
     expect(bar()).toHaveTextContent(
-      'Check each image: only the ones you pass can be checked, downloaded and taken to a test.'
+      'Review each image: only the ones you pass go on to the check before downloading, the download and a test.'
     );
     expect(
       within(bar()).getByRole('button', { name: 'Download images only' })
@@ -1021,10 +1024,8 @@ describe('IdeasPage: the quality check, switch on (test ladder)', () => {
     fireEvent.click(
       within(claim(1)).getAllByRole('button', { name: 'Pass' })[0]
     );
-    expect(bar()).toHaveTextContent(
-      '1 passed the quality check, comparing 1 claim'
-    );
-    expect(bar()).toHaveTextContent('3 not checked yet');
+    expect(bar()).toHaveTextContent('1 passed review, comparing 1 claim');
+    expect(bar()).toHaveTextContent('3 not reviewed yet');
     const passed = within(claim(1)).getByRole('button', { name: 'Passed' });
     expect(passed).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() =>
@@ -1039,9 +1040,7 @@ describe('IdeasPage: the quality check, switch on (test ladder)', () => {
     await act(async () =>
       answer(ok(qcState(detail, { av_1: { state: 'passed' } })))
     );
-    expect(bar()).toHaveTextContent(
-      '1 passed the quality check, comparing 1 claim'
-    );
+    expect(bar()).toHaveTextContent('1 passed review, comparing 1 claim');
     expect(
       within(bar()).getByRole('button', { name: 'Download images only' })
     ).toBeEnabled();
@@ -1054,15 +1053,16 @@ describe('IdeasPage: the quality check, switch on (test ladder)', () => {
       av_3: { state: 'passed' },
     });
     await waitFor(() =>
-      expect(bar()).toHaveTextContent(
-        '3 passed the quality check, comparing 2 claims'
-      )
+      expect(bar()).toHaveTextContent('3 passed review, comparing 2 claims')
     );
-    expect(bar()).toHaveTextContent('1 not checked yet');
+    expect(bar()).toHaveTextContent('1 not reviewed yet');
     // A passed picture's Pass button records nothing new.
-    expect(
-      within(claim(1)).getAllByRole('button', { name: 'Passed' })[0]
-    ).toBeDisabled();
+    const passedButton = within(claim(1)).getAllByRole('button', {
+      name: 'Passed',
+    })[0];
+    expect(passedButton).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(passedButton);
+    expect(mockGateway.recordMarketingAdQc).not.toHaveBeenCalled();
   });
 
   it('says Rejected and lists the reasons under a rejected picture', async () => {
@@ -1078,7 +1078,7 @@ describe('IdeasPage: the quality check, switch on (test ladder)', () => {
         "The text on the image is wrong or doesn't match the copy, Clearly unusable (ugly, broken or unclear)"
       )
     ).toBeInTheDocument();
-    expect(bar()).toHaveTextContent('3 not checked yet');
+    expect(bar()).toHaveTextContent('3 not reviewed yet');
   });
 
   it('cannot pass a picture the automatic check stopped, and says why', async () => {
@@ -1091,7 +1091,9 @@ describe('IdeasPage: the quality check, switch on (test ladder)', () => {
     });
     await renderQc(detail);
     const second = within(claim(1)).getAllByRole('button', { name: 'Pass' })[1];
-    expect(second).toBeDisabled();
+    expect(second).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(second);
+    expect(mockGateway.recordMarketingAdQc).not.toHaveBeenCalled();
     const why = within(claim(1)).getByText(
       'The automatic check stopped this one; redo it before you pass it.'
     );
@@ -1116,7 +1118,7 @@ describe('IdeasPage: the quality check, switch on (test ladder)', () => {
     expect(
       await screen.findByText('This ad is no longer here. Refresh the page.')
     ).toBeInTheDocument();
-    expect(bar()).toHaveTextContent('Check each image');
+    expect(bar()).toHaveTextContent('Review each image');
     expect(
       within(claim(1)).queryByRole('button', { name: 'Passed' })
     ).toBeNull();
@@ -1141,7 +1143,7 @@ describe('IdeasPage: the quality check, switch on (test ladder)', () => {
       within(claim(1)).getAllByRole('button', { name: 'Pass' })[0]
     );
     expect(
-      await screen.findByText("We couldn't confirm this check. Click again.")
+      await screen.findByText("We couldn't confirm this review. Click again.")
     ).toBeInTheDocument();
     expect(
       within(claim(1)).queryByRole('button', { name: 'Passed' })
@@ -1161,6 +1163,216 @@ describe('IdeasPage: the quality check, switch on (test ladder)', () => {
     expect(
       await screen.findByRole('heading', { level: 2, name: /claims/ })
     ).toBeInTheDocument();
+  });
+});
+
+describe('IdeasPage: the quality check, details (test ladder)', () => {
+  const bar = () => screen.getByTestId('ideas-qc-bar');
+  const refusal = (code: string, status = 404) => ({
+    kind: 'problem' as const,
+    status,
+    problem: {
+      type: 'about:blank',
+      title: 'Refused',
+      status,
+      detail: '',
+      instance: '',
+      code,
+      trace_id: 'trace-1',
+      retryable: false,
+      field_errors: [],
+    },
+    meta: {},
+  });
+
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  async function renderLoaded(
+    detail = ideasDetail(),
+    marks: Parameters<typeof qcState>[1] = {}
+  ) {
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(detail, marks))
+    );
+    await renderPage(detail);
+    await waitFor(() =>
+      expect(within(bar()).queryByText('Loading your reviews…')).toBeNull()
+    );
+  }
+
+  it('speaks of passing and reviewing, never of keeping', async () => {
+    const detail = ideasDetail();
+    detail.ads = [...detail.ads, ad('av_9', 'c_gone')];
+    await renderLoaded(detail);
+    expect(
+      screen.getByText(
+        'Review each image: pass it or reject it. Only the ones you pass go on to the check before downloading.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Keep the ones you want/)).toBeNull();
+    const earlier = screen.getByRole('region', {
+      name: 'Ads from earlier ideas',
+    });
+    expect(earlier).toHaveTextContent(
+      "Their claim was deleted or redrafted, so these images can't be downloaded."
+    );
+    expect(earlier).not.toHaveTextContent('keeping');
+  });
+
+  it('does not make Reject a toggle, and leaves a passed Pass reachable by keyboard', async () => {
+    await renderLoaded(ideasDetail(), {
+      av_1: { state: 'passed' },
+      av_2: { state: 'rejected', reasons: ['unusable'] },
+    });
+    const rejected = within(claim(1)).getByRole('button', { name: 'Rejected' });
+    expect(rejected).not.toHaveAttribute('aria-pressed');
+    expect(
+      within(claim(1)).getAllByRole('button', { name: 'Reject' })[0]
+    ).not.toHaveAttribute('aria-pressed');
+    const passed = within(claim(1)).getByRole('button', { name: 'Passed' });
+    expect(passed).not.toBeDisabled();
+    expect(passed).toHaveAttribute('aria-disabled', 'true');
+    passed.focus();
+    expect(passed).toHaveFocus();
+  });
+
+  it('shows no counts and waits to pass or reject while the first read is on its way', async () => {
+    mockGateway.listMarketingIdeasQc.mockReturnValue(new Promise(() => {}));
+    await renderPage();
+    expect(bar()).toHaveTextContent('Loading your reviews…');
+    expect(bar()).not.toHaveTextContent('Review each image');
+    expect(bar()).not.toHaveTextContent('not reviewed yet');
+    expect(
+      within(bar()).getByRole('button', { name: 'Download images only' })
+    ).toBeDisabled();
+    for (const button of screen.getAllByRole('button', { name: 'Pass' }))
+      expect(button).toBeDisabled();
+    for (const button of screen.getAllByRole('button', { name: 'Reject' }))
+      expect(button).toBeDisabled();
+  });
+
+  it('says so when the marks cannot be read, with a retry that reads again', async () => {
+    mockGateway.listMarketingIdeasQc.mockResolvedValueOnce(
+      refusal('workspace_unavailable', 503)
+    );
+    await renderPage();
+    const alert = await within(bar()).findByRole('alert');
+    expect(alert).toHaveTextContent(
+      "We couldn't load which images you've reviewed."
+    );
+    expect(bar()).not.toHaveTextContent('Review each image');
+    expect(
+      within(bar()).getByRole('button', { name: 'Download images only' })
+    ).toBeDisabled();
+    for (const button of screen.getAllByRole('button', { name: 'Pass' }))
+      expect(button).toBeDisabled();
+    for (const button of screen.getAllByRole('button', { name: 'Reject' }))
+      expect(button).toBeDisabled();
+
+    const detail = ideasDetail();
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(detail, { av_1: { state: 'passed' } }))
+    );
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(bar()).toHaveTextContent('1 passed review, comparing 1 claim')
+    );
+    expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledTimes(2);
+    expect(within(bar()).queryByRole('alert')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Reject' })[1]).toBeEnabled();
+  });
+
+  it('says why a refused retry of the failed first-batch images was refused', async () => {
+    mockGateway.getMarketingFirstBatch.mockResolvedValue(
+      ok({
+        id: 'mfb_1',
+        state: 'needs_attention',
+        attention: {
+          reason: 'step_failed',
+          step: 'images',
+          combination_ids: ['c6'],
+          resumable: true,
+        },
+        resume: {
+          maximum_cost: '0.95',
+          additional_cost: '0.04',
+          currency: 'USD',
+          quote_hash: 'rq_1',
+          requires: [],
+        },
+        confirmed_max_cost: '0.91',
+      })
+    );
+    mockGateway.resumeMarketingFirstBatch.mockResolvedValue({
+      kind: 'uncertain',
+      status: 0,
+      meta: {},
+    });
+    const stopped = {
+      id: 'mfb_1',
+      state: 'needs_attention' as const,
+      needs_attention: true,
+      reason: 'step_failed' as const,
+    };
+    const detail = ideasDetail({ first_batch: stopped });
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    await renderPage(detail);
+    const [, failed] = within(claim(3)).getAllByTestId('ad-card');
+    fireEvent.click(
+      await within(failed).findByRole('button', {
+        name: 'Try again · up to $0.04 more',
+      })
+    );
+    expect(
+      await within(bar()).findByText(
+        "Couldn't confirm whether that went through. Refresh the page to check."
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('puts the focus back on the Reject button of the picture it came from', async () => {
+    await renderLoaded();
+    const target = within(claim(1)).getAllByRole('button', {
+      name: 'Reject',
+    })[1];
+    fireEvent.click(target);
+    fireEvent.click(
+      await screen.findByRole('button', { name: '← Back to the ad ideas' })
+    );
+    await waitFor(() =>
+      expect(
+        within(claim(1)).getAllByRole('button', { name: 'Reject' })[1]
+      ).toHaveFocus()
+    );
+  });
+
+  it('forgets an old mark problem when the check before downloading opens', async () => {
+    const detail = ideasDetail();
+    await renderLoaded(detail, { av_1: { state: 'passed' } });
+    mockGateway.recordMarketingAdQc.mockResolvedValue(refusal('ad_not_found'));
+    fireEvent.click(
+      within(claim(1)).getAllByRole('button', { name: 'Pass' })[0]
+    );
+    expect(
+      await within(bar()).findByText(
+        'This ad is no longer here. Refresh the page.'
+      )
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(bar()).getByRole('button', { name: 'Download images only' })
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: '← Back to the ad ideas' })
+    );
+    await screen.findByTestId('ideas-qc-bar');
+    expect(
+      screen.queryByText('This ad is no longer here. Refresh the page.')
+    ).toBeNull();
   });
 });
 

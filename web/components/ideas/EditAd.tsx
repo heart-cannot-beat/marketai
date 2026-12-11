@@ -73,6 +73,8 @@ export interface EditAdProps {
    */
   qc?: {
     markOf: (assetVersionId: string) => QcMark;
+    /** The marks are not known yet: Pass and Reject wait. */
+    disabled?: boolean;
     onPass: (ad: IdeasAd) => void;
     onReject: (ad: IdeasAd) => void;
   };
@@ -184,7 +186,9 @@ export function EditAd({
             {qc ? (
               <QcButtons
                 mark={qc.markOf(ad.asset_version_id)}
+                adId={ad.asset_version_id}
                 blocked={needsRedo}
+                disabled={qc.disabled}
                 onPass={() => qc.onPass(ad)}
                 onReject={() => qc.onReject(ad)}
               />
@@ -747,7 +751,7 @@ function Versions({
         showIds={false}
         onEdit={onSwitch}
         labels={{
-          note: t('edit-history-note'),
+          note: t(qcOf ? 'edit-history-note-passed' : 'edit-history-note'),
           continue: t('edit-version-open'),
           operation: (asset) =>
             t(`ideas-ad-origin-${asset.edit_operation ?? 'generated'}`),

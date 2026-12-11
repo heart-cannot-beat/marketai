@@ -89,7 +89,8 @@ export function qcCounts(
     const state = states.get(item.asset_version_id)?.state ?? 'unchecked';
     if (state === 'passed') {
       passed += 1;
-      claims.add(item.angle_id);
+      // An ad without a claim stands for none, as the server counts it.
+      if (item.angle_id) claims.add(item.angle_id);
     } else if (state === 'unchecked') unchecked += 1;
   }
   return { passed, unchecked, claims: claims.size };

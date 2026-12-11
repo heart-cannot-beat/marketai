@@ -61,7 +61,11 @@ type Screen =
   | { kind: 'ideas' }
   | { kind: 'check' }
   | { kind: 'edit'; assetVersionId: string }
-  | { kind: 'reject'; assetVersionId: string; from: 'ideas' | 'check' };
+  | {
+      kind: 'reject';
+      assetVersionId: string;
+      from: 'ideas' | 'check' | 'edit';
+    };
 
 /**
  * A product's ad ideas (ADR 0018, design §5.3, #196, #201): the ads grouped
@@ -121,13 +125,17 @@ function IdeasProject({
   // The quality check replaces keeping while the test ladder is on; the hook
   // asks for nothing while it is off.
   const ladder = env.testLadderEnabled;
+  const [keepProblem, setKeepProblem] = useState<string | null>(null);
   const qc = useIdeasQc(projectId, detail, ladder);
   const [qcProblem, setQcProblem] = useState<string | null>(null);
+  // The page's one problem line: the quality check's while the ladder is on.
+  const setPageProblem = ladder ? setQcProblem : setKeepProblem;
+  // The picture whose Reject button gets the focus back after the reject screen.
+  const [returnTo, setReturnTo] = useState<string | null>(null);
   const commands = useIdeasCommands(projectId, detail);
   const image = useImageSettings(projectId, detail);
   const view = useMemo(() => (detail ? ideasView(detail) : null), [detail]);
   const [busyAd, setBusyAd] = useState<string | null>(null);
-  const [keepProblem, setKeepProblem] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>({
     kind: startWithCheck ? 'check' : 'ideas',
   });
@@ -158,6 +166,20 @@ function IdeasProject({
       }
   }, [screen.kind]);
 
+  // Back from the reject screen to the grid: the picture it came from is in
+  // view and its Reject button has the focus, not the top of the page.
+  useEffect(() => {
+    if (screen.kind !== 'ideas' || !returnTo) return;
+    setReturnTo(null);
+    const button = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-qc-reject]')
+    ).find((element) => element.dataset.qcReject === returnTo);
+    if (!button) return;
+    if (typeof button.scrollIntoView === 'function')
+      button.scrollIntoView({ block: 'center' });
+    button.focus();
+  }, [screen.kind, returnTo]);
+
   // The first batch's failed images are tried again together, confirming
   // what continuing costs (#193). Only then is the batch itself read.
   const firstBatch = detail?.first_batch ?? null;
@@ -177,14 +199,14 @@ function IdeasProject({
   async function retryImages() {
     if (!retryOffer || retrying) return;
     setRetrying(true);
-    setKeepProblem(null);
+    setPageProblem(null);
     try {
       const outcome = await resume({ quoteHash: retryOffer.quote_hash });
       if (outcome.kind === 'resumed') {
         await refresh();
         void products.refresh();
       } else
-        setKeepProblem(
+        setPageProblem(
           outcome.uncertain
             ? t('ideas-keep-uncertain')
             : errorMessage(t, outcome.problem)
@@ -304,11 +326,17 @@ function IdeasProject({
     setScreen({ kind: 'edit', assetVersionId });
   };
 
-  const rejectAd = (item: IdeasAd, from: 'ideas' | 'check' = 'ideas') => {
+  const rejectAd = (
+    item: IdeasAd,
+    from: 'ideas' | 'check' | 'edit' = 'ideas'
+  ) => {
     setQcProblem(null);
     setScreen({ kind: 'reject', assetVersionId: item.asset_version_id, from });
   };
 
+  // The marks are being read, or could not be: no one can be passed or
+  // rejected on a guess.
+  const qcWaiting = ladder && (qc.isLoading || qc.failed);
   const answers = answersOf(detail.ideas.guiding_questions ?? [], picked, own);
 
   if (screen.kind === 'check')
@@ -337,7 +365,15 @@ function IdeasProject({
         commands={commands}
         image={image}
         record={qc.record}
-        onClose={() => setScreen({ kind: screen.from })}
+        from={screen.from}
+        onClose={() => {
+          if (screen.from === 'ideas') setReturnTo(screen.assetVersionId);
+          setScreen(
+            screen.from === 'edit'
+              ? { kind: 'edit', assetVersionId: screen.assetVersionId }
+              : { kind: screen.from }
+          );
+        }}
       />
     );
 
@@ -363,8 +399,9 @@ function IdeasProject({
             ladder
               ? {
                   markOf: (id) => qc.states.get(id) ?? UNCHECKED,
+                  disabled: qcWaiting,
                   onPass: (item) => void passAd(item),
-                  onReject: (item) => rejectAd(item),
+                  onReject: (item) => rejectAd(item, 'edit'),
                 }
               : undefined
           }
@@ -407,6 +444,7 @@ function IdeasProject({
         ladder && slot.kind === 'ad'
           ? {
               mark: qc.states.get(slot.ad.asset_version_id) ?? UNCHECKED,
+              disabled: qcWaiting,
               onPass: (item) => void passAd(item),
               onReject: (item) => rejectAd(item),
             }
@@ -465,7 +503,7 @@ function IdeasProject({
           })}
         </h2>
         <p className="text-sm text-gray-600 dark:text-gray-400">
-          {t('ideas-intro')}
+          {t(ladder ? 'ideas-intro-passed' : 'ideas-intro')}
         </p>
         {view.makingCount > 0 && (
           <p className="text-sm text-gray-600 dark:text-gray-400" role="status">
@@ -510,6 +548,7 @@ function IdeasProject({
         <UploadOwnImage
           detail={detail}
           commands={commands}
+          passed={ladder}
           onClose={() => setUploading(false)}
         />
       )}
@@ -575,6 +614,7 @@ function IdeasProject({
                           number={group.number}
                           detail={detail}
                           commands={commands}
+                          passed={ladder}
                           panel={
                             claimPanel?.angleId === angle.id
                               ? claimPanel.panel
@@ -594,7 +634,7 @@ function IdeasProject({
             );
           })}
           {view.earlier.length > 0 && (
-            <EarlierSection slots={view.earlier} card={card} />
+            <EarlierSection slots={view.earlier} card={card} passed={ladder} />
           )}
         </div>
         <div className="min-w-0 space-y-4">
@@ -615,7 +655,13 @@ function IdeasProject({
         <QcBar
           counts={qc.counts}
           problem={qcProblem}
-          onCheck={() => setScreen({ kind: 'check' })}
+          loading={qc.isLoading}
+          failed={qc.failed}
+          onRetry={() => void qc.refresh()}
+          onCheck={() => {
+            setQcProblem(null);
+            setScreen({ kind: 'check' });
+          }}
         />
       ) : (
         <KeptBar
@@ -756,9 +802,11 @@ function ClaimSection({
 function EarlierSection({
   slots,
   card,
+  passed,
 }: {
   slots: IdeaSlot[];
   card: (slot: IdeaSlot) => JSX.Element;
+  passed?: boolean;
 }) {
   const { t } = useTranslation('ideas');
   const title = useId();
@@ -769,7 +817,11 @@ function EarlierSection({
           {t('ideas-earlier-title')}
         </h3>
         <p className="text-sm text-gray-600 dark:text-gray-400">
-          {t('ideas-earlier-description')}
+          {t(
+            passed
+              ? 'ideas-earlier-description-passed'
+              : 'ideas-earlier-description'
+          )}
         </p>
       </div>
       <div className={AD_GRID}>{slots.map(card)}</div>

@@ -126,6 +126,26 @@ describe('qcCounts and passedIds', () => {
     expect(passedIds(detail(), states)).toEqual(new Set(['av_1', 'av_2']));
   });
 
+  it('does not count an ad without a claim as a claim', () => {
+    const base = detail();
+    const blank = {
+      ...base,
+      ads: base.ads.map((item) =>
+        item.asset_version_id === 'av_3' ? { ...item, angle_id: '' } : item
+      ),
+    };
+    const states = qcStates(
+      blank,
+      qcOf(['av_1', 'passed'], ['av_3', 'passed']),
+      []
+    );
+    expect(qcCounts(blank, states)).toEqual({
+      passed: 2,
+      unchecked: 1,
+      claims: 1,
+    });
+  });
+
   it('counts two claims when ads of both passed', () => {
     const states = qcStates(
       detail(),

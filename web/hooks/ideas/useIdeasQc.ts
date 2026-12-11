@@ -33,6 +33,8 @@ export interface UseIdeasQcResult {
   passed: Set<string>;
   isLoading: boolean;
   failed: boolean;
+  /** Reads the marks again (after a failed read). */
+  refresh: () => Promise<void>;
   /**
    * Marks one ad passed or rejected; the mark shows at once and is put back
    * if refused. Marks go to the server one at a time, in the order they were
@@ -160,12 +162,17 @@ export function useIdeasQc(
     [detail, states]
   );
 
+  const refresh = useCallback(async () => {
+    await mutate();
+  }, [mutate]);
+
   return {
     states,
     counts,
     passed,
     isLoading: enabled && query.data === undefined && !query.error,
     failed: Boolean(query.data?.problem) || Boolean(query.error),
+    refresh,
     record,
   };
 }

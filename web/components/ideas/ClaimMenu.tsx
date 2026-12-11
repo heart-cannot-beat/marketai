@@ -46,6 +46,7 @@ export function ClaimMenu({
   commands,
   panel,
   onPanelChange,
+  passed,
 }: {
   angle: Angle;
   /** The claim's number on the page, 1-based. */
@@ -54,6 +55,11 @@ export function ClaimMenu({
   commands: IdeasCommands;
   panel: ClaimPanel;
   onPanelChange: (panel: ClaimPanel) => void;
+  /**
+   * Test ladder: pictures are passed, not kept, and the check before
+   * downloading lists passed ones only, so deleting says nothing about kept ones.
+   */
+  passed?: boolean;
 }) {
   const { t } = useTranslation('ideas');
   return (
@@ -100,6 +106,7 @@ export function ClaimMenu({
           number={number}
           detail={detail}
           commands={commands}
+          passed={passed}
           onClose={() => onPanelChange(null)}
         />
       )}
@@ -377,12 +384,14 @@ function DeleteClaim({
   detail,
   commands,
   onClose,
+  passed,
 }: {
   angle: Angle;
   number: number;
   detail: IdeasDetail;
   commands: IdeasCommands;
   onClose: () => void;
+  passed?: boolean;
 }) {
   const { t } = useTranslation('ideas');
   const title = useId();
@@ -420,7 +429,8 @@ function DeleteClaim({
           {images.ads.length > 0 && (
             <p>
               {t('claim-delete-ads', { count: images.ads.length })}
-              {images.kept > 0 &&
+              {!passed &&
+                images.kept > 0 &&
                 ` ${t('claim-delete-kept', { count: images.kept })}`}
             </p>
           )}

@@ -357,7 +357,11 @@ export function CheckSheet({
               : model.ready.length === 0
                 ? // Nothing can be downloaded this time: no fact was looked at,
                   // so none is said to be checked already (#204).
-                  t('check-facts-none-nothing-ready')
+                  t(
+                    passedIds
+                      ? 'check-facts-none-nothing-ready-passed'
+                      : 'check-facts-none-nothing-ready'
+                  )
                 : t('check-facts-none')}
             {model.checkedFacts > 0 &&
               ' ' + t('check-facts-checked', { count: model.checkedFacts })}
@@ -494,7 +498,12 @@ export function CheckSheet({
             />
             <div className="flex flex-wrap items-start gap-2">
               {!fromUpload(detail, ad) && (
-                <RedoButton ad={ad} commands={commands} settings={settings} />
+                <RedoButton
+                  ad={ad}
+                  commands={commands}
+                  settings={settings}
+                  passed={Boolean(passedIds)}
+                />
               )}
               <button
                 type="button"
@@ -597,7 +606,11 @@ export function CheckSheet({
             </p>
             <p className="text-sm text-gray-300">
               {ready === 0
-                ? t('check-confirm-none-hint')
+                ? t(
+                    passedIds
+                      ? 'check-confirm-none-hint-passed'
+                      : 'check-confirm-none-hint'
+                  )
                 : left > 0
                   ? t('check-confirm-left', { count: left })
                   : t('check-confirm-hint')}
@@ -900,10 +913,13 @@ function RedoButton({
   ad,
   commands,
   settings,
+  passed,
 }: {
   ad: IdeasAd;
   commands: IdeasCommands;
   settings: ImageSettings | null;
+  /** Test ladder: the note points to Reject, not "leave this one out". */
+  passed?: boolean;
 }) {
   const { t } = useTranslation('ideas');
   const paid = usePaidImage(commands);
@@ -931,7 +947,7 @@ function RedoButton({
       />
       {paid.phase.kind === 'started' && (
         <p className="text-xs text-gray-600 dark:text-gray-400">
-          {t('check-redo-started')}
+          {t(passed ? 'check-redo-started-passed' : 'check-redo-started')}
         </p>
       )}
     </div>

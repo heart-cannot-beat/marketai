@@ -11,6 +11,7 @@ import {
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { IdeasPage } from '@/components/ideas/IdeasPage';
+import env from '@/lib/env';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import {
   ad,
@@ -20,6 +21,7 @@ import {
   ideasDetail,
   plannerCapabilities,
   product,
+  qcState,
 } from './fixtures';
 
 /**
@@ -43,6 +45,7 @@ const mockGateway = {
   getMarketingIdeasChecksQuote: jest.fn(),
   editMarketingIdeasClaim: jest.fn(),
   deleteMarketingIdeasClaim: jest.fn(),
+  listMarketingIdeasQc: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -383,5 +386,27 @@ describe('deleting a claim (#224)', () => {
     ).toBeNull();
     fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('group', { name: 'Delete claim 2?' })).toBeNull();
+  });
+});
+
+describe('deleting a claim with the quality check on (test ladder)', () => {
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  it('says where its images go, and promises nothing about kept ones', async () => {
+    const detail = withImages();
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    await renderPage(detail);
+    openMore(1, 'Delete this claim');
+    const question = screen.getByRole('group', { name: 'Delete claim 1?' });
+    expect(question).toHaveTextContent(
+      "The 2 images made for it move to “Ads from earlier ideas” at the bottom of the page and can't be downloaded."
+    );
+    expect(question).not.toHaveTextContent('kept');
+    expect(question).not.toHaveTextContent('lists it');
   });
 });

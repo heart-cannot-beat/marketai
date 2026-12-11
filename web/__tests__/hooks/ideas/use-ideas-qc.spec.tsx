@@ -226,4 +226,23 @@ describe('useIdeasQc (F1)', () => {
       expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledTimes(2)
     );
   });
+
+  it('says the read failed, and refresh reads it again', async () => {
+    mockGateway.listMarketingIdeasQc.mockResolvedValueOnce({
+      kind: 'problem',
+      status: 503,
+      problem: { code: 'unavailable' },
+      meta: {},
+    });
+    const view = setup();
+    await waitFor(() => expect(view.result.current.failed).toBe(true));
+    expect(view.result.current.isLoading).toBe(false);
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qc(['av_1', 'passed'], ['av_2', 'unchecked']))
+    );
+    await act(async () => view.result.current.refresh());
+    await waitFor(() => expect(view.result.current.failed).toBe(false));
+    expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledTimes(2);
+    expect(view.result.current.states.get('av_1')?.state).toBe('passed');
+  });
 });

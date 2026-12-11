@@ -369,31 +369,36 @@ describe('QcReject: reject and redo', () => {
 });
 
 describe('QcReject: when it cannot be redone', () => {
-  const CANT = "This one can't be redone here; you can reject it only.";
+  const UPLOADED =
+    "This is an image you uploaded, so it can't be redone here; you can reject it only.";
+  const NO_MODEL =
+    "No image model is set up, so it can't be redone here; you can reject it only.";
+  const CHANGED =
+    "A fact it cites was removed or the claims changed, so it can't be redone here; you can reject it only.";
 
-  async function expectOnlyReject() {
-    expect(screen.getByText(CANT)).toBeInTheDocument();
+  async function expectOnlyReject(why: string) {
+    expect(await screen.findByText(why)).toBeInTheDocument();
     expect(redo()).toBeNull();
     fireEvent.click(screen.getByLabelText(REASON.claim));
     expect(only()).toBeEnabled();
   }
 
-  it('offers only reject for an uploaded image', async () => {
+  it('offers only reject for an uploaded image, and says it is an upload', async () => {
     await openReject(
       ideasDetail({
         ads: [ad('av_1', 'c1', { origin: 'uploaded' }), ad('av_2', 'c2')],
         pending: [],
       })
     );
-    await expectOnlyReject();
+    await expectOnlyReject(UPLOADED);
   });
 
-  it('offers only reject when no image settings are available', async () => {
+  it('offers only reject when no image settings are available, and says no model is set up', async () => {
     await openReject(ideasDetail(), { settings: false });
-    await expectOnlyReject();
+    await expectOnlyReject(NO_MODEL);
   });
 
-  it('offers only reject when the claim names a deleted fact', async () => {
+  it('offers only reject when the claim names a deleted fact, and says why', async () => {
     const detail = ideasDetail();
     detail.ideas = {
       ...detail.ideas!,
@@ -402,10 +407,10 @@ describe('QcReject: when it cannot be redone', () => {
       ),
     };
     await openReject(detail);
-    await expectOnlyReject();
+    await expectOnlyReject(CHANGED);
   });
 
-  it('offers only reject when the ideas changed since', async () => {
+  it('offers only reject when the ideas changed since, and says why', async () => {
     await openReject(
       ideasDetail({
         ads: [
@@ -417,7 +422,17 @@ describe('QcReject: when it cannot be redone', () => {
         pending: [],
       })
     );
-    await expectOnlyReject();
+    await expectOnlyReject(CHANGED);
+  });
+
+  it('says nothing about it while the image settings are still loading', async () => {
+    mockGateway.getGenerationCapabilities.mockReturnValue(
+      new Promise(() => {})
+    );
+    await openReject();
+    for (const why of [UPLOADED, NO_MODEL, CHANGED])
+      expect(screen.queryByText(why)).toBeNull();
+    expect(screen.queryByText(/can't be redone here/)).toBeNull();
   });
 
   it('can still be rejected alone', async () => {
@@ -432,5 +447,98 @@ describe('QcReject: when it cannot be redone', () => {
       )
     );
     expect(within(document.body).queryByText(/Started/)).toBeNull();
+  });
+});
+
+describe('QcReject: while something is on its way', () => {
+  const CONFIRM = 'Reject and redo · up to $0.06';
+
+  it('cannot be confirmed while "Reject only" is saving', async () => {
+    await openReject();
+    quoteMocks();
+    fireEvent.click(screen.getByLabelText(REASON.claim));
+    fireEvent.click(redo()!);
+    const confirm = await screen.findByRole('button', { name: CONFIRM });
+    let answer: (value: unknown) => void = () => undefined;
+    mockGateway.recordMarketingAdQc.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    fireEvent.click(only());
+    await waitFor(() => expect(confirm).toBeDisabled());
+    fireEvent.click(confirm);
+    expect(mockGateway.recordMarketingAdQc).toHaveBeenCalledTimes(1);
+    expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+    answer(ok(qcState(ideasDetail(), { av_1: { state: 'rejected' } })));
+  });
+
+  it('holds the reasons and the sentence still while the price is being asked', async () => {
+    await openReject();
+    quoteMocks();
+    let answer: (value: unknown) => void = () => undefined;
+    mockGateway.prepareMarketingIdeasFeedback.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    fireEvent.click(screen.getByLabelText(REASON.product));
+    fireEvent.click(redo()!);
+    await waitFor(() =>
+      expect(screen.getByLabelText(REASON.product)).toBeDisabled()
+    );
+    for (const box of screen.getAllByRole('checkbox'))
+      expect(box).toBeDisabled();
+    expect(screen.getByLabelText(SENTENCE)).toBeDisabled();
+    answer({ kind: 'refused', problem: refused('ad_not_found').problem });
+    await waitFor(() =>
+      expect(screen.getByLabelText(REASON.product)).toBeEnabled()
+    );
+    expect(screen.getByLabelText(SENTENCE)).toBeEnabled();
+  });
+
+  it('does not submit when the reject got no answer, and says it could not confirm', async () => {
+    await openReject();
+    quoteMocks();
+    mockGateway.recordMarketingAdQc.mockResolvedValue({
+      kind: 'uncertain',
+      status: 0,
+      meta: {},
+    });
+    fireEvent.click(screen.getByLabelText(REASON.claim));
+    fireEvent.click(redo()!);
+    fireEvent.click(await screen.findByRole('button', { name: CONFIRM }));
+    expect(
+      await screen.findByText("We couldn't confirm this review. Click again.")
+    ).toBeInTheDocument();
+    expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: CONFIRM })).toBeEnabled();
+  });
+
+  it('records again with the same key on a second confirm, and only then submits', async () => {
+    await openReject();
+    quoteMocks();
+    mockGateway.recordMarketingAdQc.mockResolvedValueOnce({
+      kind: 'uncertain',
+      status: 0,
+      meta: {},
+    });
+    fireEvent.click(screen.getByLabelText(REASON.claim));
+    fireEvent.click(redo()!);
+    fireEvent.click(await screen.findByRole('button', { name: CONFIRM }));
+    await screen.findByRole('alert');
+    expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: CONFIRM }));
+    await waitFor(() =>
+      expect(mockGateway.submitGenerationRun).toHaveBeenCalledTimes(1)
+    );
+    const [first, second] = mockGateway.recordMarketingAdQc.mock.calls;
+    expect(mockGateway.recordMarketingAdQc).toHaveBeenCalledTimes(2);
+    expect(second[0].actionInstanceId).toBe(first[0].actionInstanceId);
+    expect(second[0].body).toEqual(first[0].body);
+    expect(
+      mockGateway.recordMarketingAdQc.mock.invocationCallOrder[1]
+    ).toBeLessThan(mockGateway.submitGenerationRun.mock.invocationCallOrder[0]);
   });
 });

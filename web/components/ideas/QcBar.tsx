@@ -10,10 +10,18 @@ import type { QcCounts } from '@/lib/ideas/qc';
 export function QcBar({
   counts,
   problem,
+  loading = false,
+  failed = false,
+  onRetry,
   onCheck,
 }: {
   counts: QcCounts;
   problem: string | null;
+  /** The marks are being read for the first time: no counts yet. */
+  loading?: boolean;
+  /** The marks could not be read: counts would be wrong, so none are shown. */
+  failed?: boolean;
+  onRetry?: () => void;
   onCheck: () => void;
 }) {
   const { t } = useTranslation('ideas');
@@ -29,25 +37,46 @@ export function QcBar({
       )}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="min-w-0 flex-1 basis-56">
-          <p className="text-base font-semibold">
-            {counts.passed === 0
-              ? t('qc-bar-none')
-              : t('qc-bar-join', {
-                  passed: t('qc-bar-passed', { count: counts.passed }),
-                  claims: t('qc-bar-claims', { count: counts.claims }),
-                })}
-          </p>
-          {counts.unchecked > 0 && (
-            <p className="text-sm text-gray-300">
-              {t('qc-bar-unchecked', { count: counts.unchecked })}
+          {failed ? (
+            <>
+              <p className="text-sm text-red-200" role="alert">
+                {t('qc-bar-failed')}
+              </p>
+              <button
+                type="button"
+                className="mt-1 min-h-11 text-sm font-medium underline"
+                onClick={onRetry}
+              >
+                {t('ideas-retry')}
+              </button>
+            </>
+          ) : loading ? (
+            <p className="text-sm text-gray-300" role="status">
+              {t('qc-bar-loading')}
             </p>
+          ) : (
+            <>
+              <p className="text-base font-semibold">
+                {counts.passed === 0
+                  ? t('qc-bar-none')
+                  : t('qc-bar-join', {
+                      passed: t('qc-bar-passed', { count: counts.passed }),
+                      claims: t('qc-bar-claims', { count: counts.claims }),
+                    })}
+              </p>
+              {counts.unchecked > 0 && (
+                <p className="text-sm text-gray-300">
+                  {t('qc-bar-unchecked', { count: counts.unchecked })}
+                </p>
+              )}
+            </>
           )}
         </div>
         <div className="flex w-full flex-wrap gap-3 sm:w-auto">
           <button
             type="button"
             className="min-h-12 flex-1 rounded-lg border border-gray-500 px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
-            disabled={counts.passed === 0}
+            disabled={loading || failed || counts.passed === 0}
             onClick={onCheck}
           >
             {t('ideas-download-images')}

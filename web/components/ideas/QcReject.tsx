@@ -13,6 +13,12 @@ import { BUTTON, PaidImageAction } from './PaidImageAction';
 
 const SENTENCE_LIMIT = 500;
 
+const BACK_LABEL = {
+  ideas: 'back-to-ideas',
+  check: 'qc-reject-back-check',
+  edit: 'qc-reject-back-edit',
+} as const;
+
 export interface QcRejectProps {
   projectId: string;
   detail: IdeasDetail;
@@ -21,6 +27,8 @@ export interface QcRejectProps {
   image: UseImageSettings;
   /** Records the mark (`useIdeasQc`); throws `QcFailed` when it is not saved. */
   record: (assetVersionId: string, body: QcBody) => Promise<void>;
+  /** Where the user came from, for the way back's label. */
+  from?: 'ideas' | 'check' | 'edit';
   /** Back to where the user came from. */
   onClose: () => void;
 }
@@ -37,6 +45,7 @@ export function QcReject({
   commands,
   image,
   record,
+  from = 'ideas',
   onClose,
 }: QcRejectProps) {
   const { t } = useTranslation('ideas');
@@ -58,12 +67,21 @@ export function QcReject({
   const needsSentence = reasons.includes('other') && !note;
   const ready = reasons.length > 0 && !needsSentence;
   const settings = image.settings;
-  const canRedo =
+  const uploaded = !!ad && fromUpload(detail, ad);
+  const changed =
     !!ad &&
-    !!settings &&
-    !fromUpload(detail, ad) &&
-    removedFactsOf(detail, ad.angle_id).length === 0 &&
-    !(ad.reasons ?? []).some((reason) => reason.code === 'ideas_changed');
+    (removedFactsOf(detail, ad.angle_id).length > 0 ||
+      (ad.reasons ?? []).some((reason) => reason.code === 'ideas_changed'));
+  const canRedo = !!ad && !!settings && !uploaded && !changed;
+  // Why it cannot be redone; nothing while the image settings still load
+  // (they would flash a reason that is not true yet).
+  const cantRedo = image.loading
+    ? null
+    : uploaded
+      ? 'qc-reject-cant-redo-upload'
+      : !settings
+        ? 'qc-reject-cant-redo-settings'
+        : 'qc-reject-cant-redo-changed';
 
   /** Records the reject; false (with the problem shown) when it was not saved. */
   const reject = async (): Promise<boolean> => {
@@ -99,6 +117,9 @@ export function QcReject({
     : t('ideas-ad-image');
   const redoing =
     paid.phase.kind === 'submitting' || paid.phase.kind === 'started';
+  // The redo's note is made from the reasons and the sentence: they stay
+  // as they were quoted while the quote is being fetched.
+  const quoting = paid.phase.kind === 'quoting';
 
   return (
     <div className="mx-auto max-w-xl space-y-5" data-testid="qc-reject">
@@ -107,7 +128,7 @@ export function QcReject({
         className="inline-flex min-h-11 items-center gap-1 text-sm font-medium underline"
         onClick={onClose}
       >
-        {t('back-to-ideas')}
+        {t(BACK_LABEL[from])}
       </button>
       <h1 className="text-2xl font-bold sm:text-3xl">{t('qc-reject-title')}</h1>
       {ad && (
@@ -121,7 +142,10 @@ export function QcReject({
         </p>
       ) : (
         <>
-          <fieldset className="space-y-2" disabled={redoing || saving}>
+          <fieldset
+            className="space-y-2"
+            disabled={redoing || saving || quoting}
+          >
             <legend className="text-base font-semibold">
               {t('qc-reject-reasons')}
             </legend>
@@ -158,7 +182,7 @@ export function QcReject({
               className="textarea textarea-bordered min-h-24 w-full"
               maxLength={SENTENCE_LIMIT}
               value={sentence}
-              disabled={redoing || saving}
+              disabled={redoing || saving || quoting}
               aria-describedby={hintId}
               onChange={(event) =>
                 change(() => setSentence(event.target.value))
@@ -182,6 +206,7 @@ export function QcReject({
                 startLabel={t('qc-reject-redo')}
                 confirmLabel={(cost) => t('qc-reject-redo-confirm', { cost })}
                 disabled={!ready || saving}
+                confirmDisabled={saving}
                 onStart={() =>
                   void paid.quote(async () => {
                     const prepared = await commands.prepareFeedback({
@@ -197,9 +222,11 @@ export function QcReject({
                 }
               />
             ) : (
-              <p className="text-sm text-gray-700 dark:text-gray-300">
-                {t('qc-reject-cant-redo')}
-              </p>
+              cantRedo && (
+                <p className="text-sm text-gray-700 dark:text-gray-300">
+                  {t(cantRedo)}
+                </p>
+              )
             )}
             {paid.phase.kind !== 'started' && (
               <button

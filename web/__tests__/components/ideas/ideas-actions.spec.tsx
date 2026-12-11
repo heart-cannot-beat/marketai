@@ -11,6 +11,7 @@ import {
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { IdeasPage } from '@/components/ideas/IdeasPage';
+import env from '@/lib/env';
 import {
   ad,
   checksQuote,
@@ -18,6 +19,7 @@ import {
   ideasDetail,
   plannerCapabilities,
   product,
+  qcState,
 } from './fixtures';
 
 /**
@@ -50,6 +52,7 @@ const mockGateway = {
   createGenerationPreview: jest.fn(),
   submitGenerationRun: jest.fn(),
   placeMarketingIdeasUpload: jest.fn(),
+  listMarketingIdeasQc: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -680,5 +683,28 @@ describe('ideas page actions (#201)', () => {
         "Your image is placed. It's a draft until it's checked."
       )
     ).toBeInTheDocument();
+  });
+});
+
+describe('the upload form with the quality check on (test ladder)', () => {
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  it('says the image is reviewed, not kept', async () => {
+    const detail = ideasDetail();
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    await renderPage(detail);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Upload my own image' })
+    );
+    const form = screen.getByTestId('upload-own');
+    expect(form).toHaveTextContent(
+      'is reviewed, checked and downloaded like the other ads.'
+    );
+    expect(form).not.toHaveTextContent('kept');
   });
 });

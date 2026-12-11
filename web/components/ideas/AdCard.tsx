@@ -34,6 +34,8 @@ interface AdCardProps {
    */
   qc?: {
     mark: QcMark;
+    /** The marks are not known yet: Pass and Reject wait. */
+    disabled?: boolean;
     onPass: (item: IdeasAd) => void;
     onReject: (item: IdeasAd) => void;
   };
@@ -203,8 +205,10 @@ export function AdCard({
           {qc && (
             <QcButtons
               mark={qc.mark}
+              adId={slot.ad.asset_version_id}
               blocked={slot.ad.status === 'needs_redo'}
               busy={busy}
+              disabled={qc.disabled}
               onPass={() => qc.onPass(slot.ad)}
               onReject={() => qc.onReject(slot.ad)}
             />
