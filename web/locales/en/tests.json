@@ -734,6 +734,7 @@
   "ladder-make-checks": "Check the new ads · at most {{cost}}",
   "ladder-make-drafting-expressions": "Writing the new ways of telling…",
   "ladder-make-drafting-elements": "Writing the new versions…",
+  "ladder-make-preparing": "Getting the ads ready…",
   "ladder-make-making": "Making ads: {{done}} of {{total}}",
   "ladder-make-waiting": "Waiting for the ads…",
   "ladder-make-checking": "The ads are made and being checked.",

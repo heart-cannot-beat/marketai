@@ -734,6 +734,7 @@
   "ladder-make-checks": "检查新图 · 最多 {{cost}}",
   "ladder-make-drafting-expressions": "正在想新的讲法……",
   "ladder-make-drafting-elements": "正在写新版本……",
+  "ladder-make-preparing": "正在准备出图……",
   "ladder-make-making": "正在出图：{{done}} / {{total}}",
   "ladder-make-waiting": "等图出来……",
   "ladder-make-checking": "图出来了，正在做自动检查。",

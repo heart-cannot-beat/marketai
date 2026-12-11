@@ -145,16 +145,34 @@ export function capPrefill(
   };
 }
 
-/** `fresh`: nothing drafted yet; `resume`: started and steps left; `done`: started, nothing left. */
-export type MakeMode = 'fresh' | 'resume' | 'done';
+/** What the count 0 quote still has to do: pictures to make, checks to run. */
+export interface MakeWork {
+  images: number;
+  checks: number;
+}
 
-export function makeMode(kind: NextKind, zero: GenerationQuote): MakeMode {
-  const started =
-    kind === 'elements'
-      ? (zero.versions ?? []).length > 0
-      : zero.ways_of_telling.some((way) => !way.in_latest_round);
-  if (!started) return 'fresh';
-  return zero.steps.some((step) => step.quantity > 0) ? 'resume' : 'done';
+/**
+ * The work the count 0 quote reports, or `null` when no step has any. The
+ * page does not guess whether a pass started before: the claim's ways of
+ * telling may come from the first batch, so this is the only thing it reads.
+ */
+export function workOf(zero: GenerationQuote): MakeWork | null {
+  if (!zero.steps.some((step) => step.quantity > 0)) return null;
+  const quantity = (name: string) =>
+    zero.steps.find((step) => step.step === name)?.quantity ?? 0;
+  return { images: quantity('images'), checks: quantity('checks') };
+}
+
+/**
+ * Whether the count 0 quote shows pictures for the next round to review: a
+ * way of telling the latest round did not use, or a version, with a picture.
+ */
+export function newPicturesOf(zero: GenerationQuote): boolean {
+  return zero.kind === 'elements'
+    ? (zero.versions ?? []).some((version) => version.images > 0)
+    : zero.ways_of_telling.some(
+        (way) => !way.in_latest_round && way.images > 0
+      );
 }
 
 export interface PictureToMake {

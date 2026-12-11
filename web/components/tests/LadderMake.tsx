@@ -1,17 +1,22 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'next-i18next';
 import classNames from 'classnames';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { PRIMARY } from '@/components/ideas/PaidImageAction';
-import { useLadderMake, type MakeStage } from '@/hooks/tests/useLadderMake';
+import {
+  useLadderMake,
+  type LadderMake as Make,
+  type MakeStage,
+} from '@/hooks/tests/useLadderMake';
 import type { MarketingLadder } from '@/hooks/tests/useLadder';
+import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import { errorCodeMessage, errorMessage } from '@/lib/i18n/domain-errors';
 import { costLabel } from '@/lib/ideas/first-batch-view';
 import {
   LADDER_ELEMENTS,
+  workOf,
   type GenerationQuote,
   type LadderElement,
-  type MakeMode,
 } from '@/lib/tests/ladder-next';
 
 const COUNTS = [1, 2, 3];
@@ -61,43 +66,55 @@ function Choice({
 }
 
 /**
- * The button's words: what one click does, from the quote the button shows
- * (test ladder design §5.5-§5.7). Nothing is made when the quote says there
- * is nothing left to make.
+ * A paid button's words: what its click does and the most it costs, both
+ * from the one quote it was read from (test ladder design §5.5-§5.7). Count
+ * 0 is what is left (missing pictures, else the checks); more is drafting.
  */
 function useButtonText(
-  mode: MakeMode | null,
   kind: 'expressions' | 'elements',
   element: LadderElement | null,
-  count: number,
-  claimName: string | null,
-  quote: GenerationQuote
-): string {
+  claimName: string | null
+) {
   const { t, i18n } = useTranslation('tests');
-  const cost = costLabel(i18n.language, quote.maximum_cost);
-  if (mode === 'resume') {
-    const images = quote.steps.find((step) => step.step === 'images');
-    if (images && images.quantity > 0)
-      return t('ladder-make-missing', { count: images.quantity, cost });
-    return t('ladder-make-checks', { cost });
-  }
-  if (kind === 'elements')
-    return t('ladder-make-elements', {
-      element: element ? t(`ladder-element-in-sentence-${element}`) : '',
+  return (count: number, quote: GenerationQuote): string => {
+    const cost = costLabel(i18n.language, quote.maximum_cost);
+    if (count === 0) {
+      const images = workOf(quote)?.images ?? 0;
+      return images > 0
+        ? t('ladder-make-missing', { count: images, cost })
+        : t('ladder-make-checks', { cost });
+    }
+    if (kind === 'elements')
+      return t('ladder-make-elements', {
+        element: element ? t(`ladder-element-in-sentence-${element}`) : '',
+        cost,
+      });
+    return t('ladder-make-expressions', {
+      claim: claimName ?? '',
+      count: quote.count,
       cost,
     });
-  return t('ladder-make-expressions', {
-    claim: claimName ?? '',
-    count,
-    cost,
-  });
+  };
+}
+
+/** Why a quote cannot be used, in the card's words. */
+function reasonText(
+  t: ReturnType<typeof useTranslation>['t'],
+  reason: string | null | undefined
+): string {
+  return reason === 'openai_key_required'
+    ? t('ladder-make-openai_key_required')
+    : errorCodeMessage(t, reason);
 }
 
 /**
  * Makes the next round's pictures in one click (test ladder design
- * §5.5-§5.7): for elements it first asks which one to change, for ways of
- * telling how many new ones; then the button with its most-it-costs, the
- * steps of the pass as they run, and the way to review the new ads.
+ * §5.5-§5.7): for elements it first asks which one to change. What the count
+ * 0 quote has left comes first ("make the missing ads", or "check the new
+ * ads"), then the drafting button (for ways of telling after how many new
+ * ones); each carries the most its own click costs. While a pass runs only
+ * the clicked button (as it read at the click) and the step are shown; after
+ * it, the way to review the new ads.
  */
 export function LadderMake({
   ladder,
@@ -117,14 +134,57 @@ export function LadderMake({
   const [asked, setAsked] = useState(2);
   const count = kind === 'expressions' ? asked : 2;
   const make = useLadderMake(ladder, kind, element, count);
-  const { quote, mode, stage } = make;
+  const { quote, known, clicked, stage } = make;
   const running = RUNNING.has(stage);
-  const done = stage === 'done' || mode === 'done';
   const needsElement = kind === 'elements' && element === null;
+  const text = useButtonText(kind, element, make.claimName);
 
-  const existing =
-    make.zero.kind === 'ok' ? make.zero.data.ways_of_telling.length : 0;
-  const showCount = kind === 'expressions' && mode === 'fresh';
+  const existing = known?.ways_of_telling.length ?? 0;
+  // While a pass runs the question stays (locked) only for a drafting pass.
+  const showCount =
+    kind === 'expressions' &&
+    (running ? (clicked?.count ?? 0) > 0 : quote.kind === 'ok');
+
+  const countQuestion = showCount && (
+    <fieldset
+      role="radiogroup"
+      aria-labelledby={`${id}-count`}
+      className="space-y-2"
+    >
+      <legend id={`${id}-count`} className="text-base font-semibold">
+        {t('ladder-make-count-question')}
+      </legend>
+      <div className="flex flex-wrap gap-2">
+        {COUNTS.map((option) => (
+          <Choice
+            key={option}
+            name={`${id}-count`}
+            label={String(option)}
+            checked={asked === option}
+            disabled={running}
+            onChange={() => setAsked(option)}
+          />
+        ))}
+      </div>
+      <p className="text-sm text-gray-600 dark:text-gray-400">
+        {t('ladder-make-ways-total', {
+          existing,
+          ordinal: ladder.rounds.length + 1,
+          total: existing + asked,
+        })}
+      </p>
+    </fieldset>
+  );
+  const elementsNote = (data: GenerationQuote) =>
+    kind === 'elements' &&
+    element && (
+      <p className="text-sm text-gray-600 dark:text-gray-400">
+        {t('ladder-make-elements-note', {
+          count: data.base_asset_version_ids?.length ?? 0,
+          element: t(`ladder-element-in-sentence-${element}`),
+        })}
+      </p>
+    );
 
   return (
     <div className="space-y-4" data-testid="ladder-make">
@@ -151,37 +211,111 @@ export function LadderMake({
           </div>
         </fieldset>
       )}
-      {showCount && (
-        <fieldset
-          role="radiogroup"
-          aria-labelledby={`${id}-count`}
-          className="space-y-2"
-        >
-          <legend id={`${id}-count`} className="text-base font-semibold">
-            {t('ladder-make-count-question')}
-          </legend>
-          <div className="flex flex-wrap gap-2">
-            {COUNTS.map((option) => (
-              <Choice
-                key={option}
-                name={`${id}-count`}
-                label={String(option)}
-                checked={asked === option}
-                disabled={running}
-                onChange={() => setAsked(option)}
+      {!needsElement && running && (
+        // The pass's own button, as it read at the click: its cost, locked.
+        <>
+          {countQuestion}
+          {clicked && (
+            <div className="space-y-2">
+              <PaidButton
+                label={text(clicked.count, clicked.quote)}
+                disabled
+                onClick={() => undefined}
               />
-            ))}
-          </div>
-          <p className="text-sm text-gray-600 dark:text-gray-400">
-            {t('ladder-make-ways-total', {
-              existing,
-              ordinal: ladder.rounds.length + 1,
-              total: existing + asked,
-            })}
-          </p>
-        </fieldset>
+              {clicked.count > 0 && elementsNote(clicked.quote)}
+            </div>
+          )}
+        </>
       )}
-      {!needsElement && quote.kind === 'loading' && (
+      {!needsElement && !running && (
+        <Idle
+          make={make}
+          text={text}
+          ideasHref={ideasHref}
+          countQuestion={countQuestion}
+          elementsNote={elementsNote}
+        />
+      )}
+      {!needsElement && <Progress make={make} kind={kind} />}
+    </div>
+  );
+}
+
+/** A paid button: full width, thumb high. */
+function PaidButton({
+  label,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={classNames(PRIMARY, 'min-h-11 w-full')}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * No pass runs: what is left first, the review of the new ads, the drafting
+ * button, and why a quote cannot be used. A button whose quote is
+ * unavailable is not shown, only its reason (never "at most $0.00").
+ */
+function Idle({
+  make,
+  text,
+  ideasHref,
+  countQuestion,
+  elementsNote,
+}: {
+  make: Make;
+  text: (count: number, quote: GenerationQuote) => string;
+  ideasHref: string;
+  countQuestion: ReactNode;
+  elementsNote: (data: GenerationQuote) => ReactNode;
+}) {
+  const { t } = useTranslation('tests');
+  const {
+    zero: zeroState,
+    quote: quoteState,
+    known,
+    work,
+    newPictures,
+    ready,
+  } = make;
+
+  const loading =
+    quoteState.kind === 'loading' || (zeroState.kind === 'loading' && !known);
+  // One sentence per problem; "Retry" asks both quotes again.
+  const problems: ProblemDetails[] = [];
+  for (const state of [zeroState, quoteState])
+    if (
+      state.kind === 'problem' &&
+      !problems.some((seen) => seen.code === state.problem.code)
+    )
+      problems.push(state.problem);
+
+  const leftButton = known && work && known.available;
+  const more = quoteState.kind === 'ok' ? quoteState.data : null;
+  // Each reason once: both quotes often give the same one.
+  const reasons: string[] = [];
+  const because = (reason: string | null | undefined) => {
+    const sentence = reasonText(t, reason);
+    if (!reasons.includes(sentence)) reasons.push(sentence);
+  };
+  if (known && work && !known.available) because(known.unavailable_reason);
+  if (more && !more.available) because(more.unavailable_reason);
+
+  return (
+    <>
+      {loading && (
         <p className="flex items-center gap-2 text-sm" role="status">
           <span
             className="loading loading-spinner loading-sm"
@@ -190,23 +324,44 @@ export function LadderMake({
           {t('take-quote-loading')}
         </p>
       )}
-      {!needsElement && quote.kind === 'problem' && (
+      {problems.length > 0 && (
         <div className="space-y-2">
-          <p className="text-sm text-red-700 dark:text-red-300" role="alert">
-            {errorMessage(t, quote.problem)}
-          </p>
+          {problems.map((problem) => (
+            <p
+              key={problem.code ?? ''}
+              className="text-sm text-red-700 dark:text-red-300"
+              role="alert"
+            >
+              {errorMessage(t, problem)}
+            </p>
+          ))}
           <button
             type="button"
             className="btn btn-sm min-h-11"
-            onClick={() => void quote.refresh()}
+            onClick={() => {
+              void zeroState.refresh();
+              void quoteState.refresh();
+            }}
           >
             {t('take-retry')}
           </button>
         </div>
       )}
-      {!needsElement && quote.kind === 'ok' && done && (
+      {leftButton && (
+        <PaidButton
+          label={text(0, known)}
+          disabled={
+            !ready ||
+            zeroState.kind !== 'ok' ||
+            !zeroState.current ||
+            zeroState.data !== known
+          }
+          onClick={() => void make.run(0)}
+        />
+      )}
+      {newPictures && (
         <div className="space-y-3">
-          <p className="text-sm">{t('ladder-make-done')}</p>
+          {!work && <p className="text-sm">{t('ladder-make-done')}</p>}
           <GuardedLink
             href={ideasHref}
             className="flex min-h-11 items-center justify-center text-sm font-medium underline"
@@ -215,77 +370,23 @@ export function LadderMake({
           </GuardedLink>
         </div>
       )}
-      {!needsElement && quote.kind === 'ok' && !done && (
-        <Action
-          make={make}
-          kind={kind}
-          element={element}
-          count={count}
-          running={running}
-          quote={quote.data}
-          current={quote.current}
-        />
+      {countQuestion}
+      {more && more.available && (
+        <div className="space-y-2">
+          <PaidButton
+            label={text(more.count, more)}
+            disabled={!ready || quoteState.kind !== 'ok' || !quoteState.current}
+            onClick={() => void make.run(more.count)}
+          />
+          {elementsNote(more)}
+        </div>
       )}
-      {!needsElement && <Progress make={make} kind={kind} />}
-    </div>
-  );
-}
-
-/** The one button, with why it can't be pressed and what an elements pass starts from. */
-function Action({
-  make,
-  kind,
-  element,
-  count,
-  running,
-  quote,
-  current,
-}: {
-  make: ReturnType<typeof useLadderMake>;
-  kind: 'expressions' | 'elements';
-  element: LadderElement | null;
-  count: number;
-  running: boolean;
-  quote: GenerationQuote;
-  current: boolean;
-}) {
-  const { t } = useTranslation('tests');
-  const text = useButtonText(
-    make.mode ?? 'fresh',
-    kind,
-    element,
-    count,
-    make.claimName,
-    quote
-  );
-  const usable = quote.available && current && make.mode !== null;
-  const reason = quote.unavailable_reason;
-  return (
-    <div className="space-y-2">
-      <button
-        type="button"
-        className={classNames(PRIMARY, 'min-h-11 w-full')}
-        disabled={running || !usable}
-        onClick={() => void make.run()}
-      >
-        {text}
-      </button>
-      {kind === 'elements' && make.mode === 'fresh' && element && (
-        <p className="text-sm text-gray-600 dark:text-gray-400">
-          {t('ladder-make-elements-note', {
-            count: quote.base_asset_version_ids?.length ?? 0,
-            element: t(`ladder-element-in-sentence-${element}`),
-          })}
+      {reasons.map((reason) => (
+        <p key={reason} className="text-sm text-red-700 dark:text-red-300">
+          {reason}
         </p>
-      )}
-      {!quote.available && (
-        <p className="text-sm text-red-700 dark:text-red-300">
-          {reason === 'openai_key_required'
-            ? t('ladder-make-openai_key_required')
-            : errorCodeMessage(t, reason)}
-        </p>
-      )}
-    </div>
+      ))}
+    </>
   );
 }
 
@@ -294,18 +395,20 @@ function Progress({
   make,
   kind,
 }: {
-  make: ReturnType<typeof useLadderMake>;
+  make: Make;
   kind: 'expressions' | 'elements';
 }) {
   const { t } = useTranslation('tests');
   const { stage } = make;
   let status: string | null = null;
   if (stage === 'drafting') status = t(`ladder-make-drafting-${kind}`);
-  else if (stage === 'preparing' || stage === 'making')
+  else if (stage === 'making' && make.made.total > 0)
     status = t('ladder-make-making', {
       done: make.made.done,
       total: make.made.total,
     });
+  else if (stage === 'preparing' || stage === 'making')
+    status = t('ladder-make-preparing');
   else if (stage === 'waiting') status = t('ladder-make-waiting');
   else if (stage === 'checking') status = t('ladder-make-checking');
   else if (stage === 'stopped' && !make.uncertain && make.missing > 0)

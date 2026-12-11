@@ -2,12 +2,13 @@ import {
   addBackCandidates,
   capPrefill,
   LADDER_ELEMENTS,
-  makeMode,
+  newPicturesOf,
   picturesToMake,
   roundAnswersOf,
   roundFormProblems,
   roundQueryOf,
   ROUND_DEFAULT_DAYS,
+  workOf,
   type GenerationQuote,
   type LadderCapData,
   type RoundForm,
@@ -193,47 +194,64 @@ const way = (inLatest: boolean, missing = 0, n = 1) => ({
   in_latest_round: inLatest,
 });
 
-describe('makeMode', () => {
-  it('is fresh when every way of telling is in the latest round', () => {
-    expect(
-      makeMode(
-        'expressions',
-        zero({ ways_of_telling: [way(true), way(true, 0, 2)] })
-      )
-    ).toBe('fresh');
+describe('workOf', () => {
+  const steps = (images: number, checks: number) => [
+    {
+      step: 'ways_of_telling' as const,
+      quantity: 0,
+      unit_maximum: '0.05',
+      maximum_cost: '0',
+    },
+    step(images),
+    { ...step(checks), step: 'checks' as const },
+  ];
+
+  it('is nothing when no step of the count 0 quote has anything to do', () => {
+    expect(workOf(zero({ steps: steps(0, 0) }))).toBeNull();
+    expect(workOf(zero())).toBeNull();
   });
 
-  it('is resume with something left to do, done without', () => {
-    const ways = [way(true), way(false, 2, 2)];
+  it('counts the pictures to make and the checks to run', () => {
+    expect(workOf(zero({ steps: steps(3, 3) }))).toEqual({
+      images: 3,
+      checks: 3,
+    });
+    expect(workOf(zero({ steps: steps(0, 4) }))).toEqual({
+      images: 0,
+      checks: 4,
+    });
+  });
+});
+
+describe('newPicturesOf', () => {
+  it('is a way of telling the latest round did not use that has a picture', () => {
     expect(
-      makeMode('expressions', zero({ ways_of_telling: ways, steps: [step(2)] }))
-    ).toBe('resume');
+      newPicturesOf(zero({ ways_of_telling: [way(true), way(false, 2, 2)] }))
+    ).toBe(false);
     expect(
-      makeMode('expressions', zero({ ways_of_telling: ways, steps: [step(0)] }))
-    ).toBe('done');
-    expect(makeMode('expressions', zero({ ways_of_telling: ways }))).toBe(
-      'done'
+      newPicturesOf(zero({ ways_of_telling: [way(true), way(false, 1, 2)] }))
+    ).toBe(true);
+    // The winner's own pictures are not new, even when one is missing.
+    expect(newPicturesOf(zero({ ways_of_telling: [way(true, 1)] }))).toBe(
+      false
     );
   });
 
-  it('reads elements by whether any version exists', () => {
-    const version = {
+  it('is, for elements, a version with a picture', () => {
+    const version = (images: number) => ({
       combination_id: 'c_9',
       value: 'Night street',
-      images: 1,
-      missing: 1,
-      missing_from: ['av_2'],
-    };
-    expect(makeMode('elements', zero({ kind: 'elements' }))).toBe('fresh');
+      images,
+      missing: 2 - images,
+      missing_from: images > 0 ? ['av_2'] : ['av_1', 'av_2'],
+    });
+    expect(newPicturesOf(zero({ kind: 'elements' }))).toBe(false);
     expect(
-      makeMode(
-        'elements',
-        zero({ kind: 'elements', versions: [version], steps: [step(1)] })
-      )
-    ).toBe('resume');
+      newPicturesOf(zero({ kind: 'elements', versions: [version(0)] }))
+    ).toBe(false);
     expect(
-      makeMode('elements', zero({ kind: 'elements', versions: [version] }))
-    ).toBe('done');
+      newPicturesOf(zero({ kind: 'elements', versions: [version(1)] }))
+    ).toBe(true);
   });
 });
 
