@@ -5,7 +5,8 @@ import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { useWorkspaceProducts } from '@/hooks/products/useWorkspaceProducts';
 import { KeepFailed, useIdeasProject } from '@/hooks/ideas/useIdeasProject';
-import { QcFailed, useIdeasQc } from '@/hooks/ideas/useIdeasQc';
+import { useIdeasQc } from '@/hooks/ideas/useIdeasQc';
+import { KEEP_PROBLEM_COPY, qcProblemCopy } from '@/lib/ideas/qc-problem';
 import { useFirstBatch } from '@/hooks/ideas/useFirstBatch';
 import {
   useIdeasCommands,
@@ -43,6 +44,7 @@ import { ChecksButton } from './ChecksButton';
 import { CheckSheet } from './CheckSheet';
 import { ClaimMenu, type ClaimPanel } from './ClaimMenu';
 import { EditAd } from './EditAd';
+import { QcReject } from './QcReject';
 import { AddClaim, AddTelling } from './IdeasAdditions';
 import {
   answersOf,
@@ -52,12 +54,6 @@ import {
 import { PaidImageAction, BUTTON } from './PaidImageAction';
 import { PRODUCT_PANEL_ID, ProductPanel } from './ProductPanel';
 import { UploadOwnImage } from './UploadOwnImage';
-
-/** Problems whose shared copy speaks of something else; the page says its own. */
-const KEEP_PROBLEM_COPY: Record<string, string> = {
-  ad_not_found: 'ideas-keep-ad-gone',
-  marketing_project_not_found: 'ideas-keep-ad-gone',
-};
 
 const UNCHECKED: QcMark = { state: 'unchecked', reasons: [], note: '' };
 
@@ -297,22 +293,21 @@ function IdeasProject({
         note: '',
       });
     } catch (error) {
-      setQcProblem(
-        error instanceof QcFailed && error.problem
-          ? KEEP_PROBLEM_COPY[error.problem.code]
-            ? t(KEEP_PROBLEM_COPY[error.problem.code])
-            : errorMessage(t, error.problem)
-          : error instanceof QcFailed && error.uncertain
-            ? t('qc-uncertain')
-            : t('qc-failed')
-      );
+      setQcProblem(qcProblemCopy(t, error));
     } finally {
       setBusyAd(null);
     }
   }
 
-  const rejectAd = (item: IdeasAd, from: 'ideas' | 'check' = 'ideas') =>
+  const openEdit = (assetVersionId: string) => {
+    setQcProblem(null);
+    setScreen({ kind: 'edit', assetVersionId });
+  };
+
+  const rejectAd = (item: IdeasAd, from: 'ideas' | 'check' = 'ideas') => {
+    setQcProblem(null);
     setScreen({ kind: 'reject', assetVersionId: item.asset_version_id, from });
+  };
 
   const answers = answersOf(detail.ideas.guiding_questions ?? [], picked, own);
 
@@ -325,9 +320,7 @@ function IdeasProject({
         settings={image.settings}
         profileHref={profileHref}
         onClose={() => setScreen({ kind: 'ideas' })}
-        onEdit={(item) =>
-          setScreen({ kind: 'edit', assetVersionId: item.asset_version_id })
-        }
+        onEdit={(item) => openEdit(item.asset_version_id)}
         onDrop={(item) => (item.kept ? toggleKept(item) : undefined)}
         keepProblem={keepProblem}
       />
@@ -335,14 +328,15 @@ function IdeasProject({
 
   if (screen.kind === 'reject')
     return (
-      // F1.3 replaces this with the reject screen.
-      <button
-        type="button"
-        className="inline-flex min-h-11 items-center gap-1 text-sm font-medium underline"
-        onClick={() => setScreen({ kind: screen.from })}
-      >
-        {t('back-to-ideas')}
-      </button>
+      <QcReject
+        projectId={projectId}
+        detail={detail}
+        assetVersionId={screen.assetVersionId}
+        commands={commands}
+        image={image}
+        record={qc.record}
+        onClose={() => setScreen({ kind: screen.from })}
+      />
     );
 
   if (screen.kind === 'edit') {
@@ -361,7 +355,7 @@ function IdeasProject({
           renewHref={renewHref}
           profileHref={profileHref}
           onClose={() => setScreen({ kind: 'ideas' })}
-          onSwitch={(id) => setScreen({ kind: 'edit', assetVersionId: id })}
+          onSwitch={openEdit}
           onToggleKept={(item) => void toggleKept(item)}
           qc={
             ladder
@@ -416,9 +410,7 @@ function IdeasProject({
             }
           : undefined
       }
-      onEdit={(item) =>
-        setScreen({ kind: 'edit', assetVersionId: item.asset_version_id })
-      }
+      onEdit={(item) => openEdit(item.asset_version_id)}
       check={slot.kind === 'ad' ? checkView(slot.ad, detail) : undefined}
       language={detail.ad_language}
       renewHref={

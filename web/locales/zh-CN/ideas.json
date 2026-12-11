@@ -763,5 +763,14 @@
   "qc-bar-none": "给每张图质检：通过的才能核对、下载，再拿去测试。",
   "qc-bar-join": "{{passed}}，{{claims}}",
   "qc-uncertain": "没能确认这次质检，请再点一次。",
-  "qc-failed": "这次质检没记下来。"
+  "qc-failed": "这次质检没记下来。",
+  "qc-reject-title": "打回这张",
+  "qc-reject-reasons": "为什么打回？可以多选。",
+  "qc-reject-sentence": "再写一句（可以不写）",
+  "qc-reject-sentence-hint": "重出时这句话也会交给出图模型，用英文或广告的语言写。",
+  "qc-reject-other-needs": "选了“其他”，请写一句原因。",
+  "qc-reject-redo": "打回并重出",
+  "qc-reject-redo-confirm": "打回并重出 · 最多 {{cost}}",
+  "qc-reject-only": "只打回，不重出",
+  "qc-reject-cant-redo": "这张不能在这里重出，可以只打回。"
 }

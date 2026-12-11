@@ -763,5 +763,14 @@
   "qc-bar-none": "Check each image: only the ones you pass can be checked, downloaded and taken to a test.",
   "qc-bar-join": "{{passed}}, {{claims}}",
   "qc-uncertain": "We couldn't confirm this check. Click again.",
-  "qc-failed": "This check wasn't saved."
+  "qc-failed": "This check wasn't saved.",
+  "qc-reject-title": "Reject this one",
+  "qc-reject-reasons": "Why are you rejecting it? Pick all that apply.",
+  "qc-reject-sentence": "Add a sentence (optional)",
+  "qc-reject-sentence-hint": "If you redo it, this sentence also goes to the image model, so write it in English or the ad's language.",
+  "qc-reject-other-needs": "You chose Other: say why in a sentence.",
+  "qc-reject-redo": "Reject and redo",
+  "qc-reject-redo-confirm": "Reject and redo · up to {{cost}}",
+  "qc-reject-only": "Reject only, don't redo",
+  "qc-reject-cant-redo": "This one can't be redone here; you can reject it only."
 }
