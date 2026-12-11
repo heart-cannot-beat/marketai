@@ -5,6 +5,7 @@ import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import type { ReconciliationRequired } from '@/lib/domain-client/intent';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
+import type { LadderAnswers, LadderQuote } from '@/lib/tests/ladder-start';
 import {
   checkProgress,
   openAds,
@@ -156,6 +157,53 @@ export function useTestStart(projectId: string) {
         `start:${request.quote.quote_hash}:${ids.join(',')}`,
         (action) =>
           gateway.startMarketingTest({
+            workspaceSlug: current.slug,
+            actionInstanceId: action,
+            projectId,
+            expectedRevision: request.quote.ideas_revision,
+            body: {
+              answers: request.query,
+              quote_hash: request.quote.quote_hash,
+              asset_version_ids: ids,
+            },
+          })
+      );
+    },
+    [current.slug, gateway, projectId, run]
+  );
+  return { start };
+}
+
+export interface LadderStartRequest {
+  quote: LadderQuote;
+  /** The answers the quote was read with. */
+  query: LadderAnswers;
+}
+
+/**
+ * "Start the test . at most $X" for the ladder (`start_marketing_ladder`,
+ * #318): the quote the page shows, its hash and the passed ads of every claim
+ * on it (what the page showed), confirmed with one click; the ideas' revision
+ * the quote read is the If-Match. The action id is kept per quote and ads
+ * until the start is answered. Anything that changed since is refused
+ * (`ladder_quote_changed`, `stale_marketing_revision`) and the page asks the
+ * user to look again.
+ */
+export function useLadderStart(projectId: string) {
+  const { current } = useWorkspace();
+  const gateway = useDomainGateway();
+  const run = useRunner();
+  const start = useCallback(
+    (request: LadderStartRequest) => {
+      const ids = Array.from(
+        new Set(
+          request.quote.subjects.flatMap((subject) => subject.asset_version_ids)
+        )
+      ).sort();
+      return run<TestDetail>(
+        `ladder:${request.quote.quote_hash}:${ids.join(',')}`,
+        (action) =>
+          gateway.startMarketingLadder({
             workspaceSlug: current.slug,
             actionInstanceId: action,
             projectId,
