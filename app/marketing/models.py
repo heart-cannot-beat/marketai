@@ -303,6 +303,33 @@ class MarketingGenerationLinkRecord(Base):
     draft_id: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class MarketingElementDraftRecord(Base):
+    """The generation draft of one version of an ads-first ad made from one of the original's pictures (#321).
+
+    A version is the original ad with one element changed; each of the original's pictures is the edit source of
+    one picture of each version, so one revision and one version combination have one draft per original picture
+    (``marketing_generation_links`` allows one draft per combination). Append-only: preparing the same pictures
+    again returns the same drafts."""
+    __tablename__ = "marketing_element_drafts"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "project_id", "plan_revision", "combination_id", "base_asset_version_id",
+                         name="uq_marketing_element_draft"),
+        Index("ix_marketing_element_drafts_draft", "workspace_id", "draft_id"),
+        ForeignKeyConstraint(["workspace_id", "project_id"], ["marketing_projects.workspace_id", "marketing_projects.id"],
+                             ondelete="RESTRICT", name="fk_marketing_element_draft_project"),
+        ForeignKeyConstraint(["workspace_id", "draft_id"], ["generation_drafts.workspace_id", "generation_drafts.id"],
+                             ondelete="RESTRICT", name="fk_marketing_element_draft_draft"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), nullable=False, index=True)
+    project_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    plan_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    combination_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    base_asset_version_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    draft_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class ProductBrandKitRecord(Base):
     """Append-only brand baseline versions; a product's current kit is its latest version."""
     __tablename__ = "product_brand_kits"

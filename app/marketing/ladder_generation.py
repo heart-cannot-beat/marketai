@@ -16,48 +16,77 @@ from .first_batch import check_unit, image_choice, image_unit, money, planning_m
 
 
 def quote(session, ctx, test, answers) -> dict:
-    """``MarketingLadderGenerationQuote``: the most ``answers.count`` new ways of telling of the claim that won, the
-    missing pictures of the ways it has (each gets ``ladder.IMAGES_PER_WAY``) and every picture's check may cost.
+    """``MarketingLadderGenerationQuote``: the most ``answers.count`` new ways of telling of the claim that won (or,
+    for ``elements``, new versions of the way of telling that won), the missing pictures of the ones it has (each
+    way of telling gets ``ladder.IMAGES_PER_WAY``, each version one picture from each of the original's) and every
+    picture's check may cost.
 
     ``available`` is false with the first of these that applies: the test has ended (``ladder_ended``); the latest
-    round has no current, mature evaluation (``round_not_evaluated``); its result does not offer the ways of telling
-    (``step_not_available``); the ideas are gone or not ready (``ideas_not_ready``); the product's first batch is
-    still running (``first_batch_running``); a drafting call is queued, running or uncertain
-    (``planning_in_progress``); the new ways do not fit (``ideas_full``); a price, a drafting or a check is not
-    available (their codes); or, in BYOK, the paid calls are refused (``authorize_paid``, the dearest call over
-    the per-call cap or the total over the Workspace's budget: ``check_budget`` and ``check_guardrail`` codes).
-    The first four leave the claim (the fourth: the winner) and the lists empty; later ones still say what each
-    step would cost, with a maximum of ``"0"``. A test that is not a ladder test is ``marketing_ladder_not_found``."""
+    round has no current, mature evaluation (``round_not_evaluated``); its result does not offer the step
+    (``step_not_available``); the ideas are gone or not ready -- for ``elements`` also the way of telling or all the
+    original's pictures are gone (``ideas_not_ready``); the product's first batch is still running
+    (``first_batch_running``); a drafting call is queued, running or uncertain (``planning_in_progress``); the new
+    ways or versions do not fit (``ideas_full``); for ``elements``, an original picture is an upload
+    (``external_creative_not_regenerable``) or shows what the ideas no longer hold under its ad (``ideas_changed``,
+    as preparing its versions' pictures would answer); a price, a drafting or a check is not available (their codes); or, in
+    BYOK, the paid calls are refused (``authorize_paid``, the dearest call over the per-call cap or the total over
+    the Workspace's budget: ``check_budget`` and ``check_guardrail`` codes). The first four leave the claim (the
+    fourth: the winner) and the lists empty; later ones still say what each step would cost, with a maximum of
+    ``"0"``. A test that is not a ladder is ``marketing_ladder_not_found``."""
     from app.generation.credential_binding import resolve_generation_credential
     service.ensure_active(session, ctx)
     ladder.ensure_ladder(test)
     now = ladder.latest(session, ctx, test)
-    mode, count = now.row.execution_mode, answers.count
+    mode, count, element = now.row.execution_mode, answers.count, answers.element
+    elements = answers.kind == "elements"
     image = image_choice(mode)
-    reason, claim_id, ways = None, None, []
+    reason, claim_id, expression_id, held, won = None, None, None, None, None
     if now.row.state == "closed":
         reason = "ladder_ended"
     elif now.read is None or not now.current:
         reason = "round_not_evaluated"
-    elif "expressions" not in ladder.next_steps(now.view)[0]:
+    elif answers.kind not in ladder.next_steps(now.view)[0]:
         reason = "step_not_available"
+    elif elements:
+        held, won = ladder_rounds.winning_ways(session, ctx, now.rows)
+        if won is None:
+            reason = "step_not_available"
+        else:
+            first = next(c for c in held.snapshot_json["plan"]["combinations"] if c["id"] == won["combination_ids"][0])
+            claim_id, expression_id = first["angle_id"], first["expression_id"]
     else:
         claim_id = ladder_rounds.winning_claim(now)
     ideas_row, doc = ladder_rounds.source(session, ctx, test)
     angle = next((a for a in doc.angles if a.id == claim_id), None) if doc is not None and claim_id else None
-    if reason is None and angle is None:
+    original = ladder_rounds.original_pictures(session, ctx, ideas_row, doc, held, won) if elements and angle is not None else None
+    bases = [version.id for version, _ in original.ads] if original is not None else []
+    if reason is None and (angle is None or (elements and (not bases or all(e.id != expression_id for e in angle.expressions)))):
         reason = "ideas_not_ready"
     elif reason is None and ideas.first_batch_running(session, ctx, ideas_row):
         reason = "first_batch_running"
     elif reason is None and (call := service.latest_call(session, ctx, ideas_row.id)) is not None \
             and call.state in ("queued", "running", "uncertain"):
         reason = "planning_in_progress"
-    elif reason is None and count > 0 and ideas.expressions_full(doc, angle, count):
+    elif reason is None and count > 0 and (len(doc.combinations) + count > ideas.MAX_COMBINATIONS if elements
+                                           else ideas.expressions_full(doc, angle, count)):
         reason = "ideas_full"
+    elif reason is None and elements and uploaded(original.ads):
+        reason = "external_creative_not_regenerable"
+    elif reason is None and elements and not current(ideas_row, original.ads):
+        reason = "ideas_changed"
+    kept = {"expression_id": expression_id, "element": element, "base_asset_version_ids": bases,
+            "images_each": len(bases) if elements else ladder.IMAGES_PER_WAY}
     if reason is not None and reason in ("ladder_ended", "round_not_evaluated", "step_not_available", "ideas_not_ready"):
-        return answer(test, answers, claim_id, reason, mode, image, [], [], Decimal("0"))
-    ways = way_images(session, ctx, ideas_row, doc, angle, mode, {c["id"] for c in now.row.snapshot_json["plan"]["combinations"]})
-    pictures = count * ladder.IMAGES_PER_WAY + sum(way["missing"] for way in ways)
+        return answer(test, answers, claim_id, reason, mode, image, [], [], Decimal("0"), **kept)
+    if elements:
+        versions = version_images(session, ctx, ideas_row, doc, angle.id, expression_id, original.combination_id, element,
+                                  bases, mode)
+        pictures = count * len(bases) + sum(version["missing"] for version in versions)
+        drafting, ways = "element_versions", []
+    else:
+        ways = way_images(session, ctx, ideas_row, doc, angle, mode, {c["id"] for c in now.row.snapshot_json["plan"]["combinations"]})
+        pictures = count * ladder.IMAGES_PER_WAY + sum(way["missing"] for way in ways)
+        drafting, versions = "ways_of_telling", []
     planning, _, planning_reason = planning_maximum(session, ctx, mode)
     price_reason = None
     try:
@@ -65,7 +94,7 @@ def quote(session, ctx, test, answers) -> dict:
     except SelectionError as exc:
         picture, price_reason = Decimal("0"), exc.code
     check, check_cap = check_unit(session, ctx, mode)
-    planned = (("ways_of_telling", 1 if count > 0 else 0, planning), ("images", pictures, picture),
+    planned = ((drafting, 1 if count > 0 else 0, planning), ("images", pictures, picture),
                ("checks", pictures + unchecked(session, ctx, ideas_row, mode), check))
     total = sum((unit * quantity for _, quantity, unit in planned), Decimal("0"))
     steps = [{"step": step, "quantity": quantity, "unit_maximum": money(unit), "maximum_cost": money(unit * quantity)}
@@ -84,14 +113,37 @@ def quote(session, ctx, test, answers) -> dict:
             check_guardrail(session, ctx, total)
         except SelectionError as exc:
             reason = exc.code
-    return answer(test, answers, claim_id, reason, mode, image, ways, steps, total)
+    return answer(test, answers, claim_id, reason, mode, image, ways, steps, total, versions=versions, **kept)
 
 
-def answer(test, answers, claim_id, reason, mode, image, ways, steps, total) -> dict:
-    return {"test_id": test.id, "kind": answers.kind, "claim_id": claim_id, "count": answers.count,
-            "images_each": ladder.IMAGES_PER_WAY, "available": reason is None, "unavailable_reason": reason,
+def answer(test, answers, claim_id, reason, mode, image, ways, steps, total, *, expression_id=None, element=None,
+           base_asset_version_ids=(), versions=(), images_each=None) -> dict:
+    return {"test_id": test.id, "kind": answers.kind, "claim_id": claim_id, "expression_id": expression_id,
+            "element": element, "base_asset_version_ids": list(base_asset_version_ids), "count": answers.count,
+            "images_each": ladder.IMAGES_PER_WAY if images_each is None else images_each,
+            "available": reason is None, "unavailable_reason": reason,
             "execution_mode": mode, "maximum_cost": money(total) if reason is None else "0", "currency": "USD",
-            "image_provider": image["provider"], "image_model": image["model"], "ways_of_telling": ways, "steps": steps}
+            "image_provider": image["provider"], "image_model": image["model"], "ways_of_telling": ways,
+            "versions": list(versions), "steps": steps}
+
+
+def uploaded(ads) -> bool:
+    """Whether any of the original's pictures (image, recipe) is an upload (an upload is not an edit source)."""
+    from .ideas_revisions import _uploaded
+    return any(_uploaded(recipe) for _, recipe in ads)
+
+
+def current(ideas_row, ads) -> bool:
+    """Whether each of the original's pictures (image, recipe) still shows what the ideas hold under its ad, as a
+    correction needs (``ideas_revisions._current_content``): a redraft keeps combination ids, so a frozen picture may
+    show words the ideas no longer have, and every version made from it would keep them."""
+    from .ideas_revisions import _current_content
+    try:
+        for _, recipe in ads:
+            _current_content(ideas_row, ideas.intent_of(recipe))
+    except service.MarketingError:
+        return False
+    return True
 
 
 def unchecked(session, ctx, ideas_row, mode: str) -> int:
@@ -108,6 +160,46 @@ def unchecked(session, ctx, ideas_row, mode: str) -> int:
     return made + sum(1 for pending in ideas.pending_ads(session, ctx, ideas_row) if pending["state"] in ("queued", "running"))
 
 
+def edited_from(recipe) -> str | None:
+    """The picture an ad's image was made from: the edit source of a generated one (``ideas.source_of``), the
+    image a crop or rotation was made of, else None."""
+    return ideas.source_of(recipe) or ((recipe.canonical_json or {}).get("image_edit") or {}).get("source_asset_version_id")
+
+
+def counted_pictures(session, ctx, ideas_row, wanted, mode: str) -> list[tuple[str, str | None]]:
+    """(combination id, the picture it was first made from or None) of each picture that counts for the combinations
+    ``wanted``: an ad made in this execution mode that does not need to be made again and is not rejected, and each
+    picture on the way (queued or running).
+
+    The picture it was made from is followed back through the ideas' ads while that is a picture of the same
+    combination: a correction, image tool, crop or rotation of a version's picture is made from that picture, so it
+    counts for the original picture that one was made from (#321)."""
+    ads = ideas.project_ads(session, ctx, ideas_row)
+    by_id = {version.id: recipe for version, recipe in ads}
+
+    def first_source(combination_id, source):
+        seen = set()
+        while source in by_id and source not in seen and \
+                (ideas.intent_of(by_id[source]).get("combination") or {}).get("id") == combination_id:
+            seen.add(source)
+            source = edited_from(by_id[source])
+        return source
+
+    made = [(version, recipe) for version, recipe in ads if ad_tests.kept_ad(version, recipe).combination_id in wanted]
+    made = [pair for pair in made if ad_tests.kept_ad(*pair).execution_mode == mode]
+    status = ideas_export.statuses(session, ctx, ideas_row, made) if made else {}
+    marks = ideas_qc.current(session, ctx, ideas_row)
+    counted = []
+    for version, recipe in made:
+        if status[version.id]["status"] != "needs_redo" and (marks.get(version.id) is None
+                                                               or marks[version.id].decision != "rejected"):
+            combination_id = ad_tests.kept_ad(version, recipe).combination_id
+            counted.append((combination_id, first_source(combination_id, edited_from(recipe))))
+    return counted + [(pending["combination_id"], first_source(pending["combination_id"], pending["source_asset_version_id"]))
+                      for pending in ideas.pending_ads(session, ctx, ideas_row, with_source=True)
+                      if pending["state"] in ("queued", "running") and pending["combination_id"] in wanted]
+
+
 def way_images(session, ctx, ideas_row, doc, angle, mode: str, in_round=frozenset()) -> list[dict]:
     """Each way of telling of the claim, in the claim's order: the combination that makes its pictures (the first of
     the ideas), the pictures it has and those it lacks. A picture counts when it is an ad of any of the way's
@@ -115,19 +207,22 @@ def way_images(session, ctx, ideas_row, doc, angle, mode: str, in_round=frozense
     picture on the way (queued or running) counts as one."""
     own = {e.id: [c.id for c in doc.combinations if c.angle_id == angle.id and c.expression_id == e.id]
            for e in angle.expressions}
-    wanted = {cid for combinations in own.values() for cid in combinations}
-    made = [(version, recipe) for version, recipe in ideas.project_ads(session, ctx, ideas_row)
-            if ad_tests.kept_ad(version, recipe).combination_id in wanted]
-    made = [pair for pair in made if ad_tests.kept_ad(*pair).execution_mode == mode]
-    status = ideas_export.statuses(session, ctx, ideas_row, made) if made else {}
-    marks = ideas_qc.current(session, ctx, ideas_row)
-    counted = [ad_tests.kept_ad(version, recipe).combination_id for version, recipe in made
-               if status[version.id]["status"] != "needs_redo"
-               and (marks.get(version.id) is None or marks[version.id].decision != "rejected")]
-    counted += [pending["combination_id"] for pending in ideas.pending_ads(session, ctx, ideas_row)
-                if pending["state"] in ("queued", "running")]
+    counted = [cid for cid, _ in counted_pictures(session, ctx, ideas_row, {cid for cids in own.values() for cid in cids}, mode)]
     return [{"expression_id": expression_id, "combination_id": combinations[0],
              "images": (images := sum(counted.count(cid) for cid in combinations)),
              "missing": max(0, ladder.IMAGES_PER_WAY - images),
              "in_latest_round": any(cid in in_round for cid in combinations)}
             for expression_id, combinations in own.items() if combinations]
+
+
+def version_images(session, ctx, ideas_row, doc, angle_id, expression_id, original, element, bases, mode: str) -> list[dict]:
+    """Each version of the original (``original``, its combination id), in the ideas' order: another combination of
+    the claim and way of telling whose ``elements`` names ``element`` (the rule of ``ladder_rounds.element_items``),
+    its counted pictures and the original's pictures it has none made from."""
+    versions = [c for c in doc.combinations if c.angle_id == angle_id and c.expression_id == expression_id
+                and c.id != original and c.elements.get(element)]
+    counted = counted_pictures(session, ctx, ideas_row, {c.id for c in versions}, mode)
+    return [{"combination_id": c.id, "value": c.elements[element],
+             "images": sum(1 for cid, _ in counted if cid == c.id),
+             "missing": len(missing := [base for base in bases if (c.id, base) not in counted]), "missing_from": missing}
+            for c in versions]

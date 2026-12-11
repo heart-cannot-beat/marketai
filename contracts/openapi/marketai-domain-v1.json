@@ -9328,7 +9328,7 @@
       "post": {
         "operationId": "prepare_marketing_ideas_generation",
         "summary": "Prepare Ideas Generation",
-        "description": "One generation draft per ad of these ideas; no fact or plan needs confirming first (ADR 0018, #191).\n\nPreview and submit each draft with ``create_generation_preview`` and ``submit_generation_run``; the\nimages then appear under the ideas' ``ads`` (``pending`` while they are being made).",
+        "description": "One generation draft per ad of these ideas; no fact or plan needs confirming first (ADR 0018, #191).\n\nWith ``base_asset_version_ids`` (pictures of one ad), one draft per version of that ad and per picture, the\npicture as the edit source, listed by version and then in the pictures' order (#321).\n\nPreview and submit each draft with ``create_generation_preview`` and ``submit_generation_run``; the\nimages then appear under the ideas' ``ads`` (``pending`` while they are being made).",
         "parameters": [
           {
             "name": "project_id",
@@ -13316,7 +13316,10 @@
             "in": "query",
             "required": true,
             "schema": {
-              "const": "expressions",
+              "enum": [
+                "expressions",
+                "elements"
+              ],
               "type": "string"
             }
           },
@@ -13329,6 +13332,26 @@
               "maximum": 3,
               "minimum": 0,
               "default": 2
+            }
+          },
+          {
+            "name": "element",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scene",
+                    "person",
+                    "headline"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         ],
@@ -36330,7 +36353,8 @@
             "type": "string",
             "enum": [
               "claim",
-              "expression"
+              "expression",
+              "element_versions"
             ]
           },
           "angle_id": {
@@ -36340,6 +36364,34 @@
                 "maxLength": 64,
                 "minLength": 1,
                 "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expression_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "element": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scene",
+                  "person",
+                  "headline"
+                ]
               },
               {
                 "type": "null"
@@ -36384,7 +36436,8 @@
             "type": "string",
             "enum": [
               "claim",
-              "expression"
+              "expression",
+              "element_versions"
             ]
           },
           "angle_id": {
@@ -41537,6 +41590,38 @@
         ],
         "description": "The test's money and rounds: what it may spend and use, what it has and what is left."
       },
+      "MarketingLadderElementVersionImages": {
+        "properties": {
+          "combination_id": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "images": {
+            "type": "integer"
+          },
+          "missing": {
+            "type": "integer"
+          },
+          "missing_from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "combination_id",
+          "value",
+          "images",
+          "missing",
+          "missing_from"
+        ],
+        "description": "A version of the original ad (#321) -- the way of telling that won, with one element changed -- how many\npictures it has and which of the original's pictures it lacks one made from."
+      },
       "MarketingLadderGenerationQuote": {
         "properties": {
           "test_id": {
@@ -41544,7 +41629,10 @@
           },
           "kind": {
             "type": "string",
-            "const": "expressions"
+            "enum": [
+              "expressions",
+              "elements"
+            ]
           },
           "claim_id": {
             "anyOf": [
@@ -41555,6 +41643,43 @@
                 "type": "null"
               }
             ]
+          },
+          "expression_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "element": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scene",
+                  "person",
+                  "headline"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "base_asset_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingLadderElementVersionImages"
+            },
+            "type": "array"
           },
           "count": {
             "type": "integer"
@@ -41626,7 +41751,7 @@
           "ways_of_telling",
           "steps"
         ],
-        "description": "The most the pictures before the ways of telling are compared may cost (#317): one drafting call for the new\nways of telling, their pictures, the missing ones of the ways it has, and every picture's check. Each is a\nseparate paid call the page makes under its own quote; this is only the number on the button, with no hash.\nRead-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code for the money) and the steps\nare empty until the claim's ways of telling are known."
+        "description": "The most the pictures before the ways of telling or the elements are compared may cost (#317, #321): one\ndrafting call for the new ways of telling or versions, their pictures, the missing ones of those it has, and\nevery picture's check. Each is a separate paid call the page makes under its own quote; this is only the number\non the button, with no hash. Read-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code\nfor the money) and the steps are empty until the claim's ways of telling (or the original's pictures) are known.\n\nFor ``elements`` the claim and way of telling are the ones that won the latest ways-of-telling round,\n``base_asset_version_ids`` the original's pictures that round was frozen with (still in the ideas; each version\ngets one picture from each, so ``images_each`` is their number) and ``versions`` the versions with their\npictures; for ``expressions`` those four are None or empty."
       },
       "MarketingLadderGenerationStep": {
         "properties": {
@@ -41634,6 +41759,7 @@
             "type": "string",
             "enum": [
               "ways_of_telling",
+              "element_versions",
               "images",
               "checks"
             ]
@@ -46960,6 +47086,22 @@
             "maximum": 4.0,
             "minimum": 1.0,
             "default": 1
+          },
+          "base_asset_version_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,

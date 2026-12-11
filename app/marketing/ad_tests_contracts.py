@@ -768,16 +768,24 @@ class MarketingClaimResults(Document):
 
 
 class MarketingLadderGenerationAnswers(Document):
-    """What the pictures of the next round ask (#317), from the quote's query: which step (the ways of telling of
-    the claim that won; elements come later) and how many new ways of telling to add (0 only fills the ways it
-    already has with their pictures)."""
-    kind: Literal["expressions"]
+    """What the pictures of the next round ask (#317, #321), from the quote's query: which step -- the ways of telling
+    of the claim that won (``expressions``), or the versions of the way of telling that won (``elements``, which
+    needs the ``element`` that changes and refuses it for any other kind) -- and how many new ways of telling or
+    versions to add (0 only fills the ones it has with their pictures)."""
+    kind: Literal["expressions", "elements"]
     count: int = Field(default=2, ge=0, le=3)
+    element: LadderElement | None = None
+
+    @model_validator(mode="after")
+    def element_only_for_elements(self):
+        if (self.kind == "elements") != (self.element is not None):
+            raise PydanticCustomError("ladder_element_invalid", "比元素要选换哪种元素；别的下一轮不选元素。")
+        return self
 
 
 class MarketingLadderGenerationStep(Document):
     """One kind of separate paid call the page makes, with the most each may cost and all of them together."""
-    step: Literal["ways_of_telling", "images", "checks"]
+    step: Literal["ways_of_telling", "element_versions", "images", "checks"]
     quantity: int
     unit_maximum: str
     maximum_cost: str
@@ -794,16 +802,40 @@ class MarketingLadderWayImages(Document):
     in_latest_round: bool
 
 
+class MarketingLadderElementVersionImages(Document):
+    """A version of the original ad (#321) -- the way of telling that won, with one element changed -- how many
+    pictures it has and which of the original's pictures it lacks one made from."""
+    combination_id: str
+    #: What the version changes the element to (its ``elements[element]``).
+    value: str
+    #: Its pictures that count (of this execution mode, not needing redo, not rejected) and those on the way.
+    images: int
+    missing: int
+    #: The original's pictures (``base_asset_version_ids``) it has no counted picture or one on the way made from.
+    missing_from: list[str]
+
+
 class MarketingLadderGenerationQuote(Document):
-    """The most the pictures before the ways of telling are compared may cost (#317): one drafting call for the new
-    ways of telling, their pictures, the missing ones of the ways it has, and every picture's check. Each is a
-    separate paid call the page makes under its own quote; this is only the number on the button, with no hash.
-    Read-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code for the money) and the steps
-    are empty until the claim's ways of telling are known."""
+    """The most the pictures before the ways of telling or the elements are compared may cost (#317, #321): one
+    drafting call for the new ways of telling or versions, their pictures, the missing ones of those it has, and
+    every picture's check. Each is a separate paid call the page makes under its own quote; this is only the number
+    on the button, with no hash. Read-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code
+    for the money) and the steps are empty until the claim's ways of telling (or the original's pictures) are known.
+
+    For ``elements`` the claim and way of telling are the ones that won the latest ways-of-telling round,
+    ``base_asset_version_ids`` the original's pictures that round was frozen with (still in the ideas; each version
+    gets one picture from each, so ``images_each`` is their number) and ``versions`` the versions with their
+    pictures; for ``expressions`` those four are None or empty."""
     test_id: str
-    kind: Literal["expressions"]
+    kind: Literal["expressions", "elements"]
     #: The claim that won the latest round; None until it is known.
     claim_id: str | None
+    #: ``elements``: the way of telling that won; None for ``expressions`` and until it is known.
+    expression_id: str | None = None
+    #: ``elements``: the element that changes.
+    element: LadderElement | None = None
+    base_asset_version_ids: list[str] = Field(default_factory=list)
+    versions: list[MarketingLadderElementVersionImages] = Field(default_factory=list)
     count: int
     images_each: int
     available: bool

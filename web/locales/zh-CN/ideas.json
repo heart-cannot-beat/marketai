@@ -296,6 +296,7 @@
   "ideas-unchecked-hint": "有新出的图还没检查。新的图只在你点了之后才检查。",
   "ideas-adding-claim": "正在想一个新的主张，想好了会出现在这里。",
   "ideas-adding-expression": "正在想一种新的讲法，想好了会出现在这里。",
+  "ideas-adding-element_versions": "正在写这张广告的几个版本，写好了会出现在这里。",
   "ideas-adding-refused": "上一次没想出合适的（比如和这个主张已有的讲法重复了），什么都没改，可以再试一次。",
   "ideas-adding-failed": "上一次没想出来：{{reason}}",
   "ideas-uncertain": "没能确认刚才是否成功。再试一次不会重复做。",

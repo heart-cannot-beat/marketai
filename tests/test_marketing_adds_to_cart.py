@@ -199,14 +199,15 @@ class AddsToCartRoundFixtures(ProgressFixtures):
         return test_id, self.round_row(row["id"])
 
     def adds_report(self, test_id, round_id, report_days, adds: str | dict[str, str] = "4", *, adds_column="Adds to cart",
-                    attribution="1-day click", setting_header=None) -> tuple[dict, int]:
-        """One row per day and bound Meta ad (spend 10 + the day's index), then the test's own report preview and
-        confirm with attribution_window "1d_click" and a customer file; (the preview's JSON, confirm's status)."""
-        row = self.round_row(round_id)
+                    attribution="1-day click", setting_header=None, times: dict[str, int] | None = None) -> tuple[dict, int]:
+        """One row per day and bound Meta ad (spend 10 + the day's index, times ``times[ad]`` when given), then the
+        test's own report preview and confirm with attribution_window "1d_click" and a customer file; (the
+        preview's JSON, confirm's status)."""
+        row, times = self.round_row(round_id), times or {}
         header = "Day,Ad ID,Amount spent (USD),Impressions,Link clicks" + (f",{adds_column}" if adds_column else "")
         header += f",{setting_header or SETTING}" if attribution is not None else ""
         text = header + "\n" + "".join(
-            f"{day},{b['ad_id']},{10 + index},10000,100"
+            f"{day},{b['ad_id']},{(10 + index) * times.get(b['ad_id'], 1)},10000,100"
             + (f",{adds[b['ad_id']] if isinstance(adds, dict) else adds}" if adds_column else "")
             + (f",{attribution}" if attribution is not None else "") + "\n"
             for index, day in enumerate(report_days) for b in row["bindings"])

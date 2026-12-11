@@ -113,6 +113,19 @@ def record_ad_qc(project_id: str, asset_version_id: str, body: RecordAdQc, reque
         return ideas_qc.qc_dict(session, ctx, row)
 
 
+def _planning_fingerprint(body: StartIdeasPlanning) -> dict:
+    """The body a planning request's idempotency key is bound to. An addition that names no way of telling and no
+    element (every kind but ``element_versions``, #321) leaves the two keys out, so it keeps the fingerprint it had
+    before they could be sent; every other field is dumped as before, ``None`` included."""
+    dumped = body.model_dump(mode="json")
+    addition = dumped.get("addition")
+    if addition:
+        for name in ("expression_id", "element"):
+            if addition.get(name) is None:
+                addition.pop(name, None)
+    return dumped
+
+
 @router.post("/{project_id}/planning", operation_id="start_marketing_ideas_planning", response_model=IdeasCallSummary,
              status_code=202, openapi_extra={"x-marketai-idempotent": True})
 def start_ideas_planning(project_id: str, body: StartIdeasPlanning, request: Request,
@@ -127,7 +140,7 @@ def start_ideas_planning(project_id: str, body: StartIdeasPlanning, request: Req
             if call is None:
                 raise service.MarketingError("planning_not_found", "找不到策划任务。", 404)
             return call
-        call = _resource_command(session, ctx, request, key, "marketing.ideas.plan", body.model_dump(mode="json"),
+        call = _resource_command(session, ctx, request, key, "marketing.ideas.plan", _planning_fingerprint(body),
             lambda s: ideas.start_ideas_planning(s, ctx, ideas.get_ideas_project(s, ctx, project_id), revision, body.kind,
                                                  body.execution_mode, body.quote_hash, body.strategy_language,
                                                  addition=body.addition.model_dump(mode="json") if body.addition else None),
@@ -142,18 +155,25 @@ def prepare_ideas_generation(project_id: str, body: PrepareIdeasGeneration, requ
                              if_match: str | None = Header(default=None, alias="If-Match")):
     """One generation draft per ad of these ideas; no fact or plan needs confirming first (ADR 0018, #191).
 
+    With ``base_asset_version_ids`` (pictures of one ad), one draft per version of that ad and per picture, the
+    picture as the edit source, listed by version and then in the pictures' order (#321).
+
     Preview and submit each draft with ``create_generation_preview`` and ``submit_generation_run``; the
     images then appear under the ideas' ``ads`` (``pending`` while they are being made)."""
     revision = extract_if_match(request)
+    bases = tuple(body.base_asset_version_ids or ())
     with tenant_session(ctx) as session:
         def prepare(s):
             row = ideas.get_ideas_project(s, ctx, project_id)
             ideas.generation_drafts(s, ctx, row, revision, body.provider, body.model,
-                                    {"aspect_ratio": body.aspect_ratio, "image_size": body.image_size, "variants": body.variants})
+                                    {"aspect_ratio": body.aspect_ratio, "image_size": body.image_size, "variants": body.variants},
+                                    base_asset_version_ids=bases)
             return row
-        row = _resource_command(session, ctx, request, key, "marketing.ideas.prepare_generation", body.model_dump(mode="json"),
+        # Without pictures the request's fingerprint stays what it was before they could be sent.
+        row = _resource_command(session, ctx, request, key, "marketing.ideas.prepare_generation",
+                                body.model_dump(mode="json", exclude_none=True),
                                 prepare, lambda s, resource: ideas.get_ideas_project(s, ctx, resource))
-        return {"project_id": row.id, "revision": revision, "drafts": ideas.prepared_drafts(session, ctx, row, revision)}
+        return {"project_id": row.id, "revision": revision, "drafts": ideas.prepared_drafts(session, ctx, row, revision, bases)}
 
 
 @router.get("/{project_id}/checks/quote", operation_id="get_marketing_ideas_checks_quote", response_model=IdeasChecksQuote)

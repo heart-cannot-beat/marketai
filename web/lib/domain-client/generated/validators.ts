@@ -7982,7 +7982,10 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
   },
   IdeasAddition: {
     properties: {
-      kind: { type: 'string', enum: ['claim', 'expression'] },
+      kind: {
+        type: 'string',
+        enum: ['claim', 'expression', 'element_versions'],
+      },
       angle_id: {
         anyOf: [
           {
@@ -7991,6 +7994,23 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
             minLength: 1,
             pattern: '^[a-zA-Z0-9_-]+$',
           },
+          { type: 'null' },
+        ],
+      },
+      expression_id: {
+        anyOf: [
+          {
+            type: 'string',
+            maxLength: 64,
+            minLength: 1,
+            pattern: '^[a-zA-Z0-9_-]+$',
+          },
+          { type: 'null' },
+        ],
+      },
+      element: {
+        anyOf: [
+          { type: 'string', enum: ['scene', 'person', 'headline'] },
           { type: 'null' },
         ],
       },
@@ -8011,7 +8031,10 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
   },
   IdeasCallAddition: {
     properties: {
-      kind: { type: 'string', enum: ['claim', 'expression'] },
+      kind: {
+        type: 'string',
+        enum: ['claim', 'expression', 'element_versions'],
+      },
       angle_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
     },
     additionalProperties: false,
@@ -10346,11 +10369,39 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     description:
       "The test's money and rounds: what it may spend and use, what it has and what is left.",
   },
+  MarketingLadderElementVersionImages: {
+    properties: {
+      combination_id: { type: 'string' },
+      value: { type: 'string' },
+      images: { type: 'integer' },
+      missing: { type: 'integer' },
+      missing_from: { items: { type: 'string' }, type: 'array' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['combination_id', 'value', 'images', 'missing', 'missing_from'],
+    description:
+      "A version of the original ad (#321) -- the way of telling that won, with one element changed -- how many\npictures it has and which of the original's pictures it lacks one made from.",
+  },
   MarketingLadderGenerationQuote: {
     properties: {
       test_id: { type: 'string' },
-      kind: { type: 'string', const: 'expressions' },
+      kind: { type: 'string', enum: ['expressions', 'elements'] },
       claim_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      expression_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      element: {
+        anyOf: [
+          { type: 'string', enum: ['scene', 'person', 'headline'] },
+          { type: 'null' },
+        ],
+      },
+      base_asset_version_ids: { items: { type: 'string' }, type: 'array' },
+      versions: {
+        items: {
+          $ref: '#/components/schemas/MarketingLadderElementVersionImages',
+        },
+        type: 'array',
+      },
       count: { type: 'integer' },
       images_each: { type: 'integer' },
       available: { type: 'boolean' },
@@ -10388,11 +10439,14 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'steps',
     ],
     description:
-      "The most the pictures before the ways of telling are compared may cost (#317): one drafting call for the new\nways of telling, their pictures, the missing ones of the ways it has, and every picture's check. Each is a\nseparate paid call the page makes under its own quote; this is only the number on the button, with no hash.\nRead-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code for the money) and the steps\nare empty until the claim's ways of telling are known.",
+      "The most the pictures before the ways of telling or the elements are compared may cost (#317, #321): one\ndrafting call for the new ways of telling or versions, their pictures, the missing ones of those it has, and\nevery picture's check. Each is a separate paid call the page makes under its own quote; this is only the number\non the button, with no hash. Read-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code\nfor the money) and the steps are empty until the claim's ways of telling (or the original's pictures) are known.\n\nFor ``elements`` the claim and way of telling are the ones that won the latest ways-of-telling round,\n``base_asset_version_ids`` the original's pictures that round was frozen with (still in the ideas; each version\ngets one picture from each, so ``images_each`` is their number) and ``versions`` the versions with their\npictures; for ``expressions`` those four are None or empty.",
   },
   MarketingLadderGenerationStep: {
     properties: {
-      step: { type: 'string', enum: ['ways_of_telling', 'images', 'checks'] },
+      step: {
+        type: 'string',
+        enum: ['ways_of_telling', 'element_versions', 'images', 'checks'],
+      },
       quantity: { type: 'integer' },
       unit_maximum: { type: 'string' },
       maximum_cost: { type: 'string' },
@@ -13131,6 +13185,16 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       },
       image_size: { type: 'string', enum: ['1K', '2K'], default: '1K' },
       variants: { type: 'integer', maximum: 4, minimum: 1, default: 1 },
+      base_asset_version_ids: {
+        anyOf: [
+          {
+            items: { type: 'string', maxLength: 64, minLength: 1 },
+            type: 'array',
+            maxItems: 4,
+          },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',
@@ -23050,8 +23114,22 @@ const SCHEMAS: Record<string, object> = {
   get_marketing_ladder_generation_quote_200: {
     properties: {
       test_id: { type: 'string' },
-      kind: { type: 'string', const: 'expressions' },
+      kind: { type: 'string', enum: ['expressions', 'elements'] },
       claim_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      expression_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      element: {
+        anyOf: [
+          { type: 'string', enum: ['scene', 'person', 'headline'] },
+          { type: 'null' },
+        ],
+      },
+      base_asset_version_ids: { items: { type: 'string' }, type: 'array' },
+      versions: {
+        items: {
+          $ref: '#/components/schemas/MarketingLadderElementVersionImages',
+        },
+        type: 'array',
+      },
       count: { type: 'integer' },
       images_each: { type: 'integer' },
       available: { type: 'boolean' },
@@ -23089,7 +23167,7 @@ const SCHEMAS: Record<string, object> = {
       'steps',
     ],
     description:
-      "The most the pictures before the ways of telling are compared may cost (#317): one drafting call for the new\nways of telling, their pictures, the missing ones of the ways it has, and every picture's check. Each is a\nseparate paid call the page makes under its own quote; this is only the number on the button, with no hash.\nRead-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code for the money) and the steps\nare empty until the claim's ways of telling are known.",
+      "The most the pictures before the ways of telling or the elements are compared may cost (#317, #321): one\ndrafting call for the new ways of telling or versions, their pictures, the missing ones of those it has, and\nevery picture's check. Each is a separate paid call the page makes under its own quote; this is only the number\non the button, with no hash. Read-only: ``unavailable_reason`` is the first reason (a ``SelectionError`` code\nfor the money) and the steps are empty until the claim's ways of telling (or the original's pictures) are known.\n\nFor ``elements`` the claim and way of telling are the ones that won the latest ways-of-telling round,\n``base_asset_version_ids`` the original's pictures that round was frozen with (still in the ideas; each version\ngets one picture from each, so ``images_each`` is their number) and ``versions`` the versions with their\npictures; for ``expressions`` those four are None or empty.",
   },
   get_marketing_ladder_quote_200: {
     properties: {
@@ -25449,6 +25527,16 @@ const SCHEMAS: Record<string, object> = {
       },
       image_size: { type: 'string', enum: ['1K', '2K'], default: '1K' },
       variants: { type: 'integer', maximum: 4, minimum: 1, default: 1 },
+      base_asset_version_ids: {
+        anyOf: [
+          {
+            items: { type: 'string', maxLength: 64, minLength: 1 },
+            type: 'array',
+            maxItems: 4,
+          },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',

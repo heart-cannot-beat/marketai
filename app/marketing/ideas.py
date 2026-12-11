@@ -28,6 +28,19 @@ DRAFTABLE = ("understanding_draft", "ideas_ready")
 #: The rules an ad's image prompt was written under, kept on its draft (``selectors.prompt_policy``): from v2 the
 #: image may show no words besides the copy (#265). A draft without it was prepared under v1 and keeps that prompt.
 PROMPT_POLICY = "ideas-brief-v2"
+#: The rules a version's picture prompt is written under (#321): ``element_prompt``, an edit of one of the original's pictures.
+ELEMENT_PROMPT_POLICY = "ideas-element-version-v1"
+#: What a version's picture changes in the original picture it edits, by the one element the version changes (#321).
+ELEMENT_REVISION = {
+    "scene": ("Revise the original creative (reference image 1): change only the scene (the background) to the one "
+              "described under Elements below. Keep the product, the person, the layout, the headline and the body "
+              "text exactly as they are.\n"),
+    "person": ("Revise the original creative (reference image 1): change only the person to the one described under "
+               "Elements below. Keep the product, the scene, the layout, the headline and the body text exactly as "
+               "they are.\n"),
+    "headline": ("Revise the original creative (reference image 1): change only the headline text to the headline "
+                 "below. Keep the picture, the layout and the body text exactly as they are.\n"),
+}
 
 
 def _product_anchor(session, ctx, product_id):
@@ -172,13 +185,21 @@ PENDING_STATES = {"pending": "queued", "queued": "queued", "paused": "queued",
                   "running": "running", "qc_pending": "running", "uncertain": "running", "failed": "failed"}
 
 
-def pending_ads(session, ctx, row) -> list[dict]:
+def source_of(recipe) -> str | None:
+    """The picture a recipe edits (reference image 1): ``selection.source_image.asset_version_id``, else None."""
+    return ((((recipe.canonical_json or {}).get("selection") or {}).get("source_image")) or {}).get("asset_version_id")
+
+
+def pending_ads(session, ctx, row, *, with_source: bool = False) -> list[dict]:
     """Images of the current ideas still being made, oldest first, and the ads whose latest attempt failed.
 
     An attempt that produced an image is an ad (``project_ads``), never pending, even while the image is
     being checked or after a check stopped it. A failed attempt is reported only while it is the newest
     attempt at its ad: trying the ad again replaces it. Attempts at content the ideas no longer hold are
-    left out: redrafted ideas reuse combination ids, and nothing was made for the new content yet."""
+    left out: redrafted ideas reuse combination ids, and nothing was made for the new content yet.
+
+    ``with_source`` adds ``source_asset_version_id`` to each queued or running image: the picture its recipe edits
+    (``selection.source_image``), None for one made from scratch. The default output is the ``PendingAd`` one."""
     produced = (select(AssetVersionRecord.id).where(AssetVersionRecord.workspace_id == ctx.workspace_id,
                                                      AssetVersionRecord.producing_run_item_id == RunItemRecord.id)
                 .exists().label("produced"))
@@ -207,7 +228,10 @@ def pending_ads(session, ctx, row) -> list[dict]:
         state = "succeeded" if made else state
         latest[combination_id] = state
         if PENDING_STATES.get(state) in ("queued", "running"):
-            pending.append({"combination_id": combination_id, "state": PENDING_STATES[state]})
+            entry = {"combination_id": combination_id, "state": PENDING_STATES[state]}
+            if with_source:
+                entry["source_asset_version_id"] = source_of(recipe)
+            pending.append(entry)
     return pending + [{"combination_id": cid, "state": "failed"} for cid, state in latest.items() if state == "failed"]
 
 
@@ -390,6 +414,60 @@ def _prompt(combo, intent, kit, *, logo: bool, references: bool, policy: str | N
             + ("\n" + REFERENCE_BRIEF if references else ""))
 
 
+def versions_of(ideas_json: dict, original_id: str, element: str) -> list[dict]:
+    """The versions the ideas already hold of the ad ``original_id`` that change ``element`` (#321): the other ads of
+    its claim and way of telling whose ``elements`` names that element (the rule of ``ladder_rounds.element_items``),
+    in the ideas' order. A new version differs from each of them as from the original."""
+    combinations = ideas_json.get("combinations", [])
+    original = next(c for c in combinations if c["id"] == original_id)
+    return [c for c in combinations if c["id"] != original_id and (c.get("elements") or {}).get(element)
+            and (c["angle_id"], c["expression_id"]) == (original["angle_id"], original["expression_id"])]
+
+
+def _version_element(combo) -> str | None:
+    """The element a version of an ad changes (#321): the one key of its ``elements``; ``None`` for any other ad."""
+    keys = list(combo.elements)
+    return keys[0] if len(keys) == 1 and keys[0] in ELEMENT_REVISION else None
+
+
+def element_prompt(combo, intent, kit, *, references: bool) -> str:
+    """The image prompt the application writes for a version's picture (#321): an edit of one of the original's
+    pictures (reference image 1) that changes only the version's element. The original picture already carries the
+    logo, so none is sent; the brand lines still bound colours, type and claims. Nothing a client supplies."""
+    from . import brand_kits
+    from .product_references import REFERENCE_BRIEF
+    brand = brand_kits.brief_lines(kit.content_json, logo_supplied=False, logo_in_source=True) if kit else ()
+    return (ELEMENT_REVISION[_version_element(combo)]
+            + service.image_brief(combo, intent, brand=brand, only_copy_text=True)
+            + ("\n" + REFERENCE_BRIEF if references else ""))
+
+
+def element_selection_intent(session, ctx, project, record, draft) -> dict:
+    """The intent a preview freezes for the draft of a version's picture (``resolve_selection``, #321).
+
+    As ``selection_intent``: the draft stays valid while the version's content equals the ideas, and its prompt
+    must be the one ``element_prompt`` writes. Besides, its edit source must still be the original picture it was
+    prepared on (``record``, a ``MarketingElementDraftRecord``), and that picture still an ad of these ideas."""
+    from . import brand_kits
+    selectors = draft.selectors_json or {}
+    stored = selectors.get("marketing_intent") or {}
+    if (project.product_id != draft.product_id or draft.source_asset_version_id != record.base_asset_version_id
+            or (stored.get("combination") or {}).get("id") != record.combination_id):
+        raise SelectionError("ideas_changed", "广告想法已变化，请按当前的主张重新准备这张广告。")
+    current = _current_intent(project, stored)
+    if record.base_asset_version_id not in {version.id for version, _ in project_ads(session, ctx, project)}:
+        raise SelectionError("ideas_changed", "原样图已不是这些广告想法的广告，请重新准备这个版本。")
+    doc, combo, *_ = _ad_parts(project, record.combination_id)
+    try:
+        kit = brand_kits.resolve_ref(session, ctx, doc.brand_kit) if doc.brand_kit else None
+    except service.MarketingError as exc:
+        raise SelectionError(exc.code, exc.detail) from None
+    if selectors.get("prompt") != element_prompt(combo, current, kit, references=bool(selectors.get("product_references"))):
+        raise SelectionError("ideas_prompt_changed", "这张广告的出图说明被改过。新开头的广告只按主张出图，请重新准备这张广告。")
+    assert_photos_usable(session, ctx, project, selectors.get("product_references"))
+    return current
+
+
 def check_intent(session, ctx, intent, references=()):
     """A frozen ads-first intent at submission and execution: its project exists in this workspace, is
     ads-first, and its ad's content still equals the ideas. A plan-first project never matches.
@@ -403,7 +481,7 @@ def check_intent(session, ctx, intent, references=()):
     return project
 
 
-def generation_drafts(session, ctx, row, revision, provider, model, format_config):
+def generation_drafts(session, ctx, row, revision, provider, model, format_config, base_asset_version_ids=()):
     """One generation draft per combination of the ideas, with nothing confirmed first (ADR 0018 §1, #191).
 
     Each draft carries its ad's ``ideas_intent`` and is linked to the project and combination, so its
@@ -414,7 +492,10 @@ def generation_drafts(session, ctx, row, revision, provider, model, format_confi
     a revision, so new photos always mean new drafts. A draft on a model its provider no longer offers can never
     make its ad (OpenAI shut down gpt-image-1.5 on 2026-12-01, #311): instead of refusing other settings, the
     draft takes them, as editing it would. Its new revision gets its own preview; the runs of the old one keep
-    the recipe they froze."""
+    the recipe they froze.
+
+    With ``base_asset_version_ids`` (pictures of one ad, the original), one draft per version of that ad and per
+    picture instead, each an edit of its picture (``_element_drafts``, #321); without them, nothing changes."""
     service.ensure_active(session, ctx)
     call = service.latest_call(session, ctx, row.id)
     if call and call.state in ("queued", "running", "uncertain"):
@@ -423,8 +504,7 @@ def generation_drafts(session, ctx, row, revision, provider, model, format_confi
         raise service.MarketingError("stale_marketing_revision", "内容已更新，请刷新后重试。", 409)
     if row.state != "ideas_ready" or not row.ideas_json:
         raise service.MarketingError("ideas_not_ready", "请先起草广告主张。", 409)
-    from app.generation.draft import create_draft, update_draft
-    from app.generation.models import GenerationDraftRecord
+    from app.generation.draft import create_draft
     from app.providers.router import get_provider
     from . import brand_kits
     from .ideas_contracts import Ideas
@@ -435,6 +515,9 @@ def generation_drafts(session, ctx, row, revision, provider, model, format_confi
     doc = Ideas.model_validate(row.ideas_json)
     references = for_ideas(session, ctx, row)
     kit = brand_kits.resolve_ref(session, ctx, doc.brand_kit) if doc.brand_kit else None
+    if base_asset_version_ids:
+        return _element_drafts(session, ctx, row, revision, (provider, model, format_config), doc, kit, references,
+                               base_asset_version_ids)
     logo = brand_kits.logo_input(session, ctx, kit.content_json["logo"]) if kit and kit.content_json.get("logo") else None
     drafts = []
     for combo in doc.combinations:
@@ -442,20 +525,8 @@ def generation_drafts(session, ctx, row, revision, provider, model, format_confi
             MarketingGenerationLinkRecord.workspace_id == ctx.workspace_id, MarketingGenerationLinkRecord.project_id == row.id,
             MarketingGenerationLinkRecord.plan_revision == revision, MarketingGenerationLinkRecord.combination_id == combo.id))
         if link:
-            # Only the settings the client chose can conflict. The photos and logo are the application's
-            # choice: one checked or replaced since keeps the existing drafts, whose frozen references the
-            # preview checks again, rather than blocking this revision for good.
-            existing = session.get(GenerationDraftRecord, link.draft_id)
-            if (existing.provider, existing.model, existing.format_json) != (provider, model, format_config):
-                if existing.model in get_provider(existing.provider).models:
-                    raise service.MarketingError("ideas_drafts_already_prepared",
-                                                 "这些广告已按其他出图设置准备过；请用相同的设置，或重新起草主张后再准备。", 409)
-                append_event(session, event_type="marketing.ideas_draft_model_replaced", resource_type="marketing_project",
-                             resource_id=row.id, details={"plan_revision": revision, "combination_id": combo.id,
-                                                          "draft_id": existing.id, "from_model": existing.model,
-                                                          "to_model": model})
-                update_draft(session, ctx, existing.id, expected_revision=existing.revision, provider=provider, model=model,
-                             execution_mode="mock" if provider == "mock" else "byok", format_config=format_config)
+            _prepared_again(session, ctx, row, revision, link.draft_id, (provider, model, format_config),
+                            {"combination_id": combo.id})
             drafts.append({"combination_id": combo.id, "draft_id": link.draft_id})
             continue
         if combo.image_brief is None:  # drafted ideas always have one (``checked_ideas``)
@@ -476,8 +547,105 @@ def generation_drafts(session, ctx, row, revision, provider, model, format_confi
     return drafts
 
 
-def prepared_drafts(session, ctx, row, revision) -> list[dict]:
-    """The drafts prepared for these ideas at ``revision``, in the order of the ideas' combinations."""
+def _prepared_again(session, ctx, row, revision, draft_id, settings, details) -> None:
+    """A draft these ideas already have at ``revision``, prepared again with ``settings`` (provider, model, format).
+
+    Only the settings the client chose can conflict. The photos and logo are the application's choice: one
+    checked or replaced since keeps the existing drafts, whose frozen references the preview checks again, rather
+    than blocking this revision for good. A draft on a model its provider no longer offers takes the new settings
+    (#311); ``details`` name the ad in the audit event."""
+    from app.generation.draft import update_draft
+    from app.generation.models import GenerationDraftRecord
+    from app.providers.router import get_provider
+    provider, model, format_config = settings
+    existing = session.get(GenerationDraftRecord, draft_id)
+    if (existing.provider, existing.model, existing.format_json) == (provider, model, format_config):
+        return
+    if existing.model in get_provider(existing.provider).models:
+        raise service.MarketingError("ideas_drafts_already_prepared",
+                                     "这些广告已按其他出图设置准备过；请用相同的设置，或重新起草主张后再准备。", 409)
+    append_event(session, event_type="marketing.ideas_draft_model_replaced", resource_type="marketing_project",
+                 resource_id=row.id, details={"plan_revision": revision, **details, "draft_id": existing.id,
+                                              "from_model": existing.model, "to_model": model})
+    update_draft(session, ctx, existing.id, expected_revision=existing.revision, provider=provider, model=model,
+                 execution_mode="mock" if provider == "mock" else "byok", format_config=format_config)
+
+
+def _element_drafts(session, ctx, row, revision, settings, doc, kit, references, base_ids) -> list[dict]:
+    """``generation_drafts`` on pictures of one ad, the original (#321, design §5.7): one draft per version of it
+    and per picture, in the ideas' order of the versions and the given order of the pictures.
+
+    A version is another ad of the original's claim and way of telling that changes one element. Each draft edits
+    its picture (reference image 1) into the version's picture, so the new image is a version of that picture's
+    asset and an ad of the version. The pictures must be generated ads of these ideas, made in this execution mode,
+    of one ad the ideas still hold that is its way of telling's first, showing what the ideas hold under that ad now,
+    and readable as an edit source."""
+    from app.generation.draft import create_draft
+    from app.generation.image_inputs import source_image
+    from .ideas_revisions import _ad, _current_content, _uploaded
+    from .models import MarketingElementDraftRecord as ElementDraft
+    provider, model, format_config = settings
+    mode = "mock" if provider == "mock" else "byok"
+    bases = [_ad(session, ctx, row, base_id) for base_id in base_ids]
+    if any(_uploaded(recipe) for _, recipe in bases):
+        raise service.MarketingError("external_creative_not_regenerable", "上传的图不能用来出版本，请选这个讲法出过的图。", 409)
+    if any(version.execution_mode != mode for version, _ in bases):
+        raise service.MarketingError("feedback_provider_invalid", "供应商、模型与原样图的出图模式不匹配。")
+    # The original is its way of telling's first ad (``start_addition``): the versions copy what they keep from it, so a
+    # picture of a version, or of any later ad of the way, is never an original.
+    shown = {(intent_of(recipe).get("combination") or {}).get("id") for _, recipe in bases}
+    original = next((c for c in doc.combinations if c.id in shown), None) if len(shown) == 1 else None
+    if original is None or original.id != next(c.id for c in doc.combinations if (c.angle_id, c.expression_id)
+                                                == (original.angle_id, original.expression_id)):
+        raise service.MarketingError("ideas_bases_invalid", "原样图要是同一种讲法第一张广告的图，而且这张广告还在广告想法里。", 409)
+    for _, recipe in bases:
+        # A redraft keeps combination ids: a picture of words the ideas no longer hold would pass them on to every version.
+        _current_content(row, intent_of(recipe))
+    for version, _ in bases:
+        source_image(session, ctx, version.id, row.product_id, mode)  # the exact pixels the supplier will read
+    versions = [c for c in doc.combinations if c.id != original.id and _version_element(c)
+                and (c.angle_id, c.expression_id) == (original.angle_id, original.expression_id)]
+    if not versions:
+        raise service.MarketingError("element_versions_missing", "这张广告还没有版本，请先出版本。", 409)
+    drafts = []
+    for combo in versions:
+        for version, recipe in bases:
+            record = session.scalar(select(ElementDraft).where(
+                ElementDraft.workspace_id == ctx.workspace_id, ElementDraft.project_id == row.id,
+                ElementDraft.plan_revision == revision, ElementDraft.combination_id == combo.id,
+                ElementDraft.base_asset_version_id == version.id))
+            if record:
+                _prepared_again(session, ctx, row, revision, record.draft_id, settings,
+                                {"combination_id": combo.id, "base_asset_version_id": version.id})
+                drafts.append({"combination_id": combo.id, "draft_id": record.draft_id})
+                continue
+            if combo.image_brief is None:  # drafted versions always have one (``_added_versions``)
+                raise service.MarketingError("image_brief_language_mismatch", "Write the English image brief for every ad.")
+            intent = ideas_intent(row, combo.id)
+            prompt = element_prompt(combo, intent, kit, references=bool(references))
+            if len(prompt) > MAX_PROMPT_LENGTH:
+                raise service.MarketingError("ad_brief_too_long", "这张广告的画面说明太长，请重新起草主张。")
+            draft = create_draft(session, ctx, product_id=row.product_id, provider=provider, model=model,
+                execution_mode=mode, combination_strategy={"mode": "single"}, format_config=format_config,
+                selectors={"prompt": prompt, "prompt_policy": ELEMENT_PROMPT_POLICY, "marketing_intent": intent,
+                           "product_references": references, "reference_actor_id": ctx.initiator_id or ctx.executor},
+                regeneration_intent="edit_prompt", source_asset_version_id=version.id,
+                source_recipe_identity=recipe.recipe_hash)
+            session.add(ElementDraft(id=new_id("med"), workspace_id=ctx.workspace_id, project_id=row.id,
+                                     plan_revision=revision, combination_id=combo.id, base_asset_version_id=version.id,
+                                     draft_id=draft.id))
+            drafts.append({"combination_id": combo.id, "draft_id": draft.id})
+    session.flush()
+    return drafts
+
+
+def prepared_drafts(session, ctx, row, revision, base_asset_version_ids=()) -> list[dict]:
+    """The drafts prepared for these ideas at ``revision``, in the order of the ideas' combinations.
+
+    With ``base_asset_version_ids``: the drafts of the versions made from those pictures (#321), each version's
+    in the order of the pictures given."""
+    if base_asset_version_ids:
+        return _prepared_element_drafts(session, ctx, row, revision, base_asset_version_ids)
     from .models import MarketingGenerationLinkRecord
     links = {link.combination_id: link.draft_id for link in session.scalars(select(MarketingGenerationLinkRecord).where(
         MarketingGenerationLinkRecord.workspace_id == ctx.workspace_id, MarketingGenerationLinkRecord.project_id == row.id,
@@ -485,6 +653,19 @@ def prepared_drafts(session, ctx, row, revision) -> list[dict]:
     order = [c["id"] for c in (row.ideas_json or {}).get("combinations", [])]
     ordered = [cid for cid in order if cid in links] + sorted(cid for cid in links if cid not in order)
     return [{"combination_id": cid, "draft_id": links[cid]} for cid in ordered]
+
+
+def _prepared_element_drafts(session, ctx, row, revision, base_ids) -> list[dict]:
+    from .models import MarketingElementDraftRecord as ElementDraft
+    found = {(record.combination_id, record.base_asset_version_id): record.draft_id
+             for record in session.scalars(select(ElementDraft).where(
+                 ElementDraft.workspace_id == ctx.workspace_id, ElementDraft.project_id == row.id,
+                 ElementDraft.plan_revision == revision, ElementDraft.base_asset_version_id.in_(base_ids))).all()}
+    order = [c["id"] for c in (row.ideas_json or {}).get("combinations", [])]
+    made = {cid for cid, _ in found}
+    ordered = [cid for cid in order if cid in made] + sorted(cid for cid in made if cid not in order)
+    return [{"combination_id": cid, "draft_id": found[(cid, base)]} for cid in ordered for base in base_ids
+            if (cid, base) in found]
 
 
 def ideas_summary(session, ctx, row) -> dict:
@@ -588,7 +769,9 @@ def first_batch_running(session, ctx, row) -> bool:
 def start_addition(session, ctx, row, revision, mode, quote_hash, addition):
     """Admit a drafting call that adds to the ideas, never rewriting them (#200, design doc §5.3).
 
-    ``addition``: ``{kind: "claim" | "expression", angle_id, note, guiding_answers, count, executions}``. A claim
+    ``addition``: ``{kind: "claim" | "expression" | "element_versions", angle_id, note, guiding_answers, count,
+    executions}`` (``element_versions`` also ``expression_id`` and ``element``: ``count`` new ads, each the
+    first ad of that way of telling with only that element changed). A claim
     comes with up to two ways of telling it, one ad each; a way of telling comes with one ad, and its picture
     mechanism must differ from every way of telling the claim already has. ``count`` (1 to 3) ways of telling
     may be added in one call, each with one ad, all with different picture mechanisms; ``executions`` (1 or 2)
@@ -610,19 +793,28 @@ def start_addition(session, ctx, row, revision, mode, quote_hash, addition):
     doc = Ideas.model_validate(row.ideas_json)
     wanted = {"kind": addition["kind"], "angle_id": addition.get("angle_id"), "note": addition.get("note", ""),
               "guiding_answers": addition.get("guiding_answers", [])}
-    count = addition.get("count", 1) if wanted["kind"] == "expression" else 1
-    # Only a call that asks for more than the one way of telling with one picture says so: the frozen input of
-    # every other addition stays as it always was.
-    if count != 1 or addition.get("executions", 1) != 1:
-        wanted.update(count=count, executions=addition.get("executions", 1))
-    ads = CLAIM_EXPRESSIONS if wanted["kind"] == "claim" else count
+    versions = wanted["kind"] == "element_versions"
+    count = addition.get("count", 1) if wanted["kind"] != "claim" else 1
     if wanted["kind"] == "claim":
-        full = len(doc.angles) >= MAX_ANGLES or len(doc.combinations) + ads > MAX_COMBINATIONS
+        full = len(doc.angles) >= MAX_ANGLES or len(doc.combinations) + CLAIM_EXPRESSIONS > MAX_COMBINATIONS
     else:
         angle = next((a for a in doc.angles if a.id == wanted["angle_id"]), None)
         if angle is None:
-            raise service.MarketingError("angle_not_found", "找不到要追加讲法的主张。", 404)
-        full = expressions_full(doc, angle, count)
+            raise service.MarketingError("angle_not_found", "找不到要追加的主张。", 404)
+        if versions:
+            # The original is the way's first ad: the versions copy what they do not change from it.
+            expression_id = addition["expression_id"]
+            if all(e.id != expression_id for e in angle.expressions):
+                raise service.MarketingError("expression_not_found", "这个主张里找不到要换元素的讲法。", 404)
+            original = next(c for c in doc.combinations if c.angle_id == angle.id and c.expression_id == expression_id)
+            wanted.update(expression_id=expression_id, element=addition["element"], combination_id=original.id, count=count)
+            full = len(doc.combinations) + count > MAX_COMBINATIONS
+        else:
+            # Only a call that asks for more than the one way of telling with one picture says so: the frozen
+            # input of every other addition stays as it always was.
+            if count != 1 or addition.get("executions", 1) != 1:
+                wanted.update(count=count, executions=addition.get("executions", 1))
+            full = expressions_full(doc, angle, count)
     if full:
         raise service.MarketingError("ideas_full", "这些广告想法已经到上限，不能再追加。", 409,
                                      params={"angles": MAX_ANGLES, "expressions": MAX_EXPRESSIONS, "ads": MAX_COMBINATIONS})
@@ -651,12 +843,13 @@ def start_addition(session, ctx, row, revision, mode, quote_hash, addition):
 
 
 def _addition_repair(session, ctx, row, wanted):
-    """The last refused addition of the same kind and claim, on the same understanding and ideas, as an
+    """The last refused addition of the same kind, claim and -- for versions -- way of telling and element, on the same understanding and ideas, as an
     explicit correction; ``None`` otherwise (a whole-ideas rejection never feeds an addition, and back)."""
     previous = service.latest_call(session, ctx, row.id)
     added = (previous.input_json or {}).get("addition") if previous else None
     if (not added or previous.kind != "ideas" or previous.state != "failed" or previous.error_code != "planner_output_invalid"
-            or (added["kind"], added.get("angle_id")) != (wanted["kind"], wanted["angle_id"])
+            or (added["kind"], added.get("angle_id"), added.get("expression_id"), added.get("element"))
+            != (wanted["kind"], wanted["angle_id"], wanted.get("expression_id"), wanted.get("element"))
             or previous.input_json.get("understanding") != row.understanding_json
             or previous.input_json.get("ideas") != row.ideas_json):
         return None
@@ -709,6 +902,8 @@ def added_ideas(row, data, inputs, call_id: str):
         raise service.MarketingError("ideas_changed", "广告想法在起草期间变了，请重新追加。")
     doc = Ideas.model_validate(row.ideas_json)
     understanding = IdeasUnderstanding.model_validate(row.understanding_json)
+    if wanted["kind"] == "element_versions":
+        return _added_versions(row, doc, understanding, data, wanted, call_id)
     facts, inferences = {f.id for f in understanding.facts}, {i.id for i in understanding.inferences}
     if wanted["kind"] == "claim":
         value = ClaimAddition.model_validate(data)
@@ -794,6 +989,68 @@ def added_ideas(row, data, inputs, call_id: str):
     except ValueError as exc:
         raise service.MarketingError("ideas_full", "追加后超出广告想法的上限或关系无效。") from exc
     return result, merged
+
+
+def _same_text(text) -> str:
+    """Text as compared for distinctness: no case, one space between words."""
+    return " ".join(text.split()).casefold()
+
+
+def _added_versions(row, doc, understanding, data, wanted, call_id: str):
+    """``element_versions``, merged: each version is the original ad -- the way of telling's first -- with only
+    the one element changed. The model writes what changes (the value, and the briefs or the headline that show
+    it); the application copies everything else from the original word for word, so an ad that keeps its words
+    is built, never checked. Refused like any draft: the call is then ``planner_output_invalid``."""
+    from copy import deepcopy
+    from .ideas_contracts import ElementVersionsAddition, ElementVersionsResult, HeadlineVersionsAddition, Ideas
+    from .languages import english_brief_matches, script_matches
+    element, count = wanted["element"], wanted["count"]
+    original = next(c for c in doc.combinations if c.id == wanted["combination_id"])
+    headline = element == "headline"
+    versions = (HeadlineVersionsAddition if headline else ElementVersionsAddition).model_validate(data).versions
+    if len(versions) != count:
+        raise service.MarketingError("ideas_addition_count_mismatch", f"要追加 {count} 个版本。", fields=_fields("versions"))
+    # Distinct from the original and from every version of the element the ideas already hold (an earlier batch).
+    earlier = versions_of(row.ideas_json, original.id, element)
+    seen = {_same_text(original.elements[element])} if original.elements.get(element) else set()
+    seen |= {_same_text(c["elements"][element]) for c in earlier}
+    headlines = {_same_text(original.headline)} | ({_same_text(c["headline"]) for c in earlier} if headline else set())
+    combinations = []
+    for vi, version in enumerate(versions):
+        where = f"versions.{vi}"
+        if _same_text(version.value) in seen:
+            raise service.MarketingError("element_versions_not_distinct", "每个版本要和原样、和其他版本都不同。",
+                                         fields=_fields(f"{where}.value"))
+        seen.add(_same_text(version.value))
+        if headline:
+            if _same_text(version.headline) in headlines:
+                raise service.MarketingError("element_versions_not_distinct", "每个版本要和原样、和其他版本都不同。",
+                                             fields=_fields(f"{where}.headline"))
+            headlines.add(_same_text(version.headline))
+            if not script_matches(version.headline, doc.ad_language):
+                raise service.MarketingError("copy_language_mismatch",
+                                             "Ad headline and body copy must use the selected advertising language.",
+                                             fields=_fields(f"{where}.headline"))
+            changed = {"headline": version.headline}
+        else:
+            changed = {"visual_brief": version.visual_brief, "image_brief": version.image_brief, "checks": version.checks}
+        combo = original.model_copy(update={"elements": {element: version.value}, **changed})
+        if not english_brief_matches(combo):
+            raise service.MarketingError("image_brief_language_mismatch", "Write the English image brief for every ad.",
+                                         fields=_fields(where))
+        combinations.append(combo)
+    _refuse_unsourced(understanding, [part for vi, combo in enumerate(combinations)
+                                      for part in _said_by_combination(combo, f"versions.{vi}")])
+    used = _used_ids(row)
+    stem = "x" + call_id.rsplit("_", 1)[-1][:8]
+    combinations = [c.model_copy(update={"id": _fresh(f"c{stem}_", used)}) for c in combinations]
+    merged = deepcopy(row.ideas_json)
+    merged["combinations"].extend(c.model_dump(mode="json") for c in combinations)
+    try:
+        Ideas.model_validate(merged)
+    except ValueError as exc:
+        raise service.MarketingError("ideas_full", "追加后超出广告想法的上限或关系无效。") from exc
+    return ElementVersionsResult(combinations=combinations), merged
 
 
 def _fields(*paths):
@@ -945,6 +1202,42 @@ def example(inputs):
             "combinations": combinations, "style_notes": EXAMPLE_STYLE}
 
 
+#: The values Controlled Mock gives to the versions of a scene or a person, in the order it uses them (English); once
+#: they are taken, the same again as a further take.
+EXAMPLE_VALUES = {"scene": ("Home driveway at dusk", "Underground car park", "Campsite at sunrise"),
+                  "person": ("Young parent with a toddler", "Retired couple", "Delivery driver between shifts")}
+
+
+def _example_versions(doc, wanted):
+    """Controlled Mock ``element_versions``: only the changing parts, as the model would write them, each different
+    from the original and from every version of the element the ideas already hold. A new headline is the
+    original's with a number after it, so it keeps the ad language's script."""
+    from itertools import count as numbers
+    original = next(c for c in doc["combinations"] if c["id"] == wanted["combination_id"])
+    element = wanted["element"]
+    earlier = versions_of(doc, original["id"], element)
+    taken = {_same_text(original.get("elements", {}).get(element, ""))} | {_same_text(c["elements"][element]) for c in earlier}
+    if element == "headline":
+        headlines = {_same_text(original["headline"])} | {_same_text(c["headline"]) for c in earlier}
+        candidates = ((f"Version {n} of the headline", f"{original['headline']} {n}") for n in numbers(1))
+    else:
+        fixed = EXAMPLE_VALUES[element]
+        headlines = set()
+        candidates = ((value, None) for value in
+                      (*fixed, *(f"{value}, take {n}" for n in range(2, 12) for value in fixed)))
+    chosen = []
+    for value, headline in candidates:
+        if len(chosen) == wanted["count"]:
+            break
+        if _same_text(value) not in taken and (headline is None or _same_text(headline) not in headlines):
+            chosen.append((value, headline))
+    if element == "headline":
+        return {"versions": [{"value": value, "headline": headline} for value, headline in chosen]}
+    return {"versions": [{"value": value, "image_brief": original["image_brief"], "checks": original["checks"],
+                          "visual_brief": f"{original['visual_brief']} Change only the {element} to: {value}."}
+                         for value, _ in chosen]}
+
+
 def example_addition(inputs):
     """Controlled Mock addition (#200): a claim with two ways of telling, or one more way of telling a claim,
     each with a picture mechanism the claim does not use yet. Never a fallback for paid AI."""
@@ -955,6 +1248,8 @@ def example_addition(inputs):
     fact_ids = [f["id"] for f in inputs["understanding"]["facts"]][:3]
     gap = "" if fact_ids else ("资料中还没有可引用的事实。" if zh else "The source has no fact to cite yet.")
     wanted = inputs["addition"]
+    if wanted["kind"] == "element_versions":
+        return _example_versions(inputs["ideas"], wanted)
     taken = set()
     if wanted["kind"] == "expression":
         angle = next(a for a in inputs["ideas"]["angles"] if a["id"] == wanted["angle_id"])

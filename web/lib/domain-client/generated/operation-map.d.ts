@@ -960,7 +960,7 @@ export type DomainOperationMap = {
   };
   get_marketing_ladder_generation_quote: {
     pathParams: { test_id: string };
-    queryParams: { kind: string; count?: string };
+    queryParams: { kind: string; count?: string; element?: string };
     requestBody: never;
     successResponses: {
       200: components['schemas']['MarketingLadderGenerationQuote'];
