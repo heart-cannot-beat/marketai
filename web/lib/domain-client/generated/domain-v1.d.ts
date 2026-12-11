@@ -3878,7 +3878,8 @@ export interface paths {
      * Get Progress
      * @description Each compared group's spend, orders, cost per order and missing orders so far -- not a conclusion --, the
      *     recorded deviations and the ads the ideas changed since the test started. Reading it evaluates nothing.
-     *     ``include_adds_to_cart=true`` adds each group's adds to cart and cost per add to cart (#316).
+     *     ``include_adds_to_cart=true`` adds each group's adds to cart and cost per add to cart (#316), and on a round judged by that cost each group's adds still needed
+     *     (``remaining_adds_to_cart``) and the protocol's minimum (``min_adds_to_cart``).
      */
     get: operations['get_marketing_test_progress'];
     put?: never;
@@ -11783,6 +11784,7 @@ export interface components {
       result_date: string;
       data_through: string | null;
       comparisons: components['schemas']['MarketingTestProgressComparison'][];
+      min_adds_to_cart?: number | null;
       deviations: components['schemas']['MarketingTestDeviation'][];
       changed_ads: components['schemas']['MarketingTestChangedAd'][];
     };
@@ -11798,6 +11800,7 @@ export interface components {
       conditions_changed: boolean;
       adds_to_cart?: string | null;
       cost_per_add_to_cart?: string | null;
+      remaining_adds_to_cart?: number | null;
     };
     /**
      * @description Whether the money answers the round's question, when the result is due and what starting costs at most.

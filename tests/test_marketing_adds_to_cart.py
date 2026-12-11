@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from app.adapters.persistence.database import tenant_session
 from app.experiments.judge import judge
 from app.marketing.ad_test_progress_contracts import MarketingTestProgress
+from app.marketing.ad_test_schedule import remaining_adds_to_cart
 from app.marketing.evaluation import evaluate_snapshot
 from app.marketing import ad_test_plans, metrics, planner, service, workflow
 from app.marketing.contracts import TestPlan as MarketingTestPlan  # as tests/test_marketing_test_quote.py does
@@ -412,13 +413,66 @@ class AddsToCartProgressTests(AddsToCartRoundFixtures):
         flagged = self.with_adds(test_id, row["id"])
         for comparison in flagged["comparisons"]:
             self.assertEqual((comparison.pop("adds_to_cart"), comparison.pop("cost_per_add_to_cart")), (None, None))
+            self.assertIsNone(comparison.pop("remaining_adds_to_cart"))
+        self.assertIsNone(flagged.pop("min_adds_to_cart"))
         self.assertEqual(flagged, plain)
+
+    def test_with_the_flag_each_group_shows_the_adds_still_needed(self):
+        test_id, row = self.adds_round()
+        empty = self.with_adds(test_id, row["id"])
+        self.assertEqual(empty["min_adds_to_cart"], 20)
+        self.assertEqual({c["remaining_adds_to_cart"] for c in empty["comparisons"]}, {20})
+        self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 3))
+        body = self.with_adds(test_id, row["id"])
+        self.assertEqual(body["min_adds_to_cart"], 20)
+        for comparison in body["comparisons"]:
+            ads = len(comparison["asset_version_ids"])  # 12 adds per Meta ad
+            self.assertEqual(comparison["remaining_adds_to_cart"], max(0, 20 - 12 * ads))
+
+    def test_a_group_with_enough_adds_has_none_remaining(self):
+        test_id, row = self.adds_round()
+        self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 3), adds="10")  # 30 per Meta ad
+        for comparison in self.with_adds(test_id, row["id"])["comparisons"]:
+            self.assertEqual(comparison["remaining_adds_to_cart"], 0)
+
+    def test_the_remaining_count_follows_the_frozen_minimum(self):
+        test_id, row = self.adds_round()
+        with tenant_session(self.context) as session:
+            record = session.get(MarketingRoundRecord, row["id"])
+            record.snapshot_json = {**record.snapshot_json,
+                                    "protocol": {**record.snapshot_json["protocol"], "min_adds_to_cart": 30}}
+        self.adds_report(test_id, row["id"], days(date(2025, 1, 1), 3), adds="1")  # 3 per Meta ad
+        body = self.with_adds(test_id, row["id"])
+        self.assertEqual(body["min_adds_to_cart"], 30)
+        for comparison in body["comparisons"]:
+            self.assertEqual(comparison["remaining_adds_to_cart"], 30 - 3 * len(comparison["asset_version_ids"]))
+
+    def test_without_the_flag_the_remaining_fields_are_absent(self):
+        test_id, row = self.adds_round()
+        body = self.progress(test_id, row["id"])
+        self.assertNotIn("min_adds_to_cart", body)
+        self.assertTrue(all("remaining_adds_to_cart" not in c for c in body["comparisons"]))
 
     def test_another_workspace_cannot_read_it_with_the_flag(self):
         test_id, row = self.adds_round()
         self.use(self._make_context())
         body = self.with_adds(test_id, row["id"], 404)
         self.assertEqual(body["code"], "marketing_test_not_found")
+
+
+class RemainingAddsToCartTests(unittest.TestCase):
+    def test_a_fraction_rounds_up(self):
+        self.assertEqual(remaining_adds_to_cart({"min_adds_to_cart": 20}, "12.5"), 8)
+
+    def test_reaching_or_passing_the_minimum_is_zero(self):
+        self.assertEqual(remaining_adds_to_cart({"min_adds_to_cart": 20}, 20), 0)
+        self.assertEqual(remaining_adds_to_cart({"min_adds_to_cart": 20}, Decimal("25")), 0)
+
+    def test_a_protocol_without_the_minimum_uses_twenty(self):
+        self.assertEqual(remaining_adds_to_cart({}, 5), 15)
+
+    def test_no_adds_means_the_whole_minimum(self):
+        self.assertEqual(remaining_adds_to_cart({"min_adds_to_cart": 30}, None), 30)
 
 
 if __name__ == "__main__":

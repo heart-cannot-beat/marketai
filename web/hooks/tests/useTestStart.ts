@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
+import env from '@/lib/env';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import type { ReconciliationRequired } from '@/lib/domain-client/intent';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
@@ -334,7 +335,12 @@ export function useStartProgress(testId: string): StartProgress {
 
   const complete = useCallback(
     async (latest: TestRound) => {
-      const body = { accepted_findings: accepted.current ?? [] };
+      // A ladder test names the round it completes: a tab left on an earlier
+      // round is refused (`stale_round_revision`) instead of touching the new one.
+      const body = {
+        accepted_findings: accepted.current ?? [],
+        ...(env.testLadderEnabled ? { round_id: latest.id } : {}),
+      };
       setAsking(true);
       try {
         const outcome = await run<TestPackage>(
@@ -435,14 +441,14 @@ export function useStartProgress(testId: string): StartProgress {
     setBusy(true);
     try {
       const outcome = await run<TestDetail>(
-        `cancel:${testId}:${round?.revision}`,
+        `cancel:${testId}:${env.testLadderEnabled ? `${round?.id}:` : ''}${round?.revision}`,
         (action) =>
           gateway.cancelMarketingTest({
             workspaceSlug: slug,
             actionInstanceId: action,
             testId,
             expectedRevision: round?.revision,
-            body: {},
+            body: env.testLadderEnabled ? { round_id: round?.id } : {},
           })
       );
       if (outcome.kind === 'done') {
@@ -453,7 +459,16 @@ export function useStartProgress(testId: string): StartProgress {
     } finally {
       setBusy(false);
     }
-  }, [gateway, mutateRound, round?.revision, run, slug, testId, testQuery]);
+  }, [
+    gateway,
+    mutateRound,
+    round?.id,
+    round?.revision,
+    run,
+    slug,
+    testId,
+    testQuery,
+  ]);
 
   const download = useCallback(async () => {
     if (!round) return;

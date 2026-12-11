@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'next-i18next';
 import classNames from 'classnames';
 import { AdThumbnail } from '@/components/ideas/AdCard';
@@ -20,7 +20,17 @@ const NOTE_LIMIT = 2000;
  * added at any time, and the page says first which groups then draw no
  * conclusion this round.
  */
-export function TestNumbers({ run }: { run: TestInProgress }) {
+export function TestNumbers({
+  run,
+  metric,
+}: {
+  run: TestInProgress;
+  /**
+   * What the round is judged by (test ladder). Absent or `cpa` is today's
+   * orders; adds to cart and click rate write no goal and no orders.
+   */
+  metric?: 'cost_per_add_to_cart' | 'ctr' | 'cpa';
+}) {
   const { t, i18n } = useTranslation('tests');
   const id = useId();
   const progress = run.progress!;
@@ -57,6 +67,7 @@ export function TestNumbers({ run }: { run: TestInProgress }) {
               result: dayLabel(i18n.language, progress.result_date),
             })}
       </p>
+      {metric === 'ctr' && <p className="text-sm">{t('ladder-numbers-ctr')}</p>}
       <ul role="list" className="grid gap-3 lg:grid-cols-2">
         {progress.comparisons.map((comparison) => (
           <li
@@ -79,40 +90,78 @@ export function TestNumbers({ run }: { run: TestInProgress }) {
                 {comparison.label}
               </p>
             </div>
-            <dl className="grid grid-cols-3 gap-2 text-sm">
-              <div>
-                <dt className="text-xs text-gray-600 dark:text-gray-400">
-                  {t('run-numbers-spend')}
-                </dt>
-                <dd className="font-semibold">{money(comparison.spend)}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-gray-600 dark:text-gray-400">
-                  {t('run-numbers-orders')}
-                </dt>
-                <dd className="font-semibold">{comparison.purchases}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-gray-600 dark:text-gray-400">
-                  {t('run-numbers-cost', {
-                    target: money(progress.target_cost),
-                  })}
-                </dt>
-                <dd className="font-semibold">
-                  {comparison.cost_per_purchase
-                    ? money(comparison.cost_per_purchase)
-                    : t('run-numbers-no-orders')}
-                </dd>
-              </div>
-            </dl>
-            <p className="text-sm">
-              {comparison.remaining_purchases > 0
-                ? t('run-numbers-short', {
-                    count: comparison.remaining_purchases,
-                    min: progress.min_purchases,
-                  })
-                : t('run-numbers-enough', { min: progress.min_purchases })}
-            </p>
+            {metric === 'cost_per_add_to_cart' ? (
+              <>
+                <dl className="grid grid-cols-3 gap-2 text-sm">
+                  <Figure label={t('run-numbers-spend')}>
+                    {money(comparison.spend)}
+                  </Figure>
+                  <Figure label={t('ladder-numbers-adds')}>
+                    {comparison.adds_to_cart ?? '0'}
+                  </Figure>
+                  <Figure label={t('ladder-numbers-cost-add')}>
+                    {comparison.cost_per_add_to_cart
+                      ? money(comparison.cost_per_add_to_cart)
+                      : t('ladder-numbers-no-adds')}
+                  </Figure>
+                </dl>
+                {comparison.remaining_adds_to_cart != null && (
+                  <p className="text-sm">
+                    {comparison.remaining_adds_to_cart > 0
+                      ? t('ladder-numbers-short', {
+                          count: comparison.remaining_adds_to_cart,
+                          min: progress.min_adds_to_cart,
+                        })
+                      : t('ladder-numbers-enough', {
+                          min: progress.min_adds_to_cart,
+                        })}
+                  </p>
+                )}
+              </>
+            ) : metric === 'ctr' ? (
+              <dl className="grid grid-cols-3 gap-2 text-sm">
+                <Figure label={t('run-numbers-spend')}>
+                  {money(comparison.spend)}
+                </Figure>
+              </dl>
+            ) : (
+              <>
+                <dl className="grid grid-cols-3 gap-2 text-sm">
+                  <div>
+                    <dt className="text-xs text-gray-600 dark:text-gray-400">
+                      {t('run-numbers-spend')}
+                    </dt>
+                    <dd className="font-semibold">{money(comparison.spend)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-gray-600 dark:text-gray-400">
+                      {t('run-numbers-orders')}
+                    </dt>
+                    <dd className="font-semibold">{comparison.purchases}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-gray-600 dark:text-gray-400">
+                      {t('run-numbers-cost', {
+                        target: money(progress.target_cost),
+                      })}
+                    </dt>
+                    <dd className="font-semibold">
+                      {comparison.cost_per_purchase
+                        ? money(comparison.cost_per_purchase)
+                        : t('run-numbers-no-orders')}
+                    </dd>
+                  </div>
+                </dl>
+                <p className="text-sm">
+                  {comparison.remaining_purchases > 0
+                    ? t('run-numbers-short', {
+                        count: comparison.remaining_purchases,
+                        min: progress.min_purchases,
+                      })
+                    : t('run-numbers-enough', { min: progress.min_purchases })}
+                </p>
+              </>
+            )}
             {comparison.conditions_changed && (
               <p className="text-sm font-semibold text-amber-800 dark:text-amber-200">
                 {t('run-numbers-deviated')}
@@ -123,6 +172,15 @@ export function TestNumbers({ run }: { run: TestInProgress }) {
       </ul>
       <Deviations run={run} headlines={headlines} />
     </section>
+  );
+}
+
+function Figure({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs text-gray-600 dark:text-gray-400">{label}</dt>
+      <dd className="font-semibold">{children}</dd>
+    </div>
   );
 }
 

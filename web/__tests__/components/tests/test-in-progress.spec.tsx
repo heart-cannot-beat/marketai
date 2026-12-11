@@ -40,6 +40,7 @@ jest.mock('@/components/workspace/WorkspaceProvider', () => ({
   }),
 }));
 const mockGateway = {
+  getMarketingLadder: jest.fn(),
   getMarketingTest: jest.fn(),
   getMarketingRound: jest.fn(),
   getMarketingTestProgress: jest.fn(),
@@ -583,6 +584,57 @@ describe('TestInProgress: the report comes back (#257)', () => {
     ).toBeInTheDocument();
   });
 
+  it('says what is missing when the adds-to-cart column is, even on a step-2 round', async () => {
+    mockGateway.previewMarketingTestReport.mockResolvedValue(
+      ok(
+        report({
+          issues: [
+            { row: 1, field: 'adds_to_cart', code: 'required_column_missing' },
+          ],
+        } as never),
+        201
+      )
+    );
+    renderScreen();
+    await upload();
+    const hint = await screen.findByTestId('report-adds-hint');
+    expect(hint).toHaveTextContent('Adds to cart');
+    expect(hint).toHaveTextContent('judged by adds to cart');
+  });
+
+  it('keeps one line per problem for a step-2 round, and today’s settings sentence', async () => {
+    const mismatch = (row: number) => ({
+      row,
+      field: 'attribution_window',
+      code: 'row_attribution_mismatch',
+      params: { expected: '1-day click', found: '7-day click or 1-day view' },
+    });
+    mockGateway.previewMarketingTestReport.mockResolvedValue(
+      ok(
+        report({
+          issues: [
+            mismatch(1),
+            mismatch(1),
+            mismatch(2),
+            {
+              row: 0,
+              field: 'currency',
+              code: 'report_currency_mismatch',
+              params: { expected: 'USD', found: 'EUR' },
+            },
+          ],
+        } as never),
+        201
+      )
+    );
+    renderScreen();
+    await upload();
+    const preview = await screen.findByTestId('report-preview');
+    expect(within(preview).getAllByRole('listitem')).toHaveLength(4);
+    expect(preview).toHaveTextContent('orders counted as');
+    expect(screen.queryByTestId('report-adds-hint')).toBeNull();
+  });
+
   it('reading the ad names failed: asks again without uploading again', async () => {
     mockGateway.previewMarketingTestReport.mockResolvedValue(ok(report(), 201));
     mockGateway.suggestMarketingTestBindings
@@ -915,5 +967,19 @@ describe('TestInProgress: before the package (#257)', () => {
       '/w/acme/p/prod_home/take-to-test'
     );
     expect(mockGateway.getMarketingTestProgress).not.toHaveBeenCalled();
+  });
+});
+
+describe('TestInProgress with the test ladder switch off', () => {
+  it('never asks for the ladder, and asks for the numbers as it always did', async () => {
+    renderScreen();
+    await screen.findByTestId('test-in-progress');
+    expect(mockGateway.getMarketingLadder).not.toHaveBeenCalled();
+    expect(mockGateway.getMarketingTestProgress).toHaveBeenCalledWith({
+      workspaceSlug: 'acme',
+      testId: 'mp_test',
+      roundId: 'mr_1',
+    });
+    expect(screen.queryByTestId('ladder-run')).toBeNull();
   });
 });

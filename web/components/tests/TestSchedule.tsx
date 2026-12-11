@@ -19,7 +19,14 @@ const REASON_LIMIT = 500;
  * and the result follows once the attribution window after that day has
  * passed. Each change is added to the record; the planned days stay.
  */
-export function TestSchedule({ run }: { run: TestInProgress }) {
+export function TestSchedule({
+  run,
+  metric,
+}: {
+  run: TestInProgress;
+  /** A ladder round's metric: adds-to-cart and click-rate rounds word the end warning without orders. */
+  metric?: 'cost_per_add_to_cart' | 'ctr' | 'cpa';
+}) {
   const { t, i18n } = useTranslation('tests');
   const id = useId();
   const schedule = run.schedule!;
@@ -162,7 +169,14 @@ export function TestSchedule({ run }: { run: TestInProgress }) {
               className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
               role="alert"
             >
-              {t('run-schedule-end-warning', { day: day(date) })}
+              {t(
+                metric === 'cost_per_add_to_cart'
+                  ? 'run-schedule-end-warning-adds'
+                  : metric === 'ctr'
+                    ? 'run-schedule-end-warning-ctr'
+                    : 'run-schedule-end-warning',
+                { day: day(date) }
+              )}
             </p>
           )}
           <div className="flex flex-wrap gap-3">

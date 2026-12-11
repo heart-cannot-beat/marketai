@@ -318,7 +318,8 @@ def get_progress(test_id: str, round_id: str, response: Response, include_adds_t
                  ctx: TenantContext = Depends(request_tenant_context)):
     """Each compared group's spend, orders, cost per order and missing orders so far -- not a conclusion --, the
     recorded deviations and the ads the ideas changed since the test started. Reading it evaluates nothing.
-    ``include_adds_to_cart=true`` adds each group's adds to cart and cost per add to cart (#316)."""
+    ``include_adds_to_cart=true`` adds each group's adds to cart and cost per add to cart (#316), and on a round judged by that cost each group's adds still needed
+    (``remaining_adds_to_cart``) and the protocol's minimum (``min_adds_to_cart``)."""
     with tenant_session(ctx) as session:
         test, row = _test_round(session, ctx, test_id, round_id)
         set_etag(response, row.revision)

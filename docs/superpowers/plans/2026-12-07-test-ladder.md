@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-07-test-ladder-design.md`](../specs/2026-12-07-test-ladder-design.md)（上位设计：[新开头设计](../specs/2026-11-16-ads-first-opening-design.md)、[第 2 步设计](../specs/2026-11-21-ads-first-step-2-take-to-test-design.md)、ADR 0018、ADR 0019）
 
-**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L7、F1 和 F2 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
+**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L7、F1、F2 和 F3 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
 
 ## Global Constraints
 
@@ -3491,3 +3491,258 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
 - [ ] **Step 5：提交。**
 
 手机宽度和 F1 一样证明：Jest 断言窄屏的样式类，另由主持人在本地 Compose 栈（两个开关都打开）用 375 px 走一遍开始页，截图只留在本地。
+
+## F3：前端：测试页的梯子
+
+开关 `NEXT_PUBLIC_MARKETAI_TEST_LADDER` 打开时，梯子测试的测试页（`/w/{slug}/p/{productId}/tests/{testId}`）多出：顶部的进度条（比主张 → 比讲法 → 比元素，现在在第几轮、钱和轮数还剩多少），醒目的归因提示，进行中的加购数字，每一轮出结果时的一句话、每组一张卡和下一步，前几轮的结果，“先到这里”，结束后的“按订单达标的组合”或“按加购领先的组合”（设计 §5.4、§5.5、§5.8、§5.10、§5.11）。广告想法页的主张卡片标出它在哪一轮、是什么结果。开始下一轮（报价、出图、开轮、提高上限）是 F4。开关关掉时，测试页和广告想法页和今天一字不差；开关打开时，第 2 步按“留下”建的测试也一字不差。
+
+后端已有（L4、L5）：`get_marketing_ladder`、`list_marketing_claim_results`、`end_marketing_ladder`，网关方法和生成的类型都在；`complete_marketing_test_start`、`cancel_marketing_test` 已接受可选的 `round_id`；`get_marketing_test_progress` 已有 `include_adds_to_cart`，网关已有 `includeAddsToCart`。这一块只在后端补一小处（第 1 条），要重新生成合同和类型。
+
+**这一块定下的：**
+1. **后端补“还差几次加购”。** `get_marketing_test_progress` 带 `include_adds_to_cart=true` 时，每个比较对象多返回 `remaining_adds_to_cart: int | None`，顶层多返回 `min_adds_to_cart: int | None`；只在按加购判的一轮有数，其余轮次是 `None`。不带这个参数时，返回的键和今天一样。
+   - 算法和 `ladder.outcomes` 里的一样：`max(0, ceil(min_adds_to_cart(protocol) − adds))`。抽成 `ad_test_schedule.remaining_adds_to_cart(protocol: dict, adds) -> int`，放在 `remaining_purchases` 旁边，`ladder.outcomes` 和 `ad_test_progress.progress` 都用它。
+   - 路由用了 `response_model_exclude_unset`：两个新字段在带参数时必须由 `progress()` 显式写上（哪怕是 `None`），不带参数时不写。
+   - 接口数不变；重新生成 `contracts/openapi/marketai-domain-v1.json`（`python scripts/generate_openapi.py`）和 `web/lib/domain-client/generated/`（`scripts/generate_all.sh`，它最后跑 `git diff --exit-code`，第一次改了文件时会以 1 退出，再跑一次是 0）。
+2. **认出梯子测试。** 新 hook `useLadder(testId)`（`web/hooks/tests/useLadder.ts`），只在开关打开时请求，SWR 键 `['marketing-ladder', ws, testId]`：
+   - 回应 → `ladder`；404 `marketing_ladder_not_found` → `notLadder: true`，页面用今天的样子，不算读取出错；别的出错 → `failed`，页面照今天“没读到”的样子给“再试一次”，不退回今天的样子。
+   - 开关打开时，测试页要等梯子读完才决定画面（`loading` 里算上它），不先闪一下今天的样子。
+   - 不看 `test.comparison`（它只有 `claims | expressions | single`，分不出梯子）。
+   - 同一个 hook 给出 `end(note)`：调用 `endMarketingLadder`，`expectedRevision` 是 `ladder.revision`（测试的修订号，不是一轮的修订号），幂等编号按 `ladder-end:${testId}:${ladder.revision}` 用 `useRunner` 保留到有回答为止。成功后重读梯子、测试、这一轮、进行中数字、结果和产品的测试列表。
+3. **一轮的修订号跟着这一轮。** `useTestInProgress` 的 `revision` 现在是看到过的最大值；梯子的下一轮从修订号 1 开始，页面只按 `testId` 挂载。改成按 `roundId` 记：`roundId` 变了就清零重来。第 2 步的测试只有一轮，行为不变。
+4. **进行中的加购数字。** `useTestInProgress` 在开关打开时给 `getMarketingTestProgress` 带 `includeAddsToCart: true`（SWR 键也带上这个值）：不等梯子读完，第 2 步的测试多出的几个字段都是 `None`，页面不读。开关关掉时请求和今天一样。
+5. **梯子测试的页面**，从上到下：
+   1. **标题**：最近一轮的 `ladder-round-<compares>`（“第 N 轮：比主张”）；测试结束（`ladder.ended`）时是“这个测试已经结束”。下面一行这一轮的概要：几组（`ladder-groups-<compares>`，组数取进行中数字的 `comparisons`，没有时取结果的组数）· 按什么判（`ladder-metric-<metric>`）。不显示 `run-summary`（它按订单、按第 1 轮写）。
+   2. **进度条 `LadderProgress`**：三步“比主张 → 比讲法 → 比元素”，最近一轮的 `compares` 是当前一步（`aria-current="step"`），前面的是做过的；再比一轮、换新主张重测、换一种元素再比时当前一步不变。下面一行取 `ladder.cap`：第几轮、已花多少、上限多少、还能开几轮。结束后没有当前一步，下面一行换成“这个测试已经结束”。手机宽度三步不换行、不横向滚动。
+   3. **示例数据**：`execution_mode === "mock"` 时一行提示。
+   4. **归因提示**（最近一轮没关上时）：醒目的提示框写这一轮用哪种归因（`ladder-window-<window>`），在 Meta 里每个广告组都设成它，导出报表也选它；上一轮的归因不同时再加一句“上一轮用的是……，这一轮要改过来”。
+   5. **这一轮的部分**沿用今天：没有广告包时的那张卡、三步、`ChangedAds`、广告包、传报表、目前的数字、天数。改的地方：
+      - 三步的第三步说明在加购轮、点击率轮换成“这一轮结束后，再等 Meta 把结果算到广告上”（不说订单）；订单轮不变。
+      - **目前的数字**（`TestNumbers` 加 `metric` 参数）：加购轮每组写花费、加购、每次加购成本（不写目标）、“还差 N 次加购才能判（至少 M 次）”或“加购次数够判了”，不写 `target_cost`、`min_purchases`、`remaining_purchases`、订单；点击率轮每组只写花费，再加一句“这一轮按链接点击率判，点击和展示在结果里算”；订单轮（比元素）和今天一样。
+      - **传报表**（`ReportUpload` 加 `ladder` 参数）：见第 7 条。
+      - **结果**：梯子测试不用 `TestResult`，用 `LadderRoundResult`（第 6 条）。
+      - 开轮以后被打回的图（最近一轮的 `qc_changed_after_start`）：一个提示，写张数，“这一轮照样用它们；下一轮不会再用”。
+   6. **下一步**（第 6 条）和 **“先到这里”**（第 8 条）。
+   7. **结束后的结论**（`ladder.ended` 时，放在最近一轮的结果上面）：`standing.kind`：
+      - `passed_by_orders`：“按订单达标的组合”，每组一张卡（名字、每单成本、订单数、区间），按每单成本排（服务端已排好）；下面一句“还不是能放量的组合：要在后面一轮换上新图再达标一次才算”。
+      - `leading`：“按加购领先的组合：……，还没用订单确认”（`metric === "ctr"` 时说“按链接点击率领先”）。
+      - `none`：“这个测试没有找到领先的组合”。
+   8. **前几轮**：最近一轮以外的轮次，新的在前，每轮一个折叠的 `<details>`，摘要是那一轮的一句话，展开是每组的卡片；不带下一步和按钮。
+   - 没有广告包时（新的一轮还在检查、做广告包）：进度条、归因提示、那张卡、前几轮照样显示。
+6. **一轮的结果 `LadderRoundResult`**（参数：一轮 `MarketingLadderRound`、币种、是不是最近一轮、按钮的回调）：
+   - **还没有结果**（`result` 为空）：结果日期之前写“第 N 轮的结果 {day} 起可以看”；过了结果日期写“这一轮结束了，结果可以看了”和“看结果”按钮（`run.seeResult()`，免费，沿用 `run-result-see`、`run-result-free`）。
+   - **有结果**：
+     - 一句话按 `result`：`winner` 写赢的组的名字（`outcome === "won"` 的组，多个用顿号 / 逗号连起来）；`no_conclusion` 写“没分出胜负”，再按 `why_not_separated` 写一句为什么；`passed` 写 `goal === "meets_goal"` 的组的名字“按订单达标”；`none_passed` 写“按订单还没达标”。
+     - 范围一句：“结论只关于这几张图、在这一轮的投放条件下”。
+     - 每组一张卡：组名（`label`，方案语言，原样显示）；状态：加购轮、点击率轮写 `outcome`（赢了 / 输了 / 以后再试 / 还看不出来），**订单轮写 `goal`**（沿用 `run-result-status-*`），`outcome === "won"` 时再加“和其他组分开了”；花费；加购轮写加购次数、订单轮写订单数（`run-result-orders`）、点击率轮不写；`estimate`：加购轮“每次加购成本 $X”、订单轮“每单成本 $X”、点击率轮“链接点击率 X%”（比值 × 100，两位小数）；`interval_low`、`interval_high` 都有时“大概在 X–Y 之间”（同样的单位）；`remaining > 0` 时“还差 N 次加购”或“还差 N 单”（`run-result-short`）；`outcome === "not_yet"` 而 `remaining` 是 0 或空时，按 `reason_codes` 写原因（每个代码一句，认不出的写一句通用的），不写“还差 0 次”。
+     - **加购轮、点击率轮的结果里不出现“达标”**（中文“达标”、英文 “goal”“Meets”都不出现）。
+     - 每张图的数字（`ads`）放在组卡片里一个折叠的“每张图的数字（只作参考）”，每行：图的名字（最近一轮从这一轮的条目取广告名字，取不到写“第 N 张”）、花费、加购或订单、`estimate`。
+     - `limitations` 原样列在“这一轮说明不了的”（`ladder-limitations-heading`）下。
+     - `current === false`：结果照样显示，上面一句“上次看结果之后，报表、对应或天数变了。再看一次，才能往下走”和“再看一次结果”按钮（`run-result-see-again`）。
+   - **下一步**（只在最近一轮、梯子没结束时）：读 `ladder.next_steps` 去掉 `end` 剩下的步骤，每步一张说明卡（标题 + 一句话）。`recommended_step` 有值时它排第一、标“建议”；没有推荐而又有步骤时，上面一句“本轮无结论，不推荐哪一个。下面几种都可以”（比元素的一轮没有推荐时不说“无结论”，只列“换一种元素再比一轮”）。`elements` 在最近一轮是比元素时用“换一种元素再比一轮”的说法。**这一块的说明卡没有按钮**：`LadderRoundResult` 收一个可选的 `renderStep(step) => ReactNode`，F4 用它放“开始第 N 轮”。
+7. **传报表的页面**（`ladder` 参数为真时）：
+   - 设置那一句换成梯子的说法：“这一轮按 {币种}、{时区} 时区、“{归因}”归因设置。导出报表时用同样的设置。”（归因用 `ladder-window-*`，不用说“下单”的 `take-attribution-*`）。
+   - 问题列表里有 `field === "adds_to_cart"` 的问题时，在列表上面加一段提示：这一轮按加购判，报表要有加购这一列；在广告管理工具的列设置里加上“加入购物车次数”（英文界面叫 Adds to cart 或 Website adds to cart），再导出一次；店铺没在 Meta 里记录加购的话，这一轮判不了。这段提示不看 `ladder` 参数（第 2 步的轮次不会有这个字段的问题）。
+   - `row_attribution_mismatch` 按 `(expected, found)` 合并成一行，数不同的行号：“{N} 行用的是“{found}”归因，这一轮用的是“{expected}”。用“{expected}”重新导出。”`expected`、`found` 是直接显示的字，不经过翻译键。第 2 步的测试（`ladder` 为假）仍一行一个问题，和今天一样。
+8. **先到这里 `LadderEnd`**：梯子没结束时总在（结果之前、之后都在）。按钮“先到这里”（次要样式）；点了展开确认：一句说明（还开着的这一轮会关上，已经传的报表照样算，结束以后不能再开下一轮）、可不填的备注（最多 1000 字）、“结束这个测试”（危险样式）和“先不结束”。连点、没收到回答再点，用同一个幂等编号。被拒绝：`ladder_ended` 重读并说已经结束了；`stale_marketing_revision` 重读并说页面刚更新过、再看一遍；没收到回答用 `run-no-answer` 的说法，可以再点。
+9. **广告想法页的主张卡片**（开关打开时）：新 hook `useClaimResults(projectId, enabled)`（`web/hooks/ideas/useClaimResults.ts`，键 `['marketing-claim-results', ws, projectId]`）。`ClaimSection` 的标题行在“主张 N”后面加轮次标签：取这个主张 `rounds` 里最新的那个测试（`rounds[0].test_id`）的全部轮次，新的在前，每轮一个标签：“第 N 轮赢了”“第 N 轮输了”“第 N 轮以后再试”“第 N 轮还看不出来”，`outcome` 为空时“第 N 轮进行中”。输了的用中性的样式，不用红色（输的不删，以后可以再测）。读取中、读不到、没有轮次时不显示，不影响页面。
+10. **完成、取消带上 `round_id`。** `useStartProgress`（拿去测试的进度画面）在开关打开时，`completeMarketingTestStart` 和 `cancelMarketingTest` 的 `body` 带上这一轮的 `round_id`，两个幂等编号的字符串都带上轮次编号。开关关掉时请求体和今天一样。停在上一轮的标签页会得到 `stale_round_revision`（文案已有），沿用现在的“被拒绝 → 重读”的处理。
+11. **代码的文案都钉住。** `web/lib/tests/ladder-run.ts` 放 `LADDER_OUTCOMES`、`LADDER_RESULTS`、`LADDER_WHY`、`LADDER_STEPS`、`LADDER_REASONS`，都照 F2 的 `LADDER_COMPARES` 用 `Record<代码, true>` 写成穷举的；`ladder-copy.spec.ts` 加上它们，每个代码两套文案都有、都不像代码。`LADDER_REASONS` 是评估会写进组的 `reason_codes` 的全部代码：`insufficient_adds_to_cart`、`insufficient_purchases`、`insufficient_clicks`、`insufficient_impressions`、`insufficient_spend`、`insufficient_days`、`no_spend`、`missing_ad_day_data`、`missing_metric_value`、`invalid_metric_values`、`unbound_exported_assets`、`delivery_conditions_changed`、`quality_review_changed`、`final_checkpoint_not_mature`、`degenerate_daily_uncertainty`；认不出的写 `ladder-reason-other`。
+12. **不在这一块：** 开始下一轮、报价、出图、新图质检、提高上限（F4）；取消后面几轮时“这会结束测试”的说法（F4，后面几轮由它开出来）；测试记录、总览卡片上梯子测试的说法；产品的结论页（第 3 步）。
+
+**Files:**
+- Create：
+  - `web/lib/tests/ladder-run.ts`；
+  - `web/hooks/tests/useLadder.ts`、`web/hooks/ideas/useClaimResults.ts`；
+  - `web/components/tests/LadderProgress.tsx`、`web/components/tests/LadderRoundResult.tsx`、`web/components/tests/LadderRun.tsx`（梯子测试的页面：标题、进度条、提示、这一轮、下一步、先到这里、结论、前几轮）、`web/components/tests/LadderEnd.tsx`；
+  - 测试：`web/__tests__/lib/tests/ladder-run.spec.ts`、`web/__tests__/hooks/tests/ladder-run.spec.tsx`、`web/__tests__/components/tests/ladder-round-result.spec.tsx`、`web/__tests__/components/tests/ladder-run.spec.tsx`。
+- Modify：
+  - 后端：`app/marketing/ad_test_schedule.py`、`app/marketing/ad_test_progress.py`、`app/marketing/ad_test_progress_contracts.py`、`app/marketing/ladder.py`、`app/marketing/ad_tests_api.py`（文档字符串）；测试 `tests/test_marketing_adds_to_cart.py`；
+  - 重新生成：`contracts/openapi/marketai-domain-v1.json`、`web/lib/domain-client/generated/`；
+  - `web/hooks/tests/useTestInProgress.ts`、`web/hooks/tests/useTestStart.ts`；
+  - `web/components/tests/TestInProgress.tsx`、`TestNumbers.tsx`、`ReportUpload.tsx`；
+  - `web/components/ideas/IdeasPage.tsx`；
+  - `web/locales/{en,zh-CN}/tests.json`、`ideas.json`；
+  - 测试：`web/__tests__/locales/ladder-copy.spec.ts`、`web/__tests__/components/tests/test-in-progress.spec.tsx`（只加，不改现有的断言）、`web/__tests__/components/ideas/ideas-page.spec.tsx`、拿去测试的进度画面的测试。
+- 没有迁移；接口数不变。
+
+**Interfaces:**
+- Consumes：
+  - L4：`gateway.getMarketingLadder({workspaceSlug, testId})`、`gateway.listMarketingClaimResults({workspaceSlug, projectId})`；类型 `MarketingLadder`、`MarketingLadderRound`、`MarketingLadderGroup`、`MarketingLadderAdNumbers`、`MarketingLadderCap`、`MarketingLadderStanding`、`MarketingClaimResults`。
+  - L5：`gateway.endMarketingLadder({workspaceSlug, actionInstanceId, testId, expectedRevision, body: {note}})`，回应 `MarketingLadder`；拒绝 `ladder_ended`、`stale_marketing_revision`。
+  - L2：`gateway.getMarketingTestProgress({..., includeAddsToCart})`、`workflow_contracts.min_adds_to_cart(protocol)`。
+  - F2：`LADDER_COMPARES`、`LADDER_METRICS`、`LADDER_WINDOWS`、`ladder-round-*`、`ladder-groups-*`、`ladder-metric-*`、`ladder-window-*`、`ladder-limitations-heading`；`useRunner`、`moneyLabel`、`dayLabel`。
+  - 第 2 步：`TestInProgress`、`useTestInProgress`（`run.seeResult`、`refresh`）、`TestNumbers`、`ReportUpload`、`ChangedAds`、`TestSchedule`、`useStartProgress`。
+- Produces（F4、Z 用这些名字）：
+  - 后端：`ad_test_schedule.remaining_adds_to_cart(protocol, adds) -> int`；进行中数字的 `remaining_adds_to_cart`、`min_adds_to_cart`。
+  - `useLadder(testId) -> {ladder: MarketingLadder | null, notLadder: boolean, isLoading: boolean, failed: boolean, refresh(): Promise<void>, end(note: string): Promise<TestCommandOutcome>}`。
+  - `LadderRoundResult` 的 `renderStep?: (step: LadderStep) => ReactNode`：F4 在每张下一步的说明卡里放按钮。
+  - `LadderRun`：F4 的 `LadderNextRound` 放在它的下一步一节里。
+  - `ladder-run.ts`：`LADDER_OUTCOMES`、`LADDER_RESULTS`、`LADDER_WHY`、`LADDER_STEPS`、`LADDER_REASONS`、`estimateText(metric, value, currency, lang)`（加购和订单写钱，点击率写百分比）。
+
+**文案**（两套，键一一对应；中文照设计，英文是这里定的）：
+
+| 用途 | 中文 | English |
+| --- | --- | --- |
+| 进度条（读屏名） | 测试的三步 | The test's three stages |
+| 进度条的三步 | 比主张 / 比讲法 / 比元素 | Claims / Ways of telling / Elements |
+| 进度条下面一行 | 第 {{ordinal}} 轮 · 已花 {{spent}}，上限 {{budget}} · 还能开 {{count}} 轮 | Round {{ordinal}} · {{spent}} of {{budget}} spent · {{count}} more rounds allowed（`_one`：1 more round allowed） |
+| 测试结束 | 这个测试已经结束。 | This test has ended. |
+| 示例数据 | 这是示例数据，不是真实投放的结果。 | These are example numbers, not results of real delivery. |
+| 归因提示 | 这一轮用“{{window}}”归因：在 Meta 里每个广告组都设成它，导出报表时也选它。 | This round uses {{window}} attribution. Set it on every ad set in Meta, and choose it when you export the report. |
+| 归因换了 | 上一轮用的是“{{previous}}”，这一轮要改过来。 | The last round used {{previous}}, so change it for this round. |
+| 第三步（加购、点击率轮） | 这一轮结束后，再等 Meta 把结果算到广告上。 | Once the round is over and Meta has credited the results to the ads. |
+| 加购 | 加购 | Adds to cart |
+| 每次加购成本 | 每次加购成本 | Per add to cart |
+| 还没有加购 | 还没有加购 | No adds to cart yet |
+| 还差几次加购（进行中） | 还差 {{count}} 次加购才能判（至少 {{min}} 次）。 | {{count}} more adds to cart needed for a verdict (at least {{min}}).（`_one`） |
+| 加购够了 | 加购次数够判了（至少 {{min}} 次）。 | Enough adds to cart for a verdict (at least {{min}}). |
+| 点击率轮的数字 | 这一轮按链接点击率判，点击和展示在结果里算。 | This round is judged by link click-through rate; clicks and impressions are counted in the result. |
+| 开轮后被打回 | 开轮以后，{{count}} 张图在质检里被打回。这一轮照样用它们；下一轮不会再用。 | {{count}} ads were rejected in review after this round started. This round still uses them; the next round won't.（`_one`） |
+| 结果还没到 | 第 {{ordinal}} 轮的结果 {{day}} 起可以看：最后一天过后，再等 Meta 把结果算到广告上。 | Round {{ordinal}}'s result can be read from {{day}}: after its last day, once Meta has credited the results to the ads. |
+| 可以看了 | 这一轮结束了，结果可以看了。 | The round is over and its result can be read. |
+| 过时 | 上次看结果之后，报表、对应或天数变了。再看一次，才能往下走。 | The reports, matches or days changed since you last looked. See the result again before going on. |
+| 一句话：赢了 | 第 {{ordinal}} 轮：“{{labels}}”赢了 | Round {{ordinal}}: “{{labels}}” won |
+| 一句话：无结论 | 第 {{ordinal}} 轮没分出胜负 | Round {{ordinal}}: no clear winner |
+| 一句话：按订单达标 | 第 {{ordinal}} 轮：“{{labels}}”按订单达标 | Round {{ordinal}}: “{{labels}}” met the goal by orders |
+| 一句话：没达标 | 第 {{ordinal}} 轮：按订单还没达标 | Round {{ordinal}}: nothing met the goal by orders yet |
+| 为什么：`short_of_data` | 有的组数据还没凑够。 | Some groups don't have enough data yet. |
+| 为什么：`unsteady_daily_numbers` | 每天的数字起伏太大，算不出可靠的范围。 | The daily numbers swing too much to give a reliable range. |
+| 为什么：`uneven_spend` | 各组花的钱差得太多，比得不公平。 | The groups spent very different amounts, so the comparison isn't fair. |
+| 为什么：`observational` | 这一轮的钱不是平均分给各组的，只能看个大概。 | The money wasn't split evenly across the groups, so this only shows a rough picture. |
+| 为什么：`overlapping` | 各组的范围重叠，分不出高下。 | The groups' ranges overlap, so none is clearly better. |
+| 范围 | 结论只关于这几张图、在这一轮的投放条件下。 | This is about these ads only, under this round's delivery conditions. |
+| 每组的状态 | 赢了 / 输了 / 以后再试 / 还看不出来 | Won / Lost / Try again later / Can't tell yet |
+| 订单轮分开了 | 和其他组分开了 | Clearly apart from the other groups |
+| 每次加购成本 X | 每次加购成本 {{cost}} | {{cost}} per add to cart |
+| 每单成本 X | 每单成本 {{cost}} | {{cost}} per order |
+| 链接点击率 X | 链接点击率 {{rate}} | Link click-through rate {{rate}} |
+| 区间 | 大概在 {{low}}–{{high}} 之间 | About {{low}}–{{high}} |
+| 几次加购 | {{count}} 次加购 | {{count}} adds to cart（`_one`） |
+| 还差几次加购（结果） | 还差 {{count}} 次加购 | {{count}} adds to cart short（`_one`） |
+| 原因（每个 `reason_codes` 代码一句） | 例：`insufficient_spend` 花费还没到最低要求。 | e.g. `insufficient_spend` Spend is still below the minimum. |
+| 原因：认不出的 | 数据还不够判。 | Not enough data for a verdict yet. |
+| 每张图 | 每张图的数字（只作参考） | Each ad's numbers (for reference only) |
+| 第 N 张 | 第 {{number}} 张 | Ad {{number}} |
+| 下一步 | 下一步 | What next |
+| 无结论时 | 本轮无结论，不推荐哪一个。下面几种都可以： | No conclusion this round, so nothing is recommended. Any of these can follow: |
+| 建议 | 建议 | Suggested |
+| 步骤：比讲法 | 比讲法 · 固定赢的主张，比它的几种讲法，每种 2 张图。 | Compare ways of telling · Keep the winning claim and compare ways of telling it, 2 ads each. |
+| 步骤：比元素 | 比元素 · 固定赢的讲法，只换场景、人物或标题里的一种，按订单判。 | Compare elements · Keep the winning way of telling and change only the scene, the person or the headline, judged by orders. |
+| 步骤：换一种元素再比 | 换一种元素再比一轮 · 同样按订单判。 | Compare another element · Judged by orders again. |
+| 步骤：前两名再比一轮 | 前两名再比一轮 · 成绩最好的两组再比一次，钱集中在两组上。 | Rerun the top two · The two best groups compete again, with the money on just those two. |
+| 步骤：换新主张重测 | 换新主张重测 · 先在广告想法里加主张、质检，再和成绩最好的两个比一轮。 | Test new claims · Add and review new claims on the ad ideas page, then compare them with the two best. |
+| 先到这里 | 先到这里 | Stop here |
+| 先到这里的说明 | 结束这个测试：还开着的这一轮会关上，已经传的报表照样算。结束以后不能再开下一轮。 | This ends the test: the round that's still open is closed, and the reports already sent still count. No further round can start afterwards. |
+| 备注 | 想记下什么（可不填） | Anything to note (optional) |
+| 确认 / 取消 | 结束这个测试 / 先不结束 | End this test / Keep going |
+| 已经结束了 | 这个测试已经结束了。 | This test had already ended. |
+| 页面刚更新过 | 这个测试刚有变化，请再看一遍。 | This test just changed. Take another look. |
+| 前几轮 | 前几轮 | Earlier rounds |
+| 结论：按订单达标 | 按订单达标的组合 | Combinations that met the goal by orders |
+| 结论：还不能放量 | 还不是能放量的组合：要在后面一轮换上新图再达标一次才算。 | Not ready to scale yet: it has to meet the goal again, with new ads, in a later round. |
+| 结论：按加购领先 | 按加购领先的组合：{{labels}}，还没用订单确认。 | Leading by adds to cart: {{labels}}, not yet confirmed by orders. |
+| 结论：按点击率领先 | 按链接点击率领先的组合：{{labels}}，还没用订单确认。 | Leading by link click-through rate: {{labels}}, not yet confirmed by orders. |
+| 结论：没有 | 这个测试没有找到领先的组合。 | This test found no leading combination. |
+| 传报表的设置 | 这一轮按 {{currency}}、{{timezone}} 时区、“{{window}}”归因设置。导出报表时用同样的设置。 | This round is set up for {{currency}}, the {{timezone}} time zone and {{window}} attribution. Export the report with the same settings. |
+| 加购列的提示 | 这一轮按加购判，报表里要有加购这一列。在广告管理工具的列设置里加上“加入购物车次数”（英文界面叫 Adds to cart 或 Website adds to cart），再导出一次。店铺没在 Meta 里记录加购的话，这一轮判不了。 | This round is judged by adds to cart, so the report needs an adds-to-cart column. In Ads Manager's column settings, add Adds to cart (or Website adds to cart), then export again. If your store doesn't record adds to cart in Meta, this round can't be judged. |
+| 合并的归因问题 | {{count}} 行用的是“{{found}}”归因，这一轮用的是“{{expected}}”。用“{{expected}}”重新导出。 | {{count}} rows use the “{{found}}” attribution, but this round uses “{{expected}}”. Export again with “{{expected}}”.（`_one`：1 row uses …） |
+| 主张卡片的标签 | 第 {{ordinal}} 轮赢了 / 输了 / 以后再试 / 还看不出来 / 进行中 | Round {{ordinal}} · won / lost / try again later / can't tell yet / in progress |
+
+中文只用基本键；带 `{{count}}` 的中文句子在 1 时也要读得通。`{{labels}}` 是组名用列表分隔符（`list-comma`）连起来的。原因的每一句由实现者照代码的意思写，两套都写，文案测试钉住每个代码都有。
+
+**Review Focus（这一块）：**
+1. 一个标签页停在第 1 轮，第 2 轮已经开了：页面换到第 2 轮时修订号清零重来，看结果、传报表用的是第 2 轮的修订号；拿去测试的进度画面完成或取消时带着 `round_id`，停在旧一轮的得到 `stale_round_revision` 并重读，不会动到别的轮次。
+2. 加购轮本轮无结论：没有“建议”，不出现“达标”，有一句为什么；还看不出来而 `remaining` 是 0 的组写原因，不写“还差 0 次”。
+3. 评估过时（`current` 为假），或过了结果日期还没有评估：有“看结果 / 再看一次结果”，不是只剩“先到这里”；过时的时候下一步不列出可开的轮次（服务端此时只给 `end`）。
+4. 开关打开，打开第 2 步按“留下”建的测试（梯子读出 404 `marketing_ladder_not_found`）：页面和今天一样，没有错误提示；梯子读取因别的原因失败：给“再试一次”，不退回今天的样子。
+5. “先到这里”：要确认才结束；连点或没收到回答再点只结束一次（同一个幂等编号）；`ladder_ended`、`stale_marketing_revision` 都重读并说清楚。
+
+### Task F3.1：后端：进行中数字的“还差几次加购”
+
+**Files:** 改 `app/marketing/ad_test_schedule.py`、`app/marketing/ad_test_progress.py`、`app/marketing/ad_test_progress_contracts.py`、`app/marketing/ladder.py`、`app/marketing/ad_tests_api.py`；测试 `tests/test_marketing_adds_to_cart.py`；重新生成 `contracts/openapi/marketai-domain-v1.json`、`web/lib/domain-client/generated/`。
+
+- [ ] **Step 1：写会失败的测试**（`AddsToCartProgressTests`）：
+  - 带参数的加购轮：每组 `remaining_adds_to_cart == max(0, 20 − 这一组的加购)`，顶层 `min_adds_to_cart == 20`；加购凑够的组是 0。
+  - 冻结协议里 `min_adds_to_cart` 是别的数（例如 30）时，按冻结的数算。
+  - 订单轮带参数：两个新字段都是 `None`（现有的 `test_an_order_round_shows_no_adds_even_with_the_flag` 把它们和另外两个一起去掉后再比）。
+  - 不带参数：键的集合仍是 `PROGRESS_KEYS`、`COMPARISON_KEYS`（现有断言不改）。
+  - `remaining_adds_to_cart(protocol, adds)` 的单元测试：小数向上取整、超过时是 0、协议没有这一项时按 20。
+- [ ] **Step 2：跑这几个测试，看它们失败。** `.venv/bin/python -m pytest tests/test_marketing_adds_to_cart.py -q`
+- [ ] **Step 3：实现。** 照“这一块定下的”第 1 条；`ladder.outcomes` 改用共用函数，结果不变。两个新字段的文档字符串照 `adds_to_cart` 写（只在 `include_adds_to_cart=true` 时出现，只有加购轮有数），路由的说明里也提一句。
+- [ ] **Step 4：重新生成并跑测试。** `python scripts/generate_openapi.py`、`scripts/generate_all.sh`（第二次退出码 0），再跑 `tests/test_marketing_adds_to_cart.py tests/test_marketing_test_progress.py tests/test_marketing_ladder.py tests/test_marketing_ladder_read.py` 和 `python scripts/generate_openapi.py --check`。
+- [ ] **Step 5：提交。**
+
+### Task F3.2：梯子测试页的数据
+
+**Files:** 建 `web/lib/tests/ladder-run.ts`、`web/hooks/tests/useLadder.ts`、`web/hooks/ideas/useClaimResults.ts`；改 `web/hooks/tests/useTestInProgress.ts`、`web/hooks/tests/useTestStart.ts`；测试 `web/__tests__/lib/tests/ladder-run.spec.ts`、`web/__tests__/hooks/tests/ladder-run.spec.tsx`，以及拿去测试的进度画面的现有 hook 测试所在的文件（加用例）。
+
+- [ ] **Step 1：写会失败的测试。**
+  - `ladder-run.spec.ts`：`estimateText('cost_per_add_to_cart', '6.250000000000', 'USD', 'en')` 是 `$6.25`；`'cpa'` 同样写钱；`'ctr'` 的 `'0.012345000000'` 是 `1.23%`；`null` 是空。五个代码表各自的键和生成的类型（`LadderOutcome`、`MarketingLadderRound['result']`、`['why_not_separated']`、`LadderStep`）一一对应（`satisfies Record<…, true>`）。
+  - `useLadder`：开关关掉时不请求；回应 → `ladder`；404 `marketing_ladder_not_found` → `notLadder`、不算 `failed`；500 → `failed`；`end('')` 调用 `endMarketingLadder`，`expectedRevision` 是 `ladder.revision`，`body` 是 `{note: ''}`；没收到回答再调，`actionInstanceId` 相同；成功后重读梯子。
+  - `useTestInProgress`：开关打开时进行中数字的请求带 `includeAddsToCart: true`，关掉时不带（和今天一样）；`roundId` 变了以后，命令的 `expectedRevision` 是新一轮的修订号（例如第 1 轮看到过 5，第 2 轮是 1，发出去的是 1）。
+  - `useClaimResults`：参数为假时不请求；有数据时返回 `claims`；出错时返回空，不抛。
+  - `useStartProgress`：开关打开时完成、取消的 `body` 带 `round_id`；关掉时请求体和今天一样（现有测试不改也要过）。
+- [ ] **Step 2：跑这几个测试，看它们失败。**
+- [ ] **Step 3：实现。** 照“这一块定下的”第 2、3、4、9、10、11 条。
+- [ ] **Step 4：跑测试。** `npx jest __tests__/lib/tests __tests__/hooks`，再 `npx tsc --noEmit -p .`。
+- [ ] **Step 5：提交。**
+
+### Task F3.3：进度条和一轮的结果
+
+**Files:** 建 `web/components/tests/LadderProgress.tsx`、`web/components/tests/LadderRoundResult.tsx`；改两套 `tests.json`、`web/__tests__/locales/ladder-copy.spec.ts`；测试 `web/__tests__/components/tests/ladder-round-result.spec.tsx`。
+
+- [ ] **Step 1：写会失败的测试**（夹具用 Acme Charge 的组名，`MarketingLadderRound` 照生成的类型写全）：
+  - `LadderProgress`：最近一轮比主张时“比主张”是 `aria-current="step"`；比讲法时比主张标为做过；下面一行有第几轮、已花、上限、还能开几轮（取 `cap`）；`ended` 时没有当前一步、写“已经结束”。
+  - `LadderRoundResult`，加购轮：
+    - `winner`：一句话有赢的组名；赢的组“赢了”、另一组“输了”或“以后再试”；有每次加购成本、区间、加购次数；整个结果里没有“goal”“Meets”（中文渲染时没有“达标”）。
+    - `no_conclusion` + `uneven_spend`：一句话“没分出胜负”和“花的钱差得太多”那一句。
+    - `not_yet` 且 `remaining` 为 3：“还差 3 次加购”；`not_yet` 且 `remaining` 为 0、`reason_codes: ['insufficient_spend']`：写花费的原因，不出现“0”次。
+    - `limitations` 原样列出；范围一句在。
+  - 点击率轮：`estimate` 写成百分比；没有加购和订单的数字；没有“还差”。
+  - 订单轮：状态是“达标 / 没达标 / 还看不出来”；`outcome: 'won'` 的组多一句“和其他组分开了”；一句话 `passed` / `none_passed`。
+  - 还没有结果：结果日期之前一句日期、没有按钮；过了结果日期“看结果”按钮，点了调用回调。`current: false`：结果照样显示，加“再看一次结果”。
+  - 下一步：`recommended_step: 'expressions'` 时它排第一、标“建议”，没有“本轮无结论”；`next_steps: ['rerun_top_two', 'new_claims', 'end']` 且没有推荐：有“本轮无结论，不推荐哪一个”，两张说明卡，都没有“建议”；比元素的一轮 `['elements', 'end']`：“换一种元素再比一轮”，没有“无结论”的话；传了 `renderStep` 时每张卡里有它给的内容；不是最近一轮时没有下一步。
+  - 每张图的数字在折叠里，只作参考。
+  - 文案测试：五个代码表的每个代码两套都有。
+- [ ] **Step 2：跑测试，看它失败。**
+- [ ] **Step 3：实现。** 照“这一块定下的”第 5.2 和第 6 条，文案照上表。手机宽度：组卡片一列，数字不横向溢出，按钮至少 `min-h-11`。
+- [ ] **Step 4：跑测试。** `npx jest __tests__/components/tests __tests__/locales`，再 `npx tsc --noEmit -p .`。
+- [ ] **Step 5：提交。**
+
+### Task F3.4：梯子测试的页面
+
+**Files:** 建 `web/components/tests/LadderRun.tsx`、`web/components/tests/LadderEnd.tsx`；改 `web/components/tests/TestInProgress.tsx`、`TestNumbers.tsx`、两套 `tests.json`；测试 `web/__tests__/components/tests/ladder-run.spec.tsx`，`test-in-progress.spec.tsx` 只加用例。
+
+- [ ] **Step 1：写会失败的测试**（开关在 `beforeEach` 打开、`afterEach` 关上；网关模拟今天那几个，加 `getMarketingLadder`、`endMarketingLadder`）：
+  - 梯子测试、第 1 轮在跑（加购轮）：有进度条、归因提示（“点击后 1 天”）、这一轮的概要；目前的数字写加购、每次加购成本、“还差 N 次加购才能判（至少 20 次）”，不出现目标、订单、`min_purchases` 的句子；进行中数字的请求带 `includeAddsToCart: true`。
+  - 第 2 轮在跑、第 1 轮有结果：前几轮里有第 1 轮的一句话，展开有组卡片；归因提示和上一轮相同时没有“改过来”那一句；第 3 轮（比元素）时有“上一轮用的是……”。
+  - 点击率轮：目前的数字只有花费和那一句说明。
+  - 订单轮（比元素）：目前的数字和今天一样（目标、订单、还差几单）。
+  - 第 1 轮有结果（赢了）：一句话、组卡片、下一步“比讲法”标“建议”；没有 `TestResult` 的“这个结果只关于这几张图”以外的旧句子（`run-result-not-yet` 等不出现）。
+  - 过了结果日期没有评估：“看结果”调用 `evaluateMarketingRound`，带这一轮的修订号。
+  - 先到这里：点了先出确认，没确认不请求；确认后调用 `endMarketingLadder`（`expectedRevision` 是梯子的修订号、带备注）；连点只发一次；`ladder_ended` 时重读并说已经结束；成功后显示结束后的结论（`standing` 的三种各一个用例）。
+  - 开轮以后被打回：提示写张数。
+  - `execution_mode: 'mock'`：有示例数据的提示。
+  - 新的一轮还没有广告包：那张卡在，进度条和前几轮也在。
+  - 第 2 步的测试（梯子 404）：页面和开关关掉时一样，没有进度条，没有错误。梯子读取 500：“再试一次”。
+  - 开关关掉：`test-in-progress.spec.tsx` 现有用例不改也要过，`getMarketingLadder` 一次也没调。
+- [ ] **Step 2：跑测试，看它失败。**
+- [ ] **Step 3：实现。** 照“这一块定下的”第 5、8 条。`TestInProgress` 在开关打开、读到梯子时放 `LadderRun`，其余照旧；这一轮的各部分从 `Running` 里拆出来给两边共用，第 2 步的输出一字不差。手机宽度：所有新块一列，不横向滚动，按钮至少 `min-h-11`。
+- [ ] **Step 4：跑测试。** `npx jest __tests__/components/tests __tests__/hooks/tests __tests__/locales`，再 `npx tsc --noEmit -p .`。
+- [ ] **Step 5：提交。**
+
+### Task F3.5：传报表的提示、主张卡片的轮次，完整检查
+
+**Files:** 改 `web/components/tests/ReportUpload.tsx`、`web/components/tests/LadderRun.tsx`（传 `ladder`）、`web/components/ideas/IdeasPage.tsx`、两套 `tests.json`、`ideas.json`；测试 `test-in-progress.spec.tsx`（加用例）、`ladder-run.spec.tsx`、`ideas-page.spec.tsx`。
+
+- [ ] **Step 1：写会失败的测试。**
+  - 梯子的加购轮传报表：设置那一句是梯子的说法（“点击后 1 天”归因，不说“下单”）；预检返回 `{row: 1, field: 'adds_to_cart', code: 'required_column_missing'}` 时有加购列的提示，写“加入购物车次数”。
+  - 预检返回三行 `row_attribution_mismatch`（其中一行报了两次），`expected: '1-day click'`、`found: '7-day click or 1-day view'`：合并成一行，“2 行”（不同的行号数），两个值原样出现。
+  - 第 2 步的测试（开关关掉，或梯子 404）：同样的问题仍一行一个，设置那一句和今天一样。
+  - 广告想法页（开关打开）：`listMarketingClaimResults` 给第 1 个主张 `[{ordinal: 2, outcome: 'won'}, {ordinal: 1, outcome: 'retry_later'}]`（同一个测试）、第 2 个主张一个更早的测试的轮次：第 1 个主张有“第 2 轮赢了”“第 1 轮以后再试”；`outcome: null` 是“进行中”；读不到时没有标签、页面照常；开关关掉时不请求（现有测试不改也要过）。
+- [ ] **Step 2：跑测试，看它失败。**
+- [ ] **Step 3：实现。** 照“这一块定下的”第 7、9 条。
+- [ ] **Step 4：完整检查。** `make web-verify`（退出码 0）。
+- [ ] **Step 5：提交。**
+
+手机宽度和 F1、F2 一样证明：Jest 断言窄屏的样式类，另由主持人在本地 Compose 栈（两个开关都打开，Controlled Mock）用 375 px 走一遍梯子测试的测试页（进行中、传报表的提示、先到这里；能把这一轮挪到过去时也看结果和下一步），截图只留在本地。

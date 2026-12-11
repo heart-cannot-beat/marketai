@@ -46,6 +46,7 @@ const mockGateway = {
   getGenerationCapabilities: jest.fn(),
   getMarketingIdeasChecksQuote: jest.fn(),
   listMarketingIdeasQc: jest.fn(),
+  listMarketingClaimResults: jest.fn(),
   recordMarketingAdQc: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
@@ -1421,5 +1422,87 @@ describe('IdeasPage: switch off', () => {
     expect(screen.queryByRole('button', { name: 'Pass' })).toBeNull();
     expect(mockGateway.listMarketingIdeasQc).not.toHaveBeenCalled();
     expect(mockGateway.recordMarketingAdQc).not.toHaveBeenCalled();
+  });
+});
+
+describe('IdeasPage: the rounds each claim reached (test ladder)', () => {
+  const round = (
+    test_id: string,
+    ordinal: number,
+    outcome: 'won' | 'lost' | 'retry_later' | 'not_yet' | null
+  ) => ({ test_id, round_id: `${test_id}_r${ordinal}`, ordinal, outcome });
+
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+    mockGateway.listMarketingIdeasQc.mockImplementation(
+      () => new Promise(() => {})
+    );
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  it('labels a claim with the rounds of the newest test that had it, newest first', async () => {
+    mockGateway.listMarketingClaimResults.mockResolvedValue(
+      ok({
+        project_id: 'mp_secret',
+        claims: [
+          {
+            angle_id: 'a1',
+            rounds: [
+              round('t_new', 2, 'won'),
+              round('t_new', 1, 'retry_later'),
+              round('t_old', 1, 'lost'),
+            ],
+          },
+          { angle_id: 'a2', rounds: [round('t_old', 1, 'lost')] },
+          { angle_id: 'a3', rounds: [round('t_new', 1, null)] },
+        ],
+      })
+    );
+    await renderPage();
+    const first = await within(claim(1)).findByText('Round 2 · won');
+    const pills = within(claim(1)).getAllByTestId('ideas-claim-round');
+    expect(pills.map((p) => p.textContent)).toEqual([
+      'Round 2 · won',
+      'Round 1 · try again later',
+    ]);
+    expect(first).toBeInTheDocument();
+    expect(within(claim(2)).getByText('Round 1 · lost')).toBeInTheDocument();
+    expect(within(claim(2)).getByText('Round 1 · lost').className).not.toMatch(
+      /red/
+    );
+    expect(
+      within(claim(3)).getByText('Round 1 · in progress')
+    ).toBeInTheDocument();
+  });
+
+  it('says "can\'t tell yet" for a round with no clear answer', async () => {
+    mockGateway.listMarketingClaimResults.mockResolvedValue(
+      ok({
+        project_id: 'mp_secret',
+        claims: [{ angle_id: 'a1', rounds: [round('t', 1, 'not_yet')] }],
+      })
+    );
+    await renderPage();
+    expect(
+      await within(claim(1)).findByText("Round 1 · can't tell yet")
+    ).toBeInTheDocument();
+  });
+
+  it('shows no label, and the page works, when the results cannot be read', async () => {
+    mockGateway.listMarketingClaimResults.mockRejectedValue(new Error('x'));
+    await renderPage();
+    await waitFor(() =>
+      expect(mockGateway.listMarketingClaimResults).toHaveBeenCalled()
+    );
+    expect(screen.queryByTestId('ideas-claim-round')).toBeNull();
+    expect(claim(1)).toBeInTheDocument();
+  });
+
+  it('asks for nothing while the switch is off', async () => {
+    env.testLadderEnabled = false;
+    await renderPage();
+    expect(mockGateway.listMarketingClaimResults).not.toHaveBeenCalled();
   });
 });

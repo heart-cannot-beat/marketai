@@ -1,10 +1,15 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'next-i18next';
+import classNames from 'classnames';
 import env from '@/lib/env';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { useWorkspaceProducts } from '@/hooks/products/useWorkspaceProducts';
 import { KeepFailed, useIdeasProject } from '@/hooks/ideas/useIdeasProject';
+import {
+  useClaimResults,
+  type MarketingClaimResult,
+} from '@/hooks/ideas/useClaimResults';
 import { useIdeasQc } from '@/hooks/ideas/useIdeasQc';
 import { KEEP_PROBLEM_COPY, qcProblemCopy } from '@/lib/ideas/qc-problem';
 import { useFirstBatch } from '@/hooks/ideas/useFirstBatch';
@@ -127,6 +132,7 @@ function IdeasProject({
   const ladder = env.testLadderEnabled;
   const [keepProblem, setKeepProblem] = useState<string | null>(null);
   const qc = useIdeasQc(projectId, detail, ladder);
+  const { claims: claimResults } = useClaimResults(projectId, ladder);
   const [qcProblem, setQcProblem] = useState<string | null>(null);
   // The page's one problem line: the quality check's while the ladder is on.
   const setPageProblem = ladder ? setQcProblem : setKeepProblem;
@@ -592,6 +598,9 @@ function IdeasProject({
                 key={group.key}
                 group={group}
                 card={card}
+                rounds={latestTestRounds(
+                  claimResults.find((c) => c.angle_id === group.key)?.rounds
+                )}
                 more={
                   angle && (
                     <>
@@ -759,26 +768,52 @@ const SECTION =
   'space-y-4 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900 sm:p-5';
 const AD_GRID = 'grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4';
 
+/** The rounds of the newest test that had the claim, newest first (the server's order). */
+function latestTestRounds(rounds: MarketingClaimResult['rounds'] = []) {
+  return rounds.filter((r) => r.test_id === rounds[0].test_id);
+}
+
 function ClaimSection({
   group,
   card,
   more,
+  rounds = [],
 }: {
   group: ClaimGroup;
   card: (slot: IdeaSlot) => JSX.Element;
   more?: ReactNode;
+  /** The ladder rounds this claim reached (test ladder, switch on). */
+  rounds?: MarketingClaimResult['rounds'];
 }) {
   const { t } = useTranslation('ideas');
   const id = useId();
   return (
     <section aria-labelledby={`${id}-n ${id}-t`} className={SECTION}>
       <div className="space-y-1">
-        <p
-          id={`${id}-n`}
-          className="w-fit rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-700 dark:bg-gray-800 dark:text-gray-300"
-        >
-          {t('ideas-claim-label', { number: group.number })}
-        </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <p
+            id={`${id}-n`}
+            className="w-fit rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-700 dark:bg-gray-800 dark:text-gray-300"
+          >
+            {t('ideas-claim-label', { number: group.number })}
+          </p>
+          {rounds.map((r) => (
+            <span
+              key={r.round_id}
+              data-testid="ideas-claim-round"
+              className={classNames(
+                'w-fit rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                r.outcome === 'won'
+                  ? 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200'
+                  : 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'
+              )}
+            >
+              {t(`ideas-claim-round-${r.outcome ?? 'pending'}`, {
+                ordinal: r.ordinal,
+              })}
+            </span>
+          ))}
+        </div>
         <h3 id={`${id}-t`} className="text-lg font-bold leading-snug">
           {group.proposition}
         </h3>

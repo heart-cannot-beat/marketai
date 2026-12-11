@@ -11955,6 +11955,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
         items: { $ref: '#/components/schemas/MarketingTestProgressComparison' },
         type: 'array',
       },
+      min_adds_to_cart: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
       deviations: {
         items: { $ref: '#/components/schemas/MarketingTestDeviation' },
         type: 'array',
@@ -11996,6 +11997,9 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       conditions_changed: { type: 'boolean' },
       adds_to_cart: { anyOf: [{ type: 'string' }, { type: 'null' }] },
       cost_per_add_to_cart: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      remaining_adds_to_cart: {
+        anyOf: [{ type: 'integer' }, { type: 'null' }],
+      },
     },
     additionalProperties: false,
     type: 'object',
@@ -23657,6 +23661,7 @@ const SCHEMAS: Record<string, object> = {
         items: { $ref: '#/components/schemas/MarketingTestProgressComparison' },
         type: 'array',
       },
+      min_adds_to_cart: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
       deviations: {
         items: { $ref: '#/components/schemas/MarketingTestDeviation' },
         type: 'array',
@@ -26544,6 +26549,7 @@ const SCHEMAS: Record<string, object> = {
         items: { $ref: '#/components/schemas/MarketingTestProgressComparison' },
         type: 'array',
       },
+      min_adds_to_cart: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
       deviations: {
         items: { $ref: '#/components/schemas/MarketingTestDeviation' },
         type: 'array',
