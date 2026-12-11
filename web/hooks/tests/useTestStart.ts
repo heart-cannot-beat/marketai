@@ -459,7 +459,16 @@ export function useStartProgress(testId: string): StartProgress {
     } finally {
       setBusy(false);
     }
-  }, [gateway, mutateRound, round?.revision, run, slug, testId, testQuery]);
+  }, [
+    gateway,
+    mutateRound,
+    round?.id,
+    round?.revision,
+    run,
+    slug,
+    testId,
+    testQuery,
+  ]);
 
   const download = useCallback(async () => {
     if (!round) return;
