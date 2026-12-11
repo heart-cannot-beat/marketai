@@ -8,7 +8,9 @@ import { moneyLabel } from '@/lib/tests/take-to-test';
  * The test's three stages (design §5.4): claims, ways of telling, elements.
  * The latest round's stage is the current one, the stages before it are done;
  * another round of the same stage (a rerun, new claims, another element) keeps
- * it. Under it, the cap in one line. An ended test has no current stage.
+ * it. Under it, the cap in one line. An ended test has no current stage; a
+ * stage is done there only if its round was read (a test stopped before the
+ * latest round's result leaves that stage open).
  */
 export function LadderProgress({ ladder }: { ladder: MarketingLadder }) {
   const { t, i18n } = useTranslation('tests');
@@ -26,7 +28,9 @@ export function LadderProgress({ ladder }: { ladder: MarketingLadder }) {
       >
         {LADDER_COMPARES.map((stage, index) => {
           const current = !ladder.ended && index === reached;
-          const done = ladder.ended ? index <= reached : index < reached;
+          const done = ladder.ended
+            ? index < reached || (index === reached && Boolean(latest?.result))
+            : index < reached;
           return (
             <li
               key={stage}
@@ -41,6 +45,7 @@ export function LadderProgress({ ladder }: { ladder: MarketingLadder }) {
               )}
             >
               <span className="block break-words">
+                {done && <span aria-hidden="true">{'✓ '}</span>}
                 {t(`ladder-progress-${stage}`)}
               </span>
               {done && (
@@ -55,7 +60,11 @@ export function LadderProgress({ ladder }: { ladder: MarketingLadder }) {
         data-testid="ladder-progress-line"
       >
         {ladder.ended
-          ? t('ladder-progress-ended')
+          ? t('ladder-progress-line-ended', {
+              spent: money(ladder.cap.spent),
+              budget: money(ladder.cap.media_budget),
+              count: ladder.cap.rounds_used,
+            })
           : t('ladder-progress-line', {
               ordinal: latest?.ordinal ?? ladder.cap.rounds_used,
               spent: money(ladder.cap.spent),

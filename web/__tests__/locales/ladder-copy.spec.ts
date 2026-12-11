@@ -47,6 +47,19 @@ const NO_GOAL_KEYS = [
   'ladder-next-title',
   'ladder-next-no-conclusion',
   'ladder-next-suggested',
+  'run-schedule-end-warning-adds',
+  'run-schedule-end-warning-ctr',
+  'ladder-run-attribution',
+  'ladder-run-attribution-changed',
+  'ladder-run-step-result-body',
+  'ladder-numbers-adds',
+  'ladder-numbers-cost-add',
+  'ladder-numbers-no-adds',
+  'ladder-numbers-short',
+  'ladder-numbers-enough',
+  'ladder-numbers-ctr',
+  'ladder-standing-leading-adds',
+  'ladder-standing-leading-ctr',
   ...Object.keys(zhTests).filter(
     (key) =>
       key.startsWith('ladder-result-') && key !== 'ladder-result-separated'

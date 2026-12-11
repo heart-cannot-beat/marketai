@@ -49,7 +49,8 @@ export function TestInProgress({
           <button
             type="button"
             className={BUTTON}
-            onClick={() => void Promise.all([run.refresh(), ladder.refresh()])}
+            // The run's own re-read covers the ladder too (switch on).
+            onClick={() => void run.refresh()}
           >
             {t('take-retry')}
           </button>

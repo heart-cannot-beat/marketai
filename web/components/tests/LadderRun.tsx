@@ -16,6 +16,10 @@ import { LadderProgress } from './LadderProgress';
 import { LadderRoundResult, roundSentence } from './LadderRoundResult';
 import { NoPackage, RoundSections, SECTION } from './RunSections';
 
+/** The metric alone starts the line, so its first letter is a capital. */
+const sentenceCase = (text: string) =>
+  text.charAt(0).toUpperCase() + text.slice(1);
+
 /**
  * The ladder test's page (test ladder design §5.4-§5.11): the round that is
  * running (title, stage bar, the attribution to set in Meta, the round's own
@@ -68,7 +72,7 @@ export function LadderRun({
         currency={ladder.currency}
         adNames={adNames}
         due={run.result!.mature}
-        onSeeResult={ended ? undefined : () => void see()}
+        onSeeResult={() => void see()}
         seeing={run.busy}
         next={
           ended
@@ -101,7 +105,9 @@ export function LadderRun({
             : t(`ladder-round-${latest.compares}`, { ordinal: latest.ordinal })}
         </h2>
         <p className="text-sm text-gray-600 dark:text-gray-400">
-          {`${t(`ladder-groups-${latest.compares}`, { count: groups })} · ${t(`ladder-metric-${latest.metric}`)}`}
+          {groups > 0
+            ? `${t(`ladder-groups-${latest.compares}`, { count: groups })} · ${t(`ladder-metric-${latest.metric}`)}`
+            : sentenceCase(t(`ladder-metric-${latest.metric}`))}
         </p>
       </div>
 
@@ -154,7 +160,7 @@ export function LadderRun({
       {packageReady(round) ? (
         <RoundSections
           run={run}
-          resultSection={ended && !latest.result ? null : latestResult}
+          resultSection={latestResult}
           stepResultBody={
             latest.metric === 'cpa'
               ? undefined
@@ -164,7 +170,7 @@ export function LadderRun({
           ladder
         />
       ) : (
-        <NoPackage round={round} takeHref={takeHref} />
+        <NoPackage round={round} takeHref={takeHref} Heading="h3" />
       )}
 
       {!ended && <LadderEnd onEnd={end} onEnded={() => void run.refresh()} />}

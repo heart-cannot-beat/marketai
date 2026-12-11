@@ -10,11 +10,12 @@ import { errorMessage } from '@/lib/i18n/domain-errors';
 import type { TestRound } from '@/lib/tests/take-to-test';
 import { checklist } from '@/lib/tests/test-in-progress';
 
-type Metric = ComponentProps<typeof TestNumbers>['metric'];
 import { ReportUpload } from './ReportUpload';
 import { TestNumbers } from './TestNumbers';
 import { TestSchedule } from './TestSchedule';
 import { Step } from './TestStartProgress';
+
+type Metric = ComponentProps<typeof TestNumbers>['metric'];
 
 export const SECTION =
   'space-y-4 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900 sm:p-5';
@@ -30,18 +31,21 @@ export const SECTION =
 export function NoPackage({
   round,
   takeHref,
+  Heading = 'h2',
 }: {
   round: TestRound;
   takeHref: string;
+  /** Under a page title of its own (the ladder's), this is a sub-heading. */
+  Heading?: 'h2' | 'h3';
 }) {
   const { t } = useTranslation('tests');
   return (
     <div className="space-y-3" data-testid="test-not-running">
-      <h2 className="text-xl font-bold sm:text-2xl">
+      <Heading className="text-xl font-bold sm:text-2xl">
         {round.state === 'closed'
           ? t('take-closed')
           : t('run-no-package-title')}
-      </h2>
+      </Heading>
       {round.state !== 'closed' && (
         <p className="text-sm text-gray-600 dark:text-gray-400">
           {t('run-no-package-body')}
@@ -155,7 +159,7 @@ export function RoundSections({
       {!due && resultSection}
 
       <div className={SECTION}>
-        <TestSchedule run={run} />
+        <TestSchedule run={run} metric={metric} />
       </div>
     </>
   );

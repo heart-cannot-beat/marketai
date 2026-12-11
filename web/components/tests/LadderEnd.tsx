@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'next-i18next';
 import classNames from 'classnames';
 import { BUTTON } from '@/components/ideas/PaidImageAction';
@@ -34,6 +34,16 @@ export function LadderEnd({
   const [uncertain, setUncertain] = useState(false);
   // One request at a time, even for two clicks before the page redraws.
   const inflight = useRef(false);
+  // The button that opened the confirm is gone while it is open: focus moves
+  // to the explanation, and back to that button when the user keeps going.
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const explain = useRef<HTMLParagraphElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open) explain.current?.focus();
+    else if (wasOpen.current) stopButton.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
 
   async function end() {
     if (inflight.current) return;
@@ -61,6 +71,7 @@ export function LadderEnd({
     return (
       <div data-testid="ladder-end">
         <button
+          ref={stopButton}
           type="button"
           className={classNames(BUTTON, 'w-full sm:w-auto')}
           onClick={() => setOpen(true)}
@@ -79,7 +90,9 @@ export function LadderEnd({
         void end();
       }}
     >
-      <p className="text-sm">{t('ladder-end-explain')}</p>
+      <p ref={explain} tabIndex={-1} className="text-sm outline-none">
+        {t('ladder-end-explain')}
+      </p>
       <label className="block space-y-1 text-sm" htmlFor={`${id}-note`}>
         <span className="font-semibold">{t('ladder-end-note')}</span>
         <textarea

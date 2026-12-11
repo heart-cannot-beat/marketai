@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import env from '@/lib/env';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
@@ -10,6 +10,7 @@ import {
   useRunner,
   type TestCommandOutcome,
 } from '@/hooks/tests/useTestStart';
+import { ladderKey } from '@/hooks/tests/useLadder';
 import { useRefreshProductTests } from '@/hooks/tests/useTestHistory';
 import type { TestDetail, TestRound } from '@/lib/tests/take-to-test';
 import {
@@ -179,6 +180,8 @@ export function useTestInProgress(testId: string): TestInProgress {
   const { mutate: mutateResult } = resultQuery;
   // The product's test lists too, so the sidebar and the overview follow (#258).
   const refreshTests = useRefreshProductTests();
+  // A ladder test's rounds are on the ladder too: its commands read it again.
+  const { mutate: mutateKey } = useSWRConfig();
   const refresh = useCallback(async () => {
     await Promise.all([
       mutateTest(),
@@ -186,8 +189,18 @@ export function useTestInProgress(testId: string): TestInProgress {
       mutateProgress(),
       mutateResult(),
       refreshTests(),
+      env.testLadderEnabled ? mutateKey(ladderKey(ws, testId)) : undefined,
     ]);
-  }, [mutateProgress, mutateResult, mutateRound, mutateTest, refreshTests]);
+  }, [
+    mutateKey,
+    mutateProgress,
+    mutateResult,
+    mutateRound,
+    mutateTest,
+    refreshTests,
+    testId,
+    ws,
+  ]);
 
   /** Run one command, then read everything again (also after a refusal: something changed). */
   const command = useCallback(

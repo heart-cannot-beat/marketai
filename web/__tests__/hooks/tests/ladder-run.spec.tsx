@@ -377,6 +377,39 @@ describe('useTestInProgress on a ladder', () => {
     });
   });
 
+  it('reads the ladder again after a round command when the switch is on, and not when it is off', async () => {
+    mockGateway.getMarketingLadder.mockResolvedValue(ok(LADDER));
+    arrange('r1');
+    const on = renderHook(
+      () => {
+        useLadder('mp_test');
+        return useTestInProgress('mp_test');
+      },
+      { wrapper: Fresh }
+    );
+    await waitFor(() => expect(on.result.current.loading).toBe(false));
+    await waitFor(() =>
+      expect(mockGateway.getMarketingLadder).toHaveBeenCalledTimes(1)
+    );
+    await act(async () => {
+      await on.result.current.seeResult();
+    });
+    expect(mockGateway.getMarketingLadder).toHaveBeenCalledTimes(2);
+    on.unmount();
+
+    jest.clearAllMocks();
+    env.testLadderEnabled = false;
+    arrange('r1');
+    const off = renderHook(() => useTestInProgress('mp_test'), {
+      wrapper: Fresh,
+    });
+    await waitFor(() => expect(off.result.current.loading).toBe(false));
+    await act(async () => {
+      await off.result.current.seeResult();
+    });
+    expect(mockGateway.getMarketingLadder).not.toHaveBeenCalled();
+  });
+
   it('counts the revision from the new round once the round changes', async () => {
     arrange('r1');
     const { result } = renderHook(() => useTestInProgress('mp_test'), {

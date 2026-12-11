@@ -586,12 +586,70 @@ describe('the progress bar', () => {
     );
   });
 
-  it('has no current stage once the test has ended, and says so', () => {
+  it('has no current stage once the test has ended, and the line under the bar is about the money', () => {
     render(<LadderProgress ladder={ladder([round()], { ended: true })} />);
-    expect(screen.getByText('This test has ended.')).toBeInTheDocument();
     for (const stage of screen.getAllByRole('listitem'))
       expect(stage).not.toHaveAttribute('aria-current');
     expect(screen.queryByText(/more rounds? allowed/)).not.toBeInTheDocument();
+    // The page title says it ended; the line says what was spent.
+    expect(screen.queryByText('This test has ended.')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ladder-progress-line')).toHaveTextContent(
+      '$600 of $1,500 spent over 1 round'
+    );
+  });
+
+  it('counts the rounds used on an ended test, in the plural', () => {
+    render(
+      <LadderProgress
+        ladder={ladder([round(), round({ id: 'r_2', ordinal: 2 })], {
+          ended: true,
+        })}
+      />
+    );
+    expect(screen.getByTestId('ladder-progress-line')).toHaveTextContent(
+      '$600 of $1,500 spent over 2 rounds'
+    );
+  });
+
+  it('marks a stage done after the end only when its round was read', () => {
+    const read = round({
+      id: 'r_2',
+      ordinal: 2,
+      compares: 'expressions',
+      result: 'winner',
+    });
+    const first = round({ result: 'winner' });
+    const { rerender } = render(
+      <LadderProgress ladder={ladder([first, read], { ended: true })} />
+    );
+    let stages = screen.getAllByRole('listitem');
+    expect(stages[0]).toHaveTextContent('done');
+    expect(stages[1]).toHaveTextContent('done');
+    expect(stages[2]).not.toHaveTextContent('done');
+
+    // Stopped before the latest round had a result: that stage stays open.
+    rerender(
+      <LadderProgress
+        ladder={ladder([first, { ...read, result: null }], { ended: true })}
+      />
+    );
+    stages = screen.getAllByRole('listitem');
+    expect(stages[0]).toHaveTextContent('done');
+    expect(stages[1]).not.toHaveTextContent('done');
+  });
+
+  it('shows a tick on a done stage, not colour alone', () => {
+    render(
+      <LadderProgress
+        ladder={ladder([
+          round(),
+          round({ id: 'r_2', ordinal: 2, compares: 'expressions' }),
+        ])}
+      />
+    );
+    const stages = screen.getAllByRole('listitem');
+    expect(stages[0]).toHaveTextContent('✓');
+    expect(stages[1]).not.toHaveTextContent('✓');
   });
 
   it('keeps the three stages on one row on a phone', () => {

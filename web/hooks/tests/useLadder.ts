@@ -14,6 +14,10 @@ type Loaded =
   | { ladder: MarketingLadder; notLadder?: undefined }
   | { ladder?: undefined; notLadder: true };
 
+/** The SWR key of one test's ladder: the round's own commands read it again too. */
+export const ladderKey = (workspaceId: string, testId: string) =>
+  ['marketing-ladder', workspaceId, testId] as const;
+
 export interface UseLadder {
   ladder: MarketingLadder | null;
   /** The test is not a ladder test (a step-2 test): the page is today's. */
@@ -39,7 +43,7 @@ export function useLadder(testId: string): UseLadder {
   const enabled = env.testLadderEnabled;
 
   const query = useSWR<Loaded>(
-    enabled ? ['marketing-ladder', current.workspaceId, testId] : null,
+    enabled ? ladderKey(current.workspaceId, testId) : null,
     async () => {
       const result = await gateway.getMarketingLadder({
         workspaceSlug: current.slug,

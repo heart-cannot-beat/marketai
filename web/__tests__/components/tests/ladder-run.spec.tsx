@@ -49,6 +49,9 @@ const mockGateway = {
   getMarketingTestProgress: jest.fn(),
   getMarketingTestResult: jest.fn(),
   previewMarketingTestReport: jest.fn(),
+  suggestMarketingTestBindings: jest.fn(),
+  confirmMarketingTestBindings: jest.fn(),
+  confirmMarketingTestReport: jest.fn(),
   evaluateMarketingRound: jest.fn(),
   downloadMarketingHandoff: jest.fn(),
 };
@@ -769,6 +772,170 @@ describe('the latest round has a result', () => {
   });
 });
 
+describe("the ladder is read again after the round's own commands", () => {
+  const evaluated = ladderRound({
+    ...READ,
+    id: 'mr_1',
+    ordinal: 1,
+    qc_changed_after_start: [],
+  });
+  const mature = resultOf({
+    mature: true,
+    evaluation_id: 'ev_1',
+    current: true,
+  } as never);
+
+  it('shows the sentence and the cards after "See the result", without a reload', async () => {
+    arrange({
+      ladder: ladderOf([ladderRound()]),
+      result: resultOf({ mature: true } as never),
+    });
+    let done = false;
+    mockGateway.evaluateMarketingRound.mockImplementation(async () => {
+      done = true;
+      return ok({});
+    });
+    mockGateway.getMarketingLadder.mockImplementation(async () =>
+      ok(
+        done
+          ? ladderOf([evaluated], {
+              next_steps: ['expressions', 'end'],
+              recommended_step: 'expressions',
+            })
+          : ladderOf([ladderRound()])
+      )
+    );
+    renderPage();
+    await page();
+    expect(screen.queryAllByTestId('ladder-group')).toHaveLength(0);
+    const reads = mockGateway.getMarketingLadder.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'See the result' }));
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Round 1: “Charges in 20 minutes” won',
+      })
+    ).toBeInTheDocument();
+    expect(mockGateway.getMarketingLadder.mock.calls.length).toBeGreaterThan(
+      reads
+    );
+    expect(screen.getAllByTestId('ladder-group')).toHaveLength(2);
+    expect(mockGateway.evaluateMarketingRound).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows "See the result again" and no suggestion once a new report is confirmed on an evaluated round', async () => {
+    arrange({
+      ladder: ladderOf([evaluated], {
+        next_steps: ['expressions', 'end'],
+        recommended_step: 'expressions',
+      }),
+      result: mature,
+    });
+    let confirmed = false;
+    mockGateway.previewMarketingTestReport.mockResolvedValue(
+      ok({
+        id: 'mmb_1',
+        round_id: 'mr_1',
+        state: 'preview',
+        filename: 'acme-charge-report.csv',
+        raw_hash: 'r',
+        created_at: '2026-11-30T08:00:00+00:00',
+        ad_account_id: '1234',
+        account_timezone: 'America/Los_Angeles',
+        currency: 'USD',
+        attribution_window: '1d_click',
+        first_date: '2026-11-26',
+        last_date: '2026-11-29',
+        row_count: 9,
+        issues: [],
+        counted_rows: 9,
+        replaces_rows: 0,
+        replaced_rows: 0,
+        excluded: [],
+      })
+    );
+    mockGateway.suggestMarketingTestBindings.mockResolvedValue(
+      ok({
+        round_id: 'mr_1',
+        batch_id: 'mmb_1',
+        ad_account_id: '1234',
+        ad_name_column: 'Ad name',
+        locked: false,
+        entries: [
+          {
+            entry_id: 'e1',
+            ad_name: ENTRIES[0].ad_name,
+            display_name: null,
+            asset_version_id: 'av_1',
+            asset_code: 'MK-e1',
+          },
+        ],
+        ads: [
+          {
+            ad_id: '2001',
+            ad_names: [ENTRIES[0].ad_name],
+            status: 'suggested',
+            entry_id: 'e1',
+            key_kind: 'ma_key',
+            candidate_entry_ids: ['e1'],
+            other_round_ids: [],
+          },
+        ],
+      })
+    );
+    mockGateway.confirmMarketingTestBindings.mockResolvedValue(
+      ok({ round_id: 'mr_1' })
+    );
+    mockGateway.confirmMarketingTestReport.mockImplementation(async () => {
+      confirmed = true;
+      return ok({
+        id: 'mmb_1',
+        round_id: 'mr_1',
+        state: 'confirmed',
+        filename: 'acme-charge-report.csv',
+        counted_rows: 9,
+        replaces_rows: 0,
+        replaced_rows: 0,
+        excluded: [],
+        issues: [],
+      });
+    });
+    mockGateway.getMarketingLadder.mockImplementation(async () =>
+      ok(
+        // The server stops recommending once the round's numbers are outdated.
+        ladderOf([{ ...evaluated, current: !confirmed }], {
+          next_steps: ['expressions', 'end'],
+          recommended_step: confirmed ? null : 'expressions',
+        })
+      )
+    );
+    renderPage();
+    await page();
+    expect(screen.getByText('Suggested')).toBeInTheDocument();
+    const CSV = 'Day,Ad ID,Ad name,Amount spent (USD)\n2026-11-26,2001,x,40\n';
+    const input = (await screen.findByLabelText(
+      'Report file (CSV)'
+    )) as HTMLInputElement;
+    const file = new File([CSV], 'acme-charge-report.csv', {
+      type: 'text/csv',
+    });
+    Object.defineProperty(file, 'text', { value: () => Promise.resolve(CSV) });
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.change(screen.getByLabelText('Meta ad account ID'), {
+      target: { value: '1234' },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('report-upload-button')).toBeEnabled()
+    );
+    fireEvent.click(screen.getByTestId('report-upload-button'));
+    fireEvent.click(await screen.findByTestId('binding-confirm-button'));
+    fireEvent.click(await screen.findByTestId('report-confirm-button'));
+    expect(
+      await screen.findByRole('button', { name: 'See the result again' })
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Suggested')).toBeNull();
+  });
+});
+
 describe('notes on the round', () => {
   it('says how many ads were rejected after the round started', async () => {
     arrange({
@@ -997,8 +1164,12 @@ describe('an ended test', () => {
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(screen.queryByTestId('ladder-next-steps')).toBeNull();
+    expect(
+      screen.getByRole('heading', { name: 'This test has ended.' })
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('This test has ended.')).toHaveLength(1);
     expect(screen.getByTestId('ladder-progress-line')).toHaveTextContent(
-      'This test has ended.'
+      '$1,200 of $3,600 spent over 1 round'
     );
   });
 
@@ -1072,6 +1243,105 @@ describe('stopped mid-round', () => {
     );
     expect(screen.queryByRole('button', { name: 'Stop here' })).toBeNull();
     expect(screen.queryByTestId('ladder-attribution')).toBeNull();
+  });
+});
+
+describe('an ended test whose latest round was never read', () => {
+  it('still offers "See the result" once the result date has passed, and no next steps', async () => {
+    arrange({
+      ladder: ladderOf([ladderRound({ state: 'closed', result: null })], {
+        ended: true,
+        next_steps: ['expressions'],
+        recommended_step: 'expressions',
+      }),
+      result: resultOf({ mature: true } as never),
+    });
+    mockGateway.evaluateMarketingRound.mockResolvedValue(ok({}));
+    renderPage();
+    await page();
+    const button = screen.getByRole('button', { name: 'See the result' });
+    expect(screen.queryByTestId('ladder-next-expressions')).toBeNull();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(mockGateway.evaluateMarketingRound).toHaveBeenCalledWith(
+        expect.objectContaining({ roundId: 'mr_1', expectedRevision: 7 })
+      )
+    );
+  });
+});
+
+describe('the ladder page, the small things', () => {
+  it('shows only the metric when the round has no groups yet', async () => {
+    arrange({
+      ladder: ladderOf([ladderRound({ groups: [] })]),
+      progress: addsProgress({ comparisons: [] }),
+    });
+    renderPage();
+    await page();
+    expect(
+      screen.getByText('Judged by cost per add to cart')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/0 claims/)).toBeNull();
+  });
+
+  it('puts the round without a package under the title as a sub-heading', async () => {
+    arrange({
+      ladder: ladderOf([ladderRound({ state: 'reviewing' })]),
+      round: testRound('mr_1', { handoff: null, state: 'reviewing' } as never),
+    });
+    renderPage();
+    await page();
+    const card = screen.getByTestId('test-not-running');
+    expect(within(card).getByRole('heading', { level: 3 })).toBeInTheDocument();
+    expect(within(card).queryByRole('heading', { level: 2 })).toBeNull();
+  });
+
+  async function openEndWarning() {
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'End this round early' })
+    );
+    const form = screen.getByTestId('schedule-end-form');
+    fireEvent.change(within(form).getByLabelText('Last day the ads ran'), {
+      target: { value: '2026-12-01' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'End early' }));
+    return within(form).getByRole('alert');
+  }
+
+  it('words the end-early warning by adds to cart, without orders or a goal', async () => {
+    arrange({ ladder: ladderOf([ladderRound()]) });
+    const warning = await openEndWarning();
+    expect(warning).toHaveTextContent('fewer adds to cart');
+    expect(warning).not.toHaveTextContent(/orders|goal/);
+  });
+
+  it('words the end-early warning by clicks and impressions for a click-rate round', async () => {
+    arrange({ ladder: ladderOf([ladderRound({ metric: 'ctr' })]) });
+    const warning = await openEndWarning();
+    expect(warning).toHaveTextContent('fewer clicks and impressions');
+    expect(warning).not.toHaveTextContent(/orders|goal/);
+  });
+
+  it("keeps today's end-early warning for an order round", async () => {
+    arrange({ ladder: ladderOf([ladderRound({ metric: 'cpa' })]) });
+    const warning = await openEndWarning();
+    expect(warning).toHaveTextContent('once the orders after it have come in');
+  });
+
+  it('moves focus into the "Stop here" confirm, and back to the button when the user keeps going', async () => {
+    arrange({ ladder: ladderOf([ladderRound()]) });
+    renderPage();
+    await page();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop here' }));
+    expect(document.activeElement).not.toBe(document.body);
+    expect(
+      screen.getByTestId('ladder-end').contains(document.activeElement)
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep going' }));
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Stop here' })
+    );
   });
 });
 
