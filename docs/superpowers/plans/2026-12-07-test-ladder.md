@@ -3197,15 +3197,28 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
 | 打回并重出 | 打回并重出 | Reject and redo |
 | 带最高费用 | 打回并重出 · 最多 {{cost}} | Reject and redo · up to {{cost}} |
 | 只打回 | 只打回，不重出 | Reject only, don't redo |
-| 不能重出 | 这张不能在这里重出，可以只打回。 | This one can't be redone here; you can reject it only. |
-| 底部栏：通过的 | {{count}} 张通过质检 | {{count}} passed the quality check |
+| 不能重出：上传的图 | 这是你上传的图，不能在这里重出，可以只打回。 | This is an image you uploaded, so it can't be redone here; you can reject it only. |
+| 不能重出：没有出图模型 | 还没有设置出图模型，不能在这里重出，可以只打回。 | No image model is set up, so it can't be redone here; you can reject it only. |
+| 不能重出：事实已删或主张改过 | 它引用的事实已经删掉，或者主张改过，不能在这里重出，可以只打回。 | A fact it cites was removed or the claims changed, so it can't be redone here; you can reject it only. |
+| 打回画面的返回（从核对来） | ← 回到下载前核对 | ← Back to the check before downloading |
+| 打回画面的返回（从“改这张广告”来） | ← 回到这张广告 | ← Back to this ad |
+| 底部栏：通过的 | {{count}} 张通过质检 | {{count}} passed review |
 | 底部栏：将比的主张 | 将比 {{count}} 个主张 | comparing {{count}} claims（`_one`：comparing 1 claim） |
-| 底部栏：没看的 | 还有 {{count}} 张没看 | {{count}} not checked yet |
-| 底部栏：一张都没通过 | 给每张图质检：通过的才能核对、下载，再拿去测试。 | Check each image: only the ones you pass can be checked, downloaded and taken to a test. |
-| 没能确认 | 没能确认这次质检，请再点一次。 | We couldn't confirm this check. Click again. |
-| 没记下 | 这次质检没记下来。 | This check wasn't saved. |
+| 底部栏：没看的 | 还有 {{count}} 张没看 | {{count}} not reviewed yet |
+| 底部栏：一张都没通过 | 给每张图质检：通过的才能核对、下载，再拿去测试。 | Review each image: only the ones you pass go on to the check before downloading, the download and a test. |
+| 没能确认 | 没能确认这次质检，请再点一次。 | We couldn't confirm this review. Click again. |
+| 没记下 | 这次质检没记下来。 | This review wasn't saved. |
+| 底部栏：正在读质检结果 | 正在读取质检结果… | Loading your reviews… |
+| 底部栏：读不到质检结果（带“再试一次”） | 没能读到哪些图已经质检过。之前的通过和打回都还在。 | We couldn't load which images you've reviewed. Your earlier passes and rejects are still saved. |
+| 想法页开头（开关打开） `ideas-intro-passed` | 给每张图选“通过”或“打回”。只有通过的才会进入下载前核对和下载。 | Review each image: pass it or reject it. Only the ones you pass go on to the check before downloading. |
+| “之前的想法里的广告”说明 `ideas-earlier-description-passed` | 它们的主张已经删掉或改写过，这些图不能下载。 | Their claim was deleted or redrafted, so these images can't be downloaded. |
+| 版本对比说明 `edit-history-note-passed` | …每个版本都是单独的一张广告，通过你想要的那个。 | …Every version stays an ad of its own: pass the one you want. |
+| 上传说明 `upload-intro-passed` | …和系统出的图一样可以质检、检查、下载。 | …and is reviewed, checked and downloaded like the other ads. |
+| 核对里重出已开始 `check-redo-started-passed` | 已经开始重出。想先下载别的，可以点“打回”。 | Redoing has started. To download the others now, reject this one. |
+| 核对里全卡住的提示 `check-confirm-none-hint-passed` | 通过质检的广告都还有事要先处理，见上面。 | Every ad that passed review needs something first; see above. |
+| 核对里没有可下载的 `check-facts-none-nothing-ready-passed` | 通过质检的广告这次都下载不了，所以没有要核对的事实。… | No ad that passed review can be downloaded this time, so there are no facts to check. … |
 
-底部栏第一句由“通过的”和“将比的主张”两段拼成（中文用“，”，英文用“, ”）。中文只用基本键（i18next 对中文不选 `_one`）。“下载前核对”开关打开时的几句：照现有的 `check-intro`、`check-later-intro`、`check-not-downloaded`、`ideas-panel-check-note` 各写一个“通过”版本，把“留下的”换成“通过质检的”、“kept”换成“passed”，其余不变。
+底部栏第一句由“通过的”和“将比的主张”两段拼成（中文用“，”，英文用“, ”）。中文只用基本键（i18next 对中文不选 `_one`）。英文里每张图的质检叫 review（“通过 review”），check 只留给自动检查和“下载前核对”；`-passed` 版本里的“通过质检的”英文写 “that passed review”。删主张时的“已留下”提醒（`claim-delete-kept`）开关打开时不显示。“下载前核对”开关打开时的几句：照现有的 `check-intro`、`check-later-intro`、`check-not-downloaded`、`ideas-panel-check-note` 各写一个“通过”版本，把“留下的”换成“通过质检的”、“kept”换成“passed”，其余不变。
 
 ### Task F1.1：开关和质检的数据
 
@@ -3239,10 +3252,10 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
 - [ ] **Step 1：写会失败的测试。** 开关用 `env.testLadderEnabled = true` 加 `try/finally` 还原。
   - 开关打开：
     - 卡片上没有“Keep this one”，有“Pass”“Reject”；
-    - 点“Pass”发 `{decision: 'passed', reasons: [], note: ''}`，按钮变成“Passed”，底部栏马上变成“1 passed the quality check, comparing 1 claim”；
+    - 点“Pass”发 `{decision: 'passed', reasons: [], note: ''}`，按钮变成“Passed”，底部栏马上变成“1 passed review, comparing 1 claim”；
     - 打回的图写“Rejected”，下面列出原因的文案；
     - `status === 'needs_redo'` 的图“Pass”不能点，有不能通过的说明；
-    - 底部栏：两个主张各有一张通过、还有一张没看 → “2 passed the quality check, comparing 2 claims” 和 “1 not checked yet”；一张都没通过时是提示，“下载图片”不能点；
+    - 底部栏：两个主张各有一张通过、还有一张没看 → “2 passed review, comparing 2 claims” 和 “1 not reviewed yet”；一张都没通过时是提示，“下载图片”不能点；
     - 没有“拿去测试”（`ideas-take-to-test`）；
     - 记失败时，撤回状态，在底部栏上方报错（`ad_not_found` 用 `KEEP_PROBLEM_COPY` 的说法，`ad_needs_redo` 用它的错误文案，没回答用“没能确认”）；
     - 点“Reject”进入打回的画面（这一步只测画面切换和返回，画面内容在 F1.3）。
