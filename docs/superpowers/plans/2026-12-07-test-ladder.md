@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-07-test-ladder-design.md`](../specs/2026-12-07-test-ladder-design.md)（上位设计：[新开头设计](../specs/2026-11-16-ads-first-opening-design.md)、[第 2 步设计](../specs/2026-11-21-ads-first-step-2-take-to-test-design.md)、ADR 0018、ADR 0019）
 
-**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L7 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
+**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L7 和 F1 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
 
 ## Global Constraints
 
@@ -3125,3 +3125,166 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
   git add tests/test_marketing_element_versions.py app
   git commit -m "一层一层往下测：从出图报价走到比元素的一轮，版本和原样分得开"
   ```
+
+## F1：前端：广告想法页的质检
+
+开关 `NEXT_PUBLIC_MARKETAI_TEST_LADDER` 打开时，广告想法页每张图下面是“通过 / 打回”，不再是“留下这张”。打回要选原因，可以再写一句；默认“打回并重出”，按钮上写最高费用，也可以“只打回，不重出”。底部栏和“下载前核对”按通过质检的图来。开关关掉时，页面和今天一字不差（设计 §5.2、§5.11）。后端已有（L1）：`list_marketing_ideas_qc`、`record_marketing_ad_qc`，网关方法 `gateway.listMarketingIdeasQc`、`gateway.recordMarketingAdQc` 和生成的类型都在，这一块不改后端、不重新生成。
+
+**这一块定下的：**
+1. **开关。** `env.testLadderEnabled = process.env.NEXT_PUBLIC_MARKETAI_TEST_LADDER === 'true'`，写在 `adsFirstEnabled` 旁边。构建参数照 `NEXT_PUBLIC_MARKETAI_ADS_FIRST` 接到 `deploy/docker/Dockerfile.web`、`deploy/railway/Dockerfile.web`、`deploy/vps/compose.yml`（`web.build.args`）和 `deploy/railway/env/web.env.contract`。广告想法页只在新开头打开时存在，所以页面只看 `testLadderEnabled`。上线说明（开、关、回滚）留给 Z。
+2. **质检的数据单独一个 SWR 键。** `record_marketing_ad_qc` 回的是 `IdeasQc`，不是广告想法，所以质检状态由新 hook `useIdeasQc` 管：键 `['marketing-ideas-qc', workspaceId, projectId]`，开关关掉时键是 `null`（不发请求，现有测试的 `mockGateway` 不用改）。`detail.ads` 的编号集合变了（重出、追加、上传带来新图）就再取一次；取回来之前，`IdeasQc` 里没有的编号当作 `unchecked`。
+3. **记质检照“留下”的写法**（`useIdeasProject.setKept`，#285）：乐观显示；一张一张按顺序发；幂等编号按（项目、图、请求体）保留到有回答为止，重试就重放；失败时撤回乐观的标记，报错（`QcFailed`，有 `problem` 或“没回答”）。通过的请求体是 `{decision: 'passed', reasons: [], note: ''}`。
+4. **计数在页面上算，和后端 `qc_dict` 的定义一样：** 通过 N = `detail.ads` 里当前是 `passed` 的；没看 K = 当前是 `unchecked` 的；将比的主张 M = 通过的图的 `angle_id` 去重。用合并后的状态算，所以点下去数字马上变。
+5. **卡片。** `AdCard` 多一个可选的 `qc` 参数：有它时显示“通过”“打回”两个按钮，不显示“留下这张”；没有它时和今天一样。通过的图“通过”按钮是按下的样子、写“已通过”；打回的图“打回”写“已打回”，下面一行列出打回的原因。被自动检查拦下的图（`status === 'needs_redo'`）“通过”不能点，旁边写为什么；服务端的 `ad_needs_redo` 仍照常报错。点“打回”（不论现在是什么状态）进入打回的画面；对打回的图点“通过”就是改主意，记一条通过。“改这张广告”（`EditAd`）里的“留下”按钮换成同样的两个按钮，版本列表里的“已留下”换成质检状态。两处共用新组件 `QcButtons`。
+6. **打回的画面**（新组件 `QcReject`，页面多一种画面 `{kind: 'reject', assetVersionId, from: 'ideas' | 'check'}`，返回到 `from`）：图、五个原因（可以多选，至少选一个）、一句话（最多 500 字；选了“其他”必须写）、两个动作：
+   - **打回并重出：** 第一次点只问价（准备草稿、冻结预览，都不花钱），按钮变成“打回并重出 · 最多 $X”；再点一次时，**先记打回，记下了才提交重出**。记打回失败就不提交，报错，按钮还在；记下了但重出没成功，这张已经是“打回”，报重出的错，用户可以再点，或到“改这张广告”里重出。问过价以后再改原因或那句话，价钱作废，要重新问。
+   - **只打回：** 记一条打回，回到 `from`。
+   - **不能重出时只给“只打回”**，并写一句为什么：上传的图、出图设置不可用（`image.settings` 为空）、引用的事实已删、广告想法改过（和 `EditAd` 的 `canCorrect` 同一个判断）。
+   - **重出的意见**（`prepare_marketing_ideas_feedback` 的 `note`）= 选中原因的固定英文说明（按原因顺序）+ 用户那一句，空格隔开。界面上的原因文案是两套语言，交给出图模型的说明是固定英文（和 `EditAd` 的 `QUICK_NOTES` 一样）。最新检查里没被接受的发现由服务端自己加。质检记录的 `note` 只存用户那一句。
+   - 为了“先记打回再提交”，`usePaidImage` 加一个可选的第三个参数 `beforeConfirm: () => Promise<boolean>`：确认时先跑它，返回 `false` 就不提交、停在问过价的状态。现有调用不传，行为不变。
+7. **底部栏**（开关打开时）：
+   - 一句“N 张通过质检，将比 M 个主张”；有没看的图时再加“还有 K 张没看”；一张都没通过时换成提示。
+   - “下载图片”在 N 为 0 时不能点，点了进“下载前核对”。
+   - “拿去测试”先不显示：比主张的开始页由 F2 做，现在的“拿去测试”是第 2 步按“留下”的流程，开关打开时不该进去。生产上开关是关的，所以没有人会少一个入口。
+8. **下载前核对**按通过的图来：`checkSheet(detail, passedIds?)` 多一个可选参数，带了就用它代替 `item.kept`；不带和今天一样。开关打开时，开头一句、“这些还不能下载”“没下载的”几句换成“通过质检的”说法；每张图下的“不要这张了”换成“打回”，进入打回的画面，返回核对。下载仍只发可导出的、通过的图（服务端照旧把关）。
+9. **不在这一块：** 产品主页的“已留下、没测试”摘要、主张卡片上的轮次标签（F3）、梯子的开始页（F2）。其他提到“留下”的提示（改文案、删主张时的“已留下”提醒）只在有留下的图时出现，开关打开后不再有新的留下，保持不动。
+
+**Files:**
+- Create：
+  - `web/lib/ideas/qc.ts`：`QC_REASONS`、`QcReason`、`QcState`、`QcMark`、`qcStates`、`qcCounts`、`passedIds`、`redoNote`；
+  - `web/hooks/ideas/useIdeasQc.ts`；
+  - `web/components/ideas/QcButtons.tsx`、`web/components/ideas/QcReject.tsx`；
+  - 测试：`web/__tests__/components/ideas/qc-model.spec.ts`、`web/__tests__/hooks/ideas/use-ideas-qc.spec.tsx`、`web/__tests__/components/ideas/qc-reject.spec.tsx`、`web/__tests__/locales/qc-reasons.spec.ts`。
+- Modify：
+  - `web/lib/env.ts`；
+  - `web/components/ideas/AdCard.tsx`、`EditAd.tsx`、`IdeasPage.tsx`、`CheckSheet.tsx`；
+  - `web/lib/ideas/check-sheet.ts`；
+  - `web/hooks/ideas/usePaidImage.ts`；
+  - `web/locales/en/ideas.json`、`web/locales/zh-CN/ideas.json`；
+  - `deploy/docker/Dockerfile.web`、`deploy/railway/Dockerfile.web`、`deploy/vps/compose.yml`、`deploy/railway/env/web.env.contract`（有测试钉住这几处时一起改）；
+  - 测试：`web/__tests__/components/ideas/ideas-page.spec.tsx`、`edit-ad.spec.tsx`、`check-sheet.spec.tsx`、`check-sheet-model.spec.ts`、`fixtures.ts`。
+- 没有迁移；接口数不变（292）；不重新生成。
+
+**Interfaces:**
+- Consumes：
+  - L1：`gateway.listMarketingIdeasQc({workspaceSlug, projectId})`、`gateway.recordMarketingAdQc({workspaceSlug, actionInstanceId, projectId, assetVersionId, body})`，类型 `IdeasQc`、`IdeasQcAd`、`RecordAdQc`；错误码 `ad_not_found`、`ad_needs_redo`、`qc_reasons_required`、`qc_reason_unknown`、`qc_note_too_long`、`qc_note_required` 的文案已在 `common.json`。
+  - 新开头：`useIdeasProject`（`setKept` 的排队写法）、`ideasView`、`fromUpload`、`removedFactsOf`、`useIdeasCommands`（`prepareFeedback`、`quoteDraft`、`submitPreview`、`previewCost`）、`usePaidImage`、`PaidImageAction`、`KEEP_PROBLEM_COPY`、`errorMessage`。
+- Produces（F2、F3 用这些名字）：
+  - `env.testLadderEnabled`；
+  - `QC_REASONS = ['product_wrong', 'unsupported_claim', 'text_wrong', 'unusable', 'other'] as const`；`QcState = 'unchecked' | 'passed' | 'rejected'`；`QcMark = {state, reasons, note}`；
+  - `qcStates(detail, qc, pending) -> Map<string, QcMark>`；`qcCounts(detail, states) -> {passed, unchecked, claims}`；`passedIds(detail, states) -> Set<string>`；`redoNote(reasons, sentence) -> string`；
+  - `useIdeasQc(projectId, detail, enabled) -> {states, counts, passed, isLoading, failed, record(assetVersionId, body)}`，`record` 失败时抛 `QcFailed`；
+  - `checkSheet(detail, passedIds?)`；
+  - `usePaidImage(commands, onStarted?, beforeConfirm?)`。
+
+**文案**（两套，键一一对应；中文照设计，英文是这里定的）：
+
+| 用途 | 中文 | English |
+| --- | --- | --- |
+| 通过 / 已通过 | 通过 / 已通过 | Pass / Passed |
+| 打回 / 已打回 | 打回 / 已打回 | Reject / Rejected |
+| 不能通过的原因 | 自动检查拦下了这张，重出以后才能通过。 | The automatic check stopped this one; redo it before you pass it. |
+| 原因 `product_wrong` | 产品画错了（形状、接口、颜色和实物不一样） | The product is drawn wrong (shape, ports or colour differ from the real one) |
+| 原因 `unsupported_claim` | 图上有资料里没有的说法 | The image says something your facts don't back up |
+| 原因 `text_wrong` | 图上的字有错，或者和文案对不上 | The text on the image is wrong or doesn't match the copy |
+| 原因 `unusable` | 明显没法用（很丑、残缺、看不清） | Clearly unusable (ugly, broken or unclear) |
+| 原因 `other` | 其他 | Other |
+| 打回画面的标题 | 打回这张 | Reject this one |
+| 原因的提问 | 为什么打回？可以多选。 | Why are you rejecting it? Pick all that apply. |
+| 那一句话 | 再写一句（可以不写） | Add a sentence (optional) |
+| 那一句话的说明 | 重出时这句话也会交给出图模型，用英文或广告的语言写。 | If you redo it, this sentence also goes to the image model, so write it in English or the ad's language. |
+| 选了“其他”没写 | 选了“其他”，请写一句原因。 | You chose Other: say why in a sentence. |
+| 打回并重出 | 打回并重出 | Reject and redo |
+| 带最高费用 | 打回并重出 · 最多 {{cost}} | Reject and redo · up to {{cost}} |
+| 只打回 | 只打回，不重出 | Reject only, don't redo |
+| 不能重出 | 这张不能在这里重出，可以只打回。 | This one can't be redone here; you can reject it only. |
+| 底部栏：通过的 | {{count}} 张通过质检 | {{count}} passed the quality check |
+| 底部栏：将比的主张 | 将比 {{count}} 个主张 | comparing {{count}} claims（`_one`：comparing 1 claim） |
+| 底部栏：没看的 | 还有 {{count}} 张没看 | {{count}} not checked yet |
+| 底部栏：一张都没通过 | 给每张图质检：通过的才能核对、下载，再拿去测试。 | Check each image: only the ones you pass can be checked, downloaded and taken to a test. |
+| 没能确认 | 没能确认这次质检，请再点一次。 | We couldn't confirm this check. Click again. |
+| 没记下 | 这次质检没记下来。 | This check wasn't saved. |
+
+底部栏第一句由“通过的”和“将比的主张”两段拼成（中文用“，”，英文用“, ”）。中文只用基本键（i18next 对中文不选 `_one`）。“下载前核对”开关打开时的几句：照现有的 `check-intro`、`check-later-intro`、`check-not-downloaded`、`ideas-panel-check-note` 各写一个“通过”版本，把“留下的”换成“通过质检的”、“kept”换成“passed”，其余不变。
+
+### Task F1.1：开关和质检的数据
+
+**Files:** 建 `web/lib/ideas/qc.ts`、`web/hooks/ideas/useIdeasQc.ts`；改 `web/lib/env.ts`、`web/hooks/ideas/usePaidImage.ts`、四个部署文件；测试 `web/__tests__/components/ideas/qc-model.spec.ts`、`web/__tests__/hooks/ideas/use-ideas-qc.spec.tsx`、`web/__tests__/locales/qc-reasons.spec.ts`。
+
+- [ ] **Step 1：写会失败的测试。**
+  - `qc-model.spec.ts`：
+    - `qcStates`：`IdeasQc` 里有的取它的状态；没有的编号是 `unchecked`；还在发的标记盖在上面。
+    - `qcCounts`：3 张图（两个主张），一张通过、一张打回、一张没看 → `{passed: 1, unchecked: 1, claims: 1}`；同一主张两张通过 → `claims` 仍是 1。
+    - `passedIds` 只含通过的。
+    - `redoNote(['text_wrong', 'product_wrong'], ' Bigger logo. ')` 按 `QC_REASONS` 的顺序拼两条固定英文说明，再接 `Bigger logo.`，空格隔开；`redoNote(['other'], 'Use a night scene.')` 只有那一句；结果都不超过 1200 字。
+  - `use-ideas-qc.spec.tsx`（照 `ideas-page.spec.tsx` 的 `mockGateway` 和 `SWRConfig` 写法）：
+    - `enabled` 为假时不调 `listMarketingIdeasQc`；
+    - 为真时取一次，`states`、`counts` 对；
+    - `record` 乐观改状态，请求体和 `actionInstanceId` 对，成功后用回答更新；
+    - 两次 `record` 按顺序一个一个发；
+    - 失败（`problem`、没回答）时撤回乐观状态，抛 `QcFailed`；没回答后重试，用同一个 `actionInstanceId`；
+    - `detail.ads` 多了一张图，再取一次。
+  - `usePaidImage` 的测试（放进现有覆盖它的 spec，或新建 `web/__tests__/hooks/ideas/use-paid-image.spec.tsx`）：`beforeConfirm` 返回 `false` 时不调 `submitPreview`，停在 `quoted`；返回 `true` 时照常提交；不传时行为不变。
+  - `qc-reasons.spec.ts`：每个 `QC_REASONS` 在两套 `ideas.json` 里都有原因的文案（照 `ideas-adding-kinds.spec.ts` 的写法）。
+  - 部署文件：如果 `tests/test_vps_deployment.py` 或别的测试钉住了 `compose.yml` 的构建参数或 web 的 env 合同，加上新开关。
+- [ ] **Step 2：跑测试，确认失败。** `cd web && npx jest __tests__/components/ideas/qc-model.spec.ts __tests__/hooks/ideas __tests__/locales/qc-reasons.spec.ts`。
+- [ ] **Step 3：实现。** `env.testLadderEnabled`；`qc.ts`；`useIdeasQc`（照 `useIdeasProject.setKept` 的排队、乐观和幂等写法）；`usePaidImage` 的 `beforeConfirm`；原因的文案（两套）；四个部署文件。
+- [ ] **Step 4：跑测试，确认通过。** 同 Step 2，再加 `npx jest __tests__/locales`；改了 Python 测试时跑 `/Users/happy/Desktop/marketai-public/.venv/bin/python -m pytest tests/test_vps_deployment.py -q`。
+- [ ] **Step 5：提交。**
+
+### Task F1.2：卡片、“改这张广告”和底部栏
+
+**Files:** 建 `web/components/ideas/QcButtons.tsx`；改 `AdCard.tsx`、`EditAd.tsx`、`IdeasPage.tsx`、两套文案；测试 `ideas-page.spec.tsx`、`edit-ad.spec.tsx`、`fixtures.ts`（加 `qcState(detail, marks)`，从 `detail.ads` 造 `IdeasQc`）。
+
+- [ ] **Step 1：写会失败的测试。** 开关用 `env.testLadderEnabled = true` 加 `try/finally` 还原。
+  - 开关打开：
+    - 卡片上没有“Keep this one”，有“Pass”“Reject”；
+    - 点“Pass”发 `{decision: 'passed', reasons: [], note: ''}`，按钮变成“Passed”，底部栏马上变成“1 passed the quality check, comparing 1 claim”；
+    - 打回的图写“Rejected”，下面列出原因的文案；
+    - `status === 'needs_redo'` 的图“Pass”不能点，有不能通过的说明；
+    - 底部栏：两个主张各有一张通过、还有一张没看 → “2 passed the quality check, comparing 2 claims” 和 “1 not checked yet”；一张都没通过时是提示，“下载图片”不能点；
+    - 没有“拿去测试”（`ideas-take-to-test`）；
+    - 记失败时，撤回状态，在底部栏上方报错（`ad_not_found` 用 `KEEP_PROBLEM_COPY` 的说法，`ad_needs_redo` 用它的错误文案，没回答用“没能确认”）；
+    - 点“Reject”进入打回的画面（这一步只测画面切换和返回，画面内容在 F1.3）。
+  - “改这张广告”：开关打开时没有“留下”，有同样两个按钮；版本列表里写质检状态，不写“已留下”。
+  - 开关关掉：现有的留下测试全部照旧通过；`listMarketingIdeasQc`、`recordMarketingAdQc` 一次都没被调用。
+- [ ] **Step 2：跑测试，确认失败。** `cd web && npx jest __tests__/components/ideas/ideas-page.spec.tsx __tests__/components/ideas/edit-ad.spec.tsx`。
+- [ ] **Step 3：实现。** `QcButtons`（按钮至少 `min-h-11`，手机两列的卡片里两个按钮并排或上下都能点）；`AdCard`、`EditAd` 的可选 `qc` 参数；`IdeasPage` 读开关、接 `useIdeasQc`、新的底部栏、报错、`reject` 画面的切换（画面本身在 F1.3，这一步先放一个只有返回的占位，F1.3 换成 `QcReject`）。
+- [ ] **Step 4：跑测试，确认通过。** 同 Step 2，再加 `npx jest __tests__/locales`。
+- [ ] **Step 5：提交。**
+
+### Task F1.3：打回的画面（`QcReject`）
+
+**Files:** 建 `web/components/ideas/QcReject.tsx`；改 `IdeasPage.tsx`（换掉占位）、两套文案；测试 `web/__tests__/components/ideas/qc-reject.spec.tsx`。
+
+- [ ] **Step 1：写会失败的测试**（重出的那几个网关调用照 `check-sheet.spec.tsx` 里“按发现重出”的写法：`prepareMarketingIdeasFeedback`、`getGenerationDraft`、`createGenerationPreview`、`submitGenerationRun`）：
+  - 没选原因时两个按钮都不能点；选了“Other”没写那一句，也不能点，并有提示；那一句最多 500 字。
+  - “Reject only, don't redo”：发 `{decision: 'rejected', reasons, note}`（`note` 是那一句，去掉首尾空格），回到来的画面。
+  - “Reject and redo”：第一次点后 `prepareMarketingIdeasFeedback` 的 `note` 等于 `redoNote(reasons, 那一句)`，按钮变成“Reject and redo · up to $0.06”这样带最高费用；再点时先 `recordMarketingAdQc`，后 `submitGenerationRun`（断言顺序）。
+  - 记打回失败时不调 `submitGenerationRun`，报错，按钮还在。
+  - 问过价以后改原因，最高费用的按钮消失，要重新问价。
+  - 上传的图、`image.settings` 为空、引用的事实已删、广告想法改过：只有“只打回”，并写“不能重出”的那一句。
+  - 从“下载前核对”进来（`from: 'check'`）的，完成后回到核对（这一条在 F1.4 接上后再补断言也可以）。
+- [ ] **Step 2：跑测试，确认失败。** `cd web && npx jest __tests__/components/ideas/qc-reject.spec.tsx`。
+- [ ] **Step 3：实现。** 原因用复选框（每个至少 `min-h-11` 的可点区域）；那一句用 `textarea`（`maxLength` 500）；重出用 `usePaidImage(commands, onStarted, beforeConfirm)` 加 `PaidImageAction`，`beforeConfirm` 记打回；问过价以后输入变了就 `paid.cancel()`。重出开始后照 `EditAd` 显示 `paid-started`，留在画面上，有返回。
+- [ ] **Step 4：跑测试，确认通过。** 同 Step 2，再加 `ideas-page.spec.tsx` 和 `npx jest __tests__/locales`。
+- [ ] **Step 5：提交。**
+
+### Task F1.4：“下载前核对”按通过的图来，完整检查
+
+**Files:** 改 `web/lib/ideas/check-sheet.ts`、`CheckSheet.tsx`、`IdeasPage.tsx`、两套文案；测试 `check-sheet-model.spec.ts`、`check-sheet.spec.tsx`。
+
+- [ ] **Step 1：写会失败的测试。**
+  - `check-sheet-model.spec.ts`：带 `passedIds` 时只看通过的图（留下的标记不管），`ready`、`waiting`、`redo` 和事实、照片都从这些图来；不带时结果和今天完全一样。
+  - `check-sheet.spec.tsx`（开关打开）：
+    - 开头一句是“通过”的版本，数的是通过的图；
+    - 每张图下是“Reject”，点了进打回的画面，完成或返回后回到核对；
+    - 下载只发通过并且可导出的图的编号；
+    - 开关关掉时，现有测试照旧。
+- [ ] **Step 2：跑测试，确认失败。** `cd web && npx jest __tests__/components/ideas/check-sheet-model.spec.ts __tests__/components/ideas/check-sheet.spec.tsx`。
+- [ ] **Step 3：实现。** `checkSheet(detail, passedIds?)`；`CheckSheet` 多可选的 `passedIds`、`onReject`（有 `onReject` 时“不要这张了”换成“打回”）；`IdeasPage` 开关打开时传这两个，打回的画面带 `from: 'check'`。
+- [ ] **Step 4：跑测试，确认通过。** 同 Step 2，再跑全部 ideas 测试 `npx jest __tests__/components/ideas __tests__/hooks/ideas __tests__/locales`。
+- [ ] **Step 5：完整检查。** 在仓库根目录跑 `make web-verify`，必须通过（Prettier、ESLint、`tsc`、Jest、`next build` 等）。
+- [ ] **Step 6：提交。**
+
+手机宽度：Jest 只能断言样式类（按钮 `min-h-11`、底部栏 `sticky`、打回画面在窄屏上单列）。真正在 375 像素宽下点一遍，由 controller 在本地 compose 栈（两个开关都打开）上做，截图只留在本地，不进仓库。
