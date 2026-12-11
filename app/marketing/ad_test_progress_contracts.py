@@ -49,6 +49,9 @@ class MarketingTestProgressComparison(Document):
     adds_to_cart: str | None = None
     #: Spend per add to cart so far; ``None`` until the first one. Present as ``adds_to_cart`` is.
     cost_per_add_to_cart: str | None = None
+    #: Only with ``include_adds_to_cart=true``, and only on a round that judges by cost per add to cart (``None`` on
+    #: any other): adds to cart still missing to reach the protocol's minimum; zero once reached.
+    remaining_adds_to_cart: int | None = None
 
 
 class MarketingTestChangedAd(Document):
@@ -84,6 +87,9 @@ class MarketingTestProgress(Document):
     #: The last day the counted reports cover; ``None`` before the first confirmed report.
     data_through: date | None
     comparisons: list[MarketingTestProgressComparison]
+    #: Only with ``include_adds_to_cart=true``, and only on a round that judges by cost per add to cart (``None`` on
+    #: any other): the frozen protocol's minimum adds to cart per group, so ``remaining_adds_to_cart`` can be shown.
+    min_adds_to_cart: int | None = None
     #: Every recorded deviation, oldest first.
     deviations: list[MarketingTestDeviation]
     #: The round's ads the ideas changed since the test started, in the order they joined the round.

@@ -24,6 +24,7 @@ from app.adapters.persistence.models import new_id
 from app.platform.audit import append_event
 from .models import MarketingProjectRecord
 from .service import MarketingError, digest
+from .workflow_contracts import min_adds_to_cart
 from .workflow_models import (MarketingCreativeReuseRecord as Reuse, MarketingHandoffRecord as Handoff,
     MarketingRoundDeviationRecord as Deviation)
 
@@ -157,8 +158,9 @@ def progress(session, ctx, test_row, row, *, include_adds_to_cart: bool = False)
     """``MarketingTestProgress``: each compared group's numbers so far, the deviations and the changed ads.
 
     With ``include_adds_to_cart`` each group also has its adds to cart and cost per add to cart (#316): the
-    numbers of a round that judges by that cost, ``None`` for any other round. Without it the keys are absent."""
-    from .ad_test_schedule import remaining_purchases, schedule
+    numbers of a round that judges by that cost, ``None`` for any other round, and so are the adds still needed
+    (each group's ``remaining_adds_to_cart`` and the top level ``min_adds_to_cart``). Without it the keys are absent."""
+    from .ad_test_schedule import remaining_adds_to_cart, remaining_purchases, schedule
     from .workflow import counted_report_rows, evaluation_bindings
     dates = schedule(session, ctx, test_row, row)
     handoff = _handoff(session, ctx, row)
@@ -166,7 +168,8 @@ def progress(session, ctx, test_row, row, *, include_adds_to_cart: bool = False)
     bindings, _ = evaluation_bindings(session, ctx, row)
     rows = counted_report_rows(session, ctx, row)
     deviations = recorded(session, ctx, row)
-    min_purchases = row.snapshot_json["protocol"]["min_purchases"]
+    protocol = row.snapshot_json["protocol"]
+    min_purchases = protocol["min_purchases"]
     adds_round = row.snapshot_json["plan"]["rules"]["business_metric"] == "cost_per_add_to_cart"
     comparisons = []
     for group, members in groups:
@@ -187,8 +190,9 @@ def progress(session, ctx, test_row, row, *, include_adds_to_cart: bool = False)
             adds = sum((Decimal(str(r["adds_to_cart"])) for r in rows if r["ad_id"] in ads and r.get("adds_to_cart") is not None),
                        Decimal("0"))
             comparisons[-1].update(adds_to_cart=_count(adds) if adds_round else None,
-                                   cost_per_add_to_cart=_money(spend / adds) if adds_round and adds > 0 else None)
-    return {"test_id": test_row.id, "round_id": row.id, "revision": row.revision, "provisional": True,
+                                   cost_per_add_to_cart=_money(spend / adds) if adds_round and adds > 0 else None,
+                                   remaining_adds_to_cart=remaining_adds_to_cart(protocol, adds) if adds_round else None)
+    body = {"test_id": test_row.id, "round_id": row.id, "revision": row.revision, "provisional": True,
             "currency": row.snapshot_json["currency"], "target_cost": str(row.snapshot_json["plan"]["rules"]["threshold"]),
             "min_purchases": min_purchases, "effective_start_date": dates["effective_start_date"],
             "effective_end_date": dates["effective_end_date"], "result_date": dates["result_date"],
@@ -198,3 +202,6 @@ def progress(session, ctx, test_row, row, *, include_adds_to_cart: bool = False)
                             "comparison_ids": _comparison_ids(groups, d.asset_version_ids), "actor_id": d.actor_id,
                             "created_at": d.created_at.isoformat()} for d in deviations],
             "changed_ads": changed_ads(session, ctx, test_row, row)}
+    if include_adds_to_cart:
+        body["min_adds_to_cart"] = min_adds_to_cart(protocol) if adds_round else None
+    return body

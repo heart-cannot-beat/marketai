@@ -27,6 +27,7 @@ from . import ladder
 from .ad_tests import FLOW
 from .models import MarketingProjectRecord
 from .service import MarketingError
+from .workflow_contracts import min_adds_to_cart
 from .workflow_models import (MarketingHandoffRecord as Handoff, MarketingMetricBatchRecord as Batch,
     MarketingRoundScheduleChangeRecord as Change)
 
@@ -161,6 +162,11 @@ def schedule(session, ctx, test_row, row) -> dict:
 def remaining_purchases(min_purchases, purchases) -> int:
     """Orders still missing to reach the protocol's minimum; never below zero."""
     return max(0, math.ceil(Decimal(str(min_purchases)) - Decimal(str(purchases or 0))))
+
+
+def remaining_adds_to_cart(protocol: dict, adds) -> int:
+    """Adds to cart still missing to reach the frozen protocol's minimum (20 when it has none); never below zero."""
+    return max(0, math.ceil(Decimal(min_adds_to_cart(protocol)) - Decimal(str(adds or 0))))
 
 
 def result(session, ctx, test_row, row) -> dict:

@@ -6,7 +6,6 @@ each round is judged (E5) and what the three rounds are estimated to cost (E12).
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from types import SimpleNamespace
@@ -14,7 +13,7 @@ from types import SimpleNamespace
 from . import service
 from .ad_test_plans import money
 from .evaluation import LOWER_IS_BETTER
-from .workflow_contracts import MIN_ADDS_TO_CART, EvaluationProtocol, min_adds_to_cart
+from .workflow_contracts import MIN_ADDS_TO_CART, EvaluationProtocol
 
 #: An order costs about this many adds to cart; the first two rounds judge by the target cost divided by it.
 ADDS_PER_ORDER = 4
@@ -232,7 +231,7 @@ def why_not_separated(protocol: dict, relative_status: str, groups: list[dict]) 
 def outcomes(inputs: dict, result: dict) -> dict | None:
     """Each group of a mature evaluation as won, lost, retry_later or not_yet, read from the evaluation only; None
     until the evaluation is mature. Nothing is stored: a re-evaluated round is classified again."""
-    from .ad_test_schedule import STATUS, remaining_purchases
+    from .ad_test_schedule import STATUS, remaining_adds_to_cart, remaining_purchases
     if not result["mature"]:
         return None
     metric, snapshot = result["metric"], inputs["snapshot"]
@@ -269,7 +268,7 @@ def outcomes(inputs: dict, result: dict) -> dict | None:
 
     def remaining(item: dict) -> int | None:
         if adds_round:
-            return max(0, math.ceil(Decimal(min_adds_to_cart(protocol)) - Decimal(item["totals"].get("adds_to_cart") or 0)))
+            return remaining_adds_to_cart(protocol, item["totals"].get("adds_to_cart"))
         if orders_round:
             return remaining_purchases(protocol["min_purchases"], item["totals"]["purchases"])
         return None
