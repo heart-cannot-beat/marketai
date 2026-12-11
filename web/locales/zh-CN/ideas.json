@@ -744,5 +744,10 @@
   "profile-unsourced-drop": "不用了",
   "profile-unsourced-drop-label": "不用“{{claim}}”",
   "profile-unsourced-context": "没有出处的说法：{{claim}}",
-  "reading-unsourced": "“{{claim}}”没有出处，不会用在广告里。"
+  "reading-unsourced": "“{{claim}}”没有出处，不会用在广告里。",
+  "qc-reason-product_wrong": "产品画错了（形状、接口、颜色和实物不一样）",
+  "qc-reason-unsupported_claim": "图上有资料里没有的说法",
+  "qc-reason-text_wrong": "图上的字有错，或者和文案对不上",
+  "qc-reason-unusable": "明显没法用（很丑、残缺、看不清）",
+  "qc-reason-other": "其他"
 }

@@ -744,5 +744,10 @@
   "profile-unsourced-drop": "Don't need it",
   "profile-unsourced-drop-label": "Don't need “{{claim}}”",
   "profile-unsourced-context": "Without a source: {{claim}}",
-  "reading-unsourced": "“{{claim}}” has no source, so no ad will use it."
+  "reading-unsourced": "“{{claim}}” has no source, so no ad will use it.",
+  "qc-reason-product_wrong": "The product is drawn wrong (shape, ports or colour differ from the real one)",
+  "qc-reason-unsupported_claim": "The image says something your facts don't back up",
+  "qc-reason-text_wrong": "The text on the image is wrong or doesn't match the copy",
+  "qc-reason-unusable": "Clearly unusable (ugly, broken or unclear)",
+  "qc-reason-other": "Other"
 }

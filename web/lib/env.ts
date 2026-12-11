@@ -118,6 +118,15 @@ const env = {
   adsFirstEnabled: process.env.NEXT_PUBLIC_MARKETAI_ADS_FIRST === 'true',
 
   /**
+   * The test ladder (design 2026-12-07): the ads-first ideas page gets a
+   * per-picture quality check (pass / reject) instead of "keep". Needs
+   * `adsFirstEnabled`; when off, the keep flow is unchanged. `next build`
+   * inlines `NEXT_PUBLIC_*`, so set it before building (the web Dockerfiles
+   * declare it as a build argument).
+   */
+  testLadderEnabled: process.env.NEXT_PUBLIC_MARKETAI_TEST_LADDER === 'true',
+
+  /**
    * Beta entry policy. These are asserted server-side; they are not UI hints.
    *
    * Workspace deletion has no flag: the lifecycle

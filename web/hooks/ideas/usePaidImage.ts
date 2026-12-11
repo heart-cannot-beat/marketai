@@ -35,7 +35,13 @@ export interface PaidImage {
 
 export function usePaidImage(
   commands: Pick<IdeasCommands, 'quoteDraft' | 'submitPreview'>,
-  onStarted?: () => void
+  onStarted?: () => void,
+  /**
+   * Runs first when the user confirms. If it says no (or throws) nothing is
+   * submitted and the same quote stays, so the caller can report its own
+   * error and the user can click again.
+   */
+  beforeConfirm?: () => Promise<boolean>
 ): PaidImage {
   const [phase, setPhase] = useState<PaidPhase>({ kind: 'idle' });
   const busy = useRef(false);
@@ -72,6 +78,18 @@ export function usePaidImage(
     const { preview } = phase;
     setPhase({ kind: 'submitting', preview });
     try {
+      if (beforeConfirm) {
+        let go = false;
+        try {
+          go = await beforeConfirm();
+        } catch {
+          go = false;
+        }
+        if (!go) {
+          setPhase({ kind: 'quoted', preview });
+          return;
+        }
+      }
       const outcome = await commands.submitPreview(preview);
       if (outcome.kind === 'done') {
         setPhase({ kind: 'started' });
@@ -83,7 +101,7 @@ export function usePaidImage(
     } finally {
       busy.current = false;
     }
-  }, [commands, phase]);
+  }, [beforeConfirm, commands, phase]);
 
   const cancel = useCallback(() => setPhase({ kind: 'idle' }), []);
 
