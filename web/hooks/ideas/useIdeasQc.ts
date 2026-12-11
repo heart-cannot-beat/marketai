@@ -1,0 +1,178 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useSWR from 'swr';
+import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
+import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
+import type { ProblemDetails } from '@/lib/domain-client/result-types';
+import type { components } from '@/lib/domain-client/generated/domain-v1';
+import type { IdeasDetail } from '@/lib/ideas/ideas-view';
+import {
+  passedIds,
+  qcCounts,
+  qcStates,
+  type IdeasQc,
+  type PendingQc,
+  type QcCounts,
+  type QcMark,
+} from '@/lib/ideas/qc';
+
+export type QcBody = components['schemas']['RecordAdQc'];
+
+/** Why a quality mark did not go through, for the page to say. */
+export class QcFailed extends Error {
+  constructor(
+    readonly problem: ProblemDetails | null,
+    readonly uncertain = false
+  ) {
+    super('ideas-qc-failed');
+  }
+}
+
+export interface UseIdeasQcResult {
+  states: Map<string, QcMark>;
+  counts: QcCounts;
+  passed: Set<string>;
+  isLoading: boolean;
+  failed: boolean;
+  /** Reads the marks again (after a failed read). */
+  refresh: () => Promise<void>;
+  /**
+   * Marks one ad passed or rejected; the mark shows at once and is put back
+   * if refused. Marks go to the server one at a time, in the order they were
+   * made, like the keep marks (#285).
+   */
+  record: (assetVersionId: string, body: QcBody) => Promise<void>;
+}
+
+type Loaded =
+  | { qc: IdeasQc; problem?: undefined }
+  | { qc?: undefined; problem: ProblemDetails };
+
+/**
+ * The quality marks of one product's ads (`list_marketing_ideas_qc`, test
+ * ladder). Off (`enabled` false) it asks for nothing. It reads again when the
+ * set of ads changes (a redo, an addition, an upload brings new pictures);
+ * until then a new picture is unchecked.
+ */
+export function useIdeasQc(
+  projectId: string,
+  detail: IdeasDetail | undefined,
+  enabled: boolean
+): UseIdeasQcResult {
+  const { current } = useWorkspace();
+  const gateway = useDomainGateway();
+  const query = useSWR<Loaded>(
+    enabled ? ['marketing-ideas-qc', current.workspaceId, projectId] : null,
+    async () => {
+      const result = await gateway.listMarketingIdeasQc({
+        workspaceSlug: current.slug,
+        projectId,
+      });
+      return result.kind === 'ok'
+        ? { qc: result.data }
+        : { problem: result.problem };
+    }
+  );
+  const { mutate } = query;
+
+  const adIds = detail
+    ? detail.ads
+        .map((item) => item.asset_version_id)
+        .sort()
+        .join(',')
+    : '';
+  const seen = useRef<string | null>(null);
+  useEffect(() => {
+    if (!enabled || !detail) return;
+    const previous = seen.current;
+    seen.current = adIds;
+    if (previous !== null && previous !== adIds) void mutate();
+    // The ids string stands for the ads: only a change in it matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adIds, enabled, mutate]);
+
+  // One action id per intended body, kept until it is answered, so asking
+  // again after a lost reply replays the same command (idempotency).
+  const actions = useRef(new Map<string, string>());
+
+  const send = useCallback(
+    async (assetVersionId: string, body: QcBody) => {
+      const identity = `${projectId}:${assetVersionId}:${JSON.stringify(body)}`;
+      const action = actions.current.get(identity) ?? crypto.randomUUID();
+      actions.current.set(identity, action);
+      const result = await gateway.recordMarketingAdQc({
+        workspaceSlug: current.slug,
+        actionInstanceId: action,
+        projectId,
+        assetVersionId,
+        body,
+      });
+      if (result.kind === 'ok') {
+        actions.current.delete(identity);
+        await mutate({ qc: result.data }, { revalidate: false });
+        return;
+      }
+      if (result.kind === 'problem') {
+        actions.current.delete(identity);
+        throw new QcFailed(result.problem);
+      }
+      throw new QcFailed(null, true);
+    },
+    [current.slug, gateway, mutate, projectId]
+  );
+
+  // Sent one after the other so the newest answer holds every earlier mark
+  // (the same reason as `setKept`, #285).
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const [pending, setPending] = useState<readonly PendingQc[]>([]);
+  const record = useCallback(
+    async (assetVersionId: string, body: QcBody) => {
+      const mark: PendingQc = {
+        assetVersionId,
+        decision: body.decision,
+        reasons: body.reasons,
+        note: body.note,
+      };
+      setPending((marks) => [...marks, mark]);
+      const turn = queue.current.then(() => send(assetVersionId, body));
+      queue.current = turn.catch(() => undefined);
+      try {
+        await turn;
+      } finally {
+        setPending((marks) => marks.filter((other) => other !== mark));
+      }
+    },
+    [send]
+  );
+
+  const answered = query.data?.qc;
+  const states = useMemo(
+    () =>
+      detail ? qcStates(detail, answered, pending) : new Map<string, QcMark>(),
+    [detail, answered, pending]
+  );
+  const counts = useMemo(
+    () =>
+      detail
+        ? qcCounts(detail, states)
+        : { passed: 0, unchecked: 0, claims: 0 },
+    [detail, states]
+  );
+  const passed = useMemo(
+    () => (detail ? passedIds(detail, states) : new Set<string>()),
+    [detail, states]
+  );
+
+  const refresh = useCallback(async () => {
+    await mutate();
+  }, [mutate]);
+
+  return {
+    states,
+    counts,
+    passed,
+    isLoading: enabled && query.data === undefined && !query.error,
+    failed: Boolean(query.data?.problem) || Boolean(query.error),
+    refresh,
+    record,
+  };
+}

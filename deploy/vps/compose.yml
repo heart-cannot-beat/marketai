@@ -54,6 +54,7 @@ services:
       args:
         NEXT_PUBLIC_MARKETAI_STORAGE_ORIGINS: ${NEXT_PUBLIC_MARKETAI_STORAGE_ORIGINS:?set it in build.env before building}
         NEXT_PUBLIC_MARKETAI_ADS_FIRST: ${NEXT_PUBLIC_MARKETAI_ADS_FIRST:-}
+        NEXT_PUBLIC_MARKETAI_TEST_LADDER: ${NEXT_PUBLIC_MARKETAI_TEST_LADDER:-}
     image: ads-web:latest
     restart: unless-stopped
     env_file:

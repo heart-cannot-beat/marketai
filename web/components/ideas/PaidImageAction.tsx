@@ -25,6 +25,7 @@ export function PaidImageAction({
   confirmLabel,
   onStart,
   disabled,
+  confirmDisabled,
   className,
   primary,
 }: {
@@ -36,6 +37,11 @@ export function PaidImageAction({
   /** Asks for the quote; without it another control starts it, and only the confirmation shows here. */
   onStart?: () => void;
   disabled?: boolean;
+  /**
+   * Holds the quoted confirmation back too (it ignores `disabled`, which only
+   * guards the first click: other callers' `disabled` may turn on mid-quote).
+   */
+  confirmDisabled?: boolean;
   className?: string;
   primary?: boolean;
 }) {
@@ -58,7 +64,7 @@ export function PaidImageAction({
             type="button"
             className={PRIMARY}
             aria-describedby={note}
-            disabled={phase.kind === 'submitting'}
+            disabled={phase.kind === 'submitting' || confirmDisabled}
             onClick={() => void paid.confirm()}
           >
             {confirmLabel(cost)}

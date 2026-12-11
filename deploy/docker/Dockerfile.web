@@ -24,6 +24,9 @@ ENV NEXT_PUBLIC_MARKETAI_ALLOW_INSECURE_LOOPBACK_STORAGE=${NEXT_PUBLIC_MARKETAI_
 # The ads-first opening (ADR 0018); off unless set to "true".
 ARG NEXT_PUBLIC_MARKETAI_ADS_FIRST=""
 ENV NEXT_PUBLIC_MARKETAI_ADS_FIRST=${NEXT_PUBLIC_MARKETAI_ADS_FIRST}
+# The test ladder (quality check instead of keep); needs the ads-first opening; off unless set to "true".
+ARG NEXT_PUBLIC_MARKETAI_TEST_LADDER=""
+ENV NEXT_PUBLIC_MARKETAI_TEST_LADDER=${NEXT_PUBLIC_MARKETAI_TEST_LADDER}
 
 RUN npx prisma generate
 RUN npm run build

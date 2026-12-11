@@ -78,6 +78,10 @@ export interface CheckSheetProps {
   onDrop: (ad: IdeasAd) => Promise<void> | void;
   /** Why the last "take it out" was refused, if it was. */
   keepProblem?: string | null;
+  /** Test ladder: the pictures that passed the quality check; they replace the kept ones. */
+  passedIds?: ReadonlySet<string>;
+  /** Test ladder: sends an ad to the reject screen instead of "leave this one out". */
+  onReject?: (ad: IdeasAd) => void;
 }
 
 /**
@@ -99,10 +103,15 @@ export function CheckSheet({
   onEdit,
   onDrop,
   keepProblem,
+  passedIds,
+  onReject,
 }: CheckSheetProps) {
   const { t } = useTranslation('ideas');
   const blobClient = useBlobTransferClient();
-  const model = useMemo(() => checkSheet(detail), [detail]);
+  const model = useMemo(
+    () => checkSheet(detail, passedIds),
+    [detail, passedIds]
+  );
   const [facts, setFacts] = useState<Set<string>>(new Set());
   const [photos, setPhotos] = useState<Set<string>>(new Set());
   const [looks, setLooks] = useState<Set<string>>(new Set());
@@ -268,7 +277,11 @@ export function CheckSheet({
             })}
           </ul>
           {phase.left.length > 0 && (
-            <NotDownloaded ads={phase.left} label={adLabel} />
+            <NotDownloaded
+              ads={phase.left}
+              label={adLabel}
+              passed={Boolean(passedIds)}
+            />
           )}
         </section>
       </SheetFrame>
@@ -279,7 +292,9 @@ export function CheckSheet({
       <div className="space-y-1">
         <h1 className="text-2xl font-bold sm:text-3xl">{t('check-title')}</h1>
         <p className="text-base text-gray-600 dark:text-gray-400">
-          {t('check-intro', { count: model.kept })}
+          {t(passedIds ? 'check-intro-passed' : 'check-intro', {
+            count: model.kept,
+          })}
         </p>
       </div>
 
@@ -342,7 +357,11 @@ export function CheckSheet({
               : model.ready.length === 0
                 ? // Nothing can be downloaded this time: no fact was looked at,
                   // so none is said to be checked already (#204).
-                  t('check-facts-none-nothing-ready')
+                  t(
+                    passedIds
+                      ? 'check-facts-none-nothing-ready-passed'
+                      : 'check-facts-none-nothing-ready'
+                  )
                 : t('check-facts-none')}
             {model.checkedFacts > 0 &&
               ' ' + t('check-facts-checked', { count: model.checkedFacts })}
@@ -479,14 +498,19 @@ export function CheckSheet({
             />
             <div className="flex flex-wrap items-start gap-2">
               {!fromUpload(detail, ad) && (
-                <RedoButton ad={ad} commands={commands} settings={settings} />
+                <RedoButton
+                  ad={ad}
+                  commands={commands}
+                  settings={settings}
+                  passed={Boolean(passedIds)}
+                />
               )}
               <button
                 type="button"
                 className={BUTTON}
-                onClick={() => void onDrop(ad)}
+                onClick={() => (onReject ? onReject(ad) : void onDrop(ad))}
               >
-                {t('check-drop')}
+                {onReject ? t('qc-reject') : t('check-drop')}
               </button>
             </div>
           </div>
@@ -502,7 +526,7 @@ export function CheckSheet({
               })}
             </h2>
             <p className="text-sm text-gray-600 dark:text-gray-400">
-              {t('check-later-intro')}
+              {t(passedIds ? 'check-later-intro-passed' : 'check-later-intro')}
             </p>
           </div>
           {model.waiting.some((item) => item.why === 'check_needed') && (
@@ -558,9 +582,9 @@ export function CheckSheet({
                   <button
                     type="button"
                     className={BUTTON}
-                    onClick={() => void onDrop(ad)}
+                    onClick={() => (onReject ? onReject(ad) : void onDrop(ad))}
                   >
-                    {t('check-drop')}
+                    {onReject ? t('qc-reject') : t('check-drop')}
                   </button>
                 </div>
               </li>
@@ -582,7 +606,11 @@ export function CheckSheet({
             </p>
             <p className="text-sm text-gray-300">
               {ready === 0
-                ? t('check-confirm-none-hint')
+                ? t(
+                    passedIds
+                      ? 'check-confirm-none-hint-passed'
+                      : 'check-confirm-none-hint'
+                  )
                 : left > 0
                   ? t('check-confirm-left', { count: left })
                   : t('check-confirm-hint')}
@@ -822,15 +850,19 @@ function Reasons({
 function NotDownloaded({
   ads,
   label,
+  passed,
 }: {
   ads: IdeasAd[];
   label: (ad: IdeasAd) => string;
+  passed: boolean;
 }) {
   const { t } = useTranslation('ideas');
   return (
     <div className="space-y-2 border-t border-gray-200 pt-3 dark:border-gray-700">
       <p className="text-sm font-semibold">
-        {t('check-not-downloaded', { count: ads.length })}
+        {t(passed ? 'check-not-downloaded-passed' : 'check-not-downloaded', {
+          count: ads.length,
+        })}
       </p>
       <ul role="list" className="space-y-3">
         {ads.map((ad) => (
@@ -881,10 +913,13 @@ function RedoButton({
   ad,
   commands,
   settings,
+  passed,
 }: {
   ad: IdeasAd;
   commands: IdeasCommands;
   settings: ImageSettings | null;
+  /** Test ladder: the note points to Reject, not "leave this one out". */
+  passed?: boolean;
 }) {
   const { t } = useTranslation('ideas');
   const paid = usePaidImage(commands);
@@ -912,7 +947,7 @@ function RedoButton({
       />
       {paid.phase.kind === 'started' && (
         <p className="text-xs text-gray-600 dark:text-gray-400">
-          {t('check-redo-started')}
+          {t(passed ? 'check-redo-started-passed' : 'check-redo-started')}
         </p>
       )}
     </div>

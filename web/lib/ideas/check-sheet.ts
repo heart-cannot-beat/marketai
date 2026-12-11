@@ -129,8 +129,17 @@ function waitingWhy(detail: IdeasDetail, ad: IdeasAd): WaitingWhy | null {
   return WAITING_ORDER.find((why) => found.has(why)) ?? null;
 }
 
-export function checkSheet(detail: IdeasDetail): CheckSheetModel {
-  const kept = detail.ads.filter((item) => item.kept);
+/**
+ * With `passedIds` (the test ladder's quality check) the sheet starts from the
+ * ads whose id is in it and ignores the kept mark; without it, from the kept ads.
+ */
+export function checkSheet(
+  detail: IdeasDetail,
+  passedIds?: ReadonlySet<string>
+): CheckSheetModel {
+  const kept = detail.ads.filter((item) =>
+    passedIds ? passedIds.has(item.asset_version_id) : item.kept
+  );
   const ready: IdeasAd[] = [];
   const waiting: WaitingAd[] = [];
   const redo: RedoAd[] = [];

@@ -30,6 +30,8 @@ import { FindingList } from './FindingList';
 import { EditCopy } from './EditCopy';
 import { BUTTON, PaidImageAction, PRESSED } from './PaidImageAction';
 import { ProblemNote } from './ProblemNote';
+import { QcButtons } from './QcButtons';
+import type { QcMark } from '@/lib/ideas/qc';
 
 const SECTION =
   'space-y-4 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900 sm:p-5';
@@ -65,6 +67,17 @@ export interface EditAdProps {
   /** Shows another version of this ad on this screen. */
   onSwitch: (assetVersionId: string) => void;
   onToggleKept: (ad: IdeasAd) => void;
+  /**
+   * The quality check (test ladder): with it Pass and Reject replace the keep
+   * button and the versions say each one's check state.
+   */
+  qc?: {
+    markOf: (assetVersionId: string) => QcMark;
+    /** The marks are not known yet: Pass and Reject wait. */
+    disabled?: boolean;
+    onPass: (ad: IdeasAd) => void;
+    onReject: (ad: IdeasAd) => void;
+  };
   /** Opens "another way of telling" for this ad's claim. */
   onAnotherTelling?: (angleId: string) => void;
   /** Opens "change this claim" for this ad's claim on the ideas page (#224). */
@@ -87,6 +100,7 @@ export function EditAd({
   onClose,
   onSwitch,
   onToggleKept,
+  qc,
   onAnotherTelling,
   onEditClaim,
   renewHref,
@@ -169,14 +183,25 @@ export function EditAd({
               </span>
               {t(`ideas-ad-origin-${ad.origin ?? 'generated'}`)}
             </p>
-            <button
-              type="button"
-              aria-pressed={ad.kept}
-              className={classNames(ad.kept ? PRESSED : BUTTON, 'w-full')}
-              onClick={() => onToggleKept(ad)}
-            >
-              {ad.kept ? t('ideas-ad-kept') : t('ideas-ad-keep')}
-            </button>
+            {qc ? (
+              <QcButtons
+                mark={qc.markOf(ad.asset_version_id)}
+                adId={ad.asset_version_id}
+                blocked={needsRedo}
+                disabled={qc.disabled}
+                onPass={() => qc.onPass(ad)}
+                onReject={() => qc.onReject(ad)}
+              />
+            ) : (
+              <button
+                type="button"
+                aria-pressed={ad.kept}
+                className={classNames(ad.kept ? PRESSED : BUTTON, 'w-full')}
+                onClick={() => onToggleKept(ad)}
+              >
+                {ad.kept ? t('ideas-ad-kept') : t('ideas-ad-keep')}
+              </button>
+            )}
           </div>
 
           <ImageWork
@@ -187,7 +212,12 @@ export function EditAd({
             uploaded={uploaded}
           />
 
-          <Versions current={ad} versions={versions} onSwitch={onSwitch} />
+          <Versions
+            current={ad}
+            versions={versions}
+            onSwitch={onSwitch}
+            qcOf={qc?.markOf}
+          />
         </div>
 
         <div className="min-w-0 space-y-4">
@@ -643,10 +673,13 @@ function Versions({
   current,
   versions,
   onSwitch,
+  qcOf,
 }: {
   current: IdeasAd;
   versions: IdeasAd[];
   onSwitch: (assetVersionId: string) => void;
+  /** The check state of a version, when the quality check is on. */
+  qcOf?: (assetVersionId: string) => QcMark;
 }) {
   const { t } = useTranslation('ideas');
   if (versions.length < 2) return null;
@@ -687,7 +720,11 @@ function Versions({
                 </p>
                 <p className="text-gray-600 dark:text-gray-400">
                   {t(`ideas-ad-status-${item.status}`)}
-                  {item.kept ? ` · ${t('ideas-ad-kept')}` : ''}
+                  {qcOf
+                    ? qcLabel(qcOf(item.asset_version_id), t)
+                    : item.kept
+                      ? ` · ${t('ideas-ad-kept')}`
+                      : ''}
                 </p>
               </div>
               {here ? (
@@ -714,7 +751,7 @@ function Versions({
         showIds={false}
         onEdit={onSwitch}
         labels={{
-          note: t('edit-history-note'),
+          note: t(qcOf ? 'edit-history-note-passed' : 'edit-history-note'),
           continue: t('edit-version-open'),
           operation: (asset) =>
             t(`ideas-ad-origin-${asset.edit_operation ?? 'generated'}`),
@@ -726,4 +763,11 @@ function Versions({
       />
     </section>
   );
+}
+
+/** " · Passed" / " · Rejected" after a version's status; nothing while unchecked. */
+function qcLabel(mark: QcMark, t: (key: string) => string): string {
+  if (mark.state === 'passed') return ` · ${t('qc-passed')}`;
+  if (mark.state === 'rejected') return ` · ${t('qc-rejected')}`;
+  return '';
 }

@@ -1,9 +1,12 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'next-i18next';
+import env from '@/lib/env';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { useWorkspaceProducts } from '@/hooks/products/useWorkspaceProducts';
 import { KeepFailed, useIdeasProject } from '@/hooks/ideas/useIdeasProject';
+import { useIdeasQc } from '@/hooks/ideas/useIdeasQc';
+import { KEEP_PROBLEM_COPY, qcProblemCopy } from '@/lib/ideas/qc-problem';
 import { useFirstBatch } from '@/hooks/ideas/useFirstBatch';
 import {
   useIdeasCommands,
@@ -26,6 +29,7 @@ import {
   type IdeaSlot,
   type IdeasAd,
 } from '@/lib/ideas/ideas-view';
+import type { QcMark } from '@/lib/ideas/qc';
 import { renewRestores } from '@/lib/ideas/photos';
 import {
   productViewHref,
@@ -33,12 +37,14 @@ import {
   type WorkspaceProduct,
 } from '@/lib/products/workspace-products';
 import { AdCard } from './AdCard';
+import { QcBar } from './QcBar';
 import { ADD_PHOTO_ANCHOR } from './AddPhoto';
 import { PRODUCT_PHOTOS_ANCHOR } from './PhotoParts';
 import { ChecksButton } from './ChecksButton';
 import { CheckSheet } from './CheckSheet';
 import { ClaimMenu, type ClaimPanel } from './ClaimMenu';
 import { EditAd } from './EditAd';
+import { QcReject } from './QcReject';
 import { AddClaim, AddTelling } from './IdeasAdditions';
 import {
   answersOf,
@@ -49,16 +55,17 @@ import { PaidImageAction, BUTTON } from './PaidImageAction';
 import { PRODUCT_PANEL_ID, ProductPanel } from './ProductPanel';
 import { UploadOwnImage } from './UploadOwnImage';
 
-/** Problems whose shared copy speaks of something else; the page says its own. */
-const KEEP_PROBLEM_COPY: Record<string, string> = {
-  ad_not_found: 'ideas-keep-ad-gone',
-  marketing_project_not_found: 'ideas-keep-ad-gone',
-};
+const UNCHECKED: QcMark = { state: 'unchecked', reasons: [], note: '' };
 
 type Screen =
   | { kind: 'ideas' }
   | { kind: 'check' }
-  | { kind: 'edit'; assetVersionId: string };
+  | { kind: 'edit'; assetVersionId: string }
+  | {
+      kind: 'reject';
+      assetVersionId: string;
+      from: 'ideas' | 'check' | 'edit';
+    };
 
 /**
  * A product's ad ideas (ADR 0018, design §5.3, #196, #201): the ads grouped
@@ -115,11 +122,20 @@ function IdeasProject({
   const products = useWorkspaceProducts();
   const { detail, failed, isLoading, refresh, setKept } =
     useIdeasProject(projectId);
+  // The quality check replaces keeping while the test ladder is on; the hook
+  // asks for nothing while it is off.
+  const ladder = env.testLadderEnabled;
+  const [keepProblem, setKeepProblem] = useState<string | null>(null);
+  const qc = useIdeasQc(projectId, detail, ladder);
+  const [qcProblem, setQcProblem] = useState<string | null>(null);
+  // The page's one problem line: the quality check's while the ladder is on.
+  const setPageProblem = ladder ? setQcProblem : setKeepProblem;
+  // The picture whose Reject button gets the focus back after the reject screen.
+  const [returnTo, setReturnTo] = useState<string | null>(null);
   const commands = useIdeasCommands(projectId, detail);
   const image = useImageSettings(projectId, detail);
   const view = useMemo(() => (detail ? ideasView(detail) : null), [detail]);
   const [busyAd, setBusyAd] = useState<string | null>(null);
-  const [keepProblem, setKeepProblem] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>({
     kind: startWithCheck ? 'check' : 'ideas',
   });
@@ -150,6 +166,20 @@ function IdeasProject({
       }
   }, [screen.kind]);
 
+  // Back from the reject screen to the grid: the picture it came from is in
+  // view and its Reject button has the focus, not the top of the page.
+  useEffect(() => {
+    if (screen.kind !== 'ideas' || !returnTo) return;
+    setReturnTo(null);
+    const button = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-qc-reject]')
+    ).find((element) => element.dataset.qcReject === returnTo);
+    if (!button) return;
+    if (typeof button.scrollIntoView === 'function')
+      button.scrollIntoView({ block: 'center' });
+    button.focus();
+  }, [screen.kind, returnTo]);
+
   // The first batch's failed images are tried again together, confirming
   // what continuing costs (#193). Only then is the batch itself read.
   const firstBatch = detail?.first_batch ?? null;
@@ -169,14 +199,14 @@ function IdeasProject({
   async function retryImages() {
     if (!retryOffer || retrying) return;
     setRetrying(true);
-    setKeepProblem(null);
+    setPageProblem(null);
     try {
       const outcome = await resume({ quoteHash: retryOffer.quote_hash });
       if (outcome.kind === 'resumed') {
         await refresh();
         void products.refresh();
       } else
-        setKeepProblem(
+        setPageProblem(
           outcome.uncertain
             ? t('ideas-keep-uncertain')
             : errorMessage(t, outcome.problem)
@@ -249,7 +279,7 @@ function IdeasProject({
               {t('ideas-preparing')}
             </p>
           )}
-          <ProductPanel understanding={detail.understanding} />
+          <ProductPanel understanding={detail.understanding} passed={ladder} />
         </div>
       </div>
     );
@@ -275,6 +305,38 @@ function IdeasProject({
     }
   }
 
+  async function passAd(item: IdeasAd) {
+    setBusyAd(item.asset_version_id);
+    setQcProblem(null);
+    try {
+      await qc.record(item.asset_version_id, {
+        decision: 'passed',
+        reasons: [],
+        note: '',
+      });
+    } catch (error) {
+      setQcProblem(qcProblemCopy(t, error));
+    } finally {
+      setBusyAd(null);
+    }
+  }
+
+  const openEdit = (assetVersionId: string) => {
+    setQcProblem(null);
+    setScreen({ kind: 'edit', assetVersionId });
+  };
+
+  const rejectAd = (
+    item: IdeasAd,
+    from: 'ideas' | 'check' | 'edit' = 'ideas'
+  ) => {
+    setQcProblem(null);
+    setScreen({ kind: 'reject', assetVersionId: item.asset_version_id, from });
+  };
+
+  // The marks are being read, or could not be: no one can be passed or
+  // rejected on a guess.
+  const qcWaiting = ladder && (qc.isLoading || qc.failed);
   const answers = answersOf(detail.ideas.guiding_questions ?? [], picked, own);
 
   if (screen.kind === 'check')
@@ -286,11 +348,32 @@ function IdeasProject({
         settings={image.settings}
         profileHref={profileHref}
         onClose={() => setScreen({ kind: 'ideas' })}
-        onEdit={(item) =>
-          setScreen({ kind: 'edit', assetVersionId: item.asset_version_id })
-        }
+        onEdit={(item) => openEdit(item.asset_version_id)}
         onDrop={(item) => (item.kept ? toggleKept(item) : undefined)}
         keepProblem={keepProblem}
+        passedIds={ladder ? qc.passed : undefined}
+        onReject={ladder ? (item) => rejectAd(item, 'check') : undefined}
+      />
+    );
+
+  if (screen.kind === 'reject')
+    return (
+      <QcReject
+        projectId={projectId}
+        detail={detail}
+        assetVersionId={screen.assetVersionId}
+        commands={commands}
+        image={image}
+        record={qc.record}
+        from={screen.from}
+        onClose={() => {
+          if (screen.from === 'ideas') setReturnTo(screen.assetVersionId);
+          setScreen(
+            screen.from === 'edit'
+              ? { kind: 'edit', assetVersionId: screen.assetVersionId }
+              : { kind: screen.from }
+          );
+        }}
       />
     );
 
@@ -310,8 +393,18 @@ function IdeasProject({
           renewHref={renewHref}
           profileHref={profileHref}
           onClose={() => setScreen({ kind: 'ideas' })}
-          onSwitch={(id) => setScreen({ kind: 'edit', assetVersionId: id })}
+          onSwitch={openEdit}
           onToggleKept={(item) => void toggleKept(item)}
+          qc={
+            ladder
+              ? {
+                  markOf: (id) => qc.states.get(id) ?? UNCHECKED,
+                  disabled: qcWaiting,
+                  onPass: (item) => void passAd(item),
+                  onReject: (item) => rejectAd(item, 'edit'),
+                }
+              : undefined
+          }
           onAnotherTelling={(angleId) =>
             setTelling(telling === angleId ? null : angleId)
           }
@@ -332,9 +425,9 @@ function IdeasProject({
             />
           </div>
         )}
-        {keepProblem && (
+        {(ladder ? qcProblem : keepProblem) && (
           <p className="text-sm text-red-700" role="alert">
-            {keepProblem}
+            {ladder ? qcProblem : keepProblem}
           </p>
         )}
       </div>
@@ -347,9 +440,17 @@ function IdeasProject({
       slot={slot}
       busy={slot.kind === 'ad' && busyAd === slot.ad.asset_version_id}
       onToggleKept={(item) => void toggleKept(item)}
-      onEdit={(item) =>
-        setScreen({ kind: 'edit', assetVersionId: item.asset_version_id })
+      qc={
+        ladder && slot.kind === 'ad'
+          ? {
+              mark: qc.states.get(slot.ad.asset_version_id) ?? UNCHECKED,
+              disabled: qcWaiting,
+              onPass: (item) => void passAd(item),
+              onReject: (item) => rejectAd(item),
+            }
+          : undefined
       }
+      onEdit={(item) => openEdit(item.asset_version_id)}
       check={slot.kind === 'ad' ? checkView(slot.ad, detail) : undefined}
       language={detail.ad_language}
       renewHref={
@@ -402,7 +503,7 @@ function IdeasProject({
           })}
         </h2>
         <p className="text-sm text-gray-600 dark:text-gray-400">
-          {t('ideas-intro')}
+          {t(ladder ? 'ideas-intro-passed' : 'ideas-intro')}
         </p>
         {view.makingCount > 0 && (
           <p className="text-sm text-gray-600 dark:text-gray-400" role="status">
@@ -447,6 +548,7 @@ function IdeasProject({
         <UploadOwnImage
           detail={detail}
           commands={commands}
+          passed={ladder}
           onClose={() => setUploading(false)}
         />
       )}
@@ -512,6 +614,7 @@ function IdeasProject({
                           number={group.number}
                           detail={detail}
                           commands={commands}
+                          passed={ladder}
                           panel={
                             claimPanel?.angleId === angle.id
                               ? claimPanel.panel
@@ -531,11 +634,11 @@ function IdeasProject({
             );
           })}
           {view.earlier.length > 0 && (
-            <EarlierSection slots={view.earlier} card={card} />
+            <EarlierSection slots={view.earlier} card={card} passed={ladder} />
           )}
         </div>
         <div className="min-w-0 space-y-4">
-          <ProductPanel understanding={detail.understanding} />
+          <ProductPanel understanding={detail.understanding} passed={ladder} />
           <ImageSettingsPanel image={image} />
           <GuidingQuestions
             questions={detail.ideas.guiding_questions ?? []}
@@ -548,12 +651,26 @@ function IdeasProject({
       </div>
       {/* Last on the page, so it stays at the bottom of the screen past the
           facts too, where a phone shows them (design §5.8). */}
-      <KeptBar
-        keptCount={view.keptCount}
-        problem={keepProblem}
-        onCheck={() => setScreen({ kind: 'check' })}
-        testHref={takeToTestHref(current.slug, product.productId)}
-      />
+      {ladder ? (
+        <QcBar
+          counts={qc.counts}
+          problem={qcProblem}
+          loading={qc.isLoading}
+          failed={qc.failed}
+          onRetry={() => void qc.refresh()}
+          onCheck={() => {
+            setQcProblem(null);
+            setScreen({ kind: 'check' });
+          }}
+        />
+      ) : (
+        <KeptBar
+          keptCount={view.keptCount}
+          problem={keepProblem}
+          onCheck={() => setScreen({ kind: 'check' })}
+          testHref={takeToTestHref(current.slug, product.productId)}
+        />
+      )}
     </div>
   );
 }
@@ -685,9 +802,11 @@ function ClaimSection({
 function EarlierSection({
   slots,
   card,
+  passed,
 }: {
   slots: IdeaSlot[];
   card: (slot: IdeaSlot) => JSX.Element;
+  passed?: boolean;
 }) {
   const { t } = useTranslation('ideas');
   const title = useId();
@@ -698,7 +817,11 @@ function EarlierSection({
           {t('ideas-earlier-title')}
         </h3>
         <p className="text-sm text-gray-600 dark:text-gray-400">
-          {t('ideas-earlier-description')}
+          {t(
+            passed
+              ? 'ideas-earlier-description-passed'
+              : 'ideas-earlier-description'
+          )}
         </p>
       </div>
       <div className={AD_GRID}>{slots.map(card)}</div>

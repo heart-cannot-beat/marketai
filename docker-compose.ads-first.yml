@@ -7,3 +7,7 @@ services:
     build:
       args:
         NEXT_PUBLIC_MARKETAI_ADS_FIRST: "true"
+        # The test ladder (ADR 0020) stays off unless the caller sets it, so a
+        # local stack can build with it on without editing this file:
+        #   NEXT_PUBLIC_MARKETAI_TEST_LADDER=true docker compose ... build
+        NEXT_PUBLIC_MARKETAI_TEST_LADDER: ${NEXT_PUBLIC_MARKETAI_TEST_LADDER:-}

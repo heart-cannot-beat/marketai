@@ -16,8 +16,11 @@ export const PRODUCT_PANEL_ID = 'ideas-product-panel';
  */
 export function ProductPanel({
   understanding,
+  passed,
 }: {
   understanding: Understanding | null;
+  /** Test ladder: the note speaks of pictures that passed, not kept ones. */
+  passed?: boolean;
 }) {
   const { t } = useTranslation('ideas');
   const title = useId();
@@ -80,7 +83,9 @@ export function ProductPanel({
       </section>
       {facts.some((fact) => fact.confirmation !== 'confirmed') && (
         <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
-          {t('ideas-panel-check-note')}
+          {t(
+            passed ? 'ideas-panel-check-note-passed' : 'ideas-panel-check-note'
+          )}
         </p>
       )}
     </aside>

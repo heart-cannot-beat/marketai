@@ -10,7 +10,9 @@ import type {
 } from '@/lib/ideas/ideas-view';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { photoGone } from '@/lib/ideas/photos';
+import type { QcMark } from '@/lib/ideas/qc';
 import { useFindingTitle } from './FindingList';
+import { QcButtons } from './QcButtons';
 
 const STATUS_STYLE: Record<IdeasAd['status'], string> = {
   draft: 'bg-amber-100 text-amber-900',
@@ -26,6 +28,17 @@ interface AdCardProps {
   /** A keep request for this ad is in flight. */
   busy?: boolean;
   onToggleKept?: (item: IdeasAd) => void;
+  /**
+   * The quality check (test ladder): with it the card shows Pass and Reject
+   * in place of the keep button.
+   */
+  qc?: {
+    mark: QcMark;
+    /** The marks are not known yet: Pass and Reject wait. */
+    disabled?: boolean;
+    onPass: (item: IdeasAd) => void;
+    onReject: (item: IdeasAd) => void;
+  };
   /** Opens "Edit this ad" (#201). */
   onEdit?: (item: IdeasAd) => void;
   /** Where the ad's automatic check stands (#197). */
@@ -68,6 +81,7 @@ export function AdCard({
   slot,
   busy,
   onToggleKept,
+  qc,
   onEdit,
   check,
   findings = [],
@@ -186,9 +200,20 @@ export function AdCard({
           </div>
         )}
       </div>
-      {slot.kind === 'ad' && (onToggleKept || onEdit) && (
+      {slot.kind === 'ad' && (onToggleKept || qc || onEdit) && (
         <div className="mt-auto flex flex-col gap-2">
-          {onToggleKept && (
+          {qc && (
+            <QcButtons
+              mark={qc.mark}
+              adId={slot.ad.asset_version_id}
+              blocked={slot.ad.status === 'needs_redo'}
+              busy={busy}
+              disabled={qc.disabled}
+              onPass={() => qc.onPass(slot.ad)}
+              onReject={() => qc.onReject(slot.ad)}
+            />
+          )}
+          {!qc && onToggleKept && (
             <button
               type="button"
               aria-pressed={slot.ad.kept}
