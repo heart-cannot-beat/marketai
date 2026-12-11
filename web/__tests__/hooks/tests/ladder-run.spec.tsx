@@ -213,6 +213,31 @@ describe('useLadder', () => {
     );
   });
 
+  it('keeps the loaded ladder when a later read fails', async () => {
+    mockGateway.getMarketingLadder.mockResolvedValue(ok(LADDER));
+    mockGateway.endMarketingLadder.mockResolvedValue(
+      ok({ ...LADDER, revision: 4 })
+    );
+    const { result } = renderHook(() => useLadder('mp_test'), {
+      wrapper: Fresh,
+    });
+    await waitFor(() => expect(result.current.ladder).not.toBeNull());
+    // The read after "Stop here" fails.
+    mockGateway.getMarketingLadder.mockResolvedValue(
+      problem('internal_error', 500)
+    );
+    await act(async () => {
+      await result.current.end('');
+    });
+    await waitFor(() =>
+      expect(mockGateway.getMarketingLadder.mock.calls.length).toBeGreaterThan(
+        1
+      )
+    );
+    expect(result.current.ladder).toEqual(LADDER);
+    expect(result.current.failed).toBe(false);
+  });
+
   it('asks for nothing before the ladder is read', async () => {
     mockGateway.getMarketingLadder.mockReturnValue(new Promise(() => {}));
     const { result } = renderHook(() => useLadder('mp_test'), {

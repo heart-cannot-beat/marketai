@@ -87,7 +87,8 @@ export function useLadder(testId: string): UseLadder {
     ladder,
     notLadder: query.data?.notLadder === true,
     isLoading: enabled && query.data === undefined && !query.error,
-    failed: enabled && Boolean(query.error),
+    // A failed re-read keeps the ladder already on the page: only no data is a failure.
+    failed: enabled && Boolean(query.error) && query.data === undefined,
     refresh,
     end,
   };
