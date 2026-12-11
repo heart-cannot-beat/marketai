@@ -270,10 +270,13 @@ export function LadderRoundStart({
           )}
         </QuotePanelShell>
       </div>
-      {capQuote && (capOpen || raised) && (
+      {(capOpen || (raised && capQuote)) && (
         <LadderCap
           ladder={ladder}
-          quote={capQuote}
+          // While it is needed the card reads the quote on screen now; the
+          // remembered one only keeps the "raised" sentence after the quote
+          // no longer needs it.
+          quote={capOpen && data ? data : (capQuote as RoundQuote)}
           roundBudget={budget}
           onRaised={() => setRaised(true)}
         />

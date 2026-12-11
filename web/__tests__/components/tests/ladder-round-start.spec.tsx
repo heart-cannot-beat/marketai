@@ -609,6 +609,37 @@ describe('raising the cap from the start card', () => {
     expect(screen.queryByTestId('ladder-cap')).not.toBeInTheDocument();
   });
 
+  it('reopening prefills from the quote on screen now, not the one that opened it first', () => {
+    const first = short();
+    const open = roundQuote();
+    const second = short({
+      unavailable_reason: 'ladder_rounds_used_up',
+      cap: {
+        media_budget: '2000.00',
+        max_small_rounds: 5,
+        spent: '1900.00',
+        remaining_budget: '100.00',
+        rounds_used: 5,
+        remaining_rounds: 0,
+      },
+    } as Partial<RoundQuote>);
+    let shown = first;
+    serve(() => shown);
+    renderStart();
+    fill('300');
+    expect(screen.getByLabelText('Most rounds')).toHaveValue(4);
+    shown = open;
+    fill('100');
+    expect(screen.queryByTestId('ladder-cap')).not.toBeInTheDocument();
+    shown = second;
+    fill('300');
+    // 1,900 spent + 300 = 2,200; one more round than 5.
+    expect(
+      screen.getByLabelText('Total budget for the whole test')
+    ).toHaveValue('2200');
+    expect(screen.getByLabelText('Most rounds')).toHaveValue(6);
+  });
+
   it('raising reads the quote again and keeps saying the cap is raised', async () => {
     mockRaise.mockResolvedValue({
       kind: 'done',
