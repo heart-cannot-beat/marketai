@@ -25,9 +25,12 @@ export function LadderQuotePanel({
   quote,
   checkHref,
   ideasHref,
+  idle,
   ...rest
 }: {
   quote: UseLadderQuote;
+  /** What to say before there is a quote; the default asks for the answers. */
+  idle?: string;
   /** The answers on the page are complete and valid. */
   ready: boolean;
   starting: boolean;
@@ -41,7 +44,7 @@ export function LadderQuotePanel({
   return (
     <QuotePanelShell
       quote={quote}
-      idle={t('ladder-quote-idle')}
+      idle={idle ?? t('ladder-quote-idle')}
       ideasHref={ideasHref}
       {...rest}
     >
@@ -151,6 +154,7 @@ function Steps({ quote }: { quote: LadderQuote }) {
               quote.currency
             ),
           }),
+          t('ladder-step-meta-attribution'),
         ],
         ['take-step-report', t('take-step-report-body')],
       ]}
@@ -220,7 +224,9 @@ function Unavailable({
   )
     return <UnavailableNote sentence={t('ladder-plan-cap-exceeded')} />;
   const toIdeas =
-    reason === 'no_passed_ads' || reason === 'passed_claims_too_few';
+    reason === 'no_passed_ads' ||
+    reason === 'passed_claims_too_few' ||
+    reason === 'ideas_not_ready';
   return (
     <UnavailableNote
       sentence={errorCodeMessage(t, reason)}

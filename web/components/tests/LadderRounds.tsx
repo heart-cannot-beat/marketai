@@ -33,10 +33,16 @@ export function LadderRounds({
     moneyLabel(i18n.language, value, quote?.currency ?? 'USD');
   const problem = (field: 'mediaBudget' | 'maxSmallRounds') =>
     problems[field] && (
-      <p className="text-xs text-red-700 dark:text-red-300" role="alert">
+      <p
+        id={`${id}-${field}-problem`}
+        className="text-xs text-red-700 dark:text-red-300"
+        role="alert"
+      >
         {t(`take-problem-${problems[field]}`)}
       </p>
     );
+  const described = (field: 'mediaBudget' | 'maxSmallRounds') =>
+    problems[field] ? `${id}-${field}-problem` : undefined;
   return (
     <section
       className={SECTION}
@@ -99,32 +105,42 @@ export function LadderRounds({
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block space-y-1 text-sm">
-          <span className="font-semibold">{t('ladder-cap-label')}</span>
+        <div className="space-y-1 text-sm">
+          <label htmlFor={`${id}-cap`} className="block font-semibold">
+            {t('ladder-cap-label')}
+          </label>
           <input
+            id={`${id}-cap`}
             type="text"
             inputMode="decimal"
             className={INPUT}
             placeholder={quote ? money(quote.default_media_budget) : ''}
             value={form.mediaBudget}
+            aria-invalid={problems.mediaBudget ? true : undefined}
+            aria-describedby={described('mediaBudget')}
             onChange={(event) => set('mediaBudget', event.target.value)}
           />
           {problem('mediaBudget')}
-        </label>
-        <label className="block space-y-1 text-sm">
-          <span className="font-semibold">{t('ladder-rounds-label')}</span>
+        </div>
+        <div className="space-y-1 text-sm">
+          <label htmlFor={`${id}-rounds`} className="block font-semibold">
+            {t('ladder-rounds-label')}
+          </label>
           <input
+            id={`${id}-rounds`}
             type="number"
             inputMode="numeric"
             min={1}
             max={20}
             className={INPUT}
-            placeholder="3"
+            placeholder={quote ? String(quote.max_small_rounds) : ''}
             value={form.maxSmallRounds}
+            aria-invalid={problems.maxSmallRounds ? true : undefined}
+            aria-describedby={described('maxSmallRounds')}
             onChange={(event) => set('maxSmallRounds', event.target.value)}
           />
           {problem('maxSmallRounds')}
-        </label>
+        </div>
       </div>
       <p className="text-sm text-gray-600 dark:text-gray-400">
         {t('ladder-raise-later')}

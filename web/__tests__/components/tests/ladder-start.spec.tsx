@@ -261,7 +261,11 @@ describe('ladder quote panel', () => {
     expect(step).toHaveTextContent(/same budget/);
     expect(step).toHaveTextContent(/\$600/);
     expect(step).toHaveTextContent(/Advantage\+/);
-    expect(step).toHaveTextContent(/1-day click/);
+    expect(step).not.toHaveTextContent(/1-day click/);
+    const attribution = screen.getByText(
+      'Use 1-day click attribution, and export the report with it too.'
+    );
+    expect(attribution).toHaveClass('font-semibold');
   });
 
   it('lists the limitations as they came', () => {
@@ -279,26 +283,27 @@ describe('ladder quote panel', () => {
     ).toBeInTheDocument();
   });
 
-  it.each(['no_passed_ads', 'passed_claims_too_few'] as const)(
-    'sends %s back to the ad ideas',
-    (reason) => {
-      renderPanel(
-        okState(
-          ladderQuote({
-            available: false,
-            unavailable_reason: reason,
-            tier: null,
-          })
-        )
-      );
-      const note = within(screen.getByTestId('test-unavailable'));
-      expect(note.getByRole('link')).toHaveAttribute(
-        'href',
-        '/w/acme/p/prod_home/ideas'
-      );
-      expect(note.getByText(/passed/i)).toBeInTheDocument();
-    }
-  );
+  it.each([
+    'no_passed_ads',
+    'passed_claims_too_few',
+    'ideas_not_ready',
+  ] as const)('sends %s back to the ad ideas', (reason) => {
+    renderPanel(
+      okState(
+        ladderQuote({
+          available: false,
+          unavailable_reason: reason,
+          tier: null,
+        })
+      )
+    );
+    const note = within(screen.getByTestId('test-unavailable'));
+    expect(note.getByRole('link')).toHaveAttribute(
+      'href',
+      '/w/acme/p/prod_home/ideas'
+    );
+    expect(note.getByRole('link')).toBeInTheDocument();
+  });
 
   it('says the ads that passed review cannot be used yet, and links to the check', () => {
     renderPanel(
@@ -491,7 +496,14 @@ const TEST = {
 
 function Fresh({ children }: { children: ReactNode }) {
   return (
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+    <SWRConfig
+      value={{
+        provider: () => new Map(),
+        dedupingInterval: 0,
+        // As WorkspaceLayout sets it for every workspace page.
+        revalidateOnFocus: false,
+      }}
+    >
       {children}
     </SWRConfig>
   );
@@ -916,6 +928,139 @@ describe('ladder start page', () => {
     expect(
       await screen.findByText(/the ads that passed review can be tested again/)
     ).toBeInTheDocument();
+  });
+
+  it('reads the review again when the window regains focus, though SWR does not', async () => {
+    renderPage();
+    await answer();
+    await waitFor(() =>
+      expect(startButton()).toHaveTextContent('Start the test')
+    );
+    expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledTimes(1);
+    const quotes = mockGateway.getMarketingLadderQuote.mock.calls.length;
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcOf({ av_1: 'passed', av_2: 'passed', av_3: 'passed' }))
+    );
+    fireEvent.focus(window);
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: 'Test 3 ads that passed review',
+      })
+    ).toBeInTheDocument();
+    expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledTimes(2);
+    await waitFor(() =>
+      expect(
+        mockGateway.getMarketingLadderQuote.mock.calls.length
+      ).toBeGreaterThan(quotes)
+    );
+  });
+
+  it('reads again when the page becomes visible, and says only one claim when that is what is left', async () => {
+    renderPage();
+    await answer();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    const quotes = mockGateway.getMarketingLadderQuote.mock.calls.length;
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcOf({ av_1: 'passed', av_2: 'passed', av_3: 'rejected' }))
+    );
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByTestId('ladder-one-claim')).toBeInTheDocument();
+    expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledTimes(2);
+    expect(startButton()).toBeDisabled();
+    expect(mockGateway.getMarketingLadderQuote).toHaveBeenCalledTimes(quotes);
+  });
+
+  it('asks for no new quote when the review is read again and the same ads passed', async () => {
+    renderPage();
+    await answer();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    const quotes = mockGateway.getMarketingLadderQuote.mock.calls.length;
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledTimes(2)
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockGateway.getMarketingLadderQuote).toHaveBeenCalledTimes(quotes);
+  });
+
+  it('describes the adds-to-cart choice by one line: cost per add to cart, then click-through rate', async () => {
+    renderPage();
+    const group = await screen.findByTestId('ladder-adds-question');
+    const described = () =>
+      document.getElementById(group.getAttribute('aria-describedby') ?? '');
+    expect(described()).toHaveTextContent(/judged by cost per add to cart/);
+    expect(described()).toHaveTextContent(/can't be changed after the start/);
+    expect(described()).toHaveAttribute('aria-live', 'polite');
+    fireEvent.click(screen.getByRole('radio', { name: 'No' }));
+    expect(group).not.toHaveTextContent(/judged by cost per add to cart/);
+    expect(described()).toHaveTextContent(/link click-through rate/);
+    expect(described()).toHaveTextContent(/can't be changed after the start/);
+    expect(described()).toHaveAttribute('aria-live', 'polite');
+    fireEvent.click(
+      screen.getByRole('radio', { name: 'Yes, it records them' })
+    );
+    expect(described()).toHaveTextContent(/judged by cost per add to cart/);
+    expect(group).not.toHaveTextContent(/click-through rate/);
+  });
+
+  it('reads neutrally when nothing passed: no "0 ads" title, no "answer the questions" line', async () => {
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcOf({ av_1: 'rejected', av_2: 'unchecked', av_3: 'unchecked' }))
+    );
+    renderPage();
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: 'Test the ads that passed review',
+      })
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Test 0 ads/)).toBeNull();
+    const side = within(screen.getByTestId('test-quote'));
+    expect(side.queryByText(/Answer the four questions/)).toBeNull();
+    expect(side.getByText(/No ad has passed review yet/)).toBeInTheDocument();
+  });
+
+  it('says only one claim in the quote side too, not "answer the questions"', async () => {
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcOf({ av_1: 'passed', av_2: 'passed', av_3: 'unchecked' }))
+    );
+    renderPage();
+    await screen.findByTestId('ladder-one-claim');
+    const side = within(screen.getByTestId('test-quote'));
+    expect(side.queryByText(/Answer the four questions/)).toBeNull();
+    expect(side.getByText(/Only one claim has ads/)).toBeInTheDocument();
+  });
+
+  it('marks the cap and rounds invalid, with the message tied to the field and outside the label', async () => {
+    renderPage();
+    await answer();
+    const cap = screen.getByLabelText('Total budget cap for the whole test');
+    const rounds = screen.getByLabelText('At most how many rounds');
+    expect(cap).not.toHaveAttribute('aria-invalid');
+    fireEvent.change(cap, { target: { value: 'abc' } });
+    fireEvent.change(rounds, { target: { value: '99' } });
+    expect(cap).toHaveAttribute('aria-invalid', 'true');
+    expect(rounds).toHaveAttribute('aria-invalid', 'true');
+    const capNote = document.getElementById(
+      cap.getAttribute('aria-describedby') ?? ''
+    );
+    const roundsNote = document.getElementById(
+      rounds.getAttribute('aria-describedby') ?? ''
+    );
+    expect(capNote).toHaveTextContent(/Enter an amount above zero/);
+    expect(roundsNote).toHaveTextContent(/whole number from 1 to 20/);
+    expect(capNote?.closest('label')).toBeNull();
+    expect(roundsNote?.closest('label')).toBeNull();
+  });
+
+  it('takes the rounds placeholder from the quote, and has none before it', async () => {
+    renderPage();
+    const rounds = await screen.findByLabelText('At most how many rounds');
+    expect(rounds).toHaveAttribute('placeholder', '');
+    await answer();
+    await screen.findByTestId('ladder-round-1');
+    expect(rounds).toHaveAttribute('placeholder', '3');
   });
 
   it('shows step 2 as before when the switch is off', async () => {

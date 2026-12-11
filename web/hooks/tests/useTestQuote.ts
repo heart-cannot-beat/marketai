@@ -73,7 +73,9 @@ function useQuote<T>(
   const serialized = query ? JSON.stringify(query) : null;
   const settled = useDebounced(serialized, QUOTE_DEBOUNCE_MS);
   const swr = useSWR<Loaded<T>>(
-    settled
+    // Nothing is asked once the answers are not askable, though the debounce
+    // has not caught up yet (the page just became blocked).
+    settled && serialized
       ? [prefix, current.workspaceId, projectId, signature, settled]
       : null,
     async () => {

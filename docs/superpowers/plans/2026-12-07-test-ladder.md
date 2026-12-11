@@ -3311,7 +3311,7 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
 2. **通过的图从哪里来。** `LadderStart` 用 `useIdeasProject(projectId)` 和 `useIdeasQc(projectId, detail, true)`：
    - 在回答问题之前（报价还没有）就能说清楚缺什么：一张都没通过时说“还没有通过质检的图”，只有一个主张有通过的图时说“第 1 轮比的是主张，请在另一个主张下也通过至少一张”，都带回广告想法页的链接，“开始”不能点。
    - 标题里的张数、按主张分组的缩略图（报价回来之前）都按通过的图算：`passedIds(detail, states)`，按 `angle_id` 分组，主张的文字取 `detail.ideas.angles[].proposition`。
-   - 质检不改广告想法的修订号，所以报价的 `signature` 是 `${detail.revision}:${排好序的通过的编号}`：在别的标签页改了质检，回到这一页时（SWR 聚焦重读）就重新报价。
+   - 质检不改广告想法的修订号，所以报价的 `signature` 是 `${detail.revision}:${排好序的通过的编号}`：在别的标签页改了质检，回到这一页时就重新报价。工作区的页面都把 SWR 的聚焦重读关了（`revalidateOnFocus: false`），所以这一页自己在窗口重新获得焦点、页面重新可见时重读广告想法和质检；通过的图没变就不再请求别的。
    - 质检结果读不到时显示“没能读到哪些图通过了质检”和“再试一次”（`useIdeasQc.refresh`），不问问题。
 3. **开始时发哪些图：** 报价 `subjects[].asset_version_ids` 的并集，排好序，就是页面上显示的那些（L3：服务端拿它和此刻通过的图比，不一样就 `ladder_quote_changed`）。`ladder_quote_changed`、`stale_marketing_revision` 都给“再看一遍”，重新读广告想法、质检和报价。幂等编号按 `ladder:<quote_hash>:<编号>` 保留到有回答为止（`useRunner`），连点、刷新重放同一个。
 4. **四个问题**（设计 §5.3）：

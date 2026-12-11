@@ -291,18 +291,18 @@ function Steps({ quote }: { quote: TestQuote }) {
   );
 }
 
-/** The three numbered steps after the start: a title key and its body each. */
+/** The three numbered steps after the start: a title key and its body each, and optionally one emphasised line under the body. */
 export function StepList({
   steps,
 }: {
-  steps: readonly (readonly [string, string])[];
+  steps: readonly (readonly [string, string, string?])[];
 }) {
   const { t } = useTranslation('tests');
   return (
     <div className="space-y-3 border-t border-gray-200 pt-4 dark:border-gray-700">
       <h4 className="text-sm font-semibold">{t('take-steps-heading')}</h4>
       <ol className="space-y-3">
-        {steps.map(([title, body], index) => (
+        {steps.map(([title, body, emphasis], index) => (
           <li key={title} className="flex items-start gap-3">
             <span
               aria-hidden="true"
@@ -313,6 +313,7 @@ export function StepList({
             <div className="min-w-0 text-sm">
               <p className="font-semibold">{t(title)}</p>
               <p className="text-gray-600 dark:text-gray-400">{body}</p>
+              {emphasis && <p className="font-semibold">{emphasis}</p>}
             </div>
           </li>
         ))}

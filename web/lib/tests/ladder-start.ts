@@ -25,21 +25,34 @@ export type LadderQuoteQuery =
 type Round = LadderQuote['rounds'][number];
 
 /** What a round can compare, and how it is judged: each has its own words (`ladder-round-<code>`, `ladder-groups-<code>`, `ladder-metric-<code>`). */
-export const LADDER_COMPARES: readonly Round['compares'][] = [
-  'claims',
-  'expressions',
-  'elements',
-];
-export const LADDER_METRICS: readonly Round['metric'][] = [
-  'cost_per_add_to_cart',
-  'ctr',
-  'cpa',
-];
+const COMPARES = {
+  claims: true,
+  expressions: true,
+  elements: true,
+} satisfies Record<Round['compares'], true>;
+const METRICS = {
+  cost_per_add_to_cart: true,
+  ctr: true,
+  cpa: true,
+} satisfies Record<Round['metric'], true>;
+// The contract knows more windows than the ladder's rounds use: `true` marks
+// the ones with words on this page.
+const WINDOWS = {
+  '1d_click': true,
+  '7d_click': false,
+  '1d_view': false,
+  '1d_click_1d_view': false,
+  '7d_click_1d_view': true,
+} satisfies Record<Round['attribution_window'], boolean>;
+// Each list is made from a record keyed by the whole generated union, so a
+// new code in the contract does not compile until it is listed (and then the
+// copy spec asks for its words).
+export const LADDER_COMPARES = Object.keys(COMPARES) as Round['compares'][];
+export const LADDER_METRICS = Object.keys(METRICS) as Round['metric'][];
 /** The attribution windows the ladder's rounds use (`ladder-window-<code>`). */
-export const LADDER_WINDOWS: readonly Round['attribution_window'][] = [
-  '1d_click',
-  '7d_click_1d_view',
-];
+export const LADDER_WINDOWS = (
+  Object.keys(WINDOWS) as Round['attribution_window'][]
+).filter((code) => WINDOWS[code]);
 
 /** What the user typed; step 2's fields without the attribution window. */
 export interface LadderForm extends Omit<TakeToTestForm, 'attributionWindow'> {

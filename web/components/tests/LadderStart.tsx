@@ -88,6 +88,32 @@ export function LadderStart({
     `${detail?.revision ?? '-'}:${passed.join(',')}`
   );
   const { start } = useLadderStart(projectId);
+
+  // Workspace pages turn SWR's focus revalidation off, so this page reads
+  // the ideas and the review marks again itself when the user comes back
+  // (the review is often changed in another tab). The quote follows because
+  // its signature changes; when the passed set is the same nothing else is
+  // asked.
+  const refreshers = useRef({ ideas: ideas.refresh, qc: qc.refresh });
+  refreshers.current = { ideas: ideas.refresh, qc: qc.refresh };
+  useEffect(() => {
+    let reading = false;
+    const reread = () => {
+      if (reading || document.visibilityState === 'hidden') return;
+      reading = true;
+      void Promise.all([refreshers.current.ideas(), refreshers.current.qc()])
+        .catch(() => undefined)
+        .finally(() => {
+          reading = false;
+        });
+    };
+    window.addEventListener('focus', reread);
+    document.addEventListener('visibilitychange', reread);
+    return () => {
+      window.removeEventListener('focus', reread);
+      document.removeEventListener('visibilitychange', reread);
+    };
+  }, []);
   const data = quote.kind === 'ok' ? quote.data : null;
   const current = quote.kind === 'ok' && quote.current;
 
@@ -196,7 +222,9 @@ export function LadderStart({
     <div className="space-y-6" data-testid="ladder-start">
       <div className="space-y-1">
         <h2 className="text-xl font-bold sm:text-2xl">
-          {t('ladder-title', { count: qc.counts.passed })}
+          {qc.counts.passed === 0
+            ? t('ladder-title-none')
+            : t('ladder-title', { count: qc.counts.passed })}
         </h2>
         <p className="text-sm text-gray-600 dark:text-gray-400">
           {t('ladder-intro')}
@@ -291,6 +319,15 @@ export function LadderStart({
           onStart={() => void onStart()}
           checkHref={checkHref}
           ideasHref={ideasHref}
+          idle={
+            missing
+              ? t(
+                  qc.counts.passed === 0
+                    ? 'ladder-none-passed'
+                    : 'ladder-one-claim'
+                )
+              : undefined
+          }
           notice={
             startProblem !== undefined && (
               <StartNotice
@@ -461,15 +498,11 @@ function AddsQuestion({
         </div>
         <p
           id={`${id}-help`}
+          aria-live="polite"
           className="text-sm text-gray-600 dark:text-gray-400"
         >
-          {t('ladder-adds-help')}
+          {tracked ? t('ladder-adds-help') : t('ladder-adds-no-note')}
         </p>
-        {!tracked && (
-          <p className="text-sm text-gray-800 dark:text-gray-200" role="note">
-            {t('ladder-adds-no-note')}
-          </p>
-        )}
       </fieldset>
     </section>
   );
