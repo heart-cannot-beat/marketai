@@ -161,6 +161,7 @@ export function LadderRun({
               : t('ladder-run-step-result-body')
           }
           metric={latest.metric}
+          ladder
         />
       ) : (
         <NoPackage round={round} takeHref={takeHref} />

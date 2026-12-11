@@ -118,6 +118,7 @@ export function RoundSections({
   resultSection,
   stepResultBody,
   metric,
+  ladder,
 }: {
   run: Run;
   resultSection: ReactNode;
@@ -125,6 +126,8 @@ export function RoundSections({
   stepResultBody?: string;
   /** What the numbers so far are judged by; absent is today's orders. */
   metric?: Metric;
+  /** A ladder round: the report upload words itself for it. */
+  ladder?: boolean;
 }) {
   const { t } = useTranslation('tests');
   const due = run.result!.mature;
@@ -142,7 +145,7 @@ export function RoundSections({
 
       <div className={SECTION}>
         <h3 className="text-lg font-semibold">{t('run-report-title')}</h3>
-        <ReportUpload run={run} />
+        <ReportUpload run={run} ladder={ladder} />
       </div>
 
       <div className={SECTION}>

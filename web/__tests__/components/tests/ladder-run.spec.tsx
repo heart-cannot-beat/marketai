@@ -48,6 +48,7 @@ const mockGateway = {
   getMarketingRound: jest.fn(),
   getMarketingTestProgress: jest.fn(),
   getMarketingTestResult: jest.fn(),
+  previewMarketingTestReport: jest.fn(),
   evaluateMarketingRound: jest.fn(),
   downloadMarketingHandoff: jest.fn(),
 };
@@ -1122,5 +1123,108 @@ describe('what kind of test it is', () => {
     );
     expect(screen.getByRole('status')).toBeInTheDocument();
     expect(screen.queryByTestId('test-in-progress')).toBeNull();
+  });
+});
+
+describe('sending the report back on a ladder round', () => {
+  const CSV = 'Day,Ad ID,Ad name,Amount spent (USD)\n2026-11-26,2001,x,40\n';
+  const mismatch = (row: number) => ({
+    row,
+    field: 'attribution_window',
+    code: 'row_attribution_mismatch',
+    params: { expected: '1-day click', found: '7-day click or 1-day view' },
+  });
+
+  async function uploadWith(issues: unknown[]) {
+    mockGateway.previewMarketingTestReport.mockResolvedValue(
+      ok({
+        id: 'mmb_1',
+        round_id: 'mr_1',
+        state: 'preview',
+        filename: 'acme-charge-report.csv',
+        raw_hash: 'r',
+        created_at: '2026-11-30T08:00:00+00:00',
+        ad_account_id: '1234',
+        account_timezone: 'America/Los_Angeles',
+        currency: 'USD',
+        attribution_window: '1d_click',
+        first_date: '2026-11-26',
+        last_date: '2026-11-29',
+        row_count: 9,
+        issues,
+        counted_rows: 0,
+        replaces_rows: 0,
+        replaced_rows: 0,
+        excluded: [],
+      })
+    );
+    arrange({ ladder: ladderOf([ladderRound()]) });
+    renderPage();
+    await page();
+    const input = (await screen.findByLabelText(
+      'Report file (CSV)'
+    )) as HTMLInputElement;
+    const file = new File([CSV], 'acme-charge-report.csv', {
+      type: 'text/csv',
+    });
+    Object.defineProperty(file, 'text', { value: () => Promise.resolve(CSV) });
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.change(screen.getByLabelText('Meta ad account ID'), {
+      target: { value: '1234' },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('report-upload-button')).toBeEnabled()
+    );
+    fireEvent.click(screen.getByTestId('report-upload-button'));
+    return screen.findByTestId('report-preview');
+  }
+
+  it('words the settings in the round’s attribution, without orders', async () => {
+    const preview = await uploadWith([
+      {
+        row: 0,
+        field: 'currency',
+        code: 'report_currency_mismatch',
+        params: { expected: 'USD', found: 'EUR' },
+      },
+    ]);
+    expect(preview).toHaveTextContent(
+      'This round is set up for USD, the America/Los_Angeles time zone and 1-day click attribution.'
+    );
+    expect(preview).not.toHaveTextContent('orders counted as');
+  });
+
+  it('asks for the adds-to-cart column by name', async () => {
+    const preview = await uploadWith([
+      { row: 1, field: 'adds_to_cart', code: 'required_column_missing' },
+    ]);
+    const hint = within(preview).getByTestId('report-adds-hint');
+    expect(hint).toHaveTextContent('Adds to cart');
+    expect(hint).toHaveTextContent('Website adds to cart');
+    expect(hint).toHaveTextContent("this round can't be judged");
+  });
+
+  it('merges the attribution problems into one line with the number of rows, values as given', async () => {
+    const preview = await uploadWith([
+      mismatch(1),
+      mismatch(1),
+      mismatch(3),
+      { row: 2, field: 'spend', code: 'missing_value' },
+    ]);
+    const items = within(preview).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent(
+      '2 rows use the “7-day click or 1-day view” attribution, but this round uses “1-day click”. Export again with “1-day click”.'
+    );
+    expect(items[1]).toHaveTextContent('Row 2');
+  });
+
+  it('says "1 row" for a single row, even when it was reported twice', async () => {
+    const preview = await uploadWith([mismatch(4), mismatch(4)]);
+    const items = within(preview).getAllByRole('listitem');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveTextContent(
+      '1 row uses the “7-day click or 1-day view”'
+    );
   });
 });

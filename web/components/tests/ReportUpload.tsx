@@ -13,6 +13,7 @@ import type { TestCommandOutcome } from '@/hooks/tests/useTestStart';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import { errorMessage } from '@/lib/i18n/domain-errors';
+import { LADDER_WINDOWS } from '@/lib/tests/ladder-start';
 import {
   ATTRIBUTION_WINDOWS,
   dayLabel,
@@ -53,7 +54,14 @@ const SETTINGS_CODES = new Set([
  * the report counts. A later full report replaces the days it repeats, the
  * earlier one stays on record -- that is how a report is corrected.
  */
-export function ReportUpload({ run }: { run: TestInProgress }) {
+export function ReportUpload({
+  run,
+  ladder = false,
+}: {
+  run: TestInProgress;
+  /** A ladder round: its own settings sentence, one line per attribution. */
+  ladder?: boolean;
+}) {
   const { t, i18n } = useTranslation('tests');
   const { t: tc } = useTranslation('common');
   const id = useId();
@@ -173,11 +181,54 @@ export function ReportUpload({ run }: { run: TestInProgress }) {
     });
   };
 
-  const settings = t('run-report-settings', {
-    timezone: round.timezone,
-    currency: frozen.currency,
-    attribution: t(`take-attribution-${frozen.attribution_window}`),
-  });
+  const ladderWindow = LADDER_WINDOWS.includes(
+    frozen.attribution_window as (typeof LADDER_WINDOWS)[number]
+  );
+  const settings =
+    ladder && ladderWindow
+      ? t('run-report-settings-ladder', {
+          timezone: round.timezone,
+          currency: frozen.currency,
+          window: t(`ladder-window-${frozen.attribution_window}`),
+        })
+      : t('run-report-settings', {
+          timezone: round.timezone,
+          currency: frozen.currency,
+          attribution: t(`take-attribution-${frozen.attribution_window}`),
+        });
+
+  /** The problems as lines: on a ladder round the attribution one is said once. */
+  const issueLines = (issues: Issue[]) => {
+    if (!ladder) return issues.map((issue) => issueText(issue));
+    const merged = new Map<
+      string,
+      { expected: string; found: string; rows: Set<number> }
+    >();
+    const lines: (string | { group: string })[] = [];
+    issues.forEach((issue) => {
+      if (issue.code !== 'row_attribution_mismatch')
+        return void lines.push(issueText(issue));
+      const params = (issue.params ?? {}) as Record<string, string>;
+      const key = JSON.stringify([params.expected, params.found]);
+      const group = merged.get(key);
+      if (group) return void group.rows.add(issue.row);
+      merged.set(key, {
+        expected: params.expected,
+        found: params.found,
+        rows: new Set([issue.row]),
+      });
+      lines.push({ group: key });
+    });
+    return lines.map((line) => {
+      if (typeof line === 'string') return line;
+      const group = merged.get(line.group)!;
+      return t('run-report-attribution-merged', {
+        count: group.rows.size,
+        expected: group.expected,
+        found: group.found,
+      });
+    });
+  };
 
   return (
     <div className="space-y-5" data-testid="report-upload">
@@ -360,9 +411,16 @@ export function ReportUpload({ run }: { run: TestInProgress }) {
               <p className="text-sm font-semibold text-red-700 dark:text-red-300">
                 {t('run-report-issues', { count: report.issues.length })}
               </p>
+              {report.issues.some(
+                (issue) => issue.field === 'adds_to_cart'
+              ) && (
+                <p className="text-sm" data-testid="report-adds-hint">
+                  {t('run-report-adds-hint')}
+                </p>
+              )}
               <ul className="max-h-64 space-y-1 overflow-y-auto text-sm">
-                {report.issues.map((issue, i) => (
-                  <li key={i}>{issueText(issue)}</li>
+                {issueLines(report.issues).map((line, i) => (
+                  <li key={i}>{line}</li>
                 ))}
               </ul>
               {report.issues.some((issue) =>
