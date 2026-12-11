@@ -11,6 +11,7 @@ import {
   within,
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
+import env from '@/lib/env';
 import { IdeasPage } from '@/components/ideas/IdeasPage';
 import { AdCard } from '@/components/ideas/AdCard';
 import {
@@ -22,6 +23,7 @@ import {
   ideasDetail,
   plannerCapabilities,
   product,
+  qcState,
 } from './fixtures';
 
 /**
@@ -43,6 +45,8 @@ const mockGateway = {
   getMarketingCapabilities: jest.fn(),
   getGenerationCapabilities: jest.fn(),
   getMarketingIdeasChecksQuote: jest.fn(),
+  listMarketingIdeasQc: jest.fn(),
+  recordMarketingAdQc: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -940,5 +944,235 @@ describe('AdCard (#196)', () => {
     expect(retry).toBeEnabled();
     fireEvent.click(retry);
     expect(onRetry).toHaveBeenCalled();
+  });
+});
+
+describe('IdeasPage: the quality check, switch on (test ladder)', () => {
+  const problem = (code: string, status = 409) => ({
+    kind: 'problem' as const,
+    status,
+    problem: {
+      type: 'about:blank',
+      title: 'Refused',
+      status,
+      detail: '',
+      instance: '',
+      code,
+      trace_id: 'trace-1',
+      retryable: false,
+      field_errors: [],
+    },
+    meta: {},
+  });
+  const bar = () => screen.getByTestId('ideas-qc-bar');
+
+  async function renderQc(
+    detail = ideasDetail(),
+    marks: Parameters<typeof qcState>[1] = {}
+  ) {
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(detail, marks))
+    );
+    const view = await renderPage(detail);
+    await waitFor(() =>
+      expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalled()
+    );
+    return view;
+  }
+
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  it('shows Pass and Reject on each picture instead of Keep, and no take-to-test link', async () => {
+    await renderQc();
+    expect(screen.queryByRole('button', { name: 'Keep this one' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Kept' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Pass' })).toHaveLength(4);
+    expect(screen.getAllByRole('button', { name: 'Reject' })).toHaveLength(4);
+    expect(screen.queryByTestId('ideas-kept-bar')).toBeNull();
+    expect(screen.queryByTestId('ideas-take-to-test')).toBeNull();
+    expect(screen.queryByText('Take to test')).toBeNull();
+    expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledWith({
+      workspaceSlug: 'acme',
+      projectId: 'mp_secret',
+    });
+  });
+
+  it('passing sends a passed mark and the bar and the button follow at once', async () => {
+    const detail = ideasDetail();
+    await renderQc(detail);
+    expect(bar()).toHaveTextContent(
+      'Check each image: only the ones you pass can be checked, downloaded and taken to a test.'
+    );
+    expect(
+      within(bar()).getByRole('button', { name: 'Download images only' })
+    ).toBeDisabled();
+
+    let answer: (value: unknown) => void = () => undefined;
+    mockGateway.recordMarketingAdQc.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    fireEvent.click(
+      within(claim(1)).getAllByRole('button', { name: 'Pass' })[0]
+    );
+    expect(bar()).toHaveTextContent(
+      '1 passed the quality check, comparing 1 claim'
+    );
+    expect(bar()).toHaveTextContent('3 not checked yet');
+    const passed = within(claim(1)).getByRole('button', { name: 'Passed' });
+    expect(passed).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() =>
+      expect(mockGateway.recordMarketingAdQc).toHaveBeenCalledWith({
+        workspaceSlug: 'acme',
+        actionInstanceId: expect.any(String),
+        projectId: 'mp_secret',
+        assetVersionId: 'av_1',
+        body: { decision: 'passed', reasons: [], note: '' },
+      })
+    );
+    await act(async () =>
+      answer(ok(qcState(detail, { av_1: { state: 'passed' } })))
+    );
+    expect(bar()).toHaveTextContent(
+      '1 passed the quality check, comparing 1 claim'
+    );
+    expect(
+      within(bar()).getByRole('button', { name: 'Download images only' })
+    ).toBeEnabled();
+  });
+
+  it('counts passed pictures and the claims they stand for, and the ones not looked at', async () => {
+    await renderQc(ideasDetail(), {
+      av_1: { state: 'passed' },
+      av_2: { state: 'passed' },
+      av_3: { state: 'passed' },
+    });
+    await waitFor(() =>
+      expect(bar()).toHaveTextContent(
+        '3 passed the quality check, comparing 2 claims'
+      )
+    );
+    expect(bar()).toHaveTextContent('1 not checked yet');
+    // A passed picture's Pass button records nothing new.
+    expect(
+      within(claim(1)).getAllByRole('button', { name: 'Passed' })[0]
+    ).toBeDisabled();
+  });
+
+  it('says Rejected and lists the reasons under a rejected picture', async () => {
+    await renderQc(ideasDetail(), {
+      av_2: { state: 'rejected', reasons: ['text_wrong', 'unusable'] },
+    });
+    const rejected = await within(claim(1)).findByRole('button', {
+      name: 'Rejected',
+    });
+    expect(rejected).toBeEnabled();
+    expect(
+      within(claim(1)).getByText(
+        "The text on the image is wrong or doesn't match the copy, Clearly unusable (ugly, broken or unclear)"
+      )
+    ).toBeInTheDocument();
+    expect(bar()).toHaveTextContent('3 not checked yet');
+  });
+
+  it('cannot pass a picture the automatic check stopped, and says why', async () => {
+    const detail = ideasDetail({
+      ads: ideasDetail().ads.map((item) =>
+        item.asset_version_id === 'av_2'
+          ? { ...item, status: 'needs_redo' as const }
+          : item
+      ),
+    });
+    await renderQc(detail);
+    const second = within(claim(1)).getAllByRole('button', { name: 'Pass' })[1];
+    expect(second).toBeDisabled();
+    const why = within(claim(1)).getByText(
+      'The automatic check stopped this one; redo it before you pass it.'
+    );
+    expect(second.getAttribute('aria-describedby')).toBe(why.id);
+    expect(
+      within(claim(1)).getAllByRole('button', { name: 'Pass' })[0]
+    ).toBeEnabled();
+    // Reject is still open to it.
+    expect(
+      within(claim(1)).getAllByRole('button', { name: 'Reject' })[1]
+    ).toBeEnabled();
+  });
+
+  it('puts the mark back and says why when the server refuses', async () => {
+    await renderQc();
+    mockGateway.recordMarketingAdQc.mockResolvedValue(
+      problem('ad_not_found', 404)
+    );
+    fireEvent.click(
+      within(claim(1)).getAllByRole('button', { name: 'Pass' })[0]
+    );
+    expect(
+      await screen.findByText('This ad is no longer here. Refresh the page.')
+    ).toBeInTheDocument();
+    expect(bar()).toHaveTextContent('Check each image');
+    expect(
+      within(claim(1)).queryByRole('button', { name: 'Passed' })
+    ).toBeNull();
+
+    mockGateway.recordMarketingAdQc.mockResolvedValue(problem('ad_needs_redo'));
+    fireEvent.click(
+      within(claim(1)).getAllByRole('button', { name: 'Pass' })[0]
+    );
+    expect(
+      await screen.findByText(/This ad needs remaking/)
+    ).toBeInTheDocument();
+  });
+
+  it('says it could not confirm when the answer is lost, and that it was not saved otherwise', async () => {
+    await renderQc();
+    mockGateway.recordMarketingAdQc.mockResolvedValue({
+      kind: 'uncertain',
+      status: 0,
+      meta: {},
+    });
+    fireEvent.click(
+      within(claim(1)).getAllByRole('button', { name: 'Pass' })[0]
+    );
+    expect(
+      await screen.findByText("We couldn't confirm this check. Click again.")
+    ).toBeInTheDocument();
+    expect(
+      within(claim(1)).queryByRole('button', { name: 'Passed' })
+    ).toBeNull();
+  });
+
+  it('opens the reject screen and goes back to the ideas', async () => {
+    await renderQc();
+    fireEvent.click(
+      within(claim(1)).getAllByRole('button', { name: 'Reject' })[1]
+    );
+    const back = await screen.findByRole('button', {
+      name: '← Back to the ad ideas',
+    });
+    expect(screen.queryByTestId('ideas-qc-bar')).toBeNull();
+    fireEvent.click(back);
+    expect(
+      await screen.findByRole('heading', { level: 2, name: /claims/ })
+    ).toBeInTheDocument();
+  });
+});
+
+describe('IdeasPage: switch off', () => {
+  it('never asks for or records a quality mark', async () => {
+    await renderPage();
+    fireEvent.click(
+      within(claim(1)).getByRole('button', { name: 'Keep this one' })
+    );
+    expect(screen.getByTestId('ideas-kept-bar')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pass' })).toBeNull();
+    expect(mockGateway.listMarketingIdeasQc).not.toHaveBeenCalled();
+    expect(mockGateway.recordMarketingAdQc).not.toHaveBeenCalled();
   });
 });

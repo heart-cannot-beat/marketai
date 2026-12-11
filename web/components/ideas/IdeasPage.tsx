@@ -1,9 +1,11 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'next-i18next';
+import env from '@/lib/env';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { useWorkspaceProducts } from '@/hooks/products/useWorkspaceProducts';
 import { KeepFailed, useIdeasProject } from '@/hooks/ideas/useIdeasProject';
+import { QcFailed, useIdeasQc } from '@/hooks/ideas/useIdeasQc';
 import { useFirstBatch } from '@/hooks/ideas/useFirstBatch';
 import {
   useIdeasCommands,
@@ -26,6 +28,7 @@ import {
   type IdeaSlot,
   type IdeasAd,
 } from '@/lib/ideas/ideas-view';
+import type { QcMark } from '@/lib/ideas/qc';
 import { renewRestores } from '@/lib/ideas/photos';
 import {
   productViewHref,
@@ -33,6 +36,7 @@ import {
   type WorkspaceProduct,
 } from '@/lib/products/workspace-products';
 import { AdCard } from './AdCard';
+import { QcBar } from './QcBar';
 import { ADD_PHOTO_ANCHOR } from './AddPhoto';
 import { PRODUCT_PHOTOS_ANCHOR } from './PhotoParts';
 import { ChecksButton } from './ChecksButton';
@@ -55,10 +59,13 @@ const KEEP_PROBLEM_COPY: Record<string, string> = {
   marketing_project_not_found: 'ideas-keep-ad-gone',
 };
 
+const UNCHECKED: QcMark = { state: 'unchecked', reasons: [], note: '' };
+
 type Screen =
   | { kind: 'ideas' }
   | { kind: 'check' }
-  | { kind: 'edit'; assetVersionId: string };
+  | { kind: 'edit'; assetVersionId: string }
+  | { kind: 'reject'; assetVersionId: string; from: 'ideas' | 'check' };
 
 /**
  * A product's ad ideas (ADR 0018, design §5.3, #196, #201): the ads grouped
@@ -115,6 +122,11 @@ function IdeasProject({
   const products = useWorkspaceProducts();
   const { detail, failed, isLoading, refresh, setKept } =
     useIdeasProject(projectId);
+  // The quality check replaces keeping while the test ladder is on; the hook
+  // asks for nothing while it is off.
+  const ladder = env.testLadderEnabled;
+  const qc = useIdeasQc(projectId, detail, ladder);
+  const [qcProblem, setQcProblem] = useState<string | null>(null);
   const commands = useIdeasCommands(projectId, detail);
   const image = useImageSettings(projectId, detail);
   const view = useMemo(() => (detail ? ideasView(detail) : null), [detail]);
@@ -275,6 +287,33 @@ function IdeasProject({
     }
   }
 
+  async function passAd(item: IdeasAd) {
+    setBusyAd(item.asset_version_id);
+    setQcProblem(null);
+    try {
+      await qc.record(item.asset_version_id, {
+        decision: 'passed',
+        reasons: [],
+        note: '',
+      });
+    } catch (error) {
+      setQcProblem(
+        error instanceof QcFailed && error.problem
+          ? KEEP_PROBLEM_COPY[error.problem.code]
+            ? t(KEEP_PROBLEM_COPY[error.problem.code])
+            : errorMessage(t, error.problem)
+          : error instanceof QcFailed && error.uncertain
+            ? t('qc-uncertain')
+            : t('qc-failed')
+      );
+    } finally {
+      setBusyAd(null);
+    }
+  }
+
+  const rejectAd = (item: IdeasAd, from: 'ideas' | 'check' = 'ideas') =>
+    setScreen({ kind: 'reject', assetVersionId: item.asset_version_id, from });
+
   const answers = answersOf(detail.ideas.guiding_questions ?? [], picked, own);
 
   if (screen.kind === 'check')
@@ -292,6 +331,18 @@ function IdeasProject({
         onDrop={(item) => (item.kept ? toggleKept(item) : undefined)}
         keepProblem={keepProblem}
       />
+    );
+
+  if (screen.kind === 'reject')
+    return (
+      // F1.3 replaces this with the reject screen.
+      <button
+        type="button"
+        className="inline-flex min-h-11 items-center gap-1 text-sm font-medium underline"
+        onClick={() => setScreen({ kind: screen.from })}
+      >
+        {t('back-to-ideas')}
+      </button>
     );
 
   if (screen.kind === 'edit') {
@@ -312,6 +363,15 @@ function IdeasProject({
           onClose={() => setScreen({ kind: 'ideas' })}
           onSwitch={(id) => setScreen({ kind: 'edit', assetVersionId: id })}
           onToggleKept={(item) => void toggleKept(item)}
+          qc={
+            ladder
+              ? {
+                  markOf: (id) => qc.states.get(id) ?? UNCHECKED,
+                  onPass: (item) => void passAd(item),
+                  onReject: (item) => rejectAd(item),
+                }
+              : undefined
+          }
           onAnotherTelling={(angleId) =>
             setTelling(telling === angleId ? null : angleId)
           }
@@ -332,9 +392,9 @@ function IdeasProject({
             />
           </div>
         )}
-        {keepProblem && (
+        {(ladder ? qcProblem : keepProblem) && (
           <p className="text-sm text-red-700" role="alert">
-            {keepProblem}
+            {ladder ? qcProblem : keepProblem}
           </p>
         )}
       </div>
@@ -347,6 +407,15 @@ function IdeasProject({
       slot={slot}
       busy={slot.kind === 'ad' && busyAd === slot.ad.asset_version_id}
       onToggleKept={(item) => void toggleKept(item)}
+      qc={
+        ladder && slot.kind === 'ad'
+          ? {
+              mark: qc.states.get(slot.ad.asset_version_id) ?? UNCHECKED,
+              onPass: (item) => void passAd(item),
+              onReject: (item) => rejectAd(item),
+            }
+          : undefined
+      }
       onEdit={(item) =>
         setScreen({ kind: 'edit', assetVersionId: item.asset_version_id })
       }
@@ -548,12 +617,20 @@ function IdeasProject({
       </div>
       {/* Last on the page, so it stays at the bottom of the screen past the
           facts too, where a phone shows them (design §5.8). */}
-      <KeptBar
-        keptCount={view.keptCount}
-        problem={keepProblem}
-        onCheck={() => setScreen({ kind: 'check' })}
-        testHref={takeToTestHref(current.slug, product.productId)}
-      />
+      {ladder ? (
+        <QcBar
+          counts={qc.counts}
+          problem={qcProblem}
+          onCheck={() => setScreen({ kind: 'check' })}
+        />
+      ) : (
+        <KeptBar
+          keptCount={view.keptCount}
+          problem={keepProblem}
+          onCheck={() => setScreen({ kind: 'check' })}
+          testHref={takeToTestHref(current.slug, product.productId)}
+        />
+      )}
     </div>
   );
 }

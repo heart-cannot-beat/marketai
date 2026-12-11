@@ -10,6 +10,7 @@ import {
   within,
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
+import env from '@/lib/env';
 import { IdeasPage } from '@/components/ideas/IdeasPage';
 import {
   ad,
@@ -20,6 +21,7 @@ import {
   ideasDetail,
   plannerCapabilities,
   product,
+  qcState,
 } from './fixtures';
 
 /**
@@ -50,6 +52,8 @@ const mockGateway = {
   createGenerationPreview: jest.fn(),
   submitGenerationRun: jest.fn(),
   startMarketingIdeasPlanning: jest.fn(),
+  listMarketingIdeasQc: jest.fn(),
+  recordMarketingAdQc: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -577,5 +581,77 @@ describe('EditAd (#201)', () => {
     expect(
       await screen.findByRole('heading', { level: 2, name: /claims/ })
     ).toBeInTheDocument();
+  });
+});
+
+describe('EditAd: the quality check (test ladder)', () => {
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  it("shows Pass and Reject in place of Keep, and each version's check state", async () => {
+    const detail = ideasDetail({
+      ads: [
+        ad('av_1', 'c1'),
+        ad('av_2', 'c1', {
+          origin: 'image_edit',
+          source_asset_version_id: 'av_1',
+          created_at: '2026-11-17T09:00:00+00:00',
+        }),
+      ],
+      pending: [],
+    });
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(
+        qcState(detail, {
+          av_1: { state: 'rejected', reasons: ['unusable'] },
+          av_2: { state: 'passed' },
+        })
+      )
+    );
+    await openEdit(0, detail);
+    const edit = screen.getByTestId('edit-ad');
+    expect(
+      within(edit).queryByRole('button', { name: 'Keep this one' })
+    ).toBeNull();
+    expect(
+      await within(edit).findByRole('button', { name: 'Rejected' })
+    ).toBeEnabled();
+    expect(within(edit).getByRole('button', { name: 'Pass' })).toBeEnabled();
+    expect(within(edit).queryByText(/Kept/)).toBeNull();
+    expect(within(edit).getByText(/Draft · Rejected/)).toBeInTheDocument();
+    expect(within(edit).getByText(/Draft · Passed/)).toBeInTheDocument();
+
+    mockGateway.recordMarketingAdQc.mockResolvedValue(
+      ok(qcState(detail, { av_1: { state: 'passed' } }))
+    );
+    fireEvent.click(within(edit).getByRole('button', { name: 'Pass' }));
+    await waitFor(() =>
+      expect(mockGateway.recordMarketingAdQc).toHaveBeenCalledWith(
+        expect.objectContaining({
+          assetVersionId: 'av_1',
+          body: { decision: 'passed', reasons: [], note: '' },
+        })
+      )
+    );
+    expect(mockGateway.setMarketingAdKept).not.toHaveBeenCalled();
+  });
+
+  it('opens the reject screen from Reject', async () => {
+    const detail = ideasDetail({ ads: [ad('av_1', 'c1')], pending: [] });
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    await openEdit(0, detail);
+    fireEvent.click(
+      within(screen.getByTestId('edit-ad')).getByRole('button', {
+        name: 'Reject',
+      })
+    );
+    expect(
+      await screen.findByRole('button', { name: '← Back to the ad ideas' })
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('edit-ad')).toBeNull();
   });
 });

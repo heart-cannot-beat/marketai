@@ -353,3 +353,38 @@ export function photo(
     ...extra,
   };
 }
+
+type IdeasQc = components['schemas']['IdeasQc'];
+
+/**
+ * The quality marks the server holds for a detail's ads (test ladder): every
+ * ad is unchecked unless `marks` names it; the counts follow the marks.
+ */
+export function qcState(
+  detail: Detail,
+  marks: Record<
+    string,
+    { state: 'passed' | 'rejected'; reasons?: string[] }
+  > = {}
+): IdeasQc {
+  const ads: IdeasQc['ads'] = detail.ads.map((item) => {
+    const mark = marks[item.asset_version_id];
+    return {
+      asset_version_id: item.asset_version_id,
+      state: mark?.state ?? 'unchecked',
+      reasons: mark?.reasons ?? [],
+      note: '',
+    };
+  });
+  const passed = detail.ads.filter(
+    (item) => marks[item.asset_version_id]?.state === 'passed'
+  );
+  return {
+    project_id: detail.id,
+    ads,
+    passed_count: passed.length,
+    rejected_count: ads.filter((mark) => mark.state === 'rejected').length,
+    unchecked_count: ads.filter((mark) => mark.state === 'unchecked').length,
+    passed_claim_count: new Set(passed.map((item) => item.angle_id)).size,
+  };
+}

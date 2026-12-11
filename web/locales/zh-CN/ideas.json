@@ -749,5 +749,19 @@
   "qc-reason-unsupported_claim": "图上有资料里没有的说法",
   "qc-reason-text_wrong": "图上的字有错，或者和文案对不上",
   "qc-reason-unusable": "明显没法用（很丑、残缺、看不清）",
-  "qc-reason-other": "其他"
+  "qc-reason-other": "其他",
+  "qc-pass": "通过",
+  "qc-passed": "已通过",
+  "qc-reject": "打回",
+  "qc-rejected": "已打回",
+  "qc-cant-pass": "自动检查拦下了这张，重出以后才能通过。",
+  "qc-bar-passed": "{{count}} 张通过质检",
+  "qc-bar-passed_one": "{{count}} 张通过质检",
+  "qc-bar-claims": "将比 {{count}} 个主张",
+  "qc-bar-claims_one": "将比 1 个主张",
+  "qc-bar-unchecked": "还有 {{count}} 张没看",
+  "qc-bar-none": "给每张图质检：通过的才能核对、下载，再拿去测试。",
+  "qc-bar-join": "{{passed}}，{{claims}}",
+  "qc-uncertain": "没能确认这次质检，请再点一次。",
+  "qc-failed": "这次质检没记下来。"
 }

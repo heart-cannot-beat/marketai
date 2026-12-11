@@ -749,5 +749,19 @@
   "qc-reason-unsupported_claim": "The image says something your facts don't back up",
   "qc-reason-text_wrong": "The text on the image is wrong or doesn't match the copy",
   "qc-reason-unusable": "Clearly unusable (ugly, broken or unclear)",
-  "qc-reason-other": "Other"
+  "qc-reason-other": "Other",
+  "qc-pass": "Pass",
+  "qc-passed": "Passed",
+  "qc-reject": "Reject",
+  "qc-rejected": "Rejected",
+  "qc-cant-pass": "The automatic check stopped this one; redo it before you pass it.",
+  "qc-bar-passed": "{{count}} passed the quality check",
+  "qc-bar-passed_one": "{{count}} passed the quality check",
+  "qc-bar-claims": "comparing {{count}} claims",
+  "qc-bar-claims_one": "comparing 1 claim",
+  "qc-bar-unchecked": "{{count}} not checked yet",
+  "qc-bar-none": "Check each image: only the ones you pass can be checked, downloaded and taken to a test.",
+  "qc-bar-join": "{{passed}}, {{claims}}",
+  "qc-uncertain": "We couldn't confirm this check. Click again.",
+  "qc-failed": "This check wasn't saved."
 }
