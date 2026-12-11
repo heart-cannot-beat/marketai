@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-07-test-ladder-design.md`](../specs/2026-12-07-test-ladder-design.md)（上位设计：[新开头设计](../specs/2026-11-16-ads-first-opening-design.md)、[第 2 步设计](../specs/2026-11-21-ads-first-step-2-take-to-test-design.md)、ADR 0018、ADR 0019）
 
-**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L7 和 F1 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
+**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L7、F1 和 F2 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
 
 ## Global Constraints
 
@@ -3301,3 +3301,193 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
 - [ ] **Step 6：提交。**
 
 手机宽度：Jest 只能断言样式类（按钮 `min-h-11`、底部栏 `sticky`、打回画面在窄屏上单列）。真正在 375 像素宽下点一遍，由 controller 在本地 compose 栈（两个开关都打开）上做，截图只留在本地，不进仓库。
+
+## F2：前端：比主张的“拿去测试”
+
+开关 `NEXT_PUBLIC_MARKETAI_TEST_LADDER` 打开时，“拿去测试”打开的是梯子的开始页：拿通过质检的图，开第 1 轮比主张。页面写明“这一轮比的是主张”，问四个问题，写出三轮的安排和估算、整个测试的总预算上限和“够不够”，按钮“开始测试 · 最多 $X”（设计 §5.3、§5.9、§5.11）。开始以后和第 2 步一样：一起看的检查、广告包、下载、打开测试（`TestStartProgress` 不改流程）。开关关掉时，“拿去测试”和今天一字不差。后端已有（L3）：`get_marketing_ladder_quote`、`start_marketing_ladder`，网关方法 `gateway.getMarketingLadderQuote`、`gateway.startMarketingLadder` 和生成的类型都在，这一块不改后端、不重新生成。错误代码的文案都已在 `common.json`。
+
+**这一块定下的：**
+1. **同一个地址，开关决定画面。** 仍是 `/w/{slug}/p/{productId}/take-to-test`。`TakeToTest` 在没有进行中的测试时，开关打开就放 `LadderStart`，关掉放现在的 `TakeToTestForm`；有进行中的测试时两边都放 `TestStartProgress`。这样测试记录、进行中页面、总览里指向这个地址的链接不用改。
+2. **通过的图从哪里来。** `LadderStart` 用 `useIdeasProject(projectId)` 和 `useIdeasQc(projectId, detail, true)`：
+   - 在回答问题之前（报价还没有）就能说清楚缺什么：一张都没通过时说“还没有通过质检的图”，只有一个主张有通过的图时说“第 1 轮比的是主张，请在另一个主张下也通过至少一张”，都带回广告想法页的链接，“开始”不能点。
+   - 标题里的张数、按主张分组的缩略图（报价回来之前）都按通过的图算：`passedIds(detail, states)`，按 `angle_id` 分组，主张的文字取 `detail.ideas.angles[].proposition`。
+   - 质检不改广告想法的修订号，所以报价的 `signature` 是 `${detail.revision}:${排好序的通过的编号}`：在别的标签页改了质检，回到这一页时就重新报价。工作区的页面都把 SWR 的聚焦重读关了（`revalidateOnFocus: false`），所以这一页自己在窗口重新获得焦点、页面重新可见时重读广告想法和质检；通过的图没变就不再请求别的。
+   - 质检结果读不到时显示“没能读到哪些图通过了质检”和“再试一次”（`useIdeasQc.refresh`），不问问题。
+3. **开始时发哪些图：** 报价 `subjects[].asset_version_ids` 的并集，排好序，就是页面上显示的那些（L3：服务端拿它和此刻通过的图比，不一样就 `ladder_quote_changed`）。`ladder_quote_changed`、`stale_marketing_revision` 都给“再看一遍”，重新读广告想法、质检和报价。幂等编号按 `ladder:<quote_hash>:<编号>` 保留到有回答为止（`useRunner`），连点、刷新重放同一个。
+4. **四个问题**（设计 §5.3）：
+   1. 一单多少钱以内算成功（沿用 `take-target-label`），下面一行：第 3 轮用它判，前两轮用它估钱，整个测试不变。
+   2. 第 1 轮花多少，各主张平均分。
+   3. 投多久，至少 7 天（沿用 `DaysQuestion`）。
+   4. 店铺在 Meta 里记录加购吗？两个单选，默认“记录”，下面一行“开始以后不能改”。选“不记录”时，下面写清楚第 1、2 轮改按链接点击率判，以及点击率的局限。
+   - 没有产品链接时照第 2 步多问落地页。其余（受众、优惠、版位、时区、开始日期、币种）照旧折叠在“其他设置”里；**没有归因的下拉框**，换成一行只读的说明：归因由每一轮定。
+5. **三轮的安排和总预算上限**放在问题下面的一节，不折叠，数字全取报价：
+   - 每轮一行：第几轮、比什么、几组、约多少钱、按什么判、哪种归因、约第几天出结果（`rounds[]`）。
+   - 一行估算说明：第 1 轮之前每次加购成本按约 `estimated_cost_per_add_to_cart` 估（约 4 次加购 1 单），实际看店铺。
+   - 总预算上限：整个测试最多花多少、最多几轮；默认是三轮估算之和（`default_media_budget`）。两个输入框（上限、最多几轮）从“其他设置”挪到这一节，不填就用默认。再加一句：以后某一轮钱不够，可以到时候提高上限。
+6. **右边的报价栏复用 `TestQuotePanel`。** 把它拆成外壳（标题、还没回答 / 正在报价 / 出错重试、旧报价变淡、开始按钮和最高费用、下面的说明、回到广告想法）和内容两部分：第 2 步传现在的内容，输出一字不差；梯子传自己的内容：
+   - **够不够**（第 1 轮）：沿用 `take-tier-*` 的大字和进度条；一句梯子自己的说明（按主张分不分得出高下）；按加购判时再写“每个主张大约能带来 N 次加购”（`subjects[0].expected_adds_to_cart`）和“每个主张至少 M 次加购才能判”（`min_adds_to_cart`），按点击率判时不写这两句；不够时沿用 `take-needed`、`take-suggest`。
+   - **时间：** 第 1 轮的起止日期、等几天、哪天出结果（梯子自己的说法：等 Meta 把结果算到广告上，不说“订单”）。
+   - **三步：** 下载广告包；在 Meta 里每个主张建一个广告组，各设相同的预算，不要用广告系列预算优化（Advantage+），用“点击后 1 天”归因，导出报表也用它；传回报表。
+   - **这一轮说明不了的：** 报价的 `limitations` 原样列出（是方案语言的句子）。
+   - **不能开始的原因**沿用 `Unavailable`，再加三处：`no_passed_ads`、`passed_claims_too_few` 带回广告想法的链接；`ads_not_exportable` 用“通过质检的”说法；`plan_invalid` 且 `plan_error === "small_round_budget_exceeds_media_budget"` 时说清楚“第 1 轮的预算超过了总预算上限”。
+7. **hooks。** `useTestQuote` 里的防抖、SWR、`current` 的判断抽成一个共用的内部函数，`useTestQuote` 的行为和测试不变；新加 `useLadderQuote(projectId, query, signature)`（键 `'marketing-ladder-quote'`）。`useTestStart.ts` 里加 `useLadderStart(projectId)`，和 `useTestStart` 共用 `useRunner`。表单在新文件 `web/lib/tests/ladder-start.ts`：`LadderForm`（第 2 步的字段去掉 `attributionWindow`，加 `addsToCartTracked: boolean`，默认 `true`）、`emptyLadderForm`、`ladderFormProblems`（沿用 `formProblems` 的规则）、`ladderQuoteQuery(form) -> LadderAnswers | null`、`ladderQueryOf(answers)`（布尔值写成 `'true' | 'false'`）。
+8. **进入的地方**（开关打开时）：
+   - **广告想法页底部栏**（`QcBar`）加回“拿去测试”：有通过的图、质检结果读到了才是链接，否则是不能点的按钮（和 `KeptBar` 一样）。F1 的“开关打开时没有这个链接”的测试改掉。
+   - **测试记录**（`TestHistory`）：没有进行中的测试时，主按钮按这个产品通过的图来：`passed_count > 0` 才显示“把通过质检的广告拿去测试”。数从 `listMarketingIdeasQc` 来，和 `useIdeasQc` 用同一个 SWR 键（从 `useIdeasQc.ts` 导出一个只读的 hook，两边共用缓存）。没有测试时的空白说明换成质检的说法。
+   - **总览和侧栏**（F1 留下的“产品主页那句总结”）：开关打开时不再有“已留下、没测试”这一步（没人再留下，旧的留下也拿不去测试了）；“N 张草稿，一张都没留下”换成“已出 N 张广告，质检后把通过的拿去测试”，侧栏的状态写“N 张广告”。不为此按产品读质检。
+9. **开始以后的画面**沿用 `TestStartProgress`；取消的说明（`take-cancel-help`）开关打开时换成“通过质检的图可以再拿去测试”。开始后打开的测试页仍是第 2 步的进行中页面，加购轮的数字和结果由 F3 做。
+10. **不在这一块：** 测试页的梯子（进度条、每轮结果、下一步，F3）；`complete_marketing_test_start` 少见的 `no_kept_ads`、`ad_review_rejected` 的文案（L3 定下不改）；Controlled Mock 的提示（第 2 步也没有）。
+
+**Files:**
+- Create：
+  - `web/lib/tests/ladder-start.ts`；
+  - `web/components/tests/LadderStart.tsx`、`web/components/tests/LadderQuote.tsx`（报价栏的梯子内容）；
+  - 测试：`web/__tests__/lib/tests/ladder-start.spec.ts`、`web/__tests__/hooks/tests/ladder-start.spec.tsx`、`web/__tests__/components/tests/ladder-start.spec.tsx`。
+- Modify：
+  - `web/hooks/tests/useTestQuote.ts`、`web/hooks/tests/useTestStart.ts`、`web/hooks/ideas/useIdeasQc.ts`；
+  - `web/components/tests/TakeToTest.tsx`、`TestQuotePanel.tsx`、`TestStartProgress.tsx`、`TestHistory.tsx`；
+  - `web/components/ideas/QcBar.tsx`、`IdeasPage.tsx`；
+  - `web/lib/products/workspace-products.ts` 和用到 `STEP_COPY` 的总览、侧栏；
+  - `web/locales/{en,zh-CN}/tests.json`、`ideas.json`（如需）、`common.json`；
+  - 测试：`web/__tests__/components/ideas/ideas-page.spec.tsx`、`web/__tests__/components/tests/test-history.spec.tsx`、`web/__tests__/lib/workspace-products.spec.ts`，以及按需的总览、侧栏测试。
+- 没有迁移；接口数不变；不重新生成。
+
+**Interfaces:**
+- Consumes：
+  - L3：`gateway.getMarketingLadderQuote({workspaceSlug, projectId, query})`（查询参数全是字符串，必填 `target_cost`、`round_budget`、`duration_days`、`adds_to_cart_tracked`）、`gateway.startMarketingLadder({workspaceSlug, actionInstanceId, projectId, expectedRevision, body: {answers, quote_hash, asset_version_ids}})`，回应 `MarketingTestDetail`（201）；类型 `MarketingLadderAnswers`、`MarketingLadderQuote`、`MarketingLadderSubject`、`MarketingLadderRoundEstimate`。
+  - F1：`env.testLadderEnabled`、`useIdeasQc`（`states`、`counts`、`passed`、`isLoading`、`failed`、`refresh`）、`passedIds`、`QcBar`。
+  - 第 2 步：`TakeToTest`、`TestQuotePanel`、`TestStartProgress`、`useTestQuote`、`useTestStart`、`useRunner`、`useProductTestInProgress`、`formProblems`、`moneyLabel`、`dayLabel`、`takeToTestHref`、`STEP_COPY`。
+- Produces（F3、F4 用这些名字）：
+  - `LadderForm`、`emptyLadderForm()`、`ladderFormProblems(form, landingRequired)`、`ladderQuoteQuery(form)`、`ladderQueryOf(answers)`；类型 `LadderQuote = MarketingLadderQuote`、`LadderAnswers = MarketingLadderAnswers`；
+  - `useLadderQuote(projectId, query, signature) -> UseLadderQuote`（和 `UseTestQuote` 同样的四种状态）；`useLadderStart(projectId) -> {start({quote, query})}`；
+  - `TestQuotePanel` 的外壳可以带别的内容（F4 的“开始第 N 轮”可以接着用）；
+  - `useIdeasQcRead(projectId, enabled)`（名字可以改）：只读质检，和 `useIdeasQc` 共用缓存。
+
+**文案**（两套，键一一对应；中文照设计，英文是这里定的；英文里质检叫 review，同 F1）：
+
+| 用途 | 中文 | English |
+| --- | --- | --- |
+| 标题 | 测试 {{count}} 张通过质检的广告 | Test {{count}} ads that passed review（`_one`：Test 1 ad that passed review） |
+| 开头 | 这个测试最多分三轮：先比主张，再在赢的主张下比讲法，最后在赢的讲法下比元素。回答四个问题，就能开始第 1 轮。 | This test runs in up to three rounds: claims first, then ways of telling the winning claim, then single elements of the winning way. Answer four questions to start round 1. |
+| 比的是主张 | 这一轮比的是主张，不是单条广告。每个主张一组，组里是它全部通过质检的图，各组预算相同。 | This round compares claims, not single ads. Each claim is one group with all its ads that passed review, and every group gets the same budget. |
+| 一组几张 | {{count}} 张图 | {{count}} ads（`_one`：1 ad） |
+| 还没有通过的 | 还没有通过质检的图。到广告想法页，在至少两个主张下通过能用的图。 | No ad has passed review yet. On the ad ideas page, pass the ads you can use, under at least two claims. |
+| 只有一个主张 | 只有一个主张有通过质检的图。第 1 轮比的是主张，请在另一个主张下也通过至少一张图。 | Only one claim has ads that passed review. Round 1 compares claims, so pass at least one ad under a second claim. |
+| 读不到质检 | 没能读到哪些图通过了质检。 | We couldn't load which ads passed review. |
+| 目标的说明 | 第 3 轮用它判，前两轮用它估钱。整个测试不变。 | Round 3 is judged by it; rounds 1 and 2 use it to estimate the money. It stays the same for the whole test. |
+| 第 1 轮花多少 | 第 1 轮花多少？ | How much will round 1 spend? |
+| 预算的说明 | 各主张平均分。 | Split evenly across the claims. |
+| 加购的问题 | 你的店铺在 Meta 里记录加购吗？ | Does your store record adds to cart in Meta? |
+| 记录 / 不记录 | 记录 / 不记录 | Yes, it records them / No |
+| 加购的说明 | 第 1、2 轮按每次加购成本判。开始以后不能改。 | Rounds 1 and 2 are judged by cost per add to cart. This can't be changed after the start. |
+| 不记录时 | 第 1、2 轮改按链接点击率判。猎奇、夸张的说法容易被点，点得多不一定卖得好。 | Rounds 1 and 2 will be judged by link click-through rate instead. Catchy or exaggerated claims tend to get more clicks, and more clicks don't always mean more sales. |
+| 归因（只读） | 归因由每一轮定：第 1、2 轮用“点击后 1 天”，第 3 轮用“点击后 7 天、浏览后 1 天”。 | Each round sets its own attribution: 1-day click for rounds 1 and 2, 7-day click or 1-day view for round 3. |
+| 三轮一节的标题 | 三轮的安排 | The three rounds |
+| 一轮的名字 | 第 {{ordinal}} 轮：比主张 / 比讲法 / 比元素 | Round {{ordinal}}: claims / ways of telling / elements |
+| 几组 | {{count}} 个主张 / {{count}} 种讲法 / {{count}} 个版本 | {{count}} claims / {{count}} ways of telling / {{count}} versions（各有 `_one`） |
+| 按什么判 | 按每次加购成本判 / 按链接点击率判 / 按每单成本判 | judged by cost per add to cart / judged by link click-through rate / judged by cost per order |
+| 哪种归因 | 点击后 1 天 / 点击后 7 天、浏览后 1 天 | 1-day click / 7-day click or 1-day view |
+| 约多少钱、第几天 | 约 {{budget}} · 约第 {{count}} 天出结果 | about {{budget}} · result around day {{count}} |
+| 估算说明 | 第 1 轮之前没有数据，每次加购成本按约 {{cost}} 估（常见比例：约 4 次加购 1 单），实际看店铺；之后各轮按第 1 轮实际的数字估。 | Before round 1 there's no data, so a cost per add to cart of about {{cost}} is assumed (a common ratio: about 4 adds to cart per order). Your store may differ; later rounds use what round 1 measured. |
+| 总预算上限 | 整个测试最多花 {{cap}}、最多 {{rounds}} 轮。默认的上限是三轮估算之和（{{estimate}}）。 | The whole test spends at most {{cap}} over at most {{rounds}} rounds. By default the cap is the three rounds' estimate ({{estimate}}). |
+| 上限输入框 | 整个测试的总预算上限 | Total budget cap for the whole test |
+| 轮数输入框 | 最多几轮 | At most how many rounds |
+| 以后可以提高 | 以后某一轮钱不够，可以到时候提高上限。 | If a later round needs more, you can raise the cap then. |
+| 够不够（够） | 第 1 轮的钱应该够分出主张的高下。 | Round 1's money should be enough to tell the claims apart. |
+| 够不够（方向） | 够看出方向，不一定能分出明确的赢家。 | Enough to show a direction, maybe not a clear winner. |
+| 够不够（粗看） | 大概不够分出主张的高下。 | Probably too little to tell the claims apart. |
+| 每个主张大约几次加购 | 每个主张大约能带来 {{count}} 次加购 | Each claim may bring about {{count}} adds to cart（`_one`） |
+| 至少几次加购 | 每个主张至少 {{count}} 次加购才能判。 | A verdict needs at least {{count}} adds to cart per claim. |
+| 时间 | 投 {{count}} 天，{{start}} 到 {{end}}，再等 {{lag}} 天让 Meta 把结果算到广告上。 | Runs {{count}} days, {{start}} to {{end}}, then waits {{lag}} days for Meta to credit the results to the ads.（`_one`） |
+| 第二步的说明 | 在 Meta 里每个主张建一个广告组，各设相同的预算（合计 {{amount}}）。不要用广告系列预算优化（Advantage+）：钱会很快集中到一条广告上，主张之间就比不出来了。用“点击后 1 天”归因，导出报表也用它。 | In Meta, make one ad set per claim, each with the same budget ({{amount}} in all). Don't use campaign budget optimisation (Advantage+): the money soon goes to one ad and the claims can't be compared. Use 1-day click attribution, and export the report with it too. |
+| 说明不了的 | 这一轮说明不了的 | What this round can't tell you |
+| 不能开始：通过的图还不能用 | {{count}} 张通过质检的图还不能用，先去做下载前核对。 | {{count}} ads that passed review can't be used yet. Do the check before downloading first.（`_one`） |
+| 不能开始：超过上限 | 第 1 轮的预算超过了总预算上限。提高上限，或者降低第 1 轮的预算。 | Round 1's budget is more than the total cap. Raise the cap, or lower round 1's budget. |
+| 报价之后变了 | 通过质检的图或广告想法在报价之后变了，请再看一遍。 | The ads that passed review or the ideas changed after this price. Look again. |
+| 取消的说明（开关打开） | Meta 里还什么都没有。这一轮记为已取消，通过质检的图可以再拿去测试。 | Nothing is in Meta yet. The round is kept as cancelled, and the ads that passed review can be tested again. |
+| 测试记录的主按钮 | 把通过质检的广告拿去测试 | Take ads that passed review to test |
+| 测试记录的空白说明 | 还没有测试。先在广告想法页质检，再把通过的拿去测试。 | No tests yet. Review the ads on the ad ideas page, then take the ones that pass to a test. |
+| 总览：出了广告还没测试 | 已出 {{count}} 张广告，质检后把通过的拿去测试。 | {{count}} ads made. Review them and take the ones that pass to a test.（`_one`） |
+| 侧栏状态 | {{count}} 张广告 | {{count}} ads（`_one`：1 ad） |
+
+中文只用基本键（i18next 对中文不选 `_one`）；带 `{{count}}` 的中文句子要在 1 时也读得通。“一轮的名字”“几组”“按什么判”“哪种归因”按 `compares`、`metric`、`attribution_window` 取键，键名里带这些代码（照 F1 的 `qc-reason-<code>`），并有一条文案测试钉住每个代码都有两套文案。
+
+**Review Focus（这一块）：**
+1. 报价之后在别的标签页改了质检：回到这一页要重新报价；已经点了开始的，服务端拒绝 `ladder_quote_changed`，页面给“再看一遍”，重读广告想法、质检和报价，不会开出两个测试。
+2. 一张都没通过、只有一个主张有通过的图：不用先回答问题，页面就说清楚缺什么，带回广告想法的链接，“开始”不能点。
+3. 选“不记录加购”：报价按点击率（`metric === "ctr"`，`min_adds_to_cart` 为空），页面不写加购的次数，写清楚点击率的局限；开始的请求里 `adds_to_cart_tracked` 是 `false`。
+4. 第 1 轮的预算超过总预算上限：说的是“超过了上限”，不是泛泛的“方案不成立”。
+5. 连点“开始”、开始时没收到回答再点：同一个幂等编号，只开出一个测试。
+
+### Task F2.1：梯子开始页的数据
+
+**Files:** 建 `web/lib/tests/ladder-start.ts`；改 `web/hooks/tests/useTestQuote.ts`、`web/hooks/tests/useTestStart.ts`、`web/hooks/ideas/useIdeasQc.ts`；测试 `web/__tests__/lib/tests/ladder-start.spec.ts`、`web/__tests__/hooks/tests/ladder-start.spec.tsx`。
+
+- [ ] **Step 1：写会失败的测试。**
+  - `ladder-start.spec.ts`：
+    - `emptyLadderForm()` 的 `addsToCartTracked` 是 `true`，没有 `attributionWindow`。
+    - `ladderQuoteQuery`：三个必答没填全或不合法时是 `null`；填好时 `{target_cost: '40', round_budget: '400', duration_days: 7, adds_to_cart_tracked: true}`，没填的可选项不出现；`addsToCartTracked: false` 时是 `false`；填了上限、轮数时带 `media_budget`、`max_small_rounds`。
+    - `ladderQueryOf`：每个值都是字符串，布尔值是 `'true'`、`'false'`，`null` 和空的不出现。
+    - `ladderFormProblems` 和 `formProblems` 对同样的输入给同样的问题（目标、预算、天数、落地页、轮数、太长）。
+  - `hooks/tests/ladder-start.spec.tsx`：
+    - `useLadderQuote`：没有回答时是 `idle`，不请求；回答停下 350 毫秒后调用 `getMarketingLadderQuote`，查询参数是字符串；`signature` 变了就再请求一次；回答变了以后旧报价留着、`current` 为假。
+    - `useLadderStart().start({quote, query})`：调用 `startMarketingLadder`，`expectedRevision` 是 `quote.ideas_revision`，`body.asset_version_ids` 是 `subjects[].asset_version_ids` 的并集、排好序；没收到回答时再点，`actionInstanceId` 相同；被拒绝（`ladder_quote_changed`）时返回 `refused`。
+    - 质检的只读 hook：开关参数为假时不请求；和 `useIdeasQc` 同一个键，先渲染一个、再渲染另一个只请求一次；返回 `passed_count`。
+  - 现有的 `__tests__/hooks/tests/take-to-test.spec.tsx` 不改也要过。
+- [ ] **Step 2：跑这几个测试，看它们失败。** `npx jest __tests__/lib/tests/ladder-start.spec.ts __tests__/hooks/tests/ladder-start.spec.tsx`
+- [ ] **Step 3：实现。** 照“这一块定下的”第 2、3、7 条。`useTestQuote` 只把共用的部分抽出去，签名和行为不变。
+- [ ] **Step 4：跑测试。** 上面两个加 `__tests__/hooks/tests`、`__tests__/hooks/ideas`、`__tests__/lib/tests`，再 `npx tsc --noEmit -p .`。
+- [ ] **Step 5：提交。**
+
+### Task F2.2：报价栏的梯子内容
+
+**Files:** 建 `web/components/tests/LadderQuote.tsx`；改 `web/components/tests/TestQuotePanel.tsx`、`web/locales/{en,zh-CN}/tests.json`；测试写在 `web/__tests__/components/tests/ladder-start.spec.tsx`（这一步只渲染报价栏）。
+
+- [ ] **Step 1：写会失败的测试。** 用一个完整的 `MarketingLadderQuote` 夹具（Acme Charge，2 个主张，`rounds` 照 L3 的 `ROUNDS`，`checks.maximum_cost '0.24'`、`quantity 4`）渲染报价栏：
+  - 够不够：`take-tier-enough` 的大字、梯子的说明、“每个主张大约能带来 N 次加购”“至少 20 次加购”；`metric: 'ctr'`、`min_adds_to_cart: null` 时后两句没有。
+  - 时间一句不出现“订单”（英文不出现 “orders”）。
+  - 三步的第二步写一个主张一个广告组、相同预算、不要用 Advantage+、点击后 1 天。
+  - `limitations` 原样列出。
+  - 不能开始：`no_passed_ads`、`passed_claims_too_few` 有回广告想法的链接；`ads_not_exportable` 用通过质检的说法并链到核对；`plan_invalid` + `small_round_budget_exceeds_media_budget` 说超过上限。
+  - 按钮“开始测试 · 最多 $0.24”，报价不是当前的就不能点。
+  - 现有的 `__tests__/components/tests/take-to-test.spec.tsx` 不改也要过（第 2 步的报价栏一字不差）。
+- [ ] **Step 2：跑测试，看它失败。**
+- [ ] **Step 3：实现。** 照“这一块定下的”第 6 条：外壳和内容分开，第 2 步的内容原样搬过去。新文案照上表，两套。
+- [ ] **Step 4：跑测试。** `npx jest __tests__/components/tests __tests__/locales`，再 `npx tsc --noEmit -p .`。
+- [ ] **Step 5：提交。**
+
+### Task F2.3：梯子的开始页（`LadderStart`）
+
+**Files:** 建 `web/components/tests/LadderStart.tsx`；改 `web/components/tests/TakeToTest.tsx`、`web/components/tests/TestStartProgress.tsx`、两套 `tests.json`；测试 `web/__tests__/components/tests/ladder-start.spec.tsx`。
+
+- [ ] **Step 1：写会失败的测试**（开关在 `beforeEach` 打开、`afterEach` 关上；网关模拟 `getMarketingIdeas`、`listMarketingIdeasQc`、`listMarketingTests`、`getMarketingLadderQuote`、`startMarketingLadder` 和第 2 步开始以后的那几个）：
+  - 开关打开、没有进行中的测试：是梯子的页面，有“这一轮比的是主张”，有四个问题，没有归因的下拉框；`getMarketingTestQuote` 一次也没调。
+  - 两个主张各有通过的图：报价回来之前就按主张分组显示通过的图；标题写通过的张数。
+  - 一张都没通过、只有一个主张：对应的说明和回广告想法的链接，“开始”不能点，不请求报价。
+  - 质检读不到：说明和“再试一次”，不问问题。
+  - 回答以后：查询参数里 `adds_to_cart_tracked` 是 `'true'`；改成“不记录”后是 `'false'`，并出现点击率的说明。
+  - 三轮一节：三行（比主张 / 比讲法 / 比元素、组数、钱、判法、归因、第几天），估算说明，总预算上限一句；填了上限、轮数会带进查询。
+  - 开始：调用 `startMarketingLadder`，`expectedRevision` 是报价的 `ideas_revision`，`body.answers` 和查询一致（数字类型照第 2 步），`asset_version_ids` 是报价各组的并集；成功后显示 `TestStartProgress`。
+  - 被拒绝 `ladder_quote_changed`：“再看一遍”，点了重读广告想法、质检和报价。
+  - `test_in_progress`（带 `test_id`）：接着显示那个测试的进度。
+  - 开关打开时取消的说明是“通过质检的图可以再拿去测试”。
+  - 开关关掉：`__tests__/components/tests/take-to-test.spec.tsx` 不改也要过。
+- [ ] **Step 2：跑测试，看它失败。**
+- [ ] **Step 3：实现。** 照“这一块定下的”第 1–5、9 条。表单的各部分（`Question`、`DaysQuestion`、落地页、“其他设置”）尽量复用 `TakeToTest.tsx` 里现有的；“其他设置”加参数，梯子不显示归因的下拉框和上限、轮数两项（它们在三轮一节）。手机宽度：两栏在窄屏叠成一栏（和第 2 步一样），三轮一节在窄屏一行一轮、不横向滚动，按钮至少 `min-h-11`。
+- [ ] **Step 4：跑测试。** `npx jest __tests__/components/tests __tests__/hooks/tests __tests__/locales`，再 `npx tsc --noEmit -p .`。
+- [ ] **Step 5：提交。**
+
+### Task F2.4：进入的地方、总览的说法，完整检查
+
+**Files:** 改 `web/components/ideas/QcBar.tsx`、`IdeasPage.tsx`、`web/components/tests/TestHistory.tsx`、`web/lib/products/workspace-products.ts` 和用到 `STEP_COPY` 的地方、两套 `tests.json`、`common.json`（如需 `ideas.json`）；测试 `ideas-page.spec.tsx`、`test-history.spec.tsx`、`workspace-products.spec.ts`，以及按需的总览、侧栏测试。
+
+- [ ] **Step 1：写会失败的测试。**
+  - 广告想法页（开关打开）：有通过的图时底部栏有“拿去测试”的链接，指向 `take-to-test`；一张都没通过、正在读质检、读不到质检时是不能点的按钮。F1 的“没有这个链接”的断言改掉。开关关掉时 `KeptBar` 不变。
+  - 测试记录（开关打开）：这个产品 `passed_count > 0` 时主按钮是“把通过质检的广告拿去测试”；为 0 时没有；没有测试时的空白说明是质检的说法。开关关掉时照旧按留下的张数。
+  - 总览和侧栏（开关打开）：有留下的图、没有测试的产品，不再是“已留下、没测试”这一步；有广告、没有测试的产品，说“已出 N 张广告，质检后把通过的拿去测试”，侧栏写“N 张广告”。开关关掉时不变。
+- [ ] **Step 2：跑测试，看它失败。**
+- [ ] **Step 3：实现。** 照“这一块定下的”第 8 条。
+- [ ] **Step 4：完整检查。** `make web-verify`（退出码 0）。
+- [ ] **Step 5：提交。**
+
+手机宽度和 F1 一样证明：Jest 断言窄屏的样式类，另由主持人在本地 Compose 栈（两个开关都打开）用 375 px 走一遍开始页，截图只留在本地。

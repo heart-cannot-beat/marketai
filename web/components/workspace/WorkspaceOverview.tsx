@@ -11,7 +11,7 @@ import { useUnfinishedFirstBatches } from '@/hooks/ideas/useUnfinishedFirstBatch
 import env from '@/lib/env';
 import { newProductHref } from '@/lib/workspace-navigator';
 import {
-  STEP_COPY,
+  stepCopy,
   stepHref,
   type NextStepKind,
   type WorkspaceProduct,
@@ -36,7 +36,7 @@ function ProductCard({
   product: WorkspaceProduct;
 }) {
   const { t } = useTranslation('common');
-  const copy = STEP_COPY[product.step];
+  const copy = stepCopy(product.step);
   const headingId = `overview-product-${product.productId}`;
   return (
     <section

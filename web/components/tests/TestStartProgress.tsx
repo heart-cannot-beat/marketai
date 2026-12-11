@@ -6,6 +6,7 @@ import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { AdThumbnail } from '@/components/ideas/AdCard';
 import { BUTTON, PRIMARY } from '@/components/ideas/PaidImageAction';
 import { useStartProgress, type StartStage } from '@/hooks/tests/useTestStart';
+import env from '@/lib/env';
 import { errorMessage } from '@/lib/i18n/domain-errors';
 import type { OpenAd } from '@/lib/tests/take-to-test';
 
@@ -332,7 +333,9 @@ export function TestStartProgress({
       {CANCELLABLE.has(stage) && (
         <div className="space-y-2 border-t border-gray-200 pt-4 dark:border-gray-700">
           <p className="text-sm text-gray-600 dark:text-gray-400">
-            {t('take-cancel-help')}
+            {t(
+              env.testLadderEnabled ? 'ladder-cancel-help' : 'take-cancel-help'
+            )}
           </p>
           {confirming ? (
             <div className="flex flex-wrap gap-3">

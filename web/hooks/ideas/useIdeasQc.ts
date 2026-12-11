@@ -47,6 +47,56 @@ type Loaded =
   | { qc: IdeasQc; problem?: undefined }
   | { qc?: undefined; problem: ProblemDetails };
 
+function useIdeasQcQuery(projectId: string, enabled: boolean) {
+  const { current } = useWorkspace();
+  const gateway = useDomainGateway();
+  return useSWR<Loaded>(
+    enabled ? ['marketing-ideas-qc', current.workspaceId, projectId] : null,
+    async () => {
+      const result = await gateway.listMarketingIdeasQc({
+        workspaceSlug: current.slug,
+        projectId,
+      });
+      return result.kind === 'ok'
+        ? { qc: result.data }
+        : { problem: result.problem };
+    }
+  );
+}
+
+export interface UseIdeasQcReadResult {
+  qc: IdeasQc | undefined;
+  /** How many ads passed, as the server counts them; `undefined` until read. */
+  passedCount: number | undefined;
+  isLoading: boolean;
+  failed: boolean;
+  refresh: () => Promise<void>;
+}
+
+/**
+ * The quality marks, read only: for the pages that need the server's count
+ * of passed ads without the ideas (the test history). Shares the cache of
+ * `useIdeasQc`. Off (`enabled` false) it asks for nothing.
+ */
+export function useIdeasQcRead(
+  projectId: string,
+  enabled: boolean
+): UseIdeasQcReadResult {
+  const query = useIdeasQcQuery(projectId, enabled);
+  const { mutate } = query;
+  const refresh = useCallback(async () => {
+    await mutate();
+  }, [mutate]);
+  const qc = query.data?.qc;
+  return {
+    qc,
+    passedCount: qc?.passed_count,
+    isLoading: enabled && query.data === undefined && !query.error,
+    failed: Boolean(query.data?.problem) || Boolean(query.error),
+    refresh,
+  };
+}
+
 /**
  * The quality marks of one product's ads (`list_marketing_ideas_qc`, test
  * ladder). Off (`enabled` false) it asks for nothing. It reads again when the
@@ -60,18 +110,7 @@ export function useIdeasQc(
 ): UseIdeasQcResult {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
-  const query = useSWR<Loaded>(
-    enabled ? ['marketing-ideas-qc', current.workspaceId, projectId] : null,
-    async () => {
-      const result = await gateway.listMarketingIdeasQc({
-        workspaceSlug: current.slug,
-        projectId,
-      });
-      return result.kind === 'ok'
-        ? { qc: result.data }
-        : { problem: result.problem };
-    }
-  );
+  const query = useIdeasQcQuery(projectId, enabled);
   const { mutate } = query;
 
   const adIds = detail

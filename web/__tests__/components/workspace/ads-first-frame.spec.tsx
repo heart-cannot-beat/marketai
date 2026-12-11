@@ -157,6 +157,38 @@ const ALL_STEPS: [NextStepKind, string, string, string][] = [
   ],
 ];
 
+describe('WorkspaceOverview with the test ladder on', () => {
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  it.each([
+    [
+      6,
+      '6 ads',
+      '6 ads made. Review them and take the ones that pass to a test.',
+    ],
+    [1, '1 ad', '1 ad made. Review it and take it to a test if it passes.'],
+  ])(
+    'says %i ads made, to review, with the same button',
+    (count, badge, line) => {
+      mockProducts = productsResult([
+        workspaceProduct('prod_6', 'Acme Charge 6', 'drafts_unhandled', count),
+      ]);
+      render(<WorkspaceOverview />);
+      const card = screen.getByTestId('overview-product');
+      expect(card).toHaveAttribute('data-step', 'drafts_unhandled');
+      expect(within(card).getByText(badge)).toBeInTheDocument();
+      expect(within(card).getByText(line)).toBeInTheDocument();
+      expect(within(card).getByRole('link')).toHaveTextContent('See the ads');
+      expect(within(card).queryByText(/drafts/)).toBeNull();
+    }
+  );
+});
+
 describe('WorkspaceOverview (#194)', () => {
   it('shows one card and exactly one main button per product', () => {
     mockProducts = productsResult(

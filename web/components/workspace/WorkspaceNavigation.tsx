@@ -25,7 +25,7 @@ import useCanAccess from 'hooks/useCanAccess';
 import env from '@/lib/env';
 import { newProductHref } from '@/lib/workspace-navigator';
 import {
-  STEP_COPY,
+  stepCopy,
   productViewHref,
   type WorkspaceProduct,
 } from '@/lib/products/workspace-products';
@@ -315,7 +315,7 @@ function ProductLink({
       >
         {statusPending
           ? '\u00a0'
-          : t(STEP_COPY[product.step].status, { count: product.stepCount })}
+          : t(stepCopy(product.step).status, { count: product.stepCount })}
       </span>
     </GuardedLink>
   );

@@ -1,7 +1,10 @@
+import env from '@/lib/env';
 import {
+  STEP_COPY,
   mergeWorkspaceProducts,
   nextStep,
   productViewHref,
+  stepCopy,
   stepHref,
   stepView,
   type ProductSignals,
@@ -324,4 +327,48 @@ test('productViewHref keeps the product id in one path segment', () => {
     '/w/acme/p/prod_1/profile'
   );
   expect(productViewHref('acme', 'a/b', 'ideas')).toBe('/w/acme/p/a%2Fb/ideas');
+});
+
+describe('with the test ladder on (nobody keeps ads any more)', () => {
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  it('counts every ad as made and never has a kept-untested step', () => {
+    const [merged] = mergeWorkspaceProducts(
+      [product('prod_home', 'Acme Charge Home', '2026-11-10T00:00:00Z')],
+      [ideas('mp_1', 'prod_home', 6, 4, '2026-11-14T00:00:00Z')]
+    );
+    expect(merged.signals).toMatchObject({
+      keptUntested: 0,
+      draftsUnhandled: 6,
+    });
+    expect(merged.step).toBe('drafts_unhandled');
+    expect(merged.stepCount).toBe(6);
+  });
+
+  it('says the ads made and the review in the copy, keeping the button', () => {
+    expect(stepCopy('drafts_unhandled')).toEqual({
+      status: 'product-status-ads-made',
+      line: 'overview-step-ads-made',
+      action: 'overview-action-drafts-unhandled',
+    });
+    expect(stepCopy('testing')).toEqual(STEP_COPY.testing);
+  });
+
+  it('with the switch off the copy is the keep wording', () => {
+    env.testLadderEnabled = false;
+    expect(stepCopy('drafts_unhandled')).toEqual(STEP_COPY.drafts_unhandled);
+    const [merged] = mergeWorkspaceProducts(
+      [product('prod_home', 'Acme Charge Home', '2026-11-10T00:00:00Z')],
+      [ideas('mp_1', 'prod_home', 6, 4, '2026-11-14T00:00:00Z')]
+    );
+    expect(merged.signals).toMatchObject({
+      keptUntested: 4,
+      draftsUnhandled: 2,
+    });
+  });
 });

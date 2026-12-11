@@ -171,6 +171,30 @@ describe('WorkspaceNavigation (#165)', () => {
   });
 });
 
+describe('WorkspaceNavigation with the test ladder on', () => {
+  beforeEach(() => {
+    env.adsFirstEnabled = true;
+    env.testLadderEnabled = true;
+    mockProducts = productsResult([
+      workspaceProduct('prod_home', 'Acme Charge Home', 'drafts_unhandled', 6),
+      workspaceProduct('prod_go', 'Acme Charge Go', 'drafts_unhandled', 1),
+    ]);
+  });
+  afterEach(() => {
+    env.adsFirstEnabled = false;
+    env.testLadderEnabled = false;
+  });
+
+  it('writes the number of ads, not drafts', () => {
+    render(
+      <WorkspaceNavigation slug="acme" activePathname="/w/acme/overview" />
+    );
+    expect(linkNames()).toEqual(
+      expect.arrayContaining(['Acme Charge Home6 ads', 'Acme Charge Go1 ad'])
+    );
+  });
+});
+
 describe('WorkspaceNavigation with the ads-first switch on (#194)', () => {
   beforeEach(() => {
     env.adsFirstEnabled = true;

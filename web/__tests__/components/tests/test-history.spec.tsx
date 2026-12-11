@@ -2,8 +2,15 @@
  * @jest-environment jsdom
  */
 import type { ReactNode } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { SWRConfig } from 'swr';
+import env from '@/lib/env';
 import { TestHistory } from '@/components/tests/TestHistory';
 import type { WorkspaceProduct } from '@/lib/products/workspace-products';
 import type {
@@ -43,6 +50,7 @@ jest.mock('@/lib/fetcher', () => ({
 }));
 const mockGateway = {
   listMarketingTests: jest.fn(),
+  listMarketingIdeasQc: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -202,6 +210,7 @@ function renderHistory(product: WorkspaceProduct = PRODUCT) {
 beforeEach(() => {
   mockRole = 'MEMBER';
   mockGateway.listMarketingTests.mockReset();
+  mockGateway.listMarketingIdeasQc.mockReset();
   mockMembers.mockReset();
   mockMembers.mockResolvedValue({
     data: [
@@ -370,5 +379,77 @@ describe('TestHistory (#258)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findAllByTestId('history-test')).toHaveLength(2);
     expect(mockGateway.listMarketingTests).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('TestHistory with the test ladder on', () => {
+  const qc = (passed: number) =>
+    ok({
+      project_id: 'mp_ideas',
+      ads: [],
+      passed_count: passed,
+      rejected_count: 0,
+      unchecked_count: 0,
+      passed_claim_count: passed > 0 ? 2 : 0,
+    });
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  it('offers the ads that passed review once at least one passed, whatever is kept', async () => {
+    mockGateway.listMarketingTests.mockResolvedValue(
+      ok(history({ tests: [CANCELLED] }))
+    );
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(qc(3));
+    renderHistory({
+      ...PRODUCT,
+      ideas: { projectId: 'mp_ideas', adCount: 6, keptCount: 0 },
+    });
+    const take = await screen.findByTestId('history-take-to-test');
+    expect(take).toHaveTextContent('Take ads that passed review to test');
+    expect(take).toHaveAttribute('href', '/w/acme/p/prod_home/take-to-test');
+    expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledWith({
+      workspaceSlug: 'acme',
+      projectId: 'mp_ideas',
+    });
+  });
+
+  it('has no button when nothing passed, even with ads kept the old way', async () => {
+    mockGateway.listMarketingTests.mockResolvedValue(
+      ok(history({ tests: [CANCELLED] }))
+    );
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(qc(0));
+    renderHistory();
+    await screen.findByTestId('history-tests');
+    await waitFor(() =>
+      expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalled()
+    );
+    expect(screen.queryByTestId('history-take-to-test')).toBeNull();
+  });
+
+  it('says the empty history in the review way', async () => {
+    mockGateway.listMarketingTests.mockResolvedValue(
+      ok(history({ tests: [], earlier_tests: [] }))
+    );
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(qc(0));
+    renderHistory();
+    expect(await screen.findByTestId('history-empty')).toHaveTextContent(
+      'No tests yet. Review the ads on the ad ideas page, then take the ones that pass to a test.'
+    );
+  });
+
+  it('with the switch off, reads no review marks and follows the kept count', async () => {
+    env.testLadderEnabled = false;
+    mockGateway.listMarketingTests.mockResolvedValue(
+      ok(history({ tests: [CANCELLED] }))
+    );
+    renderHistory();
+    expect(await screen.findByTestId('history-take-to-test')).toHaveTextContent(
+      'Take kept ads to test'
+    );
+    expect(mockGateway.listMarketingIdeasQc).not.toHaveBeenCalled();
   });
 });

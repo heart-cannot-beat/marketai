@@ -1,3 +1,4 @@
+import env from '@/lib/env';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 
 type ProductSummary = components['schemas']['ProductSummary'];
@@ -146,6 +147,7 @@ export function mergeWorkspaceProducts(
     rows.set(project.product_id, row);
   }
 
+  const ladder = env.testLadderEnabled;
   return Array.from(rows.entries())
     .sort(([, a], [, b]) => (a.changedAt < b.changedAt ? 1 : -1))
     .map(([productId, row]) => {
@@ -166,8 +168,14 @@ export function mergeWorkspaceProducts(
           test && test.packageMade && test.reportCount > 0 && test.resultUnseen
         ),
         testInProgress: test !== null,
-        keptUntested: test ? 0 : (ideas?.keptCount ?? 0),
-        draftsUnhandled: ideas ? ideas.adCount - ideas.keptCount : 0,
+        // With the test ladder on nobody keeps ads: every ad made is waiting
+        // for its review, and none is "kept, untested".
+        keptUntested: test || ladder ? 0 : (ideas?.keptCount ?? 0),
+        draftsUnhandled: ideas
+          ? ladder
+            ? ideas.adCount
+            : ideas.adCount - ideas.keptCount
+          : 0,
         hasIdeas: ideas !== null,
       };
       const step = nextStep(signals);
@@ -235,6 +243,19 @@ export const STEP_COPY: Record<
     action: 'overview-action-no-ideas',
   },
 };
+
+/** `STEP_COPY[kind]`, except that with the test ladder on "ads made, review
+ * them" replaces "drafts, none kept" (nothing is kept any more). */
+export function stepCopy(kind: NextStepKind) {
+  if (kind === 'drafts_unhandled' && env.testLadderEnabled) {
+    return {
+      status: 'product-status-ads-made',
+      line: 'overview-step-ads-made',
+      action: STEP_COPY.drafts_unhandled.action,
+    };
+  }
+  return STEP_COPY[kind];
+}
 
 export const PRODUCT_VIEWS = ['ideas', 'tests', 'results', 'profile'] as const;
 export type ProductView = (typeof PRODUCT_VIEWS)[number];
