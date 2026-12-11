@@ -5,6 +5,13 @@ import {
   LADDER_METRICS,
   LADDER_WINDOWS,
 } from '@/lib/tests/ladder-start';
+import {
+  LADDER_OUTCOMES,
+  LADDER_REASONS,
+  LADDER_RESULTS,
+  LADDER_STEPS,
+  LADDER_WHY,
+} from '@/lib/tests/ladder-run';
 
 /**
  * The ladder's start page names a round by what it compares, how it is
@@ -18,6 +25,32 @@ const KEYS = [
   ]),
   ...LADDER_METRICS.map((code) => `ladder-metric-${code}`),
   ...LADDER_WINDOWS.map((code) => `ladder-window-${code}`),
+  ...LADDER_OUTCOMES.map((code) => `ladder-outcome-${code}`),
+  ...LADDER_RESULTS.map((code) => `ladder-sentence-${code}`),
+  ...LADDER_WHY.map((code) => `ladder-why-${code}`),
+  ...LADDER_STEPS.map((code) => `ladder-next-${code}`),
+  ...LADDER_REASONS.map((code) => `ladder-reason-${code}`),
+  'ladder-reason-other',
+  'ladder-next-elements-again',
+];
+
+/** Keys an adds-to-cart or click-rate round's result can show: never "met the goal". */
+const NO_GOAL_KEYS = [
+  ...LADDER_OUTCOMES.map((code) => `ladder-outcome-${code}`),
+  'ladder-sentence-winner',
+  'ladder-sentence-no_conclusion',
+  ...LADDER_WHY.map((code) => `ladder-why-${code}`),
+  ...LADDER_REASONS.map((code) => `ladder-reason-${code}`),
+  'ladder-reason-other',
+  ...LADDER_STEPS.map((code) => `ladder-next-${code}`),
+  'ladder-next-elements-again',
+  'ladder-next-title',
+  'ladder-next-no-conclusion',
+  'ladder-next-suggested',
+  ...Object.keys(zhTests).filter(
+    (key) =>
+      key.startsWith('ladder-result-') && key !== 'ladder-result-separated'
+  ),
 ];
 
 describe.each([
@@ -29,6 +62,13 @@ describe.each([
     expect(typeof sentence).toBe('string');
     expect(sentence.trim()).not.toBe('');
     expect(sentence).not.toMatch(/^[a-z0-9]+(_[a-z0-9]+)+$/);
+  });
+
+  it.each(NO_GOAL_KEYS)('%s never says the goal was met', (key) => {
+    const sentence = (tests as Record<string, string>)[key];
+    expect(sentence).toBeTruthy();
+    if (_locale === 'zh-CN') expect(sentence).not.toContain('达标');
+    else expect(sentence).not.toMatch(/goal|meets/i);
   });
 
   it('has the plural form of every group count in English', () => {

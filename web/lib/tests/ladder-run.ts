@@ -9,7 +9,9 @@ import { moneyLabel } from '@/lib/tests/take-to-test';
  */
 
 type Schemas = components['schemas'];
+export type MarketingLadder = Schemas['MarketingLadder'];
 export type LadderRound = Schemas['MarketingLadderRound'];
+export type LadderGroup = Schemas['MarketingLadderGroup'];
 /** How a group (or a claim's round) ended. */
 export type LadderOutcome = NonNullable<
   Schemas['MarketingClaimRound']['outcome']
