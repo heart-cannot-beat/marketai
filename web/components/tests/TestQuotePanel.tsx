@@ -7,45 +7,57 @@ import {
   SpendLimitLink,
   isSpendLimit,
 } from '@/components/ideas/SpendLimitLink';
-import type { UseTestQuote } from '@/hooks/tests/useTestQuote';
+import type { QuoteState, UseTestQuote } from '@/hooks/tests/useTestQuote';
 import { errorCodeMessage, errorMessage } from '@/lib/i18n/domain-errors';
 import { costLabel, costsMore } from '@/lib/ideas/first-batch-view';
 import { quoteReason } from '@/lib/ideas/ideas-problems';
 import { dayLabel, moneyLabel, type TestQuote } from '@/lib/tests/take-to-test';
 
+type Tier = NonNullable<TestQuote['tier']>;
+
 /** How full the bar under the verdict is, by tier: a picture of the words, not a number. */
-const METER: Record<NonNullable<TestQuote['tier']>, string> = {
+const METER: Record<Tier, string> = {
   enough: 'w-full',
   direction: 'w-1/2',
   rough: 'w-1/4',
 };
 
+/** What the shell needs of any quote: whether it can start and the check cost. */
+type ShellQuote = {
+  available: boolean;
+  checks: Pick<TestQuote['checks'], 'maximum_cost' | 'quantity'>;
+};
+
 /**
- * The right side of "take to test" (design §5.6, §5.11, #256): whether the
- * round's money is enough for a verdict, what each compared object may bring,
- * what a verdict needs and a suggestion when short, when the result is due,
- * the three steps after the start, and the one button "Start the test · at
- * most $X". Every number is the quote's; the page computes none.
+ * The right side of "take to test" (design §5.6, §5.11, #256): the shell
+ * around a quote. It keeps the heading, "not answered yet", "working it out",
+ * the retry, the faded old quote, the one button "Start the test · at most
+ * $X", the cost note and the way back to the ideas; what the quote says is
+ * `children`, a function of the loaded quote. Every number is the quote's;
+ * the page computes none.
  */
-export function TestQuotePanel({
+export function QuotePanelShell<Q extends ShellQuote>({
   quote,
+  idle,
   ready,
   starting,
   onStart,
-  checkHref,
   ideasHref,
   notice,
+  children,
 }: {
-  quote: UseTestQuote;
+  quote: QuoteState<Q>;
+  /** What the panel says before the answers are all given. */
+  idle: string;
   /** The answers on the page are complete and valid. */
   ready: boolean;
   starting: boolean;
   onStart: () => void;
-  /** Where the check before download opens. */
-  checkHref: string;
   ideasHref: string;
   /** What the start command said, under the button. */
   notice?: ReactNode;
+  /** What the loaded quote says: the verdict, the schedule, the steps. */
+  children: (data: Q) => ReactNode;
 }) {
   const { t, i18n } = useTranslation('tests');
   const locale = i18n.language;
@@ -69,9 +81,7 @@ export function TestQuotePanel({
         {t('take-quote-heading')}
       </h3>
       {quote.kind === 'idle' && (
-        <p className="text-sm text-gray-700 dark:text-gray-300">
-          {t('take-quote-idle')}
-        </p>
+        <p className="text-sm text-gray-700 dark:text-gray-300">{idle}</p>
       )}
       {quote.kind === 'loading' && (
         <p className="flex items-center gap-2 text-sm" role="status">
@@ -106,14 +116,7 @@ export function TestQuotePanel({
               {t('take-quote-stale')}
             </p>
           )}
-          <Verdict quote={data} />
-          <Schedule quote={data} />
-          <Steps quote={data} />
-          <Unavailable
-            quote={data}
-            checkHref={checkHref}
-            ideasHref={ideasHref}
-          />
+          {children(data)}
         </div>
       )}
       <div className="space-y-3">
@@ -147,6 +150,74 @@ export function TestQuotePanel({
   );
 }
 
+/** Step 2's quote side: the shell with the claims/expressions/ads content. */
+export function TestQuotePanel({
+  quote,
+  checkHref,
+  ideasHref,
+  ...rest
+}: {
+  quote: UseTestQuote;
+  ready: boolean;
+  starting: boolean;
+  onStart: () => void;
+  /** Where the check before download opens. */
+  checkHref: string;
+  ideasHref: string;
+  notice?: ReactNode;
+}) {
+  const { t } = useTranslation('tests');
+  return (
+    <QuotePanelShell
+      quote={quote}
+      idle={t('take-quote-idle')}
+      ideasHref={ideasHref}
+      {...rest}
+    >
+      {(data) => (
+        <>
+          <Verdict quote={data} />
+          <Schedule quote={data} />
+          <Steps quote={data} />
+          <Unavailable
+            quote={data}
+            checkHref={checkHref}
+            ideasHref={ideasHref}
+          />
+        </>
+      )}
+    </QuotePanelShell>
+  );
+}
+
+/** The big word of the verdict and the bar under it, the same for every kind of test. */
+export function TierBar({ tier }: { tier: Tier }) {
+  const { t } = useTranslation('tests');
+  return (
+    <>
+      <p className="text-2xl font-bold leading-tight">
+        {t(`take-tier-${tier}`)}
+      </p>
+      <div
+        aria-hidden="true"
+        className="h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+      >
+        <div
+          className={classNames(
+            'h-2 rounded-full',
+            tier === 'enough'
+              ? 'bg-emerald-600'
+              : tier === 'direction'
+                ? 'bg-amber-500'
+                : 'bg-red-500',
+            METER[tier]
+          )}
+        />
+      </div>
+    </>
+  );
+}
+
 function Verdict({ quote }: { quote: TestQuote }) {
   const { t, i18n } = useTranslation('tests');
   if (!quote.tier || quote.subjects.length === 0) return null;
@@ -156,25 +227,7 @@ function Verdict({ quote }: { quote: TestQuote }) {
     moneyLabel(i18n.language, value, quote.currency);
   return (
     <div className="space-y-3" data-testid="test-verdict">
-      <p className="text-2xl font-bold leading-tight">
-        {t(`take-tier-${quote.tier}`)}
-      </p>
-      <div
-        aria-hidden="true"
-        className="h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
-      >
-        <div
-          className={classNames(
-            'h-2 rounded-full',
-            quote.tier === 'enough'
-              ? 'bg-emerald-600'
-              : quote.tier === 'direction'
-                ? 'bg-amber-500'
-                : 'bg-red-500',
-            METER[quote.tier]
-          )}
-        />
-      </div>
+      <TierBar tier={quote.tier} />
       <p className="text-sm">
         {t(`take-orders-${kind}`, { count: orders })}{' '}
         {t(`take-tier-${quote.tier}-body`)}
@@ -218,16 +271,33 @@ function Schedule({ quote }: { quote: TestQuote }) {
 
 function Steps({ quote }: { quote: TestQuote }) {
   const { t, i18n } = useTranslation('tests');
-  const steps = [
-    ['take-step-download', t('take-step-download-body')],
-    [
-      'take-step-meta',
-      t('take-step-meta-body', {
-        amount: moneyLabel(i18n.language, quote.round_budget, quote.currency),
-      }),
-    ],
-    ['take-step-report', t('take-step-report-body')],
-  ] as const;
+  return (
+    <StepList
+      steps={[
+        ['take-step-download', t('take-step-download-body')],
+        [
+          'take-step-meta',
+          t('take-step-meta-body', {
+            amount: moneyLabel(
+              i18n.language,
+              quote.round_budget,
+              quote.currency
+            ),
+          }),
+        ],
+        ['take-step-report', t('take-step-report-body')],
+      ]}
+    />
+  );
+}
+
+/** The three numbered steps after the start: a title key and its body each. */
+export function StepList({
+  steps,
+}: {
+  steps: readonly (readonly [string, string])[];
+}) {
+  const { t } = useTranslation('tests');
   return (
     <div className="space-y-3 border-t border-gray-200 pt-4 dark:border-gray-700">
       <h4 className="text-sm font-semibold">{t('take-steps-heading')}</h4>
@@ -290,6 +360,17 @@ function Unavailable({
         </GuardedLink>
       );
   }
+  return <UnavailableNote sentence={sentence} action={action} />;
+}
+
+/** The amber note under the quote: why it cannot start, and where that is sorted out. */
+export function UnavailableNote({
+  sentence,
+  action,
+}: {
+  sentence: string;
+  action?: ReactNode;
+}) {
   return (
     <div
       className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"

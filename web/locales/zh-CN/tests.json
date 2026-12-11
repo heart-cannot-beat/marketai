@@ -558,5 +558,20 @@
   "history-open-setup": "接着做",
   "history-earlier-made": "{{day}} 建的",
   "history-earlier-not-run": "还没开始投放。",
-  "history-open-earlier": "在改版前的测试页打开"
+  "history-open-earlier": "在改版前的测试页打开",
+  "ladder-quote-idle": "回答四个问题后，这里会告诉你第 1 轮的钱够不够分出主张的高下。",
+  "ladder-tier-enough-body": "第 1 轮的钱应该够分出主张的高下。",
+  "ladder-tier-direction-body": "够看出方向，不一定能分出明确的赢家。",
+  "ladder-tier-rough-body": "大概不够分出主张的高下。",
+  "ladder-adds-expected": "每个主张大约能带来 {{count}} 次加购",
+  "ladder-adds-expected_one": "每个主张大约能带来 {{count}} 次加购",
+  "ladder-adds-min": "每个主张至少 {{count}} 次加购才能判。",
+  "ladder-adds-min_one": "每个主张至少 {{count}} 次加购才能判。",
+  "ladder-schedule": "投 {{count}} 天，{{start}} 到 {{end}}，再等 {{lag}} 天让 Meta 把结果算到广告上。",
+  "ladder-schedule_one": "投 {{count}} 天，{{start}} 到 {{end}}，再等 {{lag}} 天让 Meta 把结果算到广告上。",
+  "ladder-step-meta-body": "在 Meta 里每个主张建一个广告组，各设相同的预算（合计 {{amount}}）。不要用广告系列预算优化（Advantage+）：钱会很快集中到一条广告上，主张之间就比不出来了。用“点击后 1 天”归因，导出报表也用它。",
+  "ladder-limitations-heading": "这一轮说明不了的",
+  "ladder-unavailable-ads_not_exportable": "{{count}} 张通过质检的图还不能用，先去做下载前核对。",
+  "ladder-unavailable-ads_not_exportable_one": "{{count}} 张通过质检的图还不能用，先去做下载前核对。",
+  "ladder-plan-cap-exceeded": "第 1 轮的预算超过了总预算上限。提高上限，或者降低第 1 轮的预算。"
 }

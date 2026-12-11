@@ -558,5 +558,20 @@
   "history-open-setup": "Carry on",
   "history-earlier-made": "Made {{day}}",
   "history-earlier-not-run": "Not run yet.",
-  "history-open-earlier": "Open on the earlier tests page"
+  "history-open-earlier": "Open on the earlier tests page",
+  "ladder-quote-idle": "Answer the four questions, and this side tells you whether round 1's money is enough to tell the claims apart.",
+  "ladder-tier-enough-body": "Round 1's money should be enough to tell the claims apart.",
+  "ladder-tier-direction-body": "Enough to show a direction, maybe not a clear winner.",
+  "ladder-tier-rough-body": "Probably too little to tell the claims apart.",
+  "ladder-adds-expected": "Each claim may bring about {{count}} adds to cart",
+  "ladder-adds-expected_one": "Each claim may bring about {{count}} add to cart",
+  "ladder-adds-min": "A verdict needs at least {{count}} adds to cart per claim.",
+  "ladder-adds-min_one": "A verdict needs at least {{count}} add to cart per claim.",
+  "ladder-schedule": "Runs {{count}} days, {{start}} to {{end}}, then waits {{lag}} days for Meta to credit the results to the ads.",
+  "ladder-schedule_one": "Runs {{count}} day, {{start}} to {{end}}, then waits {{lag}} days for Meta to credit the results to the ads.",
+  "ladder-step-meta-body": "In Meta, make one ad set per claim, each with the same budget ({{amount}} in all). Don't use campaign budget optimisation (Advantage+): the money soon goes to one ad and the claims can't be compared. Use 1-day click attribution, and export the report with it too.",
+  "ladder-limitations-heading": "What this round can't tell you",
+  "ladder-unavailable-ads_not_exportable": "{{count}} ads that passed review can't be used yet. Do the check before downloading first.",
+  "ladder-unavailable-ads_not_exportable_one": "{{count}} ad that passed review can't be used yet. Do the check before downloading first.",
+  "ladder-plan-cap-exceeded": "Round 1's budget is more than the total cap. Raise the cap, or lower round 1's budget."
 }
