@@ -40,6 +40,7 @@ jest.mock('@/components/workspace/WorkspaceProvider', () => ({
   }),
 }));
 const mockGateway = {
+  getMarketingLadder: jest.fn(),
   getMarketingTest: jest.fn(),
   getMarketingRound: jest.fn(),
   getMarketingTestProgress: jest.fn(),
@@ -915,5 +916,19 @@ describe('TestInProgress: before the package (#257)', () => {
       '/w/acme/p/prod_home/take-to-test'
     );
     expect(mockGateway.getMarketingTestProgress).not.toHaveBeenCalled();
+  });
+});
+
+describe('TestInProgress with the test ladder switch off', () => {
+  it('never asks for the ladder, and asks for the numbers as it always did', async () => {
+    renderScreen();
+    await screen.findByTestId('test-in-progress');
+    expect(mockGateway.getMarketingLadder).not.toHaveBeenCalled();
+    expect(mockGateway.getMarketingTestProgress).toHaveBeenCalledWith({
+      workspaceSlug: 'acme',
+      testId: 'mp_test',
+      roundId: 'mr_1',
+    });
+    expect(screen.queryByTestId('ladder-run')).toBeNull();
   });
 });

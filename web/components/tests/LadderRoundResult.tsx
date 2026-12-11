@@ -28,6 +28,35 @@ const GOAL_STYLE = {
   not_clear: 'bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-gray-100',
 } as const;
 
+type Translate = (key: string, options?: Record<string, unknown>) => string;
+
+/** The one-line result of a read round: who won, who met the goal, or why nothing was decided. */
+export function roundSentence(
+  round: LadderRound,
+  t: Translate,
+  tc: Translate
+): string {
+  const names = (groups: LadderGroup[]) =>
+    groups.map((group) => group.label).join(tc('list-comma'));
+  const ordinal = round.ordinal;
+  switch (round.result) {
+    case 'winner':
+      return t('ladder-sentence-winner', {
+        ordinal,
+        labels: names(round.groups.filter((g) => g.outcome === 'won')),
+      });
+    case 'passed':
+      return t('ladder-sentence-passed', {
+        ordinal,
+        labels: names(round.groups.filter((g) => g.goal === 'meets_goal')),
+      });
+    case 'none_passed':
+      return t('ladder-sentence-none_passed', { ordinal });
+    default:
+      return t('ladder-sentence-no_conclusion', { ordinal });
+  }
+}
+
 export interface LadderRoundResultProps {
   round: LadderRound;
   currency: string;
@@ -111,24 +140,7 @@ export function LadderRoundResult({
     );
   }
 
-  const names = (groups: LadderGroup[]) =>
-    groups.map((group) => group.label).join(tc('list-comma'));
-  const sentence = {
-    winner: () =>
-      t('ladder-sentence-winner', {
-        ordinal: round.ordinal,
-        labels: names(round.groups.filter((g) => g.outcome === 'won')),
-      }),
-    no_conclusion: () =>
-      t('ladder-sentence-no_conclusion', { ordinal: round.ordinal }),
-    passed: () =>
-      t('ladder-sentence-passed', {
-        ordinal: round.ordinal,
-        labels: names(round.groups.filter((g) => g.goal === 'meets_goal')),
-      }),
-    none_passed: () =>
-      t('ladder-sentence-none_passed', { ordinal: round.ordinal }),
-  }[round.result!];
+  const sentence = () => roundSentence(round, t, tc);
   const why =
     round.result === 'no_conclusion' &&
     round.why_not_separated &&
