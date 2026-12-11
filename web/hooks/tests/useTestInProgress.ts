@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import useSWR from 'swr';
+import env from '@/lib/env';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
@@ -128,14 +129,19 @@ export function useTestInProgress(testId: string): TestInProgress {
   const round = roundQuery.data;
   const ready = packageReady(round);
 
+  // A ladder test's page shows the adds to cart so far; other tests leave them None.
+  const addsToCart = env.testLadderEnabled;
   const progressQuery = useSWR(
-    roundId && ready ? ['marketing-test-progress', ws, testId, roundId] : null,
+    roundId && ready
+      ? ['marketing-test-progress', ws, testId, roundId, addsToCart]
+      : null,
     () =>
       read<TestProgress>(
         gateway.getMarketingTestProgress({
           workspaceSlug: slug,
           testId,
           roundId: roundId!,
+          ...(addsToCart ? { includeAddsToCart: true } : {}),
         })
       ),
     { revalidateOnFocus: false }
@@ -153,11 +159,14 @@ export function useTestInProgress(testId: string): TestInProgress {
     { revalidateOnFocus: false }
   );
 
-  // Every read and command answer names the round's revision; it only grows,
-  // so the newest one seen is the If-Match of the next command.
-  const revision = useRef(0);
-  revision.current = Math.max(
-    revision.current,
+  // Every read and command answer names the round's revision; within a round
+  // it only grows, so the newest one seen is the If-Match of the next command.
+  // A ladder's next round counts from 1 again: the memory is the round's.
+  const revision = useRef({ roundId, value: 0 });
+  if (revision.current.roundId !== roundId)
+    revision.current = { roundId, value: 0 };
+  revision.current.value = Math.max(
+    revision.current.value,
     round?.revision ?? 0,
     progressQuery.data?.revision ?? 0,
     resultQuery.data?.schedule.revision ?? 0
@@ -189,7 +198,7 @@ export function useTestInProgress(testId: string): TestInProgress {
     ): Promise<TestCommandOutcome<T>> => {
       setBusy(true);
       try {
-        const expected = revision.current;
+        const expected = revision.current.value;
         const outcome = await run<T>(
           identity,
           (action) => send(action, expected) as never
@@ -220,7 +229,7 @@ export function useTestInProgress(testId: string): TestInProgress {
 
   const suggest = (batchId: string) =>
     command<BindingSuggestions>(
-      `suggest:${batchId}:${revision.current}`,
+      `suggest:${batchId}:${revision.current.value}`,
       (action) =>
         gateway.suggestMarketingTestBindings({
           ...target,
@@ -287,7 +296,7 @@ export function useTestInProgress(testId: string): TestInProgress {
 
   const seeResult = () =>
     command<unknown>(
-      `evaluate:${roundId}:${revision.current}`,
+      `evaluate:${roundId}:${revision.current.value}`,
       (action, expected) =>
         gateway.evaluateMarketingRound({
           workspaceSlug: slug,

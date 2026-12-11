@@ -1083,3 +1083,102 @@ describe('ladder start page', () => {
     expect(screen.queryByTestId('ladder-start')).toBeNull();
   });
 });
+
+describe('ladder start progress names its round', () => {
+  const CHECKED_ROUND = {
+    ...RUNNING_ROUND,
+    assets: [
+      {
+        ...RUNNING_ROUND.assets[0],
+        paired_ai_qc: {
+          id: 'qc_1',
+          state: 'succeeded',
+          result: { findings: [] },
+        },
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(DETAIL));
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(BOTH_CLAIMS));
+    mockGateway.listMarketingTests.mockResolvedValue(
+      ok({ product_id: 'prod_home', tests: [TEST], earlier_tests: [] })
+    );
+    mockGateway.getMarketingTest.mockResolvedValue(ok(TEST));
+    mockGateway.getMarketingRound.mockResolvedValue(
+      ok({ id: 'mr_1', data: CHECKED_ROUND })
+    );
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  it('switch on: completing the package and cancelling send round_id', async () => {
+    env.testLadderEnabled = true;
+    mockGateway.completeMarketingTestStart.mockResolvedValue(
+      refused('check_evidence_missing', { ads: [] })
+    );
+    mockGateway.cancelMarketingTest.mockResolvedValue(
+      ok({ ...TEST, revision: 2, current_round_id: null })
+    );
+    renderPage();
+
+    await waitFor(() =>
+      expect(mockGateway.completeMarketingTestStart).toHaveBeenCalledWith({
+        workspaceSlug: 'acme',
+        actionInstanceId: expect.any(String),
+        testId: 'mp_test',
+        expectedRevision: 4,
+        body: { accepted_findings: [], round_id: 'mr_1' },
+      })
+    );
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Cancel the test and change the ads',
+      })
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Yes, cancel the test' })
+    );
+    await waitFor(() =>
+      expect(mockGateway.cancelMarketingTest).toHaveBeenCalledWith({
+        workspaceSlug: 'acme',
+        actionInstanceId: expect.any(String),
+        testId: 'mp_test',
+        expectedRevision: 4,
+        body: { round_id: 'mr_1' },
+      })
+    );
+  });
+
+  it('switch off: the bodies are as before, without round_id', async () => {
+    mockGateway.completeMarketingTestStart.mockResolvedValue(
+      refused('check_evidence_missing', { ads: [] })
+    );
+    mockGateway.cancelMarketingTest.mockResolvedValue(
+      ok({ ...TEST, revision: 2, current_round_id: null })
+    );
+    renderPage();
+
+    await waitFor(() =>
+      expect(mockGateway.completeMarketingTestStart).toHaveBeenCalledWith(
+        expect.objectContaining({ body: { accepted_findings: [] } })
+      )
+    );
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Cancel the test and change the ads',
+      })
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Yes, cancel the test' })
+    );
+    await waitFor(() =>
+      expect(mockGateway.cancelMarketingTest).toHaveBeenCalledWith(
+        expect.objectContaining({ body: {} })
+      )
+    );
+  });
+});
