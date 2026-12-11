@@ -257,7 +257,7 @@ function IdeasProject({
               {t('ideas-preparing')}
             </p>
           )}
-          <ProductPanel understanding={detail.understanding} />
+          <ProductPanel understanding={detail.understanding} passed={ladder} />
         </div>
       </div>
     );
@@ -323,6 +323,8 @@ function IdeasProject({
         onEdit={(item) => openEdit(item.asset_version_id)}
         onDrop={(item) => (item.kept ? toggleKept(item) : undefined)}
         keepProblem={keepProblem}
+        passedIds={ladder ? qc.passed : undefined}
+        onReject={ladder ? (item) => rejectAd(item, 'check') : undefined}
       />
     );
 
@@ -596,7 +598,7 @@ function IdeasProject({
           )}
         </div>
         <div className="min-w-0 space-y-4">
-          <ProductPanel understanding={detail.understanding} />
+          <ProductPanel understanding={detail.understanding} passed={ladder} />
           <ImageSettingsPanel image={image} />
           <GuidingQuestions
             questions={detail.ideas.guiding_questions ?? []}

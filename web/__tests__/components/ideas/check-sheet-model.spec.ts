@@ -205,6 +205,47 @@ describe('checkSheet (#201)', () => {
   });
 });
 
+describe('checkSheet with passed pictures (test ladder)', () => {
+  it('starts from the passed pictures and ignores the kept mark', () => {
+    // av_1, av_3, av_5, av_6 are kept; av_4 is not. Pass av_1, av_4 and av_6.
+    const model = checkSheet(sheetDetail(), new Set(['av_1', 'av_4', 'av_6']));
+    expect(model.kept).toBe(3);
+    // av_3 (kept, not passed) is out; av_4 (passed, not kept) is in.
+    expect(model.ready.map((a) => a.asset_version_id)).toEqual([
+      'av_1',
+      'av_4',
+    ]);
+    expect(model.waiting).toEqual([]);
+    expect(model.redo.map((r) => r.ad.asset_version_id)).toEqual(['av_6']);
+    expect(model.facts.map((fact) => fact.id)).toEqual(['f1', 'f2']);
+    expect(model.looks).toEqual([]);
+    expect(model.findings).toEqual([
+      expect.objectContaining({ checkId: 'qc_1' }),
+    ]);
+  });
+
+  it('puts a passed but unchecked picture in the waiting list', () => {
+    const model = checkSheet(sheetDetail(), new Set(['av_5']));
+    expect(model.kept).toBe(1);
+    expect(model.ready).toEqual([]);
+    expect(model.waiting.map((w) => w.ad.asset_version_id)).toEqual(['av_5']);
+  });
+
+  it('is empty when nothing passed, whatever is kept', () => {
+    const model = checkSheet(sheetDetail(), new Set());
+    expect(model.kept).toBe(0);
+    expect(model.ready).toEqual([]);
+    expect(model.waiting).toEqual([]);
+    expect(model.redo).toEqual([]);
+  });
+
+  it('is the same as before when no passed set is given', () => {
+    expect(checkSheet(sheetDetail(), undefined)).toEqual(
+      checkSheet(sheetDetail())
+    );
+  });
+});
+
 describe('ideas view for S13 (#201)', () => {
   it('names where each check stands, and lists open findings one by one', () => {
     const detail = sheetDetail();

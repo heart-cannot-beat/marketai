@@ -11,6 +11,7 @@ import {
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { IdeasPage } from '@/components/ideas/IdeasPage';
+import env from '@/lib/env';
 import {
   ad,
   check,
@@ -20,6 +21,7 @@ import {
   ideasDetail,
   plannerCapabilities,
   product,
+  qcState,
 } from './fixtures';
 
 /**
@@ -45,6 +47,8 @@ const mockGateway = {
   startMarketingIdeasChecks: jest.fn(),
   verifyMarketingIdeas: jest.fn(),
   downloadMarketingIdeas: jest.fn(),
+  listMarketingIdeasQc: jest.fn(),
+  recordMarketingAdQc: jest.fn(),
   prepareMarketingIdeasFeedback: jest.fn(),
   getGenerationDraft: jest.fn(),
   createGenerationPreview: jest.fn(),
@@ -553,5 +557,98 @@ describe('CheckSheet (#201)', () => {
     );
     // The confirmation still covers the two ads it can download.
     expect(confirmButton()).toHaveTextContent('Confirm and download 2 images');
+  });
+});
+
+describe('the check with quality checks on (test ladder)', () => {
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  // av_3 is kept but not passed; av_4 is passed but not kept.
+  const marks = {
+    av_1: { state: 'passed' as const },
+    av_4: { state: 'passed' as const },
+  };
+
+  async function openPassedSheet() {
+    const detail = sheetDetail();
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(detail));
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(detail, marks))
+    );
+    render(
+      <Fresh>
+        <IdeasPage product={product()} />
+      </Fresh>
+    );
+    const download = await screen.findByRole('button', {
+      name: 'Download images only',
+    });
+    await waitFor(() => expect(download).toBeEnabled());
+    fireEvent.click(download);
+    await screen.findByRole('heading', {
+      level: 1,
+      name: 'Check once before downloading',
+    });
+    return detail;
+  }
+
+  it('counts the pictures that passed, not the kept ones', async () => {
+    await openPassedSheet();
+    expect(
+      screen.getByText(/Only what the 2 ads that passed the quality check use/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/ads you kept/)).toBeNull();
+    expect(confirmButton()).toHaveTextContent('Confirm and download 2 images');
+  });
+
+  it('offers Reject instead of Leave this one out, and Back returns to the check', async () => {
+    await openPassedSheet();
+    expect(
+      screen.queryByRole('button', { name: 'Leave this one out' })
+    ).toBeNull();
+    const rejects = screen.getAllByRole('button', { name: 'Reject' });
+    expect(rejects.length).toBeGreaterThan(0);
+    fireEvent.click(rejects[0]);
+    await screen.findByRole('heading', { level: 1, name: 'Reject this one' });
+    fireEvent.click(screen.getByRole('button', { name: /Back/ }));
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Check once before downloading',
+      })
+    ).toBeInTheDocument();
+  });
+
+  it('downloads only the passed pictures', async () => {
+    const detail = await openPassedSheet();
+    mockGateway.verifyMarketingIdeas.mockResolvedValue(
+      ok({
+        ...detail,
+        revision: detail.revision + 1,
+        ads: detail.ads.map((item) =>
+          item.asset_version_id in marks
+            ? { ...item, status: 'exportable' as const, reasons: [] }
+            : item
+        ),
+      })
+    );
+    mockGateway.downloadMarketingIdeas.mockResolvedValue(
+      ok({ id: 'mid_1', project_id: 'mp_secret', downloads: [] }, 201)
+    );
+    for (const box of screen.getAllByRole('checkbox')) fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'This is fine' }));
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(mockGateway.downloadMarketingIdeas).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: { asset_version_ids: ['av_1', 'av_4'] },
+        })
+      )
+    );
   });
 });
