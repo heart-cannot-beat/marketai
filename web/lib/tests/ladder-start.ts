@@ -22,6 +22,25 @@ export type LadderAnswers = components['schemas']['MarketingLadderAnswers'];
 export type LadderQuoteQuery =
   DomainOperationMap['get_marketing_ladder_quote']['queryParams'];
 
+type Round = LadderQuote['rounds'][number];
+
+/** What a round can compare, and how it is judged: each has its own words (`ladder-round-<code>`, `ladder-groups-<code>`, `ladder-metric-<code>`). */
+export const LADDER_COMPARES: readonly Round['compares'][] = [
+  'claims',
+  'expressions',
+  'elements',
+];
+export const LADDER_METRICS: readonly Round['metric'][] = [
+  'cost_per_add_to_cart',
+  'ctr',
+  'cpa',
+];
+/** The attribution windows the ladder's rounds use (`ladder-window-<code>`). */
+export const LADDER_WINDOWS: readonly Round['attribution_window'][] = [
+  '1d_click',
+  '7d_click_1d_view',
+];
+
 /** What the user typed; step 2's fields without the attribution window. */
 export interface LadderForm extends Omit<TakeToTestForm, 'attributionWindow'> {
   /** Whether the store records adds to cart in Meta; fixed once the test starts. */
