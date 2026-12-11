@@ -206,9 +206,11 @@ export function useLadderMake(
         throw new Stop(null, true);
       }
       if (!alive.current) throw new Gone();
-      if (result.kind === 'ok' || result.kind === 'created')
-        return (result as unknown as { data: T }).data;
-      if (result.kind === 'accepted')
+      if (
+        result.kind === 'ok' ||
+        result.kind === 'created' ||
+        result.kind === 'accepted'
+      )
         return (result as unknown as { data: T }).data;
       if (result.kind === 'problem')
         throw new Stop(
@@ -368,7 +370,7 @@ export function useLadderMake(
         )
       );
 
-      const { items, unmatched } = picturesToMake(zeroNow, drafts.drafts);
+      const { items } = picturesToMake(zeroNow, drafts.drafts);
       stageTo('making');
       show(() => setMade({ done: 0, total: items.length }));
       const perDraft = new Map<string, number>();
@@ -412,17 +414,13 @@ export function useLadderMake(
 
       stageTo('waiting');
       const combinations = new Set(items.map((item) => item.combinationId));
-      const settled = await waitIdeas(
+      await waitIdeas(
         (read) =>
           !read.pending.some(
             (item) =>
               combinations.has(item.combination_id) && BUSY.has(item.state)
           )
       );
-      const failed = settled.pending.filter(
-        (item) =>
-          combinations.has(item.combination_id) && item.state === 'failed'
-      ).length;
 
       stageTo('checking');
       const checks = await answer<components['schemas']['IdeasChecksQuote']>(
@@ -453,7 +451,7 @@ export function useLadderMake(
         );
 
       const after = await readZero();
-      const left = missingOf(after) + unmatched + failed;
+      const left = missingOf(after);
       show(() => {
         setMissing(left);
         setStage(left > 0 ? 'stopped' : 'done');

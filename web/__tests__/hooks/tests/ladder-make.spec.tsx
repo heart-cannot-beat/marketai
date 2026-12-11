@@ -594,7 +594,7 @@ describe('useLadderMake', () => {
     expect(world.calls).not.toContain('prepare');
   });
 
-  it('counts pictures that failed as missing and does not start another pass', async () => {
+  it('takes missing from the final quote only: a failed pending item with a clean quote is done', async () => {
     mockGateway.submitGenerationRun.mockImplementation(
       async ({ body }: { body: { preview_id: string } }) => {
         world.calls.push(`submit:${body.preview_id}`);
@@ -610,12 +610,23 @@ describe('useLadderMake', () => {
     await ready(result);
     await pass(result);
 
-    expect(result.current.stage).toBe('stopped');
-    expect(result.current.missing).toBe(1);
+    expect(result.current.stage).toBe('done');
+    expect(result.current.missing).toBe(0);
     expect(
       world.calls.filter((call) => call.startsWith('submit:'))
     ).toHaveLength(4);
     expect(world.calls.filter((call) => call === 'prepare')).toHaveLength(1);
+  });
+
+  it('ignores a failed pending item left from an earlier pass', async () => {
+    world.phase = 'drafted';
+    world.pending = [{ combination_id: 'c_1', state: 'failed' }];
+    const { result } = setup('expressions', null, 2);
+    await ready(result);
+    await pass(result);
+
+    expect(result.current.stage).toBe('done');
+    expect(result.current.missing).toBe(0);
   });
 
   it('reports what the count 0 quote still misses after the pass', async () => {
@@ -699,6 +710,24 @@ describe('useLadderMake', () => {
       await jest.advanceTimersByTimeAsync(IDEAS_POLL_MS * 2);
     });
     expect(result.current.stage).toBe('drafting');
+    unmount();
+    const reads = mockGateway.getMarketingIdeas.mock.calls.length;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(IDEAS_POLL_MS * 10);
+    });
+    expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(reads);
+  });
+
+  it('stops reading the ideas when the page is left while waiting for pictures', async () => {
+    world.pending = [{ combination_id: 'c_1', state: 'queued' }];
+    world.phase = 'drafted';
+    const { result, unmount } = setup('expressions', null, 2);
+    await ready(result);
+    await act(async () => {
+      void result.current.run();
+      await jest.advanceTimersByTimeAsync(IDEAS_POLL_MS * 2);
+    });
+    expect(result.current.stage).toBe('waiting');
     unmount();
     const reads = mockGateway.getMarketingIdeas.mock.calls.length;
     await act(async () => {
