@@ -13,7 +13,7 @@ import {
   type LadderStep,
   type MarketingLadder,
 } from '@/lib/tests/ladder-run';
-import { BUTTON, PRESSED } from '@/components/ideas/PaidImageAction';
+import { BUTTON } from '@/components/ideas/PaidImageAction';
 import { packageReady } from '@/lib/tests/test-in-progress';
 import { LadderEnd } from './LadderEnd';
 import { LadderProgress } from './LadderProgress';
@@ -100,14 +100,13 @@ export function LadderRun({
           step === 'elements' && latest.compares === 'elements'
             ? 'elements-again'
             : step;
+        // Open or closed, the toggle is an outline button: the open card's
+        // own paid button is the one black button there.
         return (
           <>
             <button
               type="button"
-              className={classNames(
-                open ? PRESSED : BUTTON,
-                'min-h-11 w-full sm:w-auto'
-              )}
+              className={classNames(BUTTON, 'min-h-11 w-full sm:w-auto')}
               aria-expanded={open}
               onClick={() => {
                 const rest = { ...router.query };

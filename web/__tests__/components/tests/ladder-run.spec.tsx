@@ -1592,6 +1592,20 @@ describe('the next-step cards open into the next round (F4.5)', () => {
     expect(openButton('expressions')).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('the open step’s "Close" is an outline button, not a black one, and as tall (Ruling P)', async () => {
+    mockQuery = { next: 'rerun_top_two' };
+    arrange({ ladder: withSteps(), result: mature });
+    renderPage();
+    await page();
+    const close = openButton('rerun_top_two')!;
+    expect(close).toHaveTextContent('Close');
+    const classes = close.className.split(/\s+/);
+    expect(classes).not.toContain('bg-gray-900');
+    expect(classes).toEqual(
+      expect.arrayContaining(['bg-white', 'border-gray-300', 'min-h-11'])
+    );
+  });
+
   it('opening another step replaces the first and drops the element; closing removes both', async () => {
     mockQuery = { next: 'elements', element: 'scene', tab: 'x' };
     arrange({ ladder: withSteps(), result: mature });

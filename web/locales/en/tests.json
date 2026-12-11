@@ -745,7 +745,6 @@
   "ladder-make-openai_key_required": "Add your OpenAI key in settings before making ads.",
   "ladder-round-start-title": "Start round {{ordinal}}",
   "ladder-round-start-budget": "This round’s budget",
-  "ladder-round-start-days": "How many days",
   "ladder-round-start-idle": "Enter this round’s budget and days to see the quote.",
   "ladder-round-start-element-needed": "Choose what to change above first.",
   "ladder-round-start-button": "Start round {{ordinal}} · at most {{cost}}",

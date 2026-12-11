@@ -34,6 +34,10 @@ import {
 } from './TakeFormParts';
 import { QuotePanelShell, TierBar, UnavailableNote } from './TestQuotePanel';
 
+/** A line that starts with the metric starts with a capital. */
+const sentenceCase = (text: string) =>
+  text.charAt(0).toUpperCase() + text.slice(1);
+
 /** Refusals that mean the page showed something older than the server has. */
 const CHANGED = {
   codes: new Set(['ladder_round_quote_changed', 'stale_marketing_revision']),
@@ -167,8 +171,15 @@ export function LadderRoundStart({
       if (outcome.kind === 'done') {
         await run.refresh();
         void router.push(takeHref);
-      } else if (outcome.kind === 'uncertain') setNotice(null);
-      else {
+      } else if (outcome.kind === 'uncertain') {
+        setNotice(null);
+        // The round may have started all the same: read the ladder and the
+        // run again, so a started round replaces these cards.
+        await Promise.all([
+          mutate(ladderKey(current.workspaceId, ladder.test_id)),
+          run.refresh(),
+        ]).catch(() => undefined);
+      } else {
         setNotice(outcome.problem);
         if (CHANGED.codes.has(outcome.problem.code ?? '')) await reread();
       }
@@ -302,8 +313,23 @@ export function LadderRoundQuote({
   const windowed = (LADDER_WINDOWS as string[]).includes(
     quote.attribution_window
   );
+  // One line, the way the test page heads a round: the groups, how it is
+  // judged and the attribution; the metric starts it when there is no group.
+  const metric = t(`ladder-metric-${quote.metric}`);
+  const line = [
+    quote.subjects.length > 0
+      ? `${t(`ladder-groups-${quote.compares}`, { count: quote.subjects.length })} · ${metric}`
+      : sentenceCase(metric),
+    ...(windowed ? [t(`ladder-window-${quote.attribution_window}`)] : []),
+  ].join(' · ');
   return (
     <>
+      <div className="space-y-1">
+        <p className="font-semibold">
+          {t(`ladder-round-${quote.compares}`, { ordinal: quote.ordinal })}
+        </p>
+        <p className="text-sm text-gray-700 dark:text-gray-300">{line}</p>
+      </div>
       {quote.subjects.length > 0 && (
         <div className="space-y-2" data-testid="ladder-round-groups">
           <ul role="list" className="space-y-1 text-sm font-semibold">
@@ -324,17 +350,13 @@ export function LadderRoundQuote({
           </p>
         </div>
       )}
-      <div className="space-y-1 text-sm text-gray-700 dark:text-gray-300">
-        <p>{t(`ladder-metric-${quote.metric}`)}</p>
-        {windowed && <p>{t(`ladder-window-${quote.attribution_window}`)}</p>}
-        <p>
-          {t('ladder-round-start-dates', {
-            start: day(quote.start_date),
-            end: day(quote.end_date),
-            result: day(quote.conclusion_date),
-          })}
-        </p>
-      </div>
+      <p className="text-sm text-gray-700 dark:text-gray-300">
+        {t('ladder-round-start-dates', {
+          start: day(quote.start_date),
+          end: day(quote.end_date),
+          result: day(quote.conclusion_date),
+        })}
+      </p>
       {quote.tier && quote.subjects.length > 0 && (
         <div className="space-y-3" data-testid="test-verdict">
           <TierBar tier={quote.tier} />

@@ -745,7 +745,6 @@
   "ladder-make-openai_key_required": "出图要先在设置里填上 OpenAI 的密钥。",
   "ladder-round-start-title": "开始第 {{ordinal}} 轮",
   "ladder-round-start-budget": "这一轮花多少",
-  "ladder-round-start-days": "投多久（天）",
   "ladder-round-start-idle": "填上这一轮的预算和天数，就能看到报价。",
   "ladder-round-start-element-needed": "先在上面选换哪一种。",
   "ladder-round-start-button": "开始第 {{ordinal}} 轮 · 最多 {{cost}}",

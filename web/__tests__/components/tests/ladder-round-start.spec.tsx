@@ -336,15 +336,50 @@ describe('what the quote says', () => {
     ).toBeInTheDocument();
   });
 
-  it('names how it is judged, the dates and when the result is due', () => {
+  it('opens with what the round compares, then its groups, how it is judged and the attribution on one line (M6, P3)', () => {
     open();
+    const groups = screen.getByTestId('ladder-round-groups');
+    const title = screen.getByText('Round 2: ways of telling');
+    const line = screen.getByText(
+      '2 ways of telling · judged by cost per add to cart · 1-day click'
+    );
     expect(
-      screen.getByText('judged by cost per add to cart')
-    ).toBeInTheDocument();
-    expect(screen.getByText('1-day click')).toBeInTheDocument();
+      title.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      line.compareDocumentPosition(groups) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    // No line starts in lower case on its own any more.
+    expect(screen.queryByText('judged by cost per add to cart')).toBeNull();
+    expect(screen.queryByText('1-day click')).toBeNull();
     expect(
       screen.getByText(/Runs December 14, 2026 to December 20, 2026/)
     ).toHaveTextContent('the result is due around December 22, 2026');
+  });
+
+  it('says it for an elements round and for one version', () => {
+    open(
+      roundQuote({
+        kind: 'elements',
+        compares: 'elements',
+        metric: 'cpa',
+        attribution_window: '7d_click_1d_view',
+        subjects: [roundQuote().subjects[0]],
+      } as Partial<RoundQuote>)
+    );
+    expect(screen.getByText('Round 2: elements')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        '1 version · judged by cost per order · 7-day click or 1-day view'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('starts the line with a capital when there is no group to count', () => {
+    open(roundQuote({ subjects: [] } as Partial<RoundQuote>));
+    expect(
+      screen.getByText('Judged by cost per add to cart · 1-day click')
+    ).toBeInTheDocument();
   });
 
   it.each([
@@ -541,10 +576,29 @@ describe('starting', () => {
         'No answer came. Try again; it will not be done twice.'
       )
     ).toBeInTheDocument();
+    expect(mockPush).not.toHaveBeenCalled();
     mockStart.mockResolvedValueOnce({ kind: 'done', data: LADDER });
     click();
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith(TAKE));
     expect(mockStart).toHaveBeenCalledTimes(2);
+  });
+
+  it('no answer reads the ladder and the run again, in case the round did start (M10)', async () => {
+    mockStart.mockResolvedValueOnce({ kind: 'uncertain' });
+    const { run } = ready();
+    click();
+    await screen.findByText(
+      'No answer came. Try again; it will not be done twice.'
+    );
+    await waitFor(() =>
+      expect(mockMutate).toHaveBeenCalledWith([
+        'marketing-ladder',
+        'ws_1',
+        'mt_1',
+      ])
+    );
+    expect(run.refresh).toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it('a second click before the first is answered starts nothing more', async () => {

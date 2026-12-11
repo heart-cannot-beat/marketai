@@ -109,6 +109,14 @@ describe.each([
     expect(prefixed(tests)).toEqual(prefixed(zhTests));
   });
 
+  it('names the preparing step, never as "0 of 0" (M9), and has no unused days key', () => {
+    const copy = tests as Record<string, string>;
+    expect(copy['ladder-make-preparing']).toBeTruthy();
+    expect(copy['ladder-make-preparing']).not.toMatch(/\{\{|0/);
+    expect(copy['ladder-make-preparing']).not.toBe(copy['ladder-make-making']);
+    expect('ladder-round-start-days' in copy).toBe(false);
+  });
+
   it('has the plural form of every group count in English', () => {
     if (_locale !== 'en') return;
     for (const code of LADDER_COMPARES)
