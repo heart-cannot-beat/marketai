@@ -37,6 +37,17 @@ export function adsFirstEnabled(): boolean {
   return process.env.E2E_ADS_FIRST === 'true';
 }
 
+export const LADDER_SKIP_REASON =
+  'Needs the web built with NEXT_PUBLIC_MARKETAI_TEST_LADDER=true as well (make test-ladder-e2e).';
+
+/** The "keep" suites and the test ladder's suite cannot share one web build: it has either Keep or QC. */
+export const KEEP_FLOW_SKIP_REASON =
+  'This suite is for the "keep" flow; the web built for the test ladder has QC instead (E2E_TEST_LADDER=true).';
+
+export function testLadderEnabled(): boolean {
+  return process.env.E2E_TEST_LADDER === 'true';
+}
+
 export function provisionAdsFirst(suffix: string): Promise<AdsFirstWorkspace> {
   return provisionWorkspace({ suffix, mfaEncryptionKey: MFA_ENCRYPTION_KEY });
 }
@@ -121,4 +132,23 @@ export async function shot(page: Page, name: string, at?: Locator) {
     await at.evaluate((element) => element.scrollIntoView({ block: 'start' }));
   else await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: `${dir}/${name}.png` });
+}
+
+/** The main area never shows an internal id. */
+export async function expectNoInternalIds(page: Page) {
+  await expect(page.locator('main')).not.toContainText(INTERNAL_ID);
+}
+
+/** At phone width the page never scrolls sideways. */
+export async function expectFitsPhone(page: Page) {
+  const before = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      )
+    )
+    .toBeLessThanOrEqual(0);
+  if (before) await page.setViewportSize(before);
 }
