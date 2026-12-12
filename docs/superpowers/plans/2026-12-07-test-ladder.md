@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-07-test-ladder-design.md`](../specs/2026-12-07-test-ladder-design.md)（上位设计：[新开头设计](../specs/2026-11-16-ads-first-opening-design.md)、[第 2 步设计](../specs/2026-11-21-ads-first-step-2-take-to-test-design.md)、ADR 0018、ADR 0019）
 
-**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L7、F1、F2 和 F3 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
+**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L7、F1–F4 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
 
 ## Global Constraints
 
@@ -3746,3 +3746,300 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
 - [ ] **Step 5：提交。**
 
 手机宽度和 F1、F2 一样证明：Jest 断言窄屏的样式类，另由主持人在本地 Compose 栈（两个开关都打开，Controlled Mock）用 375 px 走一遍梯子测试的测试页（进行中、传报表的提示、先到这里；能把这一轮挪到过去时也看结果和下一步），截图只留在本地。
+
+## F4：前端：下一轮的出图、新图质检、开始第 N 轮、提高上限
+
+开关 `NEXT_PUBLIC_MARKETAI_TEST_LADDER` 打开时，梯子测试的测试页上，最近一轮出了结果以后，F3 的每张下一步说明卡多一个按钮；点开以后就在卡片里接着做这一步（设计 §5.5–§5.7、§5.9、§5.11）：
+- **比讲法**：选再想几种讲法；一个按钮做完起草、出图（新讲法每种 2 张，已有的讲法补到 2 张）和自动检查。
+- **比元素**：选换场景、人物还是标题；一个按钮写 2 个版本、从原样的每张图各出一张，再做自动检查。
+- 新图出好以后，去广告想法页质检。
+- **开始第 N 轮**：这一轮花多少、投多久，看报价；钱或轮数不够时就地提高上限；开始以后接上第 2 步的“拿去测试”进度画面，做检查和广告包。
+- **前两名再比一轮**、**换新主张重测**：不出图，直接开始第 N 轮；换新主张时可以加回上一轮的其他主张。
+
+开关关掉时，测试页和今天一字不差。开关打开时，第 2 步按“留下”建的测试也一字不差。
+
+后端已有（L5、L6、L7）：`get_marketing_ladder_round_quote`、`start_marketing_ladder_round`、`raise_marketing_test_cap`、`get_marketing_ladder_generation_quote`，以及广告想法的起草、出图准备、预览、出图、检查接口；网关方法、生成的类型和网页这一层的放行都在。**这一块不改后端**，接口数仍是 292。
+
+**这一块定下的：**
+1. **入口。** `LadderRun` 给最近一轮的 `LadderRoundResult` 传 `renderStep`：每张下一步卡片（`expressions`、`elements`、`rerun_top_two`、`new_claims`；`end` 仍是 `LadderEnd`）多一个按钮，点了在这张卡片里展开 `LadderNextRound`，同一时间只展开一张。
+   - 展开哪一步、选了哪种元素，写在网址的查询参数里（`next`、`element`，`router.replace` 浅替换）。刷新、从广告想法页按“返回”回来，都还展开着。
+   - 只在 F3 给卡片的时候才有按钮：梯子没结束、最近一轮有结果、`current` 为真。
+2. **出图的报价读两次。**
+   - 第一次 `count=0`，看已经有什么：
+     - 比讲法：有讲法的 `in_latest_round` 为假，就是已经起草过（多半是上次做到一半）；
+     - 比元素：`versions` 不为空，就是这种元素的版本已经写过。
+   - 没开始过：比讲法让用户选再想几种（1–3，默认 2；“加上已有的 N 种，第 M 轮比 N+k 种讲法”）；比元素固定 2 个版本。按选的数再读一次报价，按钮写它的 `maximum_cost`。
+   - 开始过：不再起草，只做剩下的。按钮按报价里还要做的说：补图写“补出还差的 N 张图”；只剩检查时写“检查新图”。
+   - 报价的 `steps` 里没有一项的 `quantity` 大于 0：图都做好了，只给质检入口。
+   - 报价本身没有 hash，只是按钮上的数（L6 第 3 条）；每次付费调用各自确认自己的报价，这一块不改。
+3. **一次点击做完一遍（`useLadderMake`）。** 每一步都按服务器现在的状态算，不在页面上记“做到哪了”：
+   1. 要起草时（`count > 0`），读策划报价（`get_marketing_capabilities` 的 `paid.quote_hash`；演示模式传空字符串），调 `start_marketing_ideas_planning`。
+      - If-Match 广告想法的修订号；`strategy_language` 用广告想法的；`execution_mode` 用出图报价的。
+      - 比讲法的 `addition` 是 `{kind: "expression", angle_id: claim_id, count, executions: 2}`；比元素的是 `{kind: "element_versions", angle_id: claim_id, expression_id, element, count: 2}`。
+      - 一直等到广告想法的 `latest_call` 不再是 `queued`、`running`。`failed` 就停下，写出它的 `error_code`。`uncertain`（结果要核对）不等：停下，用 `error-planning_in_progress` 的文案，用户之后再点时报价会说明情况。
+   2. 重读广告想法和 `count=0` 的报价。
+   3. 准备出图草稿 `prepare_marketing_ideas_generation`：
+      - If-Match 广告想法现在的修订号；`provider`、`model` 取报价的 `image_provider`、`image_model`，不用用户在广告想法页上选的；`aspect_ratio: "4:5"`、`image_size: "1K"`、`variants: 1`；比元素加 `base_asset_version_ids`（报价的）。
+      - 被拒 `ideas_drafts_already_prepared`：这个修订号已经用别的出图设置准备过草稿（多半是用户在广告想法页上出过图）。停下，写出这个拒绝的文案。
+   4. 逐张出图，每张一次 `getGenerationDraft` → `createGenerationPreview`（If-Match 草稿修订号）→ `submitGenerationRun`（If-Match `preview.draft_revision`，带 `preview_id`、`preview_hash`）：
+      - 比讲法：报价的每种讲法出 `missing` 张，都用这种讲法组合的草稿（同一份草稿再提交一次，就是“原样再出一张”）。
+      - 比元素：每个版本，在它的 `missing_from` 里每张原样图出一张。草稿按“版本 × 请求里原样图的顺序”列出（L7 第 5 条），按这个顺序对上原样图，不再逐份读。
+      - 找不到对应草稿的，算作“没出来”。
+   5. 等图：重读广告想法，直到这一遍提交的组合在 `pending` 里没有 `queued`、`running`；有 `failed` 的，记下几张没出来。
+   6. 检查：读检查报价（`execution_mode` 用出图报价的）。`quantity > 0` 时调 `start_marketing_ideas_checks`，带它的 `quote_hash`，不等检查做完。
+   7. 重读 `count=0` 的报价。还有 `missing` 的图，就说“还有 N 张没出来，可以再试一次”，按钮回到补图。不自动再来一遍。
+
+   其他约定：
+   - 每个命令用 `useRunner`，身份里带上修订号、草稿编号或预览编号。没收到回答时，再点一次用同一个幂等编号。
+   - 一遍没做完不能再点，组件里用一个 ref 挡住。
+   - 等待时每 `IDEAS_POLL_MS`（3 秒）读一次 `get_marketing_ideas`，读到的写进 `ideasProjectKey` 的缓存。组件卸载就停。
+   - 中途离开页面，这一遍就停了。回来时 `count=0` 的报价把正在出的图算作已有（L6），不会重复出图；起草还在跑时，报价说 `planning_in_progress`，广告想法会接着轮询，读完了报价跟着重读。
+4. **演示模式（Controlled Mock）。** 梯子测试是演示模式（`ladder.execution_mode === "mock"`）时，每一步都按出图报价的 `execution_mode` 走：起草 `execution_mode: "mock"`、`quote_hash: ""`；出图用报价的 `mock` 模型；检查报价和检查都用 `mock`。广告想法页现有的 hooks 只走自己的密钥，不改；这一块直接调网关。L7 写过：演示模式里同一份草稿再提交一次，出来的图一模一样，会被复用。所以演示里第 2 张常常出不来。第 3 条第 7 步的“还有 N 张没出来”正好说明这件事，不循环。
+5. **质检入口。** 图做好以后（第 2 条“只给质检入口”，或一遍做完）：一句“新图出好了，到广告想法页逐张质检：通过的才会进这一轮”，加一个链接到广告想法页。测试页不数质检的张数：开始第 N 轮的报价列出每组、每组几张图，那就是会进这一轮的。
+6. **开始第 N 轮（`LadderRoundStart`）。**
+   - **问题**：这一轮花多少（必填，大于 0）、投多久（默认 7 天，7–90）。开始日期不问，用服务器的默认（明天），报价写出起止日期和大约出结果的日期。比元素带上第 1 条选的元素，没选元素时不报价。换新主张时带上加回来的主张（第 8 条）。
+   - **报价** `useLadderRoundQuote(testId, answers, signature)`：照 `useQuote` 防抖。`signature` 是梯子的修订号加一个“回到页面”的计数：窗口重新获得焦点、页面重新可见时加 1（照 `LadderStart` 的写法），从广告想法页质检回来时报价会重读。
+   - **报价栏**：用 `QuotePanelShell`，新加两个可选参数 `startLabel(cost)`、`startFreeLabel`（不传时和今天一样）。按钮写“开始第 N 轮 · 最多 $X”，X 是 `checks.maximum_cost`。内容 `LadderRoundQuote`：
+     - 这一轮比什么、几组；
+     - 每组一行：名字、几张图、这组的预算；
+     - “没通过质检的图不进这一轮”；
+     - 判法和归因（`ladder-metric-*`、`ladder-window-*`）；
+     - 起止和出结果的日期；
+     - 钱够不够：`tier` 和 `needed_budget`、`suggested_subjects`，再加一句按什么估的（`estimate_source`）；
+     - 整个测试的钱和轮数（报价里的 `cap`）；
+     - 服务器的局限说明，照原文显示。
+   - **不能开始时**：
+     - `ads_not_exportable`：用现有的 `ladder-unavailable-ads_not_exportable`，链接到 `?check=1`；
+     - `ads_not_passed`、`no_new_claims`、`ideas_not_ready`、`ladder_groups_too_few`：给原因的文案（`error-<code>`）和广告想法页的链接；
+     - `ladder_budget_short`、`ladder_rounds_used_up`、`plan_invalid` 且 `plan_error = small_round_budget_exceeds_media_budget`：给原因，再在下面展开提高上限（第 7 条）；
+     - 其余：只给原因。
+   - **开始** `useLadderRoundStart(testId).start({quote, answers})`：
+     - If-Match 是 `quote.test_revision`；`asset_version_ids` 是 `quote.subjects` 全部图编号的并集，排好序。
+     - 成功：`run.refresh()`（会重读梯子），再 `router.push(takeHref)`。“拿去测试”的进度画面接着等检查、带 `round_id` 生成广告包，做完回到测试页，和第 1 轮一样。
+     - 被拒 `ladder_round_quote_changed`、`stale_marketing_revision`：重读梯子和报价，用 `StartNotice` 说“变了，再看一遍”。其余拒绝写原因；没收到回答写 `run-no-answer`，再点用同一个幂等编号。
+7. **提高上限（`LadderCap`）。** 只在第 6 条那三种原因下出现：
+   - 输入整个测试的总预算和最多几轮，备注可不填（最多 1000 字）。
+   - 预填（`capPrefill`）：
+     - 总预算 = max(现在的总预算, 已花 + 这一轮的预算)，向上取整到元；
+     - 轮数 = 现在的上限，`ladder_rounds_used_up` 时加 1。
+   - 按钮“提高上限”（不花钱）。`useRaiseCap(testId).raise(...)`，If-Match 是 `ladder.revision`。
+   - 成功后重读梯子（`ladderKey`）。报价的 `signature` 带梯子的修订号，所以报价也跟着重读。然后写一句“上限已提高到 …”。
+   - 被拒：`cap_lowered`、`cap_not_raised`、`cap_below_spent` 写原因；`stale_marketing_revision` 重读梯子，说页面刚更新过。
+   - 提高上限的回应只有 `MarketingLadderCap`，新的修订号只在 ETag 里，所以一定要重读梯子再开始。
+8. **换新主张重测。**
+   - 卡片里先说：先到广告想法页加新主张、给它的图质检；这一轮带上新主张和上一轮成绩最好的两个。给一个去广告想法页的链接。
+   - 下面是开始第 N 轮。另外可以勾选加回上一轮的其他主张：上一轮不在 `top_two` 里的组，一组一个主张，名字用组的 `label`。主张编号用这组第一个组合的 `angle_id`，从广告想法的组合里查。
+   - 勾了的主张编号作为 `claim_ids` 进报价和开始。前两名已经带上了，不再给勾（L5 的暂缓项）。
+9. **前两名再比一轮。** 卡片里一句“成绩最好的两组原样再比一轮：A、B”，名字取 `top_two` 对应的组。下面直接是开始第 N 轮。
+10. **比元素之后再比一种元素。** `next_steps` 在比元素的一轮之后还给 `elements`。服务器不记以前换过哪种元素，页面也不猜：照样三选一，报价列出这一轮的组，用户能看到。原样始终是比讲法赢的那种讲法（L5、L7）。
+11. **取消后面几轮的说法。** “拿去测试”的进度画面（`TestStartProgress`）里，梯子测试的第 2 轮及以后（`useLadder(testId)` 读到的 `rounds.length > 1`），取消的说明换成新键 `ladder-cancel-ends-test`：取消这一轮整个测试就结束，前几轮的结果留着。第 1 轮仍用 F2 的 `ladder-cancel-help`。
+12. **代码的文案都钉住。** `web/lib/tests/ladder-next.ts` 的 `LADDER_ELEMENTS`（`scene`、`person`、`headline`）照 `LADDER_COMPARES` 写成穷举的 `Record`，`ladder-copy.spec.ts` 加上 `ladder-element-*`、`ladder-element-in-sentence-*`。加购、点击率轮会用到的新文案（`ladder-round-start-*`、`ladder-make-*`）加进 `NO_GOAL_KEYS`，不出现“达标”和 goal。出图报价的 `openai_key_required` 没有 `error-` 文案，用新键 `ladder-make-openai_key_required`（不放在 `common.json`：没有接口抛这个代码，`error-codes.spec` 不收）。其余原因都用现有的 `error-<code>`。
+13. **不在这一块：** 端到端（Z）；测试记录、总览上梯子测试的说法；广告想法页按主张过滤、只看没质检的图；后端的任何改动。
+
+**这一块要防的**（每条的测试写在所属任务里）：
+1. 连点出图按钮，或者没收到回答再点：只做一遍，同一个幂等编号（F4.2）。
+2. 出图做到一半离开、再回来：不重复起草，正在出的图不再出一遍（F4.2：`count=0` 续做）。
+3. 在广告想法页质检完回来：开始第 N 轮的报价重读，不拿旧报价开始（F4.4）。
+4. 另一个标签页刚提高了上限，或刚开了下一轮：提高上限、开始都被 `stale_marketing_revision` 挡住，页面重读（F4.4）。
+5. 演示模式的梯子：不发出 `byok` 的起草、检查，也不用用户的出图服务（F4.2）。
+
+**Files:**
+- Create：
+  - `web/lib/tests/ladder-next.ts`；
+  - `web/hooks/tests/useLadderNext.ts`（报价、开始、提高上限）、`web/hooks/tests/useLadderMake.ts`（出图的一遍）；
+  - `web/components/tests/LadderMake.tsx`、`LadderRoundStart.tsx`（含 `LadderRoundQuote`）、`LadderCap.tsx`、`LadderNextRound.tsx`；
+  - 测试：`web/__tests__/lib/tests/ladder-next.spec.ts`、`web/__tests__/hooks/tests/ladder-next.spec.tsx`、`web/__tests__/hooks/tests/ladder-make.spec.tsx`、`web/__tests__/components/tests/ladder-make.spec.tsx`、`ladder-round-start.spec.tsx`、`ladder-next-round.spec.tsx`。
+- Modify：
+  - `web/hooks/tests/useTestQuote.ts`（`useLadderRoundQuote`）；
+  - `web/components/tests/TestQuotePanel.tsx`（两个可选参数）、`LadderRun.tsx`、`TestInProgress.tsx`（传 `ideasHref`）、`TestStartProgress.tsx`；
+  - `web/locales/{en,zh-CN}/tests.json`；
+  - 测试：`web/__tests__/locales/ladder-copy.spec.ts`、`web/__tests__/components/tests/ladder-run.spec.tsx`（只加）、“拿去测试”进度画面的测试（只加）。
+- 没有迁移；后端不变；接口数不变。
+
+**Interfaces:**
+- Consumes：
+  - L5：`gateway.getMarketingLadderRoundQuote({workspaceSlug, testId, query})`、`startMarketingLadderRound({workspaceSlug, actionInstanceId, testId, expectedRevision, body})`、`raiseMarketingTestCap({…, expectedRevision, body: {media_budget, max_small_rounds, note}})`（回应 `MarketingLadderCap`）；类型 `MarketingLadderRoundQuote`、`MarketingLadderRoundAnswers`、`MarketingLadderCap`。
+  - L6、L7：`gateway.getMarketingLadderGenerationQuote({workspaceSlug, testId, query: {kind, count, element?}})`，类型 `MarketingLadderGenerationQuote`（`claim_id`、`expression_id`、`element`、`base_asset_version_ids`、`versions[{combination_id, value, images, missing, missing_from}]`、`ways_of_telling[{expression_id, combination_id, images, missing, in_latest_round}]`、`steps[{step, quantity, unit_maximum, maximum_cost}]`、`image_provider`、`image_model`、`execution_mode`、`maximum_cost`、`available`、`unavailable_reason`）；`IdeasAddition` 的 `count`、`executions`、`expression_id`、`element`；`PrepareIdeasGeneration.base_asset_version_ids`。
+  - 新开头：`gateway.getMarketingCapabilities`、`startMarketingIdeasPlanning`、`getMarketingIdeas`、`prepareMarketingIdeasGeneration`、`getGenerationDraft`、`createGenerationPreview`、`submitGenerationRun`、`getMarketingIdeasChecksQuote`、`startMarketingIdeasChecks`；`ideasProjectKey`、`IDEAS_POLL_MS`、`useIdeasProject`；`costLabel`（`web/lib/ideas/first-batch-view.ts`）。
+  - F2：`useRunner`、`problemParams`、`TestCommandOutcome`；`QuotePanelShell`、`TierBar`、`UnavailableNote`；`Question`、`MoneyInput`、`DaysQuestion`、`StartNotice`、`SECTION`（`TakeFormParts.tsx`）；`LADDER_METRICS`、`LADDER_WINDOWS`。
+  - F3：`LadderRoundResult` 的 `renderStep`；`LadderRun`；`useLadder`、`ladderKey`；`useTestInProgress` 的 `refresh`；`useClaimResults` 不用（第 8 条用这一轮的组）。
+- Produces（Z 用这些名字）：
+  - `ladder-next.ts`：
+    - `type NextKind = 'expressions' | 'elements' | 'rerun_top_two' | 'new_claims'`、`type LadderElement = 'scene' | 'person' | 'headline'`、`LADDER_ELEMENTS: Record<LadderElement, true>`；
+    - `RoundForm {budget: string; days: string; claimIds: string[]}`、`ROUND_DEFAULT_DAYS = '7'`；
+    - `roundFormProblems(form) -> {budget?: 'required' | 'invalid'; days?: 'required' | 'invalid'}`；
+    - `roundAnswersOf(kind, form, element) -> MarketingLadderRoundAnswers | null`（有问题、或比元素没选元素时为 `null`）、`roundQueryOf(answers)`；
+    - `capPrefill(cap, reason, roundBudget) -> {budget: string; rounds: string}`；
+    - `type MakeMode = 'fresh' | 'resume' | 'done'`、`makeMode(kind, zero) -> MakeMode`；
+    - `picturesToMake(quote, drafts) -> {combinationId: string; draftId: string}[]`（找不到草稿的不列，另给 `unmatched: number`）；
+    - `addBackCandidates(latest, angleOf) -> {angleId: string; label: string}[]`。
+  - `useLadderNext.ts`：`useLadderGenerationQuote(testId, query, signature) -> QuoteState<GenerationQuote>`、`useLadderRoundStart(testId).start({quote, answers}) -> Promise<TestCommandOutcome<MarketingLadder>>`、`useRaiseCap(testId).raise({revision, mediaBudget, maxRounds, note}) -> Promise<TestCommandOutcome<MarketingLadderCap>>`（成功后重读 `ladderKey`）。
+  - `useTestQuote.ts`：`useLadderRoundQuote(testId, answers, signature) -> QuoteState<MarketingLadderRoundQuote>`。
+  - `useLadderMake(ladder, kind, element, count) -> {zero, quote, mode, claimName, stage, made: {done, total}, missing, problem, uncertain, run()}`；`stage` 是 `'idle' | 'drafting' | 'preparing' | 'making' | 'waiting' | 'checking' | 'done' | 'stopped'`。
+  - 组件：`LadderMake({ladder, kind, element})`、`LadderRoundStart({ladder, kind, element, run, takeHref, ideasHref})`、`LadderCap({ladder, quote})`、`LadderNextRound({ladder, step, run, takeHref, ideasHref})`；`LadderRun` 多一个参数 `ideasHref`。
+
+**文案**（两套，键一一对应；中文照设计，英文是这里定的；`_one` 照 F3 的做法两套都写）：
+
+| 键 | 中文 | English |
+| --- | --- | --- |
+| `ladder-step-open-expressions` | 比讲法 | Compare ways of telling |
+| `ladder-step-open-elements` | 比元素 | Compare elements |
+| `ladder-step-open-elements-again` | 换一种元素 | Change another element |
+| `ladder-step-open-rerun_top_two` | 前两名再比一轮 | Rerun the top two |
+| `ladder-step-open-new_claims` | 换新主张重测 | Test new claims |
+| `ladder-step-close` | 收起 | Close |
+| `ladder-element-scene` / `-person` / `-headline` | 场景（背景）/ 人物 / 标题 | Scene (background) / Person / Headline |
+| `ladder-element-in-sentence-scene` / `-person` / `-headline` | 场景 / 人物 / 标题 | scene / person / headline |
+| `ladder-element-question` | 换哪一种？ | What to change? |
+| `ladder-make-count-question` | 再想几种讲法？ | How many new ways of telling? |
+| `ladder-make-ways-total` | 加上已有的 {{existing}} 种，第 {{ordinal}} 轮比 {{total}} 种讲法。 | With the {{existing}} you have, round {{ordinal}} compares {{total}} ways of telling. |
+| `ladder-make-expressions` | 给“{{claim}}”再想 {{count}} 种讲法，并补齐每种 2 张 · 最多 {{cost}} | Think of {{count}} more ways of telling “{{claim}}” and make 2 ads of each · at most {{cost}}（`_one`：1 more way） |
+| `ladder-make-elements` | 换{{element}}做 2 个版本 · 最多 {{cost}} | Make 2 versions with a new {{element}} · at most {{cost}} |
+| `ladder-make-elements-note` | 每个版本从原样的 {{count}} 张图各改一次，只换{{element}}，其余不变。 | Each version changes only the {{element}}, once in each of the {{count}} original ads; everything else stays.（`_one`） |
+| `ladder-make-missing` | 补出还差的 {{count}} 张图 · 最多 {{cost}} | Make the {{count}} missing ads · at most {{cost}}（`_one`） |
+| `ladder-make-checks` | 检查新图 · 最多 {{cost}} | Check the new ads · at most {{cost}} |
+| `ladder-make-drafting-expressions` | 正在想新的讲法…… | Writing the new ways of telling… |
+| `ladder-make-drafting-elements` | 正在写新版本…… | Writing the new versions… |
+| `ladder-make-making` | 正在出图：{{done}} / {{total}} | Making ads: {{done}} of {{total}} |
+| `ladder-make-waiting` | 等图出来…… | Waiting for the ads… |
+| `ladder-make-checking` | 图出来了，正在做自动检查。 | The ads are made and being checked. |
+| `ladder-make-still-missing` | 还有 {{count}} 张没出来，可以再试一次。 | {{count}} ads didn't come out. You can try again.（`_one`） |
+| `ladder-make-done` | 新图出好了。到广告想法页逐张质检：通过的才会进这一轮。 | The new ads are made. Review them on the ad ideas page: only ads that pass go into the round. |
+| `ladder-make-review` | 去质检新图 | Review the new ads |
+| `ladder-make-openai_key_required` | 出图要先在设置里填上 OpenAI 的密钥。 | Add your OpenAI key in settings before making ads. |
+| `ladder-round-start-title` | 开始第 {{ordinal}} 轮 | Start round {{ordinal}} |
+| `ladder-round-start-budget` | 这一轮花多少 | This round's budget |
+| `ladder-round-start-days` | 投多久（天） | How many days |
+| `ladder-round-start-idle` | 填上这一轮的预算和天数，就能看到报价。 | Enter this round's budget and days to see the quote. |
+| `ladder-round-start-element-needed` | 先在上面选换哪一种。 | Choose what to change above first. |
+| `ladder-round-start-button` | 开始第 {{ordinal}} 轮 · 最多 {{cost}} | Start round {{ordinal}} · at most {{cost}} |
+| `ladder-round-start-button-free` | 开始第 {{ordinal}} 轮 | Start round {{ordinal}} |
+| `ladder-round-start-group` | {{title}} · {{count}} 张图 · {{budget}} | {{title}} · {{count}} ads · {{budget}}（`_one`） |
+| `ladder-round-start-left-out` | 没通过质检的图不进这一轮。 | Ads that haven't passed review stay out of this round. |
+| `ladder-round-start-dates` | {{start}} 开始，{{end}} 结束，大约 {{result}} 出结果。 | Runs {{start}} to {{end}}; the result is due around {{result}}. |
+| `ladder-round-start-estimate-last_round` | 够不够按上一轮实际的花费估。 | “Enough” is estimated from the last round's actual costs. |
+| `ladder-round-start-estimate-target` | 够不够按目标每单成本估。 | “Enough” is estimated from the target cost per order. |
+| `ladder-round-start-tier-enough` | 这一轮的钱应该够把各组分开。 | This round's money should be enough to tell the groups apart. |
+| `ladder-round-start-tier-direction` | 够看出方向，不一定分得出胜负。要分得开，这一轮大约要 {{needed}}。 | Enough to show a direction, maybe not a clear winner. Telling them apart needs about {{needed}}. |
+| `ladder-round-start-tier-rough` | 多半太少，分不开。这一轮大约要 {{needed}}，或者少比几组（{{count}} 组）。 | Probably too little to tell them apart. It needs about {{needed}}, or compare fewer ({{count}}). |
+| `ladder-round-start-cap` | 整个测试已花 {{spent}}，上限 {{budget}}，还剩 {{remaining}}；还能开 {{count}} 轮。 | {{spent}} of the {{budget}} cap spent, {{remaining}} left; {{count}} more rounds allowed.（`_one`） |
+| `ladder-round-start-plan-cap-exceeded` | 这一轮的预算超过了整个测试的上限。提高上限，或者降低这一轮的预算。 | This round's budget is more than the test's total cap. Raise the cap, or lower this round's budget. |
+| `ladder-round-new-claims-body` | 先到广告想法页加新主张，给它的图质检。这一轮带上新主张和上一轮成绩最好的两个。 | First add new claims on the ad ideas page and review their ads. This round takes the new claims and the last round's two best. |
+| `ladder-round-new-claims-link` | 去加新主张 | Add claims |
+| `ladder-round-add-back` | 加回上一轮的其他主张（可不选） | Add back other claims from the last round (optional) |
+| `ladder-round-rerun-body` | 成绩最好的两组原样再比一轮：{{names}}。 | The two best groups compete again with the same ads: {{names}}. |
+| `ladder-cap-title` | 提高上限 | Raise the cap |
+| `ladder-cap-budget` | 整个测试的总预算 | Total budget for the whole test |
+| `ladder-cap-rounds` | 最多几轮 | Most rounds |
+| `ladder-cap-note` | 备注（可不填） | Note (optional) |
+| `ladder-cap-help` | 提高上限会留一条记录；已经开过的轮次不变。 | Raising the cap is recorded; rounds already started don't change. |
+| `ladder-cap-raise` | 提高上限 | Raise the cap |
+| `ladder-cap-raised` | 上限已提高到 {{budget}}、最多 {{count}} 轮。 | The cap is now {{budget}} over at most {{count}} rounds.（`_one`） |
+| `ladder-cancel-ends-test` | 这是梯子测试的后面一轮：取消它，整个测试就结束了，前几轮的结果留着，之后不能再开下一轮。 | This is a later round of the ladder: cancelling it ends the whole test. Earlier rounds' results stay, and no further round can start. |
+
+### Task F4.1：数据：下一轮的表单、报价、开始和提高上限
+
+**Files:** `web/lib/tests/ladder-next.ts`、`web/hooks/tests/useLadderNext.ts`、`web/hooks/tests/useTestQuote.ts`；测试 `web/__tests__/lib/tests/ladder-next.spec.ts`、`web/__tests__/hooks/tests/ladder-next.spec.tsx`。
+
+- [ ] **Step 1：写失败的测试。**
+  - `roundFormProblems`：空预算 `required`，`0`、`-1`、`abc` 是 `invalid`；天数 `6`、`91`、`7.5` 是 `invalid`，`7`、`90` 没问题。
+  - `roundAnswersOf`：`elements` 没有元素时是 `null`；`new_claims` 带 `claim_ids`，其他种类不带；`rerun_top_two` 不带 `element`。
+  - `roundQueryOf`：`claim_ids` 是数组，`round_budget`、`duration_days` 是字符串。
+  - `capPrefill`：预算不够时 = 已花 + 这一轮，向上取整，且不低于现在的；`ladder_rounds_used_up` 时轮数 +1；其他原因不加。
+  - `makeMode`：比讲法有 `in_latest_round: false` 的讲法、还有要做的步骤是 `resume`，没有要做的是 `done`，全是 `true` 是 `fresh`；比元素按 `versions` 是否为空，同理。
+  - `picturesToMake`：
+    - 比讲法：一种讲法 `missing: 2`，列两次同一份草稿；
+    - 比元素：两个版本、两张原样图、`missing_from` 只有第二张，取每个版本的第二份草稿；
+    - 草稿缺了算进 `unmatched`。
+  - `addBackCandidates`：不列 `top_two` 里的组；名字是组的 `label`；编号查不到的跳过。
+  - hooks（mock 网关）：
+    - `useLadderRoundQuote` 以 `claim_ids` 数组查询；`signature` 变了重读。
+    - `useLadderRoundStart.start` 的 If-Match 是 `quote.test_revision`，`asset_version_ids` 是 subjects 的并集、排好序；没收到回答再调，用同一个 `actionInstanceId`。
+    - `useRaiseCap.raise` 的 If-Match 是传入的修订号；成功后重读 `ladderKey`。
+    - `useLadderGenerationQuote` 的查询带 `kind`、`count`，比元素带 `element`。
+- [ ] **Step 2：跑测试，确认失败。** `cd web && npx jest __tests__/lib/tests/ladder-next.spec.ts __tests__/hooks/tests/ladder-next.spec.tsx`。
+- [ ] **Step 3：实现。** 照“这一块定下的”第 2、6、7、8 条和 Interfaces；`useLadderRoundQuote`、`useLadderGenerationQuote` 用 `useTestQuote.ts` 里的 `useQuote`（`useLadderGenerationQuote` 可以放在 `useTestQuote.ts` 再由 `useLadderNext.ts` 转出，免得把 `useQuote` 导出）。
+- [ ] **Step 4：跑测试，确认通过。** 另跑 `cd web && npx tsc --noEmit -p .`。
+- [ ] **Step 5：提交。**
+
+### Task F4.2：出图的一遍（`useLadderMake`）
+
+**Files:** `web/hooks/tests/useLadderMake.ts`；测试 `web/__tests__/hooks/tests/ladder-make.spec.tsx`。
+
+- [ ] **Step 1：写失败的测试**（mock 网关，`jest.useFakeTimers()`）：
+  - **比讲法，第一次**：调用依次是策划报价 → `startMarketingIdeasPlanning`，`addition` 是 `{kind: 'expression', angle_id, count: 2, executions: 2}`、If-Match 是广告想法的修订号 → 等 `latest_call` 做完 → `prepareMarketingIdeasGeneration`，`provider`、`model` 是报价的 → 每张图一次 `getGenerationDraft`、`createGenerationPreview`、`submitGenerationRun` → 等 `pending` 清空 → 检查报价 → `startMarketingIdeasChecks`。`stage` 最后是 `done`。
+  - **比元素**：`addition` 是 `element_versions`，带 `expression_id`、`element`、`count: 2`；准备草稿带 `base_asset_version_ids`；只给 `missing_from` 里的原样图出图。
+  - **续做**（`count=0` 的报价 `mode === 'resume'`）：不调策划，从准备草稿开始。
+  - **演示模式**：报价 `execution_mode: 'mock'` 时，起草的 `execution_mode` 是 `'mock'`、`quote_hash` 是 `''`，检查报价和检查都用 `mock`，没有一个请求带 `'byok'`。
+  - **起草失败**：`latest_call.state === 'failed'` 时停在 `stopped`，`problem.code` 是它的 `error_code`，不准备草稿。
+  - **有图没出来**：`pending` 里有 `failed`，或一遍做完 `count=0` 的报价还有 `missing`，`missing` 是那个数，`stage` 是 `stopped`，不自动再来一遍。
+  - **`ideas_drafts_already_prepared`**：停下，`problem.code` 是它。
+  - **连点**：一遍没做完时再调 `run()`，不多发一个请求。
+  - **没收到回答**：`submitGenerationRun` 抛错一次，再 `run()` 时用同一个 `actionInstanceId`。
+  - **卸载**：等待中卸载后，不再读 `getMarketingIdeas`。
+- [ ] **Step 2：跑测试，确认失败。** `cd web && npx jest __tests__/hooks/tests/ladder-make.spec.tsx`。
+- [ ] **Step 3：实现 `useLadderMake(ladder, kind, element, count)`。** 照“这一块定下的”第 2–4 条。广告想法用 `useIdeasProject(ladder.source_project_id)`，两次报价的 `signature` 取广告想法的修订号、广告数、`pending` 的状态和 `latest_call` 的状态。
+- [ ] **Step 4：跑测试，确认通过。** 另跑 `tsc`。
+- [ ] **Step 5：提交。**
+
+### Task F4.3：出图卡片（`LadderMake`）
+
+**Files:** `web/components/tests/LadderMake.tsx`、两套 `tests.json`（`ladder-make-*`、`ladder-element-*`）；测试 `web/__tests__/components/tests/ladder-make.spec.tsx`。
+
+- [ ] **Step 1：写失败的测试**（mock `useLadderMake` 的网关，或直接 mock 这个 hook）：
+  - 比讲法、`fresh`：有 1–3 的选择，默认 2；“加上已有的 2 种，第 2 轮比 4 种讲法”；按钮文字带主张名和报价的最高费用；改成 3 时按钮跟着变。
+  - `resume`：没有选择，按钮是“补出还差的 N 张图”；只剩检查时是“检查新图”。
+  - `done`：没有按钮，有“新图出好了”和去广告想法页的链接。
+  - 进行中的每个 `stage` 各一句（`role="status"`）；`stopped` 带“还有 N 张没出来”或拒绝的原因。
+  - 不可用：按钮禁用，写原因；`openai_key_required` 用 `ladder-make-openai_key_required`。
+  - 比元素：没选元素时不显示按钮；选了“场景”，按钮“换场景做 2 个版本 · 最多 $X”，下面一句原样几张。
+  - 手机宽度：按钮 `min-h-11`、`w-full`（照 F2 的写法断言样式类）。
+- [ ] **Step 2：跑测试，确认失败。**
+- [ ] **Step 3：实现。** 文案照本节的表。
+- [ ] **Step 4：跑测试，确认通过。** 另跑 `tsc` 和 `npx jest __tests__/locales`。
+- [ ] **Step 5：提交。**
+
+### Task F4.4：开始第 N 轮和提高上限（`LadderRoundStart`、`LadderCap`）
+
+**Files:** `web/components/tests/LadderRoundStart.tsx`、`LadderCap.tsx`、`TestQuotePanel.tsx`、两套 `tests.json`（`ladder-round-start-*`、`ladder-round-*`、`ladder-cap-*` 的新键）；测试 `web/__tests__/components/tests/ladder-round-start.spec.tsx`。
+
+- [ ] **Step 1：写失败的测试：**
+  - 预算没填时报价栏写 `ladder-round-start-idle`，不请求报价；填了以后按钮“开始第 2 轮 · 最多 $X”。
+  - 报价内容：每组一行（名字、几张图、预算）、日期、判法和归因、钱够不够（三种 `tier` 各一例）、`cap` 一行、局限说明原文。
+  - 加购轮的内容里没有 “goal”“Meets”。
+  - `ads_not_exportable` 有到 `?check=1` 的链接；`no_new_claims` 有到广告想法页的链接。
+  - `ladder_budget_short` 时展开提高上限，预填照 `capPrefill`；提高成功后重读梯子，写“上限已提高到 …”，报价跟着重读。
+  - `ladder_rounds_used_up` 时轮数预填加 1；`cap_below_spent` 写原因。
+  - 开始：请求照 F4.1；成功后先 `run.refresh()` 再 `router.push(takeHref)`；`ladder_round_quote_changed` 显示 `StartNotice` 并重读；没收到回答写 `run-no-answer`。
+  - 回到页面（派发 `visibilitychange`）后报价重读。
+  - `QuotePanelShell` 不传新参数时，按钮文字和今天一样（第 2 步的报价栏测试不改，照样通过）。
+- [ ] **Step 2：跑测试，确认失败。**
+- [ ] **Step 3：实现。** 照“这一块定下的”第 6、7 条。
+- [ ] **Step 4：跑测试，确认通过。** 另跑 `tsc`、`npx jest __tests__/components/tests __tests__/locales`。
+- [ ] **Step 5：提交。**
+
+### Task F4.5：接到测试页上，完整检查
+
+**Files:** `web/components/tests/LadderNextRound.tsx`、`LadderRun.tsx`、`TestInProgress.tsx`、`TestStartProgress.tsx`、两套 `tests.json`（`ladder-step-*`、`ladder-round-new-claims-*`、`ladder-round-add-back`、`ladder-round-rerun-body`、`ladder-cancel-ends-test`）、`web/__tests__/locales/ladder-copy.spec.ts`；测试 `web/__tests__/components/tests/ladder-next-round.spec.tsx`、`ladder-run.spec.tsx`（只加）、进度画面的测试（只加）。
+
+- [ ] **Step 1：写失败的测试：**
+  - 有结果的一轮，每张下一步卡片有自己的按钮；点了展开这一步，网址带 `next`；再点另一张，前一张收起。
+  - 网址带 `next=elements&element=scene` 打开页面时，比元素已经展开，选着场景。
+  - 比讲法、比元素展开后是出图卡片加开始第 N 轮；前两名再比一轮写出两组的名字，直接是开始第 N 轮；换新主张重测有说明、去广告想法页的链接和加回的勾选框（不含前两名），勾了以后报价带 `claim_ids`。
+  - 梯子结束、没有结果、`current` 为假时没有这些按钮（F3 的断言不变）。
+  - 开关关掉时，测试页的快照和今天一样（F3 已有的断言照样通过）。
+  - 进度画面：梯子测试第 2 轮取消时写 `ladder-cancel-ends-test`；第 1 轮仍是 `ladder-cancel-help`；第 2 步的测试仍是 `take-cancel-help`。
+  - `ladder-copy.spec.ts`：`LADDER_ELEMENTS` 的两组文案都在、不像代码；`NO_GOAL_KEYS` 加上 `ladder-make-*`、`ladder-round-start-*`。
+- [ ] **Step 2：跑测试，确认失败。**
+- [ ] **Step 3：实现。** 照“这一块定下的”第 1、8–12 条。
+- [ ] **Step 4：完整检查。** `make web-verify`（退出码 0）。
+- [ ] **Step 5：提交。**
+
+手机宽度照 F1–F3 证明：Jest 断言窄屏的样式类。另由主持人在本地 Compose 栈（两个开关都打开，Controlled Mock）用 375 px 走一遍：
+- 第 1 轮出结果后，展开下一步；
+- 比讲法的出图（演示模式里第 2 张图可能出不来，第 4 条）；
+- 去广告想法页质检，回来；
+- 开始第 2 轮的报价，钱不够时提高上限；
+- 开始以后接上进度画面。
+
+截图只留在本地。

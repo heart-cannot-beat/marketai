@@ -47,6 +47,7 @@ const mockGateway = {
   startMarketingLadder: jest.fn(),
   getMarketingTest: jest.fn(),
   getMarketingRound: jest.fn(),
+  getMarketingLadder: jest.fn(),
   completeMarketingTestStart: jest.fn(),
   cancelMarketingTest: jest.fn(),
   downloadMarketingHandoff: jest.fn(),
@@ -923,6 +924,10 @@ describe('ladder start page', () => {
         tests: [{ id: 'mp_test', current_round_id: 'mr_1' }],
         earlier_tests: [],
       })
+    );
+    // The ladder is read: its first round (until then the help says nothing).
+    mockGateway.getMarketingLadder.mockResolvedValue(
+      ok({ test_id: 'mp_test', rounds: [{ id: 'mr_1' }] })
     );
     renderPage();
     expect(

@@ -9,6 +9,14 @@ import {
   type LadderQuote,
 } from '@/lib/tests/ladder-start';
 import {
+  generationQueryOf,
+  roundQueryOf,
+  type GenerationQuote,
+  type LadderElement,
+  type RoundAnswers,
+  type RoundQuote,
+} from '@/lib/tests/ladder-next';
+import {
   queryOf,
   type TestAnswers,
   type TestQuote,
@@ -158,6 +166,67 @@ export function useLadderQuote(
         workspaceSlug: current.slug,
         projectId,
         query: ladderQueryOf(JSON.parse(settled) as LadderAnswers),
+      })
+  );
+}
+
+/**
+ * The next round's quote (`get_marketing_ladder_round_quote`, #320) for the
+ * answers on the round's start card: the groups, whether the money is enough
+ * and fits what is left, and what starting costs at most. Read only, and as
+ * careful as `useTestQuote`; `signature` stands for the ladder's revision and
+ * the page coming back (after reviewing ads), so a change asks again.
+ */
+export function useLadderRoundQuote(
+  testId: string,
+  answers: RoundAnswers | null,
+  signature: string
+): QuoteState<RoundQuote> {
+  const gateway = useDomainGateway();
+  const { current } = useWorkspace();
+  return useQuote<RoundQuote>(
+    'marketing-ladder-round-quote',
+    testId,
+    answers,
+    signature,
+    (settled) =>
+      gateway.getMarketingLadderRoundQuote({
+        workspaceSlug: current.slug,
+        testId,
+        answers: roundQueryOf(JSON.parse(settled) as RoundAnswers),
+      })
+  );
+}
+
+export interface GenerationQuoteAsk {
+  kind: 'expressions' | 'elements';
+  /** How many new ways of telling to draft; 0 only reads what exists. */
+  count: number;
+  element?: LadderElement | null;
+}
+
+/**
+ * What making the pictures before a ladder round costs at most, and what is
+ * already made (`get_marketing_ladder_generation_quote`, #317, #321). Read
+ * only; `signature` stands for the ideas the quote read.
+ */
+export function useLadderGenerationQuote(
+  testId: string,
+  query: GenerationQuoteAsk | null,
+  signature: string
+): QuoteState<GenerationQuote> {
+  const gateway = useDomainGateway();
+  const { current } = useWorkspace();
+  return useQuote<GenerationQuote>(
+    'marketing-ladder-generation-quote',
+    testId,
+    query,
+    signature,
+    (settled) =>
+      gateway.getMarketingLadderGenerationQuote({
+        workspaceSlug: current.slug,
+        testId,
+        answers: generationQueryOf(JSON.parse(settled) as GenerationQuoteAsk),
       })
   );
 }

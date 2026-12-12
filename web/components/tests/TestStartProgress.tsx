@@ -5,6 +5,7 @@ import classNames from 'classnames';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { AdThumbnail } from '@/components/ideas/AdCard';
 import { BUTTON, PRIMARY } from '@/components/ideas/PaidImageAction';
+import { useLadder } from '@/hooks/tests/useLadder';
 import { useStartProgress, type StartStage } from '@/hooks/tests/useTestStart';
 import env from '@/lib/env';
 import { errorMessage } from '@/lib/i18n/domain-errors';
@@ -51,6 +52,18 @@ export function TestStartProgress({
   const { t } = useTranslation('tests');
   const router = useRouter();
   const progress = useStartProgress(testId);
+  // Off (switch off) it asks for nothing. A ladder's later round is cancelled
+  // with the whole test, which the help says; until the ladder is read (or
+  // when it cannot be) the help says nothing rather than the wrong round's.
+  const ladderRead = useLadder(testId);
+  const laterRound = (ladderRead.ladder?.rounds.length ?? 0) > 1;
+  const cancelHelp = !env.testLadderEnabled
+    ? 'take-cancel-help'
+    : ladderRead.isLoading || ladderRead.failed
+      ? null
+      : laterRound
+        ? 'ladder-cancel-ends-test'
+        : 'ladder-cancel-help';
   const { stage, round } = progress;
   const [confirming, setConfirming] = useState(false);
   // A package that was ready before this page opened has been handed out:
@@ -332,11 +345,11 @@ export function TestStartProgress({
 
       {CANCELLABLE.has(stage) && (
         <div className="space-y-2 border-t border-gray-200 pt-4 dark:border-gray-700">
-          <p className="text-sm text-gray-600 dark:text-gray-400">
-            {t(
-              env.testLadderEnabled ? 'ladder-cancel-help' : 'take-cancel-help'
-            )}
-          </p>
+          {cancelHelp && (
+            <p className="text-sm text-gray-600 dark:text-gray-400">
+              {t(cancelHelp)}
+            </p>
+          )}
           {confirming ? (
             <div className="flex flex-wrap gap-3">
               <button

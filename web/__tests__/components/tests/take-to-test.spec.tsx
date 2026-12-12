@@ -3,6 +3,7 @@
  */
 import type { ReactNode } from 'react';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -11,6 +12,7 @@ import {
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { TakeToTest } from '@/components/tests/TakeToTest';
+import env from '@/lib/env';
 import type { TestQuote, TestRound } from '@/lib/tests/take-to-test';
 import { ad, ideasDetail, product } from '../ideas/fixtures';
 
@@ -40,6 +42,7 @@ const mockGateway = {
   listMarketingTests: jest.fn(),
   getMarketingTestQuote: jest.fn(),
   startMarketingTest: jest.fn(),
+  getMarketingLadder: jest.fn(),
   getMarketingTest: jest.fn(),
   getMarketingRound: jest.fn(),
   completeMarketingTestStart: jest.fn(),
@@ -804,5 +807,98 @@ describe('TakeToTest: nothing to take', () => {
     expect(
       within(none).getByRole('link', { name: 'Back to the ad ideas' })
     ).toHaveAttribute('href', '/w/acme/p/prod_home/ideas');
+  });
+});
+
+describe('TakeToTest: what cancelling means on each round (F4.5)', () => {
+  const CANCEL_KEPT = 'Cancel the test and change the ads';
+  const LATER =
+    'This is a later round of the ladder: cancelling it ends the whole test.';
+  const FIRST =
+    'Nothing is in Meta yet. The round is kept as cancelled, and the ads that passed review can be tested again.';
+
+  async function reviewing(rounds: number | 'loading' | 'failed') {
+    mockGateway.listMarketingTests.mockResolvedValue(
+      ok({ product_id: 'prod_home', tests: [TEST], earlier_tests: [] })
+    );
+    mockGateway.getMarketingRound.mockResolvedValue(
+      envelope(testRound(['succeeded', 'failed']))
+    );
+    mockGateway.completeMarketingTestStart.mockResolvedValue(
+      refused('check_evidence_missing', {
+        ads: [
+          {
+            asset_version_id: 'av_3',
+            check_ids: ['comparison_faithful'],
+            reason: 'check_failed',
+          },
+        ],
+      })
+    );
+    if (rounds === 'loading')
+      mockGateway.getMarketingLadder.mockReturnValue(
+        new Promise(() => undefined)
+      );
+    else if (rounds === 'failed')
+      mockGateway.getMarketingLadder.mockResolvedValue(
+        refused('internal_error')
+      );
+    else
+      mockGateway.getMarketingLadder.mockResolvedValue(
+        ok({ test_id: 'mp_test', rounds: new Array(rounds).fill({}) })
+      );
+    renderScreen();
+    await screen.findByRole('button', { name: CANCEL_KEPT });
+  }
+
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  it('a ladder test on its second round: cancelling ends the whole test', async () => {
+    env.testLadderEnabled = true;
+    await reviewing(2);
+    expect(await screen.findByText(new RegExp(LATER))).toBeInTheDocument();
+    expect(screen.queryByText(FIRST)).toBeNull();
+  });
+
+  it('a ladder test on its first round keeps the first-round words', async () => {
+    env.testLadderEnabled = true;
+    await reviewing(1);
+    expect(screen.getByText(FIRST)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(LATER))).toBeNull();
+  });
+
+  it('says neither while the ladder is still being read (Ruling L)', async () => {
+    env.testLadderEnabled = true;
+    await reviewing('loading');
+    expect(mockGateway.getMarketingLadder).toHaveBeenCalled();
+    expect(screen.queryByText(FIRST)).toBeNull();
+    expect(screen.queryByText(new RegExp(LATER))).toBeNull();
+    // Cancelling itself is still there.
+    expect(
+      screen.getByRole('button', { name: CANCEL_KEPT })
+    ).toBeInTheDocument();
+  });
+
+  it('says neither when the ladder could not be read (Ruling L)', async () => {
+    env.testLadderEnabled = true;
+    await reviewing('failed');
+    await waitFor(() =>
+      expect(mockGateway.getMarketingLadder).toHaveBeenCalled()
+    );
+    // Let the refusal reach the page before looking.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByText(FIRST)).toBeNull();
+    expect(screen.queryByText(new RegExp(LATER))).toBeNull();
+  });
+
+  it('with the switch off nothing asks for the ladder and the step-2 words stay', async () => {
+    await reviewing(2);
+    expect(mockGateway.getMarketingLadder).not.toHaveBeenCalled();
+    expect(screen.queryByText(new RegExp(LATER))).toBeNull();
+    expect(screen.queryByText(FIRST)).toBeNull();
   });
 });

@@ -5,6 +5,7 @@ import {
   LADDER_METRICS,
   LADDER_WINDOWS,
 } from '@/lib/tests/ladder-start';
+import { LADDER_ELEMENTS } from '@/lib/tests/ladder-next';
 import {
   LADDER_OUTCOMES,
   LADDER_REASONS,
@@ -32,6 +33,11 @@ const KEYS = [
   ...LADDER_REASONS.map((code) => `ladder-reason-${code}`),
   'ladder-reason-other',
   'ladder-next-elements-again',
+  // Every element a round can change has its own words, never the code.
+  ...LADDER_ELEMENTS.flatMap((code) => [
+    `ladder-element-${code}`,
+    `ladder-element-in-sentence-${code}`,
+  ]),
 ];
 
 /** Keys an adds-to-cart or click-rate round's result can show: never "met the goal". */
@@ -60,6 +66,12 @@ const NO_GOAL_KEYS = [
   'ladder-numbers-ctr',
   'ladder-standing-leading-adds',
   'ladder-standing-leading-ctr',
+  // The next round (adds-to-cart and click-rate rounds use these) never
+  // says "goal": every make and start-round key, listed from the files.
+  ...Object.keys(enTests).filter(
+    (key) =>
+      key.startsWith('ladder-make-') || key.startsWith('ladder-round-start-')
+  ),
   ...Object.keys(zhTests).filter(
     (key) =>
       key.startsWith('ladder-result-') && key !== 'ladder-result-separated'
@@ -82,6 +94,27 @@ describe.each([
     expect(sentence).toBeTruthy();
     if (_locale === 'zh-CN') expect(sentence).not.toContain('达标');
     else expect(sentence).not.toMatch(/goal|meets/i);
+  });
+
+  it('has no ladder-make or start-round key in one language only', () => {
+    const prefixed = (data: object) =>
+      Object.keys(data)
+        .filter(
+          (key) =>
+            key.startsWith('ladder-make-') ||
+            key.startsWith('ladder-round-start-')
+        )
+        .sort();
+    expect(prefixed(tests)).toEqual(prefixed(enTests));
+    expect(prefixed(tests)).toEqual(prefixed(zhTests));
+  });
+
+  it('names the preparing step, never as "0 of 0" (M9), and has no unused days key', () => {
+    const copy = tests as Record<string, string>;
+    expect(copy['ladder-make-preparing']).toBeTruthy();
+    expect(copy['ladder-make-preparing']).not.toMatch(/\{\{|0/);
+    expect(copy['ladder-make-preparing']).not.toBe(copy['ladder-make-making']);
+    expect('ladder-round-start-days' in copy).toBe(false);
   });
 
   it('has the plural form of every group count in English', () => {

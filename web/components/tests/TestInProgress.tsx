@@ -6,7 +6,10 @@ import {
   type TestInProgress as Run,
 } from '@/hooks/tests/useTestInProgress';
 import { useLadder } from '@/hooks/tests/useLadder';
-import { takeToTestHref } from '@/lib/products/workspace-products';
+import {
+  productViewHref,
+  takeToTestHref,
+} from '@/lib/products/workspace-products';
 import { moneyLabel } from '@/lib/tests/take-to-test';
 import { packageReady } from '@/lib/tests/test-in-progress';
 import { LadderRun } from './LadderRun';
@@ -71,6 +74,7 @@ export function TestInProgress({
         ladder={ladder.ladder}
         end={ladder.end}
         takeHref={takeHref}
+        ideasHref={productViewHref(current.slug, productId, 'ideas')}
       />
     );
 

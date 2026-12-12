@@ -44,6 +44,8 @@ export function QuotePanelShell<Q extends ShellQuote>({
   onStart,
   ideasHref,
   notice,
+  startLabel,
+  startFreeLabel,
   children,
 }: {
   quote: QuoteState<Q>;
@@ -56,6 +58,10 @@ export function QuotePanelShell<Q extends ShellQuote>({
   ideasHref: string;
   /** What the start command said, under the button. */
   notice?: ReactNode;
+  /** The button's words when the start costs something (given the cost); step 2's when left out. */
+  startLabel?: (cost: string) => string;
+  /** The button's words when the start is free; step 2's when left out. */
+  startFreeLabel?: string;
   /** What the loaded quote says: the verdict, the schedule, the steps. */
   children: (data: Q) => ReactNode;
 }) {
@@ -130,8 +136,8 @@ export function QuotePanelShell<Q extends ShellQuote>({
           {starting
             ? t('take-starting')
             : data && costsMore(data.checks.maximum_cost)
-              ? t('take-start', { cost })
-              : t('take-start-free')}
+              ? (startLabel?.(cost) ?? t('take-start', { cost }))
+              : (startFreeLabel ?? t('take-start-free'))}
         </button>
         {data && costsMore(data.checks.maximum_cost) && (
           <p className="text-xs text-gray-600 dark:text-gray-400">
