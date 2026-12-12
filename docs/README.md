@@ -14,6 +14,7 @@
 
 - [改版规格及 12 个场景](product/ai-marketing-testing-spec.md)、[实施计划](product/ai-marketing-testing-implementation-plan.md)。
 - [首轮分层验收](product/ai-marketing-testing-acceptance.md)、[最新规格复核](product/ai-marketing-final-reaudit.md)。
+- [一层一层往下测验收记录](product/test-ladder-acceptance.md)（质检、第 1 轮比主张、比讲法、比元素；上线和回滚在[生产上线记录](product/ai-marketing-production-release.md)）。
 - [生产上线记录](product/ai-marketing-production-release.md)、[故障修复上线及 Safari 复验](product/marketing-fault-release-verification.md)、[看板与出图质量版本上线（2026-10-27）](operations/board-image-quality-release-2026-10-27.md)、[架构修复发布（2026-10-19）](operations/architecture-fixes-release-2026-10-19.md)。
 - [Key 自助入口验收](product/provider-credentials-self-service-acceptance.md)、[供应商/尺寸/故障验收](product/provider-device-fault-acceptance.md)、[隔离故障补验](product/marketing-isolated-fault-acceptance.md)。
 
