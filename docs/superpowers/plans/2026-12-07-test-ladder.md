@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-07-test-ladder-design.md`](../specs/2026-12-07-test-ladder-design.md)（上位设计：[新开头设计](../specs/2026-11-16-ads-first-opening-design.md)、[第 2 步设计](../specs/2026-11-21-ads-first-step-2-take-to-test-design.md)、ADR 0018、ADR 0019）
 
-**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L7、F1–F4 的逐步任务。其余每一块开工时，按本文的分块说明再写一份自己的逐步计划，放在 `docs/superpowers/plans/`。
+**这份计划怎么用：** 拆成 13 块（L0–L7 是合同和后端，F1–F4 是前端，Z 是收尾）。一块对应一个 GitHub Issue、一个分支、一个 PR。本文给出全部分块、块与块之间的接口和里程碑，以及 L0–L7、F1–F4、Z 全部的逐步任务。
 
 ## Global Constraints
 
@@ -4043,3 +4043,99 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
 - 开始以后接上进度画面。
 
 截图只留在本地。
+
+## Z：收尾：端到端、教程、验收记录、上线记录
+
+用虚构的 Acme Charge，在本地 Compose 栈上（两个开关都打开，Controlled Mock）把三层走一遍，写成 Playwright 端到端；再补使用指南和新开头教程的一节、`docs/product/ai-marketing-production-release.md` 的上线和回滚一节、验收记录 `docs/product/test-ladder-acceptance.md`（设计 §8 的 13 条和本计划 Review Focus 的 5 种情况）。照第 2 步 T13（#259）的做法。
+
+**这一块不改产品代码**：后端、`web/` 下的页面、组件、hooks 和文案都不动，接口数仍是 292。改的只有 `web/e2e/`、`Makefile`、`.github/workflows/ads-first-e2e-manual.yml` 和文档。
+
+**这一块定下的：**
+1. **怎么跑。**
+   - `web/e2e/ads-first/journey.ts` 加 `testLadderEnabled()`（`E2E_TEST_LADDER === 'true'`）和跳过说明 `LADDER_SKIP_REASON`。
+   - 新的端到端 `web/e2e/ads-first/test-ladder.spec.ts`：只有 `E2E_ADS_FIRST`、`E2E_TEST_LADDER` 都为 `true` 时跑。第 1 步、第 2 步的两份（`empty-to-download.spec.ts`、`take-to-test.spec.ts`）在 `E2E_TEST_LADDER` 为 `true` 时跳过：同一个网页构建里，要么是“留下”，要么是质检。
+   - 新的端到端只有一个 `test()`，`test.setTimeout(30 * 60_000)`；浏览器时区固定 UTC（`test.use({ timezoneId: 'UTC' })`），报表的日子、断言的日子和页面用同一本日历，都从同一个 `today` 算。
+   - `make test-ladder-e2e`：照 `ads-first-e2e`，Compose 项目叫 `test-ladder`，构建时导出 `NEXT_PUBLIC_MARKETAI_TEST_LADDER=true`（`docker-compose.ads-first.yml` 已经把它传给 web 的构建参数），只跑新的这一份。收尾的命令写在注释里（`docker compose -p test-ladder down -v --rmi local`）。
+   - 手动工作流 `.github/workflows/ads-first-e2e-manual.yml` 加第二个 job `test-ladder`，和第一个 job 一样起栈，构建 web 时带这个开关，跑新的这一份；仍然只手动触发。
+2. **一遍走哪些。** 每个画面都断言主区域没有内部编号（`INTERNAL_ID`）。
+   1. 注册、贴 Acme Charge 的文字、Controlled Mock 首批（照 `journey.ts`），等广告想法出来。页面上没有“留下这张”、有“通过 / 打回”：没有就**失败**并写明“网页构建时没打开 `NEXT_PUBLIC_MARKETAI_TEST_LADDER`”，不跳过。
+   2. 质检：一张“只打回”，选一个原因。演示模式里不能重出，页面这样说（`qc-reject-cant-redo-settings`）；打回的卡片写“打回”和原因。其余每个主张至少通过两张，每点一张都等它的 `POST …/qc` 回应。
+   3. 下载前核对通过质检的图。
+   4. 拿去测试（第 1 轮）：四个问题（目标每单 $30、店铺记录加购、这一轮预算、7 天）；报价写明比的是主张、每个主张一组；开始，等检查和广告包。
+   5. 第 1 轮的报表：从测试页的“广告包里的广告名”读这一轮的广告名。第一份 4 天、第二份 7 天（覆盖前一份），归因 `1-day click`，带 `Adds to cart`；第一次传时把开始日期改成报表的第一天；确认对应。
+   6. 看结果：有一个主张“赢了”；加购轮的结果里没有 Meets / goal 这类字（中文的“达标”由文案测试管）；下一步卡片里有“比讲法”。
+   7. 比讲法：展开，再想 2 种讲法并出图；去广告想法页，新图全部通过质检；回到测试页，第 2 轮的报价列出 4 种讲法；`ads_not_exportable` 时做下载前核对；钱不够时提高上限；开始第 2 轮，等检查和广告包。
+   8. 第 2 轮的报表（读这一轮自己的广告名），归因 `1-day click`；有一种讲法“赢了”。
+   9. 比元素：选“标题”；出 2 个版本；新图全部通过质检；第 3 轮的报价写按订单判、`7-day click or 1-day view`；需要时核对、提高上限；开始第 3 轮。广告包里版本的广告带新标题（设计 §8 第 7 条“换标题的版本，广告包里的标题也跟着换”）。
+   10. 第 3 轮的报表，归因 `7-day click or 1-day view`：原样一组、两个版本各一组，只有一个版本那组按订单达标。
+   11. 看结果：那一组按订单达标，其他组没有。
+   12. 先到这里：确认后页面写“这个测试结束了”，“按订单达标的组合”（英文 `Combinations that met the goal by orders`）列出那一组，演示数据的提示还在。
+   13. 回到广告想法页：主张卡片上有轮次标签。
+   - 375 像素宽量有没有横向滚动：广告想法页（质检）、拿去测试、第 1 轮的结果、展开的下一步、第 3 轮的报价、结束以后的测试页。
+   - 设了 `E2E_ADS_FIRST_SHOTS` 时用 `shot()` 留教程截图，名字从 `20-` 起：`20-qc`、`21-qc-reject`、`22-ladder-start`、`23-round-1-result`、`24-make-ways`、`25-round-2-quote`、`26-cap`、`27-round-3-quote`、`28-round-3-result`、`29-ended`（可以增减，Z.4 按实际的写）。
+3. **报表的数据。**
+   - 列：`Day`、`Ad ID`、`Ad name`、`Amount spent (USD)`、`Impressions`、`Link clicks`、`Purchases`、`Purchases conversion value`、`Adds to cart`（加购轮才有）、`Attribution setting`。
+   - 三轮的日子：第 1 轮 `today − 40` 到 `− 34`，第 2 轮 `− 33` 到 `− 27`，第 3 轮 `− 26` 到 `− 20`，每轮 7 天，都已过了出结果的日子。演示模式里开始日期往前改没有下限（`app/marketing/ad_test_schedule.py`）。
+   - 每轮用自己的 Ad ID 段（第 1 轮 3001 起，第 2 轮 4001 起，第 3 轮 5001 起）：别的轮次对上过、日子重叠的 Meta 广告会被拒。
+   - 每天的数字要有起伏：每天一样会让区间宽度为 0，评估写 `degenerate_daily_uncertainty`，分不出输赢。
+   - 加购轮：每组至少 20 次加购，赢的那组每次加购明显便宜（照 F4 走查用过的写法）。
+   - 订单轮（目标 $30）：7 天的系数 `[0.92, 1.05, 0.97, 1.08, 0.95, 1.03, 1.00]`；每组每天 4 单、2000 次展示、50 次点击；每组每天的花费 = 2 × P × 系数（P 是每条广告的基数）：原样 P = 70（每单约 $35，不达标），一个版本 P = 40（约 $20，达标），另一个 P = 64（约 $32，不达标）。哪条广告属于哪一组，按广告包里每条广告的标题分。
+4. **结束原因。** 演示模式里“先到这里”以 `user_stopped` 结束：`asset_only` 只在 BYOK 模式下写（E10、`app/marketing/ladder.py` 的 `asset_only`）。这一块不改这条规则。端到端断言“按订单达标的组合”这一节（它按组的 `goal` 算，不看结束原因）；`asset_only` 由 L5 的后端测试证明，验收记录写明。
+5. **上线和回滚一节**（`docs/product/ai-marketing-production-release.md`，“新开头上线”之后加“一层一层往下测上线（ADR 0020）”）：
+   - 范围：依赖图 #313，每块的 Issue 和 PR；
+   - 迁移：`zzx315a1b2c3`、`zzy318a1b2c3`、`zzz320a1b2c3`、`zzza321a1b2c3`，每个 downgrade 先查什么、有行就拒绝、通过后做什么（逐个读代码）；
+   - 配置：web 构建参数 `NEXT_PUBLIC_MARKETAI_TEST_LADDER=true`，要 `NEXT_PUBLIC_MARKETAI_ADS_FIRST` 也打开；生产在自己的服务器上（`deploy/vps/`、`docs/operations/vps-runbook.md`），改 `build.env` 再跑 `deploy/vps/deploy.sh`；API、Worker 不加变量（逐项核对：出图、策划、检查都用已有配置）；
+   - 上线顺序、打开以后怎样确认；
+   - 回滚：先关开关（重新构建 web），说清楚关掉以后梯子测试、质检记录、上限记录怎样；不回滚 schema；
+   - 只有维护者能验的：真实的 Key、带加购列和归因设置列的真实 Meta 报表、在生产上走一遍。
+   不写生产的状态：这一块看不到生产。
+6. **验收记录** `docs/product/test-ladder-acceptance.md`，照[第 2 步验收记录](../../product/ads-first-step-2-acceptance.md)的格式：
+   - 在哪里验的、没验什么；结果的写法（通过 / 部分 / 自动测试）；
+   - 13 条：怎么验的、结果、证据。后端测试写成 `文件::类::测试`，前端测试写成文件加测试标题，端到端写步骤；
+   - Review Focus 的 5 种情况；
+   - 看到、这次没改的（从 F1–F4 的 PR 里写的风险和终审的暂缓项里挑用户能碰到的）；
+   - 和旧流程的衔接（`plan_first`、`ads_first` 的现有接口、第 2 步按“留下”建的测试）；
+   - 上线前（维护者）。
+   引用的每个测试名都要真的存在：用一个脚本逐个查，把输出写进报告。
+7. **使用指南和教程。**
+   - `docs/user-guide.md` 的“新开头”下加“一层一层往下测”：质检、第 1 轮、看结果和下一步、比讲法、比元素、提高上限、先到这里。现有的“拿去测试”“测试进行中”在开关关掉时仍然适用，写一句哪个开关下看哪一段。
+   - `docs/tutorials/ads-first-tutorial.html` 加一章，图 20 起，用端到端的截图（1280×1100，转成 1000 像素宽的 JPEG，照现有的图内嵌）；更新开头、目录和页尾的“版本”。
+   - `docs/tutorials/validation.json` 加 `ads_first_tutorial_test_ladder_<日期>`：范围、截图来源、每张图的 sha256 和字节数、`paid_calls: 0`、浏览器验证（Chromium 用 file 协议、断网，1440×1000 和 390×844：图片能解码、目录锚点都在、没有外部请求、没有横向滚动）。
+   - `docs/tutorials/README.md` 开头加一条“教程更新”。
+
+### Task Z.1：跑法和第 1 轮
+
+**Files:** `web/e2e/ads-first/journey.ts`、`empty-to-download.spec.ts`、`take-to-test.spec.ts`（只加跳过的一行）、新建 `web/e2e/ads-first/test-ladder.spec.ts`、`Makefile`、`.github/workflows/ads-first-e2e-manual.yml`、`web/e2e/README.md`（有端到端清单时加一行）。
+
+- [ ] **Step 1：写端到端，到第 1 轮出结果为止**（“这一块定下的”第 1 条，第 2 条的 1–6 步，第 3 条第 1 轮的数据）。
+- [ ] **Step 2：在本地栈上跑。** 命令见 `z-interfaces.md`。预期：通过，第 1 轮有一个主张“赢了”。
+- [ ] **Step 3：类型检查。** `cd web && npx tsc --noEmit -p e2e`（或 `e2e/tsconfig.json` 实际的写法），以及 `npx eslint e2e/ads-first`。
+- [ ] **Step 4：提交。**
+
+### Task Z.2：第 2、3 轮和先到这里
+
+**Files:** `web/e2e/ads-first/test-ladder.spec.ts`。
+
+- [ ] **Step 1：接着写**第 2 条的 7–13 步、375 像素宽的检查、`shot()`，第 3 条第 2、3 轮的数据，第 4 条的断言。
+- [ ] **Step 2：在本地栈上跑完整的一遍。** 预期：通过；第 3 轮只有一个版本那组按订单达标；结束以后列出它。
+- [ ] **Step 3：再跑一遍，带 `E2E_ADS_FIRST_SHOTS`**（指向本地的临时目录），确认截图都在；截图不进仓库。
+- [ ] **Step 4：类型检查和 lint，提交。**
+
+### Task Z.3：上线和回滚一节、验收记录
+
+**Files:** `docs/product/ai-marketing-production-release.md`、新建 `docs/product/test-ladder-acceptance.md`、`docs/README.md`（有产品文档索引时加一行）。
+
+- [ ] **Step 1：写上线和回滚一节**（第 5 条）。迁移的 downgrade 逐个读代码写。
+- [ ] **Step 2：写验收记录**（第 6 条）。证据取自 L1–L7、F1–F4 合并的代码和这一块的端到端。
+- [ ] **Step 3：查引用。** 脚本列出文档里每个 `文件::类::测试` 和 Jest 标题，逐个在仓库里找到；输出写进报告，找不到的为 0。
+- [ ] **Step 4：提交。**
+
+### Task Z.4：使用指南和教程
+
+**Files:** `docs/user-guide.md`、`docs/tutorials/ads-first-tutorial.html`、`docs/tutorials/validation.json`、`docs/tutorials/README.md`。
+
+- [ ] **Step 1：在本地栈上带 `E2E_ADS_FIRST_SHOTS` 跑一遍端到端**，拿到截图。
+- [ ] **Step 2：写使用指南的一节，改教程的 HTML**（第 7 条）。
+- [ ] **Step 3：浏览器验证**（第 7 条），结果写进 `validation.json`。
+- [ ] **Step 4：`make web-verify`**（退出码 0；文档不在里面，确认没碰坏别的）。
+- [ ] **Step 5：提交。**
