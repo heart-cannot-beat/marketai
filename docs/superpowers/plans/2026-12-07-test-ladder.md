@@ -4108,7 +4108,7 @@ L2 只在加购轮读报表里的归因设置列。设计 §5.4 说每一轮都�
 **Files:** `web/e2e/ads-first/journey.ts`、`empty-to-download.spec.ts`、`take-to-test.spec.ts`（只加跳过的一行）、新建 `web/e2e/ads-first/test-ladder.spec.ts`、`Makefile`、`.github/workflows/ads-first-e2e-manual.yml`、`web/e2e/README.md`（有端到端清单时加一行）。
 
 - [ ] **Step 1：写端到端，到第 1 轮出结果为止**（“这一块定下的”第 1 条，第 2 条的 1–6 步，第 3 条第 1 轮的数据）。
-- [ ] **Step 2：在本地栈上跑。** 命令见 `z-interfaces.md`。预期：通过，第 1 轮有一个主张“赢了”。
+- [ ] **Step 2：在本地栈上跑。** 命令是 `make test-ladder-e2e`（或手动工作流 `.github/workflows/ads-first-e2e-manual.yml` 的 `test-ladder` job）。预期：通过，第 1 轮有一个主张“赢了”。
 - [ ] **Step 3：类型检查。** `cd web && npx tsc --noEmit -p e2e`（或 `e2e/tsconfig.json` 实际的写法），以及 `npx eslint e2e/ads-first`。
 - [ ] **Step 4：提交。**
 
