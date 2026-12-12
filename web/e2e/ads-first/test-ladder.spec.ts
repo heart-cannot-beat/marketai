@@ -30,7 +30,7 @@ import {
   SKIP_REASON,
   adsFirstEnabled,
   expectFitsPhone,
-  expectNoInternalIds,
+  expectNoInternalIds as expectNoJourneyIds,
   provisionAdsFirst,
   shot,
   signUpOwner,
@@ -84,6 +84,39 @@ test.afterAll(async () => {
   await provisioned?.prisma?.$disconnect();
   await provisioned?.domainDb?.$disconnect();
 });
+
+/**
+ * The journey's guard for the ids the earlier blocks write (`prod_…`), and
+ * the ladder's own: every record made by `new_id()` is `<prefix>_<32 hex>`
+ * (`mround_…`, `mqc_…`), which the journey's pattern does not know.
+ */
+const LADDER_ID = /\b[a-z]{1,8}_[0-9a-f]{32}\b/;
+async function expectNoInternalIds(page: Page) {
+  await expectNoJourneyIds(page);
+  await expect(page.locator('main')).not.toContainText(LADDER_ID);
+}
+
+/**
+ * The round's quote says "Runs X to Y; the result is due around Z": Z is
+ * `days` after X (a 7-day round: the last day is X + 6, then the attribution
+ * wait plus one day; 2 + 1 for 1-day click, 8 + 1 for 7-day click, so 9 and 15).
+ */
+async function expectResultDueAfter(start: Locator, days: number) {
+  const text = await start
+    .getByText(/^Runs .+ to .+; the result is due around .+\.$/)
+    .innerText();
+  const match = /^Runs (.+) to (.+); the result is due around (.+)\.$/.exec(
+    text.trim()
+  );
+  expect(match, `the dates line reads "${text}"`).not.toBeNull();
+  const at = (value: string) => Date.parse(`${value} UTC`);
+  const [first, last, due] = [match![1], match![2], match![3]].map(at);
+  expect(Number.isNaN(first + last + due), `dates parse in "${text}"`).toBe(
+    false
+  );
+  expect((last - first) / 86_400_000).toBe(ROUND_DAYS - 1);
+  expect((due - first) / 86_400_000).toBe(days);
+}
 
 const today = new Date();
 
@@ -690,7 +723,35 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
       claimCount,
       'the ideas page has at least two claims'
     ).toBeGreaterThan(1);
-    await shot(page, '20-qc');
+    // Wait for the reviews to load (no loading text, a Pass button and a
+    // loaded picture on the first card) so the shot shows the cards.
+    const bar = page.getByTestId('ideas-qc-bar');
+    await expect(bar).not.toContainText(en('ideas', 'qc-bar-loading'), {
+      timeout: 60_000,
+    });
+    const firstCard = cards.first();
+    await expect(
+      firstCard.getByRole('button', {
+        name: en('ideas', 'qc-pass'),
+        exact: true,
+      })
+    ).toBeVisible({ timeout: 60_000 });
+    await expect
+      .poll(
+        () =>
+          firstCard
+            .locator('img')
+            .first()
+            .evaluate((img) => (img as HTMLImageElement).naturalWidth),
+        { timeout: 60_000 }
+      )
+      .toBeGreaterThan(0);
+    // The first claim, scrolled to: its pictures drawn, Pass / Reject under them.
+    const firstClaim = firstCard.locator('xpath=ancestor::section[1]');
+    await expect(
+      firstClaim.getByText(en('ideas', 'ideas-ad-image-loading'))
+    ).toHaveCount(0, { timeout: 60_000 });
+    await shot(page, '20-qc', firstClaim);
 
     // Reject the first picture of the first claim, without redoing it.
     const rejected = cards.nth(claims[0][0]);
@@ -788,6 +849,10 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
     await expect(page.getByTestId('take-start')).toBeEnabled({
       timeout: 60_000,
     });
+    // Seven days, then two days' wait: the result is due on the tenth day.
+    await expect(quote).toContainText(
+      /Runs 7 days, .+ to .+, then waits 2 days for Meta/
+    );
     await expectNoInternalIds(page);
     await shot(page, '22-ladder-start');
     await expectFitsPhone(page);
@@ -809,6 +874,7 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
     return ads;
   };
   let ads: PackageAd[] = [];
+  let wonClaim = '';
   let testUrl = '';
 
   await test.step('round 1 report: the first has four days, the second seven and replaces them; 1-day click, adds to cart; the start moves to the report’s first day', async () => {
@@ -818,6 +884,7 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
     const claims = [...new Set(ads.map((ad) => ad.claim))].sort();
     expect(claims).toHaveLength(claimCount);
     const winningClaim = 1;
+    wonClaim = claims[winningClaim];
     const rows = (days: number): ReportRow[] =>
       addsRows(
         ads,
@@ -856,11 +923,12 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
   await test.step('round 1’s result: one claim won; no goal wording on an add-to-cart round; the next step offers ways of telling', async () => {
     const result = await viewResult(page);
     await expect(result.getByTestId('ladder-group')).toHaveCount(claimCount);
-    await expect(
-      result
-        .getByTestId('ladder-group')
-        .filter({ hasText: en('tests', 'ladder-outcome-won') })
-    ).toHaveCount(1);
+    const won = result
+      .getByTestId('ladder-group')
+      .filter({ hasText: en('tests', 'ladder-outcome-won') });
+    await expect(won).toHaveCount(1);
+    // The group that won is the claim whose ads the report made cheapest.
+    await expect(won).toContainText(wonClaim);
     // Cost per add to cart, not per order: the "meets the goal" wording is for round 3.
     await expect(result).not.toContainText(/Meets|goal/i);
     const steps = page.getByTestId('ladder-next-steps');
@@ -955,6 +1023,8 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
           await expect(start).toContainText(
             en('tests', 'ladder-window-1d_click')
           );
+          // Result on the tenth day counted from the start: 9 days after it.
+          await expectResultDueAfter(start, 9);
         },
       }
     );
@@ -1076,6 +1146,8 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
           await expect(start).toContainText(
             en('tests', 'ladder-groups-elements', { count: 3 })
           );
+          // Result on the sixteenth day counted from the start: 15 days after it.
+          await expectResultDueAfter(start, 15);
           await expectFitsPhone(page);
         },
       }
@@ -1088,6 +1160,8 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
   });
 
   let winnerLabel = '';
+  let cheapestHeadline = '';
+  let dearerHeadline = '';
 
   await test.step('round 3 report: 7-day click or 1-day view; the original and two versions of the headline; only one version meets the goal by orders', async () => {
     expect(page.url().split('?')[0]).toBe(testUrl);
@@ -1110,6 +1184,14 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
       'the package lists the original headline and the two versions’ new ones'
     ).toHaveLength(3);
     const [original, ...versionHeadlines] = headlines;
+    // The bases below: [70, 40, 64] by headline, so the second is the cheapest.
+    // Controlled Mock names a version "<original> <n>" in the package and
+    // "Version <n> of the headline" in the result's group label.
+    const versionNumber = (headline: string) =>
+      headline.slice(headlines[0].length).trim();
+    cheapestHeadline = `Version ${versionNumber(headlines[1])} of the headline`;
+    dearerHeadline = `Version ${versionNumber(headlines[2])} of the headline`;
+    expect(cheapestHeadline).not.toBe(dearerHeadline);
     for (const headline of versionHeadlines) {
       expect(headline).not.toBe(original);
       expect(headline.startsWith(original)).toBe(true);
@@ -1154,6 +1236,9 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
     await expect(meets).toHaveCount(1);
     await expect(result).toContainText('met the goal by orders');
     winnerLabel = (await meets.locator('p').first().innerText()).trim();
+    // The cheapest version (base 40) is the one that met the goal, not the other.
+    expect(winnerLabel).toContain(cheapestHeadline);
+    expect(winnerLabel).not.toContain(dearerHeadline);
     test.info().annotations.push({
       type: 'round-3-groups',
       description: JSON.stringify(await groups.allInnerTexts()),
