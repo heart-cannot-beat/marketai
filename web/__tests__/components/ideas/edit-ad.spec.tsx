@@ -292,6 +292,41 @@ describe('EditAd (#201)', () => {
     expect(await redo.findByRole('status')).toHaveTextContent(/Started/);
   });
 
+  it('says to write the note in English or the ad language when the redo is refused for its language (#344)', async () => {
+    await openEdit(0);
+    fireEvent.change(screen.getByLabelText('Or say it in your own words'), {
+      target: { value: '产品放大一点' },
+    });
+    mockGateway.prepareMarketingIdeasFeedback.mockResolvedValue({
+      kind: 'problem',
+      status: 422,
+      problem: {
+        type: 'about:blank',
+        title: 'Refused',
+        status: 422,
+        detail: '',
+        instance: '',
+        code: 'feedback_note_language_mismatch',
+        trace_id: 't',
+        retryable: false,
+        field_errors: [],
+        params: { ad_language: 'en-US' },
+      },
+      meta: {},
+    });
+    const redo = within(screen.getByRole('region', { name: 'Redo this ad' }));
+    fireEvent.click(redo.getByRole('button', { name: 'Redo this one' }));
+    expect(
+      await redo.findByText(
+        "What you wrote goes to the image model as written, so write it in English or the ad's language, then try again."
+      )
+    ).toHaveAttribute('role', 'alert');
+    expect(
+      screen.getByRole('region', { name: 'Redo this ad' })
+    ).not.toHaveTextContent(/saved review/i);
+    expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+  });
+
   it('makes the ad again from its own draft at the current revision and image settings', async () => {
     await openEdit(0);
     mockGateway.prepareMarketingIdeasGeneration.mockResolvedValue(

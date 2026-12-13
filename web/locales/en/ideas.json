@@ -311,6 +311,7 @@
   "ideas-refusal-checks-key": "Checking needs your OpenAI key. Save it in Settings first.",
   "ideas-refusal-claim_cites_removed_fact": "This claim still uses a fact that was deleted, so a new image would need redoing too. Change the claim first and take that fact off.",
   "ideas-refusal-ad_needs_redo": "This ad needs redoing, so cropping or processing it won't make it downloadable. Redo it with a note instead.",
+  "ideas-refusal-feedback_note_language_mismatch": "What you wrote goes to the image model as written, so write it in English or the ad's language, then try again.",
   "ideas-refusal-first_batch_running": "The first ads are still being made. You can add more once they're done.",
   "ideas-refusal-ideas_prompt_changed": "This image's instructions changed since the cost was worked out. Ask for the cost again.",
   "ideas-refusal-ideas_changed": "Its claim or copy changed after this image was made, so it can't be redone. Make one with what's there now instead.",

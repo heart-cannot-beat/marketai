@@ -366,6 +366,38 @@ describe('QcReject: reject and redo', () => {
     ).toBeNull();
     expect(mockGateway.prepareMarketingIdeasFeedback).toHaveBeenCalledTimes(2);
   });
+
+  it('says to write the sentence in English or the ad language when the price is refused for its language (#344)', async () => {
+    await openReject();
+    quoteMocks();
+    mockGateway.prepareMarketingIdeasFeedback.mockResolvedValue(
+      refused('feedback_note_language_mismatch', 422)
+    );
+    fireEvent.click(screen.getByLabelText(REASON.other));
+    fireEvent.change(screen.getByLabelText(SENTENCE), {
+      target: { value: '换成黑色的' },
+    });
+    fireEvent.click(redo()!);
+    const alert = await screen.findByText(
+      "What you wrote goes to the image model as written, so write it in English or the ad's language, then try again."
+    );
+    expect(alert).toHaveAttribute('role', 'alert');
+    // The shared copy speaks of a saved review note this screen does not have.
+    expect(screen.getByTestId('qc-reject')).not.toHaveTextContent(
+      /saved review/i
+    );
+    expect(mockGateway.recordMarketingAdQc).not.toHaveBeenCalled();
+    expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+    // Rewritten in English, the price is asked again.
+    quoteMocks();
+    fireEvent.change(screen.getByLabelText(SENTENCE), {
+      target: { value: 'Make it black' },
+    });
+    fireEvent.click(redo()!);
+    await screen.findByRole('button', {
+      name: 'Reject and redo · up to $0.06',
+    });
+  });
 });
 
 describe('QcReject: when it cannot be redone', () => {
