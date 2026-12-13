@@ -30,11 +30,13 @@ import { en } from '../support/copy';
 import {
   INTERNAL_ID,
   PRODUCT_TEXT,
+  KEEP_FLOW_SKIP_REASON,
   SKIP_REASON,
   adsFirstEnabled,
   provisionAdsFirst,
   shot,
   signUpOwner,
+  testLadderEnabled,
   useControlledMock,
   type AdsFirstWorkspace,
 } from './journey';
@@ -57,6 +59,7 @@ test.use({ timezoneId: 'UTC' });
 
 test.beforeAll(async () => {
   test.skip(!adsFirstEnabled(), SKIP_REASON);
+  test.skip(testLadderEnabled(), KEEP_FLOW_SKIP_REASON);
   provisioned = await provisionAdsFirst(RUN_SUFFIX);
 });
 
