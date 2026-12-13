@@ -13,6 +13,7 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 const OWN = new Set([
   'claim_cites_removed_fact',
   'ad_needs_redo',
+  'feedback_note_language_mismatch',
   'first_batch_running',
   'ideas_prompt_changed',
   'ideas_changed',

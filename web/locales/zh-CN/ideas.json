@@ -311,6 +311,7 @@
   "ideas-refusal-checks-key": "检查要用你的 OpenAI Key，请先在设置里保存。",
   "ideas-refusal-claim_cites_removed_fact": "这个主张还在用一条已经删掉的事实，重出的图也还是需要重出。先改这个主张，把那条事实去掉。",
   "ideas-refusal-ad_needs_redo": "这张广告需要重出，裁剪或处理图片不能让它可以下载。请写修改意见后重出。",
+  "ideas-refusal-feedback_note_language_mismatch": "你写的话会原样发给出图模型，要用英文或广告的语言写，改好再点一次。",
   "ideas-refusal-first_batch_running": "第一批广告还在做，做完后才能追加。",
   "ideas-refusal-ideas_prompt_changed": "算完费用之后这张图的出图说明变了，请重新算一次费用。",
   "ideas-refusal-ideas_changed": "这张图出图之后，它的主张或文案改过了，不能重出。请按现在的内容再出一张。",
