@@ -333,7 +333,7 @@ Worker **不加变量**。API 只多一个 `MARKETAI_TEST_LADDER`（#340），�
 - **本地没有跑的：** `make test-ladder-e2e` 和手动工作流（`.github/workflows/ads-first-e2e-manual.yml`）的 `test-ladder` job：本地用同一份 spec 对已经起好的栈跑过，没有走 make 目标，也没有跑工作流。`make ads-first-e2e`（关着梯子开关的流程）同样没有走 make 目标，但 2026-12-13 控制者在本地栈上用同一批 spec 跑过（网页只开 `NEXT_PUBLIC_MARKETAI_ADS_FIRST`）：`empty-to-download.spec.ts` 和 `take-to-test.spec.ts` 通过，`test-ladder.spec.ts` 自己跳过。**CI 的黄金路径两个开关都关着，不跑任何一份 ads-first 的 spec：** 开关打开、梯子关着的状态（回滚后的状态）由 `make ads-first-e2e` 和手动工作流的第一个 job `ads-first` 覆盖，每个 PR 的 CI 并不跑它。
 - **简体中文界面：** 2026-12-13 控制者在本地栈上把梯子的 11 个画面在中文界面、375×812 下各打开一遍，没有横向滚动，没有露出文案的键；梯子冻结的文字（问题、限制、组名）按广告想法的语言写，不跟界面语言走，所以广告想法是英文时中文界面里它们仍是英文。走查的脚本不在仓库里。
 - **[#340](https://github.com/heart-cannot-beat/marketai/issues/340)（验收第 2 条的缺口）：** 服务端的下载接口（`download_ideas`，`app/marketing/ideas_api.py`）只查能不能导出，不看质检记录；没看的、打回的图，页面上下载不了，直接调接口能下。开关打开以后，这一条只靠页面守着。
-- **[#341](https://github.com/heart-cannot-beat/marketai/issues/341)：** 演示模式（Controlled Mock）里同一种讲法的两张图一模一样，比元素的一轮会一直停在“正在一起看这 N 张广告”；真实的出图模型不会，所以只有在 Mock 里验时才会碰到。
+- **[#341](https://github.com/heart-cannot-beat/marketai/issues/341)（已修）：** 演示模式（Controlled Mock）里同一种讲法的两张图曾经一模一样，比元素的一轮会一直停在“正在一起看这 N 张广告”。现在演示的出图模型按每张图（生成项）画，同一个提示词的两张图也不一样，同一张图重试还是同一张；真实的出图模型本来就不受影响。
 
 ## Usage 开始记录（#8）
 
