@@ -160,6 +160,8 @@
   "stop-page_unreadable-body": "页面打不开，或者不是产品页。请贴产品介绍或页面截图，重新开始。",
   "stop-reading_failed-title": "读到的内容没能整理成产品",
   "stop-reading_failed-body": "请贴产品介绍或截图，重新开始。",
+  "stop-reading-service-title": "AI 服务没能读完",
+  "stop-reading-service-body": "问题出在 AI 服务这边，不是你的链接或贴的内容。请过一会儿重新开始。",
   "stop-reading-key-refused-title": "OpenAI 拒绝了工作区的 Key",
   "stop-reading-key-refused-body": "这个 Key 可能已经过期或被撤销。Owner 可以在设置里换一个新的 OpenAI Key，然后重新开始。",
   "stop-reading-key-quota-title": "OpenAI Key 的额度用完了",

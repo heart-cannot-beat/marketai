@@ -726,7 +726,7 @@ class TestByok(IntakeFixtures):
     def _completion(content: str) -> httpx.Response:
         return httpx.Response(200, json={
             "id": "chatcmpl-intake",
-            "model": "gpt-5-mini-2025-08-07",
+            "model": "gpt-5.4-mini-2026-03-17",
             "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 9000, "completion_tokens": 900},
         })

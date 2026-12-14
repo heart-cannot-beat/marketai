@@ -68,7 +68,7 @@ export function creative(
       ],
       summary: '车库里的充电场景',
       provider: 'openai',
-      model: 'gpt-5-mini',
+      model: 'gpt-5.4-mini',
       execution_mode: 'byok',
       preselect_confidence: 0.5,
     },

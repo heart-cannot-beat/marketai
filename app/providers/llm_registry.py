@@ -13,10 +13,12 @@ quote a *maximum* cost before the call is made (ADR 0005, contract §11):
   multiplier; ``gpt-4o-mini`` bills images at a fixed high rate).
 
 Prices are USD per 1M tokens, Standard tier, checked 2026-10 against the
-published OpenAI price list. ``LLM_PRICE_RULE_VERSION`` is bumped whenever
-any number here changes; every quote, usage report and settlement records
-which revision priced it. Reasoning tokens are billed (and capped by
-``max_completion_tokens``) as output tokens, so they need no separate price.
+published OpenAI price list (``gpt-5.4-mini`` re-checked 2026-12-14).
+``LLM_PRICE_RULE_VERSION`` is bumped whenever any number here changes -- a
+model added or removed, or the default (the mock is priced like it); every
+quote, usage report and settlement records which revision priced it.
+Reasoning tokens are billed (and capped by ``max_completion_tokens``) as
+output tokens, so they need no separate price.
 """
 from __future__ import annotations
 
@@ -25,7 +27,8 @@ from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal
 from typing import Mapping
 
-LLM_PRICE_RULE_VERSION = "openai-chat-2026-10"
+#: 2026-12: gpt-5-mini shut down by OpenAI, default now gpt-5.4-mini (#348).
+LLM_PRICE_RULE_VERSION = "openai-chat-2026-12"
 
 OPENAI_PROVIDER = "openai"
 MOCK_PROVIDER = "mock"
@@ -92,17 +95,13 @@ def _openai(
     )
 
 
-#: Vision-capable, structured-output-capable chat models, cheapest useful
-#: first. ``gpt-5-mini`` is the default: mini-class price, reads images,
-#: honours strict JSON-schema output.
+#: Vision-capable, structured-output-capable chat models. ``gpt-5.4-mini`` is
+#: the default: mini-class price, reads images, honours strict JSON-schema
+#: output, and has no announced shutdown (OpenAI's deprecations page, read
+#: 2026-12-14).
 OPENAI_CHAT_MODELS: dict[str, LlmModelSpec] = {
     spec.model: spec
     for spec in (
-        _openai(
-            "gpt-5-mini", "GPT-5 mini",
-            input_price="0.25", cached_price="0.025", output_price="2.00",
-            image_ceiling=4_000, reasoning_effort="minimal",
-        ),
         _openai(
             "gpt-5.4-mini", "GPT-5.4 mini",
             input_price="0.75", cached_price="0.075", output_price="4.50",
@@ -121,7 +120,15 @@ OPENAI_CHAT_MODELS: dict[str, LlmModelSpec] = {
         ),
     )
 }
-DEFAULT_OPENAI_CHAT_MODEL = "gpt-5-mini"
+DEFAULT_OPENAI_CHAT_MODEL = "gpt-5.4-mini"
+
+#: Models the provider has shut down, with the day it did. They have no
+#: registry entry, so a stored recipe or request that still names one fails
+#: as ``unknown_model`` before anything is sent or charged; the message says
+#: why. ``gpt-5-mini`` was the default until its shutdown (#348).
+RETIRED_CHAT_MODELS: dict[str, dict[str, str]] = {
+    OPENAI_PROVIDER: {"gpt-5-mini": "2026-12-11"},
+}
 
 #: The controlled mock answers locally; it is priced like the default real
 #: model only to show a *simulated* amount (never real spend, contract §10.3).
@@ -158,6 +165,11 @@ def model_spec(provider: str, model: str | None) -> LlmModelSpec:
     resolved = model or DEFAULT_MODEL_BY_PROVIDER[provider]
     spec = models.get(resolved)
     if spec is None:
+        shut_down = RETIRED_CHAT_MODELS.get(provider, {}).get(resolved)
+        if shut_down is not None:
+            raise UnknownLlmModelError(
+                f"chat model {resolved!r} was shut down by {provider!r} on {shut_down} and can no longer be used"
+            )
         raise UnknownLlmModelError(f"chat model {resolved!r} is not registered for {provider!r}")
     return spec
 
