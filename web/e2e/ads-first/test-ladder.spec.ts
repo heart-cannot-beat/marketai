@@ -968,40 +968,6 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
     await expectNoInternalIds(page);
     // The new ads are reviewed on the ideas page: all of them pass.
     expect(await passNewAds(page, ideasUrl)).toBeGreaterThan(0);
-
-    // Controlled Mock makes the two pictures of a way byte for byte alike
-    // (one prompt), and the look-together check compares only one of two
-    // identical pictures, so an elements round's package would refuse the
-    // other (`paired_export_required`). So one picture of one way of the
-    // winning claim is rejected now, before round 2: that way has one picture,
-    // and when it wins, round 3's original and versions are all different, as
-    // a real model's pictures are.
-    const prefix = en('ideas', 'ideas-ad-telling', { name: '' });
-    const claim = page
-      .getByTestId('ideas-claim-round')
-      .filter({
-        hasText: en('ideas', 'ideas-claim-round-won', { ordinal: 1 }),
-      })
-      .locator('xpath=ancestor::section[1]');
-    const cardsOfClaim = claim.getByTestId('ad-card');
-    await expect(cardsOfClaim.first()).toBeVisible({ timeout: 60_000 });
-    const tellings = (await cardsOfClaim.allInnerTexts()).map((text) => {
-      // The line starts with the card's status mark ("Passed", …).
-      const line = text.split('\n').find((part) => part.includes(prefix)) ?? '';
-      return line.slice(line.indexOf(prefix) + prefix.length).trim();
-    });
-    const doubled = tellings.find(
-      (way) => way && tellings.filter((other) => other === way).length >= 2
-    );
-    expect(doubled, 'a way of the winning claim has two pictures').toBeTruthy();
-    await rejectOnly(
-      page,
-      cardsOfClaim
-        .filter({
-          hasText: en('ideas', 'ideas-ad-telling', { name: doubled ?? '' }),
-        })
-        .last()
-    );
   });
 
   await test.step('round 2: the quote lists four ways of telling; the check before download, the cap raised, round 2 started', async () => {
@@ -1055,12 +1021,17 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
     expect(new Set(ads2.map((ad) => ad.claim)).size).toBe(1);
     const ways = [...new Set(ads2.map((ad) => ad.way))].sort();
     expect(ways).toHaveLength(4);
-    // The way that has one picture (the other was rejected) wins.
-    const single = ways.filter(
-      (way) => ads2.filter((ad) => ad.way === way).length === 1
+    // A way of telling with two pictures wins, so round 3 makes a version's
+    // picture from each of two originals. Controlled Mock draws a way's two
+    // pictures, and those versions, from one prompt each; every picture is
+    // still its own (#341), so checking them together pairs all of them.
+    const doubled = ways.filter(
+      (way) => ads2.filter((ad) => ad.way === way).length === 2
     );
-    expect(single, 'one way of telling has one picture').toHaveLength(1);
-    winningWay = single[0];
+    expect(doubled.length, 'a way of telling has two pictures').toBeGreaterThan(
+      0
+    );
+    winningWay = doubled[0];
     test.info().annotations.push({
       type: 'round-2-ads-per-way',
       description: JSON.stringify(
@@ -1200,6 +1171,12 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
       new Set(ads3.map((ad) => ad.way)),
       'the versions are of the way that won round 2'
     ).toEqual(new Set([winningWay]));
+    // Each version has a picture made from each of the original's two (#341).
+    for (const headline of headlines)
+      expect(
+        ads3.filter((ad) => ad.headline === headline),
+        `two pictures of "${headline}"`
+      ).toHaveLength(2);
     // Original: about $35 an order (misses); the first version about $20
     // (meets the goal of $30); the second about $32 (misses).
     const file = path.join(files, 'acme-charge-round-3.csv');
