@@ -217,7 +217,7 @@ API 和 Worker 两个服务都要配，值一样。
   - 收尾（Z，[#326](https://github.com/heart-cannot-beat/marketai/issues/326)）：端到端 `web/e2e/ads-first/test-ladder.spec.ts`、本节、验收记录。
   - 接口从 281 个变成 292 个（11 个新接口，见设计计划的 E13）；已有接口的返回没有加字段，只有 `get_marketing_test_progress` 多了一个可选的查询参数 `include_adds_to_cart`。
   - 不含：产品里的“结论”页和放量（第 3 步）。第 3 轮达标的组合只写成“按订单达标的组合”，不进 `confirmed_combinations`。还有一个没定的产品问题 [#334](https://github.com/heart-cannot-beat/marketai/issues/334)（后来的测试把以前的版本图带进比主张、比讲法的轮次，各组张数不一样），见验收记录的“看到、这次没改的”。
-- **开关。** 新画面都在网页开关 `NEXT_PUBLIC_MARKETAI_TEST_LADDER` 后面，而且只在 `NEXT_PUBLIC_MARKETAI_ADS_FIRST` 也打开时有意义。关着时，广告想法页、拿去测试、测试进行中都是现在的“留下”流程。后端没有对应的开关：新接口照常挂载，只是没有页面去调它们。
+- **开关。** 新画面都在网页开关 `NEXT_PUBLIC_MARKETAI_TEST_LADDER` 后面，而且只在 `NEXT_PUBLIC_MARKETAI_ADS_FIRST` 也打开时有意义。关着时，广告想法页、拿去测试、测试进行中都是现在的“留下”流程。API 读同一个开关（[#340](https://github.com/heart-cannot-beat/marketai/issues/340)）：服务器的 compose 把 `build.env` 里同一个值交给 API 的 `MARKETAI_TEST_LADDER`，打开时广告想法的下载只给质检“通过”的图（别的拒绝，`ads_not_passed`），关着时下载不看质检。新接口照常挂载，关着时只是没有页面去调它们。
 - **来源。** 清单照“新开头上线”那一节的写法，迁移的 downgrade 逐个读过代码。
 
 ### 迁移
@@ -238,7 +238,7 @@ API 和 Worker 两个服务都要配，值一样。
 
 ### 配置清单
 
-API 和 Worker **不加变量**，也没有变量要改。逐项核对过：
+Worker **不加变量**。API 只多一个 `MARKETAI_TEST_LADDER`（#340），在服务器上不用手动设：compose 从 `build.env` 里网页开关的同一个值给它。逐项核对过：
 
 | 用途 | 现有设置 | 这次怎么用 | 缺了会怎样 |
 | --- | --- | --- | --- |
@@ -248,8 +248,9 @@ API 和 Worker **不加变量**，也没有变量要改。逐项核对过：
 | 花费上限 | 工作区的单次、24 小时、每期上限（新工作区的默认值来自 `MARKETAI_PLATFORM_MAX_PER_OPERATION` 等） | 比讲法、比元素出图的报价：最贵的一次调用比单次上限，总数比工作区上限 | 报价说超过上限，按钮点不了 |
 | Meta 写入 | `META_WRITE_ACCESS_TOKEN` | 保持为空；广告由人在 Meta 后台建，Scale 不写 Meta | — |
 | 网页开关 | web 的构建参数 `NEXT_PUBLIC_MARKETAI_TEST_LADDER` | `true` 才打开，要求 `NEXT_PUBLIC_MARKETAI_ADS_FIRST` 也是 `true`。它在构建时写进页面，改了要重新打包 web | 不设就是关着 |
+| API 上的同一个开关 | API 的 `MARKETAI_TEST_LADDER`，由 `deploy/vps/compose.yml` 从 `build.env` 的 `NEXT_PUBLIC_MARKETAI_TEST_LADDER` 给（本机的 `docker-compose.ads-first.yml` 一样） | 打开时广告想法的下载只给质检通过的图；在容器创建时读，`deploy.sh` 最后的 `up -d` 看到值变了会重建 api | 不设就是关着：下载不看质检 |
 
-- **怎么改网页开关。** 在服务器上，开关是 `deploy/vps/compose.yml` 里 web 的构建参数（已经接好，默认空），值从 `/srv/ads/build.env` 读：加一行 `NEXT_PUBLIC_MARKETAI_TEST_LADDER=true`，保存后运行 `/srv/ads/src/deploy/vps/deploy.sh`。改了 `build.env` 里的 `NEXT_PUBLIC_*`，光重启没用，一定要重新打包 web（runbook 的“部署”一节）。`build.env` 里要同时有 `NEXT_PUBLIC_MARKETAI_ADS_FIRST=true`。
+- **怎么改网页开关。** 在服务器上，开关是 `deploy/vps/compose.yml` 里 web 的构建参数（已经接好，默认空），值从 `/srv/ads/build.env` 读：加一行 `NEXT_PUBLIC_MARKETAI_TEST_LADDER=true`，保存后运行 `/srv/ads/src/deploy/vps/deploy.sh`。改了 `build.env` 里的 `NEXT_PUBLIC_*`，光重启没用，一定要重新打包 web（runbook 的“部署”一节）。同一个值也交给 API，网页和 API 一起开、一起关，不会一边开一边关。`build.env` 里要同时有 `NEXT_PUBLIC_MARKETAI_ADS_FIRST=true`。
 - 本机和 CI 的做法在 `docker-compose.ads-first.yml`、`make test-ladder-e2e` 和 `.github/workflows/ads-first-e2e-manual.yml`（手动触发）里，和生产无关。
 - **钱。** 这次新增的花费都是用户点一次按钮、按钮上写最高费用的那种：比主张的第 1 轮是这一轮每张广告一次“一起看”的检查；比讲法、比元素是再想讲法或版本（策划）、出图、新图的检查，几次调用各自预留、各自结算。打回后“重出”的最高费用也写在按钮上。用生产的真实价格算一遍这几个按钮上写的数，看有没有超过新工作区默认的单次 $5 / 24 小时 $20：是维护者的决定（见“新开头上线”一节的“花费上限够不够首批”）。
 
@@ -289,8 +290,9 @@ API 和 Worker **不加变量**，也没有变量要改。逐项核对过：
 **先关开关，不动数据。**
 
 1. 把 `/srv/ads/build.env` 里的 `NEXT_PUBLIC_MARKETAI_TEST_LADDER` 删掉或设为空，重新打包 web（改了 `NEXT_PUBLIC_*` 要重新打包；脚本不能只打包 web，四个镜像都会打）。运行 `deploy.sh <已部署的那个提交>`（`deploy.sh` 接受一个提交或分支，开头 `at …` 那一行写的就是它部署的提交），不要运行不带参数的 `deploy.sh`：那样会拉最新的 main，把这段时间 main 上多出来的东西一起部署。
-   - 不想重新打包时，有一条快路：只改了开关这一个构建参数、之后什么也没部署过的话，`ads-web:previous` 就是关着开关的那个 web 镜像，`docker image tag ads-web:previous ads-web:latest` 再 `c up -d --wait web`（`c` 是 runbook 里的别名）就关回去了，不用打包。这样回去以后 `build.env` 里还是打开的，下一次 `deploy.sh` 会把它又打开，所以要同时把 `build.env` 里那一行删掉。这条路按代码推断，没有演练。
-2. 开关只在网页上起作用，后端不受它控制。关掉以后：
+   - 不想重新打包时，有一条快路：只改了开关这一个构建参数、之后什么也没部署过的话，`ads-web:previous` 就是关着开关的那个 web 镜像，`docker image tag ads-web:previous ads-web:latest` 再 `c up -d --wait web`（`c` 是 runbook 里的别名）就关回去了，不用打包。这样回去以后 `build.env` 里还是打开的，下一次 `deploy.sh` 会把它又打开，所以要同时把 `build.env` 里那一行删掉。删掉那一行以后再运行 `c up -d --wait --no-deps api`，让 API 也按关着的开关重建（不打包）：不这样做，API 还按质检挡下载，“留下”流程里没有质检记录的图下载不了（#340）。这条路按代码推断，没有演练。
+2. 开关管网页，也管 API 下载时看不看质检；别的后端行为不受它控制。关掉以后（网页和 API 一起）：
+   - **下载**回到不看质检：能导出的图都能下载，和打开之前一样。
    - 广告想法页回到“留下”，拿去测试、测试进行中、测试记录回到第 2 步的写法。
    - **质检记录**留在 `marketing_ad_qc_marks` 里，没有页面读它，也不会被改写；重新打开开关就都回来。
    - **上限记录**留在 `marketing_test_cap_changes` 里，同样不会被改写。

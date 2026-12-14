@@ -658,6 +658,33 @@ describe('the check with quality checks on (test ladder)', () => {
     );
   });
 
+  it('says only passed pictures can be downloaded when the server refuses one that is no longer passed (#340)', async () => {
+    const detail = await openPassedSheet();
+    mockGateway.verifyMarketingIdeas.mockResolvedValue(
+      ok({
+        ...detail,
+        revision: detail.revision + 1,
+        ads: detail.ads.map((item) =>
+          item.asset_version_id in marks
+            ? { ...item, status: 'exportable' as const, reasons: [] }
+            : item
+        ),
+      })
+    );
+    mockGateway.downloadMarketingIdeas.mockResolvedValue(
+      refused('ads_not_passed', 409, { asset_version_ids: ['av_4'] })
+    );
+    for (const box of screen.getAllByRole('checkbox')) fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'This is fine' }));
+    fireEvent.click(confirmButton());
+    const alert = await screen.findByText(
+      "Some of these images aren't passed any more. Only images that passed QC can be downloaded: check them on the ad ideas page, then download again."
+    );
+    expect(alert).toHaveAttribute('role', 'alert');
+    // Never the round's wording of the same code.
+    expect(screen.queryByText(/this round/i)).toBeNull();
+  });
+
   /** av_1 (passed, ready once checked) and av_8 (passed, but it needs redoing). */
   function withStoppedAd() {
     const detail = sheetDetail();

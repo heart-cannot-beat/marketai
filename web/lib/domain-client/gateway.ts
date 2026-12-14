@@ -1248,7 +1248,7 @@ export interface DomainGateway {
   }): Promise<
     DomainResultFor<'verify_marketing_ideas'> | ReconciliationRequired
   >;
-  /** Download exactly the ads named; every one must be exportable (#198). */
+  /** Download exactly the ads named; every one must be exportable (#198) and, with the test ladder on, passed (#340). */
   downloadMarketingIdeas(params: {
     workspaceSlug: string;
     actionInstanceId: string;

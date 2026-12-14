@@ -2765,7 +2765,9 @@ export interface paths {
      * @description Download exactly the ads named, each through its own short-lived signed link (#198).
      *
      *     Every one must be ``exportable``; otherwise nothing is handed out and 409 ``ads_not_exportable`` lists
-     *     each refused ad's status and reasons in ``params.ads``. The same key returns the same download.
+     *     each refused ad's status and reasons in ``params.ads``. With the test ladder on (``MARKETAI_TEST_LADDER``,
+     *     #340) every one must also have passed QC; otherwise 409 ``ads_not_passed`` names the others in
+     *     ``params.asset_version_ids``, checked before exportability. The same key returns the same download.
      */
     post: operations['download_marketing_ideas'];
     delete?: never;

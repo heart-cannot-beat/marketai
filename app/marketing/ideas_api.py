@@ -450,14 +450,16 @@ async def download_ideas(project_id: str, body: DownloadIdeas, request: Request,
     """Download exactly the ads named, each through its own short-lived signed link (#198).
 
     Every one must be ``exportable``; otherwise nothing is handed out and 409 ``ads_not_exportable`` lists
-    each refused ad's status and reasons in ``params.ads``. The same key returns the same download."""
+    each refused ad's status and reasons in ``params.ads``. With the test ladder on (``MARKETAI_TEST_LADDER``,
+    #340) every one must also have passed QC; otherwise 409 ``ads_not_passed`` names the others in
+    ``params.asset_version_ids``, checked before exportability. The same key returns the same download."""
     from app.platform.blob_store import DownloadSpec
     from app.platform.blob_store_factory import build_blob_store
     from . import ideas_export
     with tenant_session(ctx) as session:
         row = ideas.get_ideas_project(session, ctx, project_id)
-        # Checked again on a replay: a download is never re-issued for an ad that stopped being exportable.
-        ideas_export.assert_exportable(session, ctx, row, body.asset_version_ids)
+        # Checked again on a replay: a download is never re-issued for an ad that stopped being downloadable.
+        ideas_export.assert_downloadable(session, ctx, row, body.asset_version_ids)
         record = _resource_command(session, ctx, request, key, "marketing.ideas.download", body.model_dump(mode="json"),
             lambda s: ideas_export.download_intent(s, ctx, row, body.asset_version_ids),
             lambda s, resource: ideas_export.download_record(s, ctx, row, resource))

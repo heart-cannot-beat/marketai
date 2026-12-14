@@ -5,9 +5,10 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
+from app import config
 from app.adapters.persistence.database import tenant_session
-from app.adapters.persistence.models import (AssetVersionRecord, AuditEventRecord, GenerationRunRecord, new_id,
-                                            utcnow)
+from app.adapters.persistence.models import (AssetVersionRecord, AuditEventRecord, DownloadIntentRecord,
+                                            GenerationRunRecord, new_id, utcnow)
 from app.generation.models import GenerationRecipeSnapshotRecord, RunItemRecord
 from app.marketing import ideas, ideas_qc, service
 from app.marketing.models import MarketingAdQcMarkRecord
@@ -310,3 +311,87 @@ class IdeasQcRealStatusTests(export_tests.IdeasExportFixtures):
         self.assertEqual((refused.status_code, refused.json()["code"]), (409, "ad_needs_redo"))
         rejected = mark("rejected", ["unusable"])
         self.assertEqual(rejected.status_code, 200, rejected.text)
+
+
+class LadderDownloadTests(export_tests.IdeasExportFixtures):
+    """With the test ladder on, only ads whose current QC state is passed are downloaded (#340, design §8 item 2).
+    The switch is ``MARKETAI_TEST_LADDER`` on the API, set from the same build.env value as the web's."""
+
+    def mark(self, project, combination_id, decision, reasons=()):
+        asset_id = self.ads(project)[combination_id]["asset_version_id"]
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ads/{asset_id}/qc",
+                                    json={"decision": decision, "reasons": list(reasons), "note": ""},
+                                    headers={"Idempotency-Key": uuid4().hex})
+        self.assertEqual(response.status_code, 200, response.text)
+        return asset_id
+
+    def exportable(self):
+        project = self.checked_ads()
+        self.verify_everything(project)
+        return self.read_ideas(project)
+
+    @mock.patch.object(config, "TEST_LADDER_ENABLED", True)
+    def test_only_passed_ads_are_downloaded_and_the_refusal_names_the_others(self):
+        project = self.exportable()
+        self.mark(project, "c1_1", "passed")
+        rejected = self.mark(project, "c1_2", "rejected", ["unusable"])
+        unchecked = self.ads(project)["c2_1"]["asset_version_id"]
+        refused = self.download(project, ["c1_1", "c1_2", "c2_1"], expect=409)
+        self.assertEqual(refused["code"], "ads_not_passed")
+        self.assertEqual(refused["params"]["asset_version_ids"], [rejected, unchecked])
+        self.assertEqual(self.records(project, "download"), [])
+        self.assertEqual(self.count(DownloadIntentRecord), 0)
+        downloaded = self.download(project, ["c1_1"])
+        self.assertEqual(len(downloaded["downloads"]), 1)
+        self.assertEqual(len(self.records(project, "download")), 1)
+
+    @mock.patch.object(config, "TEST_LADDER_ENABLED", True)
+    def test_a_pass_taken_back_refuses_the_same_download_key_even_then(self):
+        project = self.exportable()
+        self.mark(project, "c1_1", "passed")
+        key = new_id("key")
+        first = self.download(project, ["c1_1"], key=key)
+        self.assertEqual(self.download(project, ["c1_1"], key=key)["id"], first["id"])
+        self.mark(project, "c1_1", "rejected", ["product_wrong"])
+        refused = self.download(project, ["c1_1"], expect=409, key=key)
+        self.assertEqual(refused["code"], "ads_not_passed")
+
+    @mock.patch.object(config, "TEST_LADDER_ENABLED", True)
+    def test_a_passed_ad_must_still_be_exportable(self):
+        project = self.checked_ads()
+        self.mark(project, "c1_1", "passed")
+        refused = self.download(project, ["c1_1"], expect=409)
+        self.assertEqual(refused["code"], "ads_not_exportable")
+
+    @mock.patch.object(config, "TEST_LADDER_ENABLED", True)
+    def test_an_ad_of_other_ideas_is_still_not_found(self):
+        project = self.exportable()
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/download-intent", headers=self.headers(),
+                                    json={"asset_version_ids": ["av_other"]})
+        self.assertEqual((response.status_code, response.json()["code"]), (404, "ad_not_found"))
+
+    @mock.patch.object(config, "TEST_LADDER_ENABLED", True)
+    def test_another_workspace_cannot_download_a_passed_ad(self):
+        # A mark of another workspace on this project cannot even be written (the (workspace, project) key).
+        project = self.exportable()
+        asset_id = self.mark(project, "c1_1", "passed")
+        self.context = self._make_context()
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/download-intent", headers=self.headers(),
+                                    json={"asset_version_ids": [asset_id]})
+        self.assertEqual((response.status_code, response.json()["code"]), (404, "marketing_project_not_found"))
+        self.assertEqual(self.count(DownloadIntentRecord), 0)
+
+    @mock.patch.object(config, "TEST_LADDER_ENABLED", False)
+    def test_with_the_ladder_off_downloads_do_not_look_at_qc(self):
+        project = self.exportable()
+        self.mark(project, "c1_1", "rejected", ["unusable"])
+        downloaded = self.download(project, ["c1_1", "c1_2"])
+        self.assertEqual(len(downloaded["downloads"]), 2)
+
+    def test_the_switch_reads_the_api_environment(self):
+        # build.env writes the web's value quoted ('true'); the API is given the same value.
+        for value, expected in (("true", True), ("'true'", True), ("1", True), ("", False), ("false", False)):
+            with mock.patch.dict("os.environ", {"MARKETAI_TEST_LADDER": value}):
+                self.assertEqual(config.ladder_switch_on(), expected, value)
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertFalse(config.ladder_switch_on())

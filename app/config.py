@@ -132,6 +132,17 @@ META_PURCHASE_ACTION_TYPE = os.getenv("META_PURCHASE_ACTION_TYPE", "omni_purchas
 META_RAW_DIR = DATA_DIR / "meta" / "raw"
 META_FRESHNESS_SLO_HOURS = int(os.getenv("META_FRESHNESS_SLO_HOURS", "36"))
 
+
+def ladder_switch_on() -> bool:
+    """The test ladder's switch on the API (ADR 0020, #340): given from the same build.env value as the web's
+    ``NEXT_PUBLIC_MARKETAI_TEST_LADDER``, which build.env writes quoted. On, an ads-first download hands out only
+    ads whose QC state is passed; off, downloads ignore QC as they did before the ladder."""
+    value = os.getenv("MARKETAI_TEST_LADDER", "").strip().strip("'\"").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
+TEST_LADDER_ENABLED = ladder_switch_on()
+
 # ---- Meta Launch canary（默认硬禁用）----
 META_WRITE_ENABLED = os.getenv("META_WRITE_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
 META_WRITE_ACCESS_TOKEN = os.getenv("META_WRITE_ACCESS_TOKEN", "").strip()
