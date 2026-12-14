@@ -54,6 +54,7 @@ class MockProvider(ImageProvider):
                 aspect_ratio=request.aspect_ratio,
                 image_size=request.image_size,
                 model=request.model,
+                picture=request.idempotency_key,
             )
             if request.edit_operation == "remove_background":
                 # An explicitly simulated transparent fixture, never a cutout.
@@ -76,7 +77,13 @@ class MockProvider(ImageProvider):
         )
 
     async def generate(self, prompt: str, ref_images: list[Path],
-                       aspect_ratio: str, image_size: str, model: str) -> bytes:
+                       aspect_ratio: str, image_size: str, model: str, *, picture: str = "") -> bytes:
+        """A placeholder bound to ``prompt`` and, when given, to ``picture`` (#341).
+
+        ``execute`` passes the call's idempotency key, the generation item: one picture, stable across its retries.
+        A real model draws a new picture on every call, and the ladder makes a way of telling's two pictures (and a
+        version's picture of each original, whose reference this mock ignores) as calls with one prompt; drawn from the
+        prompt alone they were byte for byte alike, and checking them together compared only one of them."""
         await asyncio.sleep(random.uniform(0.4, 1.2))  # 模拟延迟
         w, h = _AR.get(aspect_ratio, (1024, 1024))
         seed = int(hashlib.md5(prompt.encode()).hexdigest(), 16)
@@ -115,6 +122,8 @@ class MockProvider(ImageProvider):
         # so a corrected Mock execution cannot collide on its six-colour palette.
         identity = hashlib.sha256(prompt.encode()).hexdigest()[:24]
         draw.text((24, 24), "MOCK " + identity, fill=(255, 255, 255))
+        if picture:
+            draw.text((24, 48), "PICTURE " + hashlib.sha256(picture.encode()).hexdigest()[:12], fill=(255, 255, 255))
 
         buf = io.BytesIO()
         img.save(buf, format="PNG")

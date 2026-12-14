@@ -485,6 +485,33 @@ class IdeasGenerationTenantTests(IdeasGenerationFixtures):
             self.assertEqual(caught.exception.code, "ideas_unavailable")
 
 
+class DemoPictureTests(IdeasGenerationFixtures):
+    """#341: the ladder makes a way of telling's two pictures (and each version's picture of each original) as runs of
+    one draft that ask for one picture each, so the demo's image model (``MockProvider``) gets the same prompt twice;
+    it ignores the original it edits. Each picture is still its own, as a real model's are, so checking pictures
+    together compares every one with a partner and the package finds each picture's comparison in it."""
+
+    def test_two_runs_of_one_demo_draft_make_two_different_pictures(self):
+        from app import config
+        from app.adapters.blob_store_local import LocalFileBlobStore
+        from app.adapters.persistence.models import AssetVersionRecord, new_id
+        project = self.with_ideas()
+        draft_id = self.prepared(project)["drafts"][0]["draft_id"]
+        items = self.submitted(draft_id) + self.submitted(draft_id)  # as the ladder's page does, one picture a run
+        self.assertEqual(len(items), 2)
+        self.blobs = LocalFileBlobStore(root=config.DATA_DIR / new_id("blobs"), public_base_url="http://localhost:9000",
+                                        signing_secret=b"test-only")
+        for item_id, job_id in items:  # no adapter: the demo's own image model draws them
+            asyncio.run(execute_run_item(self.context, job_id, item_id, self.blobs))
+        self.assertEqual([state for state, _ in self.item_states(items)], ["succeeded"] * 2)
+        ads = self.read_ideas(project)["ads"]
+        self.assertEqual(len(ads), 2)
+        self.assertEqual(len({ad["combination_id"] for ad in ads}), 1)
+        with tenant_session(self.context) as session:
+            hashes = {session.get(AssetVersionRecord, ad["asset_version_id"]).content_sha256 for ad in ads}
+        self.assertEqual(len(hashes), 2)
+
+
 class DraftProductTests(IdeasGenerationFixtures):
     """Open question of #191: a product that is only an unpublished Library draft."""
 

@@ -192,3 +192,17 @@ def test_mock_corrections_with_same_visible_prefix_and_palette_have_distinct_con
     original, corrected, replay = asyncio.run(generate())
     assert original != corrected
     assert corrected == replay
+
+
+def test_mock_pictures_of_one_prompt_differ_by_picture_and_repeat_on_a_retry():
+    """#341: demo pictures of one prompt (the two pictures of an ad, or versions of two originals, which the mock
+    draws without their reference) differ like a real model's, so checking them together pairs every picture; the
+    same generation item retried draws the same picture."""
+    async def draw(key):
+        result = await MockProvider().execute(_make_request(prompt='Acme Charge on a desk', idempotency_key=key))
+        return result.output_bytes
+    async def draw_all():
+        return await asyncio.gather(draw('ri_first'), draw('ri_second'), draw('ri_first'))
+    first, second, retried = asyncio.run(draw_all())
+    assert first != second
+    assert first == retried
