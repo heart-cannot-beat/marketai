@@ -6,6 +6,7 @@ import {
   quoteState,
   readFromImagesOnly,
   readingKeyProblem,
+  readingServiceFailed,
   stopView,
   type FirstBatch,
   type FirstBatchQuote,
@@ -420,6 +421,46 @@ describe('readFromImagesOnly', () => {
       readFromImagesOnly({ url: null, text_chars: 0, upload_count: 0 })
     ).toBe(false);
     expect(readFromImagesOnly(undefined)).toBe(false);
+  });
+});
+
+describe('readingServiceFailed (#348)', () => {
+  const stopped = (
+    reason: 'reading_failed' | 'page_unreadable',
+    code: string | null
+  ) =>
+    batch({
+      state: 'failed',
+      attention: { reason, step: 'reading', code, resumable: false },
+    });
+
+  it.each([
+    'openai_404',
+    'openai_500',
+    'openai_503',
+    'unknown_model',
+    'provider_timeout',
+    'provider_unreachable',
+    'rate_limited',
+    'reservation_insufficient',
+  ])('is true when the AI service failed the reading (%s)', (code) => {
+    expect(readingServiceFailed(stopped('reading_failed', code))).toBe(true);
+  });
+
+  it('is false for what was read, the key, a page that could not be read, or no code', () => {
+    for (const code of [
+      'extraction_invalid',
+      'schema_validation_failed',
+      'openai_400',
+      'credential_rejected',
+      'quota_exhausted',
+    ])
+      expect(readingServiceFailed(stopped('reading_failed', code))).toBe(false);
+    expect(readingServiceFailed(stopped('reading_failed', null))).toBe(false);
+    expect(readingServiceFailed(stopped('page_unreadable', 'openai_404'))).toBe(
+      false
+    );
+    expect(readingServiceFailed(batch())).toBe(false);
   });
 });
 

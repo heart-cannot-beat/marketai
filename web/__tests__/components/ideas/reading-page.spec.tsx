@@ -885,6 +885,36 @@ describe('ReadingPage (#195)', () => {
         within(stop).queryByRole('link', { name: 'Change the key' })
       ).toBeNull();
     });
+
+    it.each(['openai_404', 'unknown_model', 'provider_timeout'])(
+      'a reading the AI service failed (%s) does not blame the link or ask for a description (#348)',
+      async (code) => {
+        await renderPage(stopped(code));
+        const stop = screen.getByTestId('reading-stop');
+        expect(
+          within(stop).getByRole('heading', {
+            name: "The AI service couldn't finish reading it",
+          })
+        ).toBeInTheDocument();
+        expect(
+          within(stop).getByText(
+            "The problem was on the AI service's side, not with your link or what you pasted. Start again in a while."
+          )
+        ).toBeInTheDocument();
+        expect(stop).not.toHaveTextContent(
+          "We couldn't make a product from what we read"
+        );
+        expect(stop).not.toHaveTextContent('Paste the product');
+        expect(
+          within(stop).queryByRole('link', { name: 'Change the key' })
+        ).toBeNull();
+        // The same link can be started again from here.
+        expect(
+          within(stop).getByLabelText('Product link, description or images')
+        ).toBeInTheDocument();
+        expect(document.body.textContent).not.toContain(code);
+      }
+    );
   });
 
   it.each([

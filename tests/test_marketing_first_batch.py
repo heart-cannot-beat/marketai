@@ -372,7 +372,7 @@ class FirstBatchFixtures(IdeasPlanningFixtures):
         def openai(request):
             self.openai_answers.append(request)
             return httpx.Response(200, json={
-                "id": "chatcmpl-first-batch", "model": "gpt-5-mini-2025-08-07",
+                "id": "chatcmpl-first-batch", "model": "gpt-5.4-mini-2026-03-17",
                 "choices": [{"index": 0, "message": {"role": "assistant", "content": json.dumps(answer)},
                              "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 900, "completion_tokens": 300}})

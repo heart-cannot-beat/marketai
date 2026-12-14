@@ -147,7 +147,7 @@ export const ASSET_DETAIL = {
       reasons: ['外壳是亮银色，参考图是哑光黑。'],
       consecutive_failures: 1,
       projected_review: 'needs_changes',
-      model: 'gpt-5-mini',
+      model: 'gpt-5.4-mini',
       controlled_mock: false,
       checks: [
         {

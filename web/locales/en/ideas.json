@@ -160,6 +160,8 @@
   "stop-page_unreadable-body": "The page couldn't be opened, or it isn't a product page. Paste the product's description or a screenshot of the page, and start again.",
   "stop-reading_failed-title": "We couldn't make a product from what we read",
   "stop-reading_failed-body": "Paste the product's description or screenshots of it, and start again.",
+  "stop-reading-service-title": "The AI service couldn't finish reading it",
+  "stop-reading-service-body": "The problem was on the AI service's side, not with your link or what you pasted. Start again in a while.",
   "stop-reading-key-refused-title": "OpenAI refused the workspace's key",
   "stop-reading-key-refused-body": "The key may have expired or been revoked. The Owner can save a new OpenAI key in Settings; then start again.",
   "stop-reading-key-quota-title": "The OpenAI key has no credit left",

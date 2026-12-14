@@ -183,6 +183,35 @@ export function readingKeyProblem(batch: FirstBatch): ReadingKeyProblem | null {
   return READING_KEY_PROBLEMS[attention.code ?? ''] ?? null;
 }
 
+/**
+ * Reading failures that came from the AI service, not from what was pasted
+ * (#348): OpenAI refused the call (a 404 when the model asked for was shut
+ * down, a 5xx), never answered, or our side refused it before sending.
+ * Pasting the product's description again changes nothing, so the page
+ * must not ask for it.
+ */
+const READING_SERVICE_FAILURES: ReadonlySet<string> = new Set([
+  'openai_404',
+  'unknown_model',
+  'provider_unreachable',
+  'provider_timeout',
+  'provider_connection_lost',
+  'provider_error',
+  'rate_limited',
+  'reservation_missing',
+  'reservation_insufficient',
+  'reservation_invalid',
+  'dispatch_refused',
+  'mode_unavailable',
+]);
+
+export function readingServiceFailed(batch: FirstBatch): boolean {
+  const attention = batch.attention;
+  if (attention?.reason !== 'reading_failed') return false;
+  const code = attention.code ?? '';
+  return READING_SERVICE_FAILURES.has(code) || /^openai_5\d\d$/.test(code);
+}
+
 export type QuoteState =
   | { kind: 'loading' }
   | { kind: 'ready'; maximum: string; quoteHash: string }

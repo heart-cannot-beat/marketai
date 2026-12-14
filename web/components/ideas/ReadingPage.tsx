@@ -22,6 +22,7 @@ import {
   progressSteps,
   readFromImagesOnly,
   readingKeyProblem,
+  readingServiceFailed,
   stopView,
   type FirstBatch,
   type ProgressStepState,
@@ -530,34 +531,41 @@ function StopPanel({
   // A reading the key stopped: the page was fine, so say it is the key (#291).
   const keyProblem =
     view.kind === 'start_again' ? readingKeyProblem(batch) : null;
+  // A reading the AI service failed: what was pasted was not the problem (#348).
+  const serviceFailed =
+    view.kind === 'start_again' && readingServiceFailed(batch);
   const title = keyProblem
     ? t(`stop-reading-key-${keyProblem}-title`)
-    : view.kind === 'start_again'
-      ? t(
-          `stop-${view.reason === 'page_unreadable' ? 'page_unreadable' : 'reading_failed'}-title`
-        )
-      : imagesFailed
-        ? t('stop-images-failed-title', { count: view.failedAds })
-        : view.reason === 'step_failed' || view.reason === 'fault'
-          ? t(`stop-${view.reason}-title`, {
-              step: t(`reading-step-${view.step}`),
-            })
-          : t(`stop-${view.reason}-title`);
+    : serviceFailed
+      ? t('stop-reading-service-title')
+      : view.kind === 'start_again'
+        ? t(
+            `stop-${view.reason === 'page_unreadable' ? 'page_unreadable' : 'reading_failed'}-title`
+          )
+        : imagesFailed
+          ? t('stop-images-failed-title', { count: view.failedAds })
+          : view.reason === 'step_failed' || view.reason === 'fault'
+            ? t(`stop-${view.reason}-title`, {
+                step: t(`reading-step-${view.step}`),
+              })
+            : t(`stop-${view.reason}-title`);
   const body = keyProblem
     ? t(`stop-reading-key-${keyProblem}-body`)
-    : view.kind === 'start_again'
-      ? t(
-          `stop-${view.reason === 'page_unreadable' ? 'page_unreadable' : 'reading_failed'}-body`
-        )
-      : imagesFailed
-        ? t('stop-images-failed-body')
-        : view.reason === 'over_budget'
-          ? t('stop-over_budget-body', {
-              cost: costLabel(i18n.language, batch.confirmed_max_cost),
-            })
-          : view.reason === 'uncertain' && view.runIds.length > 0
-            ? t('stop-uncertain-images-body')
-            : t(`stop-${view.reason}-body`);
+    : serviceFailed
+      ? t('stop-reading-service-body')
+      : view.kind === 'start_again'
+        ? t(
+            `stop-${view.reason === 'page_unreadable' ? 'page_unreadable' : 'reading_failed'}-body`
+          )
+        : imagesFailed
+          ? t('stop-images-failed-body')
+          : view.reason === 'over_budget'
+            ? t('stop-over_budget-body', {
+                cost: costLabel(i18n.language, batch.confirmed_max_cost),
+              })
+            : view.reason === 'uncertain' && view.runIds.length > 0
+              ? t('stop-uncertain-images-body')
+              : t(`stop-${view.reason}-body`);
   const why =
     view.reason === 'step_failed'
       ? stepFailedWhy(view.step, batch.attention?.code)
@@ -605,8 +613,10 @@ function StopPanel({
       {view.kind === 'start_again' && (
         <StartForm
           label={
-            // After a key stop the link itself was fine: paste it again.
-            keyProblem ? t('start-paste-label') : t('stop-start-again-label')
+            // After a key stop or an AI service failure the link itself was fine: paste it again.
+            keyProblem || serviceFailed
+              ? t('start-paste-label')
+              : t('stop-start-again-label')
           }
           target={{ market: batch.market, adLanguage: batch.ad_language }}
           compact
