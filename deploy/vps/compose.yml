@@ -77,6 +77,11 @@ services:
     env_file:
       - ${ADS_CONFIG_DIR:-/srv/ads}/api.env
       - ${ADS_CONFIG_DIR:-/srv/ads}/r2.env
+    environment:
+      # The test ladder's switch on the API (#340), from the same build.env
+      # value as the web's: one switch, so the two can't disagree. On, a
+      # download hands out only ads that passed QC.
+      MARKETAI_TEST_LADDER: ${NEXT_PUBLIC_MARKETAI_TEST_LADDER:-}
     depends_on:
       postgres:
         condition: service_healthy

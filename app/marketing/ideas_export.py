@@ -33,6 +33,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
+from app import config
 from app.adapters.persistence.models import (AssetVersionRecord, GenerationRunRecord, LibraryDraftRecord, LibraryEntryRecord,
                                             ProductRecord, new_id, utcnow)
 from app.generation.models import GenerationRecipeSnapshotRecord, RunItemRecord
@@ -944,15 +945,26 @@ def assert_exportable(session, ctx, row, asset_version_ids):
     return ads, calls, result
 
 
+def assert_downloadable(session, ctx, row, asset_version_ids):
+    """What a download asks of each ad (#198, #340): that it is an ad of these ideas (``ad_not_found``); with the
+    test ladder on, that its QC state is passed (``ads_not_passed``, design §8 item 2); and that it is exportable
+    now (``ads_not_exportable``). Returns what ``assert_exportable`` returns."""
+    _ads(session, ctx, row, asset_version_ids)
+    if config.TEST_LADDER_ENABLED:
+        from . import ideas_qc
+        ideas_qc.assert_passed(session, ctx, row, asset_version_ids)
+    return assert_exportable(session, ctx, row, asset_version_ids)
+
+
 def download_intent(session, ctx, row, asset_version_ids):
     """Hand out exactly these ads (design doc §5.3): one download intent each, recorded as one download.
 
-    Refused as a whole unless every ad is exportable (``ads_not_exportable``). The record keeps what each
+    Refused as a whole unless every ad may be downloaded (``assert_downloadable``). The record keeps what each
     ad stood on: the facts it cites, the check it passed and the image's own hash."""
     from app.generation.asset_queries import AssetBlobError, resolve_asset_blob_ref
     from app.platform.download_intents import create_download_intent_record
     service.ensure_active(session, ctx)
-    ads, calls, result = assert_exportable(session, ctx, row, asset_version_ids)
+    ads, calls, result = assert_downloadable(session, ctx, row, asset_version_ids)
     downloaded = []
     for asset_id in asset_version_ids:
         try:

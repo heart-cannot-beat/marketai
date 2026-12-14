@@ -67,6 +67,17 @@ def passed_ads(session, ctx, row) -> list[tuple]:
             if marks.get(version.id) is not None and marks[version.id].decision == "passed"]
 
 
+def assert_passed(session, ctx, row, asset_version_ids) -> None:
+    """Every one of these ads' current state is passed (#340), or ``ads_not_passed`` naming the others in the
+    order they were asked for: rejected and unchecked alike."""
+    marks = current(session, ctx, row)
+    refused = [asset_id for asset_id in asset_version_ids
+               if marks.get(asset_id) is None or marks[asset_id].decision != "passed"]
+    if refused:
+        raise service.MarketingError("ads_not_passed", "只有通过质检的广告能下载：这些还没通过。", 409,
+                                     params={"asset_version_ids": refused})
+
+
 def qc_dict(session, ctx, row) -> dict:
     marks = current(session, ctx, row)
     ads, passed_claims = [], set()
