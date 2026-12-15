@@ -133,8 +133,8 @@ def _answer_v1(items=(), *, present="yes", text="none", overall="pass") -> dict:
 #: 1..4 images) on the default chat model. A v1 recipe must keep replaying at
 #: exactly these. The input ceilings are the ones frozen on gpt-5-mini; the
 #: prices are the default model's: gpt-5.4-mini's after gpt-5-mini was shut
-#: down (#348), gpt-6-luna's since (#349).
-V1_MAX_COST = {1: Decimal("0.004442"), 2: Decimal("0.005242"), 3: Decimal("0.006042"), 4: Decimal("0.006842")}
+#: down (#348), gpt-6-luna's since (#349), its input at the cache-write rate (#353).
+V1_MAX_COST = {1: Decimal("0.005053"), 2: Decimal("0.006053"), 3: Decimal("0.007053"), 4: Decimal("0.008053")}
 V1_INPUT_CEILING = {1: 12209, 2: 16209, 3: 20209, 4: 24209}
 
 
@@ -373,8 +373,8 @@ class TestV1Replay(unittest.TestCase):
         self.assertEqual(policy, {
             "version": "vlm-qc/v1", "method": "vlm", "execution_mode": "byok", "provider": "openai",
             "model": "gpt-6-luna", "reference_images": 2, "image_count": 3, "input_token_ceiling": 20209,
-            "max_output_tokens": 2000, "max_cost_per_image": "0.006042", "simulated_cost_per_image": None,
-            "currency": "USD", "price_rule_version": "openai-chat-2026-12b",
+            "max_output_tokens": 2000, "max_cost_per_image": "0.007053", "simulated_cost_per_image": None,
+            "currency": "USD", "price_rule_version": "openai-chat-2026-12c",
         })
         self.assertNotIn("单一连贯画面", capability_decision(policy)["detail"])
 
@@ -625,6 +625,7 @@ class VlmQualityCheckChainTests(LibraryFixtures):
                 usage_cost(model_spec("openai", "gpt-6-luna"), {
                     "input_tokens": USAGE["prompt_tokens"], "output_tokens": USAGE["completion_tokens"],
                     "cached_input_tokens": USAGE["prompt_tokens_details"]["cached_tokens"],
+                    "cache_write_input_tokens": USAGE["prompt_tokens_details"]["cache_write_tokens"],
                 }),
             )
             attempt = s.execute(

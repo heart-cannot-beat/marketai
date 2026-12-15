@@ -120,7 +120,8 @@ class OpenAIChatAdapter:
         payload = _payload(request, spec.reasoning_effort)
         headers = {"Authorization": "Bearer " + bytes(credential).decode("utf-8").strip()}
 
-        usage = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
+        usage = {"input_tokens": 0, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 0,
+                 "reasoning_tokens": 0}
         answer_digests: list[str] = []
         answer_excerpts: list[str] = []
         started = time.monotonic()
@@ -332,6 +333,8 @@ def _add_usage(total: dict[str, int], body: dict[str, Any]) -> None:
     total["output_tokens"] += int(usage.get("completion_tokens") or 0)
     if isinstance(prompt_details, dict):
         total["cached_input_tokens"] += int(prompt_details.get("cached_tokens") or 0)
+        # Billed at the model's cache-write rate (#353).
+        total["cache_write_input_tokens"] += int(prompt_details.get("cache_write_tokens") or 0)
     if isinstance(completion_details, dict):
         total["reasoning_tokens"] += int(completion_details.get("reasoning_tokens") or 0)
 
