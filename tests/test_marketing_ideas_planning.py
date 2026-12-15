@@ -1,6 +1,8 @@
 """Ads-first drafting (ADR 0018, #190): product understanding, then buying claims, with every fact unchecked."""
 import asyncio
 import json
+import re
+import unittest
 from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -436,3 +438,62 @@ class PlanFirstUnchangedTests(IdeasPlanningFixtures):
                     "validation_errors": [{"type": "x", "loc": [], "msg": "x"}], "rejected_plan": {"groups": []}}
         messages = completion_messages("system", json.dumps({"rejected_plan_feedback": feedback}))
         self.assertIn("测试组是不同的待比较方案", messages[-1]["content"])
+
+
+class IdeasPromptLanguageTests(unittest.TestCase):
+    """#354: what the user reads of an ad, its own checklist included, is asked for in the strategy language;
+    only the image brief stays English and the copy stays in the ad language."""
+
+    IDEAS = {"ad_language": "en-US", "combinations": [
+        {"id": "c1_1", "angle_id": "a1", "expression_id": "e1_1", "headline": "Charge while you sleep",
+         "body_copy": "Acme Charge Home schedules itself.", "visual_brief": "A garage at night with the charger on the wall.",
+         "elements": {"scene": "garage at night"}}]}
+
+    def prompt(self, strategy_language, addition=None):
+        inputs = {"strategy_language": strategy_language, "ad_language": "en-US", "market": "United States"}
+        if addition:
+            inputs.update(addition=addition, ideas=self.IDEAS)
+        return system_prompt("ideas", inputs)
+
+    def assert_checks_in(self, prompt, strategy_language, owner="combination"):
+        chinese = {"combination": "每个组合自己的checks", "version": "每个版本自己的checks"}[owner]
+        english = {"combination": "each combination's own checks", "version": "each version's own checks"}[owner]
+        if strategy_language == "zh-CN":
+            self.assertRegex(prompt, re.escape(chinese) + "[^。]*都用简体中文书写")
+            self.assertNotIn(english, prompt)
+        else:
+            self.assertRegex(prompt, re.escape(english) + r"[^.]*\) in English")
+            self.assertNotIn("简体中文", prompt)
+        # The image model still reads English, and the copy keeps the ad language.
+        self.assertIn("every image_brief field MUST be English", prompt)
+        self.assertIn("headline and body_copy MUST use en-US", prompt)
+
+    def test_the_first_ideas_ask_for_checks_and_strategy_text_in_the_strategy_language(self):
+        for language in ("zh-CN", "en-US"):
+            with self.subTest(language=language):
+                prompt = self.prompt(language)
+                self.assert_checks_in(prompt, language)
+                rule = {"zh-CN": "角度的proposition和rationale", "en-US": "each angle's proposition and rationale"}[language]
+                self.assertIn(rule, prompt)
+                self.assertIn("evidence_basis.gap", prompt)
+
+    def test_an_added_claim_or_way_of_telling_asks_for_its_checks_in_the_strategy_language(self):
+        for language in ("zh-CN", "en-US"):
+            for addition in ({"kind": "claim"}, {"kind": "expression", "angle_id": "a1"},
+                             {"kind": "expression", "angle_id": "a1", "count": 2, "executions": 2}):
+                with self.subTest(language=language, addition=addition):
+                    self.assert_checks_in(self.prompt(language, addition), language)
+
+    def test_scene_versions_ask_for_their_checks_in_the_strategy_language(self):
+        addition = {"kind": "element_versions", "angle_id": "a1", "expression_id": "e1_1", "combination_id": "c1_1",
+                    "element": "scene", "count": 2}
+        for language in ("zh-CN", "en-US"):
+            with self.subTest(language=language):
+                self.assert_checks_in(self.prompt(language, addition), language, owner="version")
+
+    def test_headline_versions_write_no_checks(self):
+        addition = {"kind": "element_versions", "angle_id": "a1", "expression_id": "e1_1", "combination_id": "c1_1",
+                    "element": "headline", "count": 2}
+        prompt = self.prompt("zh-CN", addition)
+        self.assertNotIn("自己的checks", prompt)
+        self.assertNotIn("own checks", prompt)
