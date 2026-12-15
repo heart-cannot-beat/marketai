@@ -132,8 +132,9 @@ def _answer_v1(items=(), *, present="yes", text="none", overall="pass") -> dict:
 #: Issue #194: v1 prices (the prompt and schema before the composition checks,
 #: 1..4 images) on the default chat model. A v1 recipe must keep replaying at
 #: exactly these. The input ceilings are the ones frozen on gpt-5-mini; the
-#: prices are gpt-5.4-mini's since gpt-5-mini was shut down (#348).
-V1_MAX_COST = {1: Decimal("0.036314"), 2: Decimal("0.042314"), 3: Decimal("0.048314"), 4: Decimal("0.054314")}
+#: prices are the default model's: gpt-5.4-mini's after gpt-5-mini was shut
+#: down (#348), gpt-6-luna's since (#349).
+V1_MAX_COST = {1: Decimal("0.004442"), 2: Decimal("0.005242"), 3: Decimal("0.006042"), 4: Decimal("0.006842")}
 V1_INPUT_CEILING = {1: 12209, 2: 16209, 3: 20209, 4: 24209}
 
 
@@ -346,12 +347,12 @@ class TestCompositionChecks(unittest.TestCase):
         for images in range(1, MAX_QC_REFERENCES + 2):
             with self.subTest(images=images):
                 self.assertGreater(
-                    qc_input_token_ceiling("openai", "gpt-5.4-mini", images),
-                    qc_input_token_ceiling("openai", "gpt-5.4-mini", images, version=QC_POLICY_VERSION_V1),
+                    qc_input_token_ceiling("openai", "gpt-6-luna", images),
+                    qc_input_token_ceiling("openai", "gpt-6-luna", images, version=QC_POLICY_VERSION_V1),
                 )
                 self.assertGreater(
-                    qc_max_cost("openai", "gpt-5.4-mini", images),
-                    qc_max_cost("openai", "gpt-5.4-mini", images, version=QC_POLICY_VERSION_V1),
+                    qc_max_cost("openai", "gpt-6-luna", images),
+                    qc_max_cost("openai", "gpt-6-luna", images, version=QC_POLICY_VERSION_V1),
                 )
 
 
@@ -360,20 +361,20 @@ class TestV1Replay(unittest.TestCase):
 
     def test_the_v1_policy_and_price_are_unchanged(self):
         for images, maximum in V1_MAX_COST.items():
-            self.assertEqual(qc_max_cost("openai", "gpt-5.4-mini", images, version=QC_POLICY_VERSION_V1), maximum)
+            self.assertEqual(qc_max_cost("openai", "gpt-6-luna", images, version=QC_POLICY_VERSION_V1), maximum)
             self.assertEqual(
-                qc_input_token_ceiling("openai", "gpt-5.4-mini", images, version=QC_POLICY_VERSION_V1),
+                qc_input_token_ceiling("openai", "gpt-6-luna", images, version=QC_POLICY_VERSION_V1),
                 V1_INPUT_CEILING[images],
             )
         policy = resolve_qc_policy(
             execution_mode="byok", reference_images_available=2, openai_key_bound=True, version=QC_POLICY_VERSION_V1,
         )
-        # The exact shape Previews froze before Issue #194, on today's default model (#348).
+        # The exact shape Previews froze before Issue #194, on today's default model (#348, #349).
         self.assertEqual(policy, {
             "version": "vlm-qc/v1", "method": "vlm", "execution_mode": "byok", "provider": "openai",
-            "model": "gpt-5.4-mini", "reference_images": 2, "image_count": 3, "input_token_ceiling": 20209,
-            "max_output_tokens": 2000, "max_cost_per_image": "0.048314", "simulated_cost_per_image": None,
-            "currency": "USD", "price_rule_version": "openai-chat-2026-12",
+            "model": "gpt-6-luna", "reference_images": 2, "image_count": 3, "input_token_ceiling": 20209,
+            "max_output_tokens": 2000, "max_cost_per_image": "0.006042", "simulated_cost_per_image": None,
+            "currency": "USD", "price_rule_version": "openai-chat-2026-12b",
         })
         self.assertNotIn("单一连贯画面", capability_decision(policy)["detail"])
 
@@ -427,9 +428,9 @@ class TestV1Replay(unittest.TestCase):
 class TestPolicyAndPrice(unittest.TestCase):
     def test_policy_by_mode(self):
         byok = resolve_qc_policy(execution_mode="byok", reference_images_available=5, openai_key_bound=True)
-        self.assertEqual((byok["method"], byok["execution_mode"], byok["model"]), ("vlm", "byok", "gpt-5.4-mini"))
+        self.assertEqual((byok["method"], byok["execution_mode"], byok["model"]), ("vlm", "byok", "gpt-6-luna"))
         self.assertEqual(byok["reference_images"], MAX_QC_REFERENCES)
-        self.assertEqual(Decimal(byok["max_cost_per_image"]), qc_max_cost("openai", "gpt-5.4-mini", 1 + MAX_QC_REFERENCES))
+        self.assertEqual(Decimal(byok["max_cost_per_image"]), qc_max_cost("openai", "gpt-6-luna", 1 + MAX_QC_REFERENCES))
         mock = resolve_qc_policy(execution_mode="mock", reference_images_available=1, openai_key_bound=False)
         self.assertEqual((mock["method"], mock["execution_mode"], mock["max_cost_per_image"]), ("vlm", "mock", "0"))
         self.assertGreater(Decimal(mock["simulated_cost_per_image"]), 0)
@@ -578,7 +579,7 @@ class VlmQualityCheckChainTests(LibraryFixtures):
             [(REF_FRONT, "front", 0), (REF_SIDE, "side", 1)], must_match=MUST_MATCH,
         )
         run_id, item_id = self._run(product_id)
-        maximum = qc_max_cost("openai", "gpt-5.4-mini", 3)
+        maximum = qc_max_cost("openai", "gpt-6-luna", 3)
         with tenant_session(self.ctx) as s:
             policy = s.get(
                 GenerationRecipeSnapshotRecord, s.get(GenerationRunRecord, run_id).recipe_snapshot_id,
@@ -621,7 +622,7 @@ class VlmQualityCheckChainTests(LibraryFixtures):
             ).scalar_one()
             self.assertEqual(
                 settled.provider_amount,
-                usage_cost(model_spec("openai", "gpt-5.4-mini"), {
+                usage_cost(model_spec("openai", "gpt-6-luna"), {
                     "input_tokens": USAGE["prompt_tokens"], "output_tokens": USAGE["completion_tokens"],
                     "cached_input_tokens": USAGE["prompt_tokens_details"]["cached_tokens"],
                 }),

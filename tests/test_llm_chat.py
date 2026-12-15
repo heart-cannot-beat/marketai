@@ -103,8 +103,8 @@ USAGE = {
     "prompt_tokens_details": {"cached_tokens": 200},
     "completion_tokens_details": {"reasoning_tokens": 50},
 }
-# gpt-5.4-mini: 1,000 x 0.75 + 200 x 0.075 + 300 x 4.50 per 1M tokens.
-ANSWER_COST = Decimal("0.002115")
+# gpt-6-luna (the default, #349): 1,000 x 0.10 + 200 x 0.01 + 300 x 0.50 per 1M tokens.
+ANSWER_COST = Decimal("0.000252")
 
 
 def _completion(content: str, *, usage: dict | None = None, refusal: str | None = None) -> dict:
@@ -113,7 +113,7 @@ def _completion(content: str, *, usage: dict | None = None, refusal: str | None 
         message = {"role": "assistant", "content": None, "refusal": refusal}
     return {
         "id": "chatcmpl-test",
-        "model": "gpt-5.4-mini-2026-03-17",
+        "model": "gpt-6-luna",
         "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
         "usage": usage if usage is not None else USAGE,
     }
@@ -147,7 +147,7 @@ def _resolved(**overrides) -> ResolvedLlmChatRequest:
     values = dict(
         semantic="product_intake",
         provider="openai",
-        model="gpt-5.4-mini",
+        model="gpt-6-luna",
         messages=(LlmMessage("system", "be precise"), LlmMessage("user", "describe the charger")),
         images=(),
         json_schema=SCHEMA,
@@ -224,23 +224,60 @@ class TestJsonSchema(unittest.TestCase):
 class TestLlmPricing(unittest.TestCase):
     def test_quote_is_input_plus_max_output_for_the_answer_and_its_retry(self):
         spec = model_spec("openai", None)
-        self.assertEqual(spec.model, "gpt-5.4-mini")
+        self.assertEqual(spec.model, "gpt-6-luna")
         one = request_max_cost(spec, input_tokens=4000, max_output_tokens=1000)
-        # 4,000 x 0.75 + 1,000 x 4.50 per 1M tokens.
-        self.assertEqual(one, Decimal("0.0075"))
-        self.assertEqual(call_max_cost(spec, input_tokens=4000, max_output_tokens=1000), Decimal("0.015"))
+        # 4,000 x 0.10 + 1,000 x 0.50 per 1M tokens.
+        self.assertEqual(one, Decimal("0.0009"))
+        self.assertEqual(call_max_cost(spec, input_tokens=4000, max_output_tokens=1000), Decimal("0.0018"))
         quote = quote_llm_chat(execution_mode="byok", max_output_tokens=1000, input_tokens=4000)
-        self.assertEqual(quote.amount, Decimal("0.015"))
+        self.assertEqual(quote.amount, Decimal("0.0018"))
         self.assertEqual(quote.max_requests, 2)
         self.assertEqual(quote.price_rule_version, LLM_PRICE_RULE_VERSION)
 
     def test_mock_quotes_zero_real_and_a_simulated_amount(self):
         quote = quote_llm_chat(execution_mode="mock", max_output_tokens=1000, input_tokens=4000)
         self.assertEqual(quote.amount, Decimal("0"))
-        self.assertEqual(quote.simulated_amount, Decimal("0.015"))
+        self.assertEqual(quote.simulated_amount, Decimal("0.0018"))
+
+    def test_gpt_6_luna_is_the_default_at_its_published_price_and_gpt_5_4_mini_stays_usable(self):
+        # OpenAI's gpt-6-luna model page, read 2026-12-15 (#349).
+        luna = model_spec("openai", None)
+        self.assertEqual(
+            (luna.model, luna.input_per_mtok, luna.cached_input_per_mtok, luna.output_per_mtok),
+            ("gpt-6-luna", Decimal("0.10"), Decimal("0.01"), Decimal("0.50")),
+        )
+        self.assertTrue(luna.vision)
+        self.assertEqual(luna.reasoning_effort, "none")
+        # 2,500 patches at detail: high x 1.2 tokens a patch = 3,000, with room.
+        self.assertEqual(luna.image_input_tokens_ceiling, 4_000)
+        # A recipe or request frozen on the previous default keeps its price.
+        mini = model_spec("openai", "gpt-5.4-mini")
+        self.assertEqual(
+            (mini.input_per_mtok, mini.output_per_mtok, mini.reasoning_effort),
+            (Decimal("0.75"), Decimal("4.50"), "low"),
+        )
+
+    def test_a_prompt_over_272k_tokens_is_priced_at_the_long_context_rate(self):
+        luna = model_spec("openai", "gpt-6-luna")
+        # At the threshold: 272,000 x 0.10 + 1,000 x 0.50 per 1M tokens.
+        self.assertEqual(request_max_cost(luna, input_tokens=272_000, max_output_tokens=1000), Decimal("0.0277"))
+        # One token over: the whole request at 2x input and 1.5x output.
+        self.assertEqual(
+            request_max_cost(luna, input_tokens=272_001, max_output_tokens=1000), Decimal("0.0551502"),
+        )
+        # Settlement too, cached input included: 300,000 reported, 100,000 of them cached.
+        self.assertEqual(
+            usage_cost(luna, {"input_tokens": 300_000, "cached_input_tokens": 100_000, "output_tokens": 1000}),
+            Decimal("0.04275"),
+        )
+        # A model without the rule is unchanged past the threshold.
+        mini = model_spec("openai", "gpt-5.4-mini")
+        self.assertEqual(
+            request_max_cost(mini, input_tokens=300_000, max_output_tokens=0), Decimal("0.225"),
+        )
 
     def test_usage_cost_bills_cached_input_at_its_own_rate(self):
-        spec = model_spec("openai", "gpt-5.4-mini")
+        spec = model_spec("openai", "gpt-6-luna")
         cost = usage_cost(spec, {"input_tokens": 1200, "cached_input_tokens": 200, "output_tokens": 300})
         self.assertEqual(cost, ANSWER_COST)
 
@@ -300,10 +337,11 @@ class TestOpenAIChatAdapter(unittest.IsolatedAsyncioTestCase):
         body = json.loads(sent.content)
         self.assertEqual(str(sent.url), "https://openai.test/v1/chat/completions")
         self.assertEqual(sent.headers["Authorization"], "Bearer sk-ws-key")
-        self.assertEqual(body["model"], "gpt-5.4-mini")
+        self.assertEqual(body["model"], "gpt-6-luna")
         self.assertEqual(body["max_completion_tokens"], 800)
         self.assertIs(body["store"], False)
-        self.assertEqual(body["reasoning_effort"], "low")  # gpt-5.4-mini accepts none|low|medium|high|xhigh
+        # gpt-6-luna defaults to medium, whose reasoning would come out of max_completion_tokens (#349).
+        self.assertEqual(body["reasoning_effort"], "none")
         self.assertEqual(body["response_format"]["type"], "json_schema")
         self.assertIs(body["response_format"]["json_schema"]["strict"], True)
         self.assertEqual(body["response_format"]["json_schema"]["schema"], SCHEMA)
@@ -313,9 +351,11 @@ class TestOpenAIChatAdapter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             parts[1]["image_url"]["url"], "data:image/png;base64," + base64.b64encode(PNG).decode(),
         )
+        # The registry's image ceiling is priced at detail: high (#349).
+        self.assertEqual(parts[1]["image_url"]["detail"], "high")
 
         self.assertEqual(result.output.data, ANSWER)
-        self.assertEqual(result.output.model_version, "gpt-5.4-mini-2026-03-17")
+        self.assertEqual(result.output.model_version, "gpt-6-luna")
         self.assertEqual(result.output.http_calls, 1)
         self.assertEqual(result.provider_request_id, "req_llm_1")
         self.assertEqual(
@@ -727,8 +767,8 @@ class GovernedLlmChatTests(LibraryFixtures):
         result = self._chat(self._client(script), job_id=job_id, operation_id=operation_id,
                             mode="byok", request=request)
         self.assertEqual(result.data, ANSWER)
-        self.assertEqual(result.model, "gpt-5.4-mini")
-        self.assertEqual(result.model_version, "gpt-5.4-mini-2026-03-17")
+        self.assertEqual(result.model, "gpt-6-luna")
+        self.assertEqual(result.model_version, "gpt-6-luna")
         self.assertEqual(result.provider_request_id, "req_llm_1")
         self.assertEqual(result.usage["output_tokens"], 300)
         self.assertEqual(Decimal(result.cost["provider_amount"]), ANSWER_COST)
@@ -742,12 +782,12 @@ class GovernedLlmChatTests(LibraryFixtures):
             self.assertEqual(attempt.dispatch_state, "succeeded")
             self.assertEqual(attempt.credential_version_id, version_id)
             self.assertEqual(attempt.spend_reservation_id, reservation.reservation_id)
-            self.assertEqual(attempt.model, "gpt-5.4-mini")
+            self.assertEqual(attempt.model, "gpt-6-luna")
             self.assertEqual(attempt.provider_request_id, "req_llm_1")
             self.assertTrue(attempt.provider_evidence_ref.startswith("sha256:"))
             usage_event = self._events(s, attempt.id, "usage_reported")[0]
             self.assertEqual(usage_event.payload_json["usage"]["input_tokens"], 1200)
-            self.assertEqual(usage_event.payload_json["evidence"]["model_version"], "gpt-5.4-mini-2026-03-17")
+            self.assertEqual(usage_event.payload_json["evidence"]["model_version"], "gpt-6-luna")
 
             settled = s.get(SpendReservationRecord, reservation.reservation_id)
             self.assertEqual(settled.state, "settled")
@@ -1040,9 +1080,9 @@ class GovernedLlmChatTests(LibraryFixtures):
             before = get_capabilities(s, self.ctx)["llm"]
         self.assertFalse(before["byok_ready"])
         self.assertEqual(before["modes"], ["mock"])
-        self.assertEqual(before["providers"]["openai"]["default_model"], "gpt-5.4-mini")
-        self.assertIn("gpt-5.4-mini", before["providers"]["openai"]["models"])
-        self.assertTrue(before["providers"]["openai"]["models"]["gpt-5.4-mini"]["vision"])
+        self.assertEqual(before["providers"]["openai"]["default_model"], "gpt-6-luna")
+        self.assertIn("gpt-6-luna", before["providers"]["openai"]["models"])
+        self.assertTrue(before["providers"]["openai"]["models"]["gpt-6-luna"]["vision"])
         self.assertEqual(before["price_rule_version"], LLM_PRICE_RULE_VERSION)
 
         self._bind_openai_key()

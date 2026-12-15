@@ -125,7 +125,7 @@ class TestPlannerCompletionClassification(MarketingPlanningFixtures):
 
     def test_openai_request_caps_completion_tokens_and_sets_reasoning_effort_from_the_registry(self):
         answer = {"id": "resp-1", "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]}
-        for model, effort in (("gpt-5.4-nano", "low"), ("gpt-5.4-mini", "low"),
+        for model, effort in (("gpt-6-luna", "none"), ("gpt-5.4-nano", "low"), ("gpt-5.4-mini", "low"),
                               ("gpt-4o-mini", None), ("text-test", None)):
             with self.subTest(model=model):
                 sent = []

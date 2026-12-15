@@ -44,7 +44,7 @@ API 与 Worker 使用相同配置：
 
 ```dotenv
 MARKETAI_MARKETING_QC_PROVIDER=openai
-MARKETAI_MARKETING_QC_MODEL=gpt-4.1-mini-2025-04-14
+MARKETAI_MARKETING_QC_MODEL=gpt-6-luna
 MARKETAI_MARKETING_QC_MAX_COST_USD=0.10
 ```
 
@@ -53,6 +53,8 @@ MARKETAI_MARKETING_QC_MAX_COST_USD=0.10
 支持 Gemini 与 OpenAI 的视觉协议。最大费用为每条检查的大于零、不超过 10 USD 的部署报价，必须覆盖实际图片和输出上限，不是内置供应商现价。Workspace 需要该供应商的 `binding_scope=generation` 凭据、有效生成权益和 USD Spend Guardrail；不会借用全局 Key 或其他 Workspace 凭据。
 
 上述固定版本及单条 0.10 USD 配置已用于当前线上 API/Worker，整批仍先预览并显式确认。参考图选择不自动产生模型调用，本次扩展没有追加真实付费检查。
+
+2026-12-15 起换成 `gpt-6-luna`（#349，OpenAI 在 2027-01-14 停用 `gpt-4.1-mini`）。依据它的[模型页](https://developers.openai.com/docs/models/gpt-6-luna)：支持图片、Responses 和结构化输出；标准价格为输入 0.10 USD / 百万 tokens、输出 0.50 USD / 百万 tokens；请求按模型登记表发 `reasoning.effort=none`，推理不占用 8192 的输出上限。视觉输入规则还没有列出它的分块乘数，按下面同样保守的 160,000 输入 tokens 与 8192 输出 tokens 计，上界约 0.0201 USD；就算乘数是旧的 1.62，也在这个预算内。单条 0.10 USD 的报价仍然覆盖。下面一段是换模型前的依据。
 
 费用依据于 2026-10-17 重新核对：官方 [GPT-4.1 mini 模型页](https://developers.openai.com/api/docs/models/gpt-4.1-mini)确认 `gpt-4.1-mini-2025-04-14` 支持图片、Responses 和结构化输出；[标准价格](https://developers.openai.com/api/docs/pricing)为输入 0.40 USD / 百万 tokens、输出 1.60 USD / 百万 tokens。按[视觉输入规则](https://developers.openai.com/api/docs/guides/images-vision)，32px 分块乘数为 1.62；本地最长边 2048 的每张图最多 4096 个分块，保守计 6636 输入 tokens。六张图与 96,000 字节完整文本合计约 135,816 tokens，另留协议余量后按 160,000 输入 tokens 与 8192 输出 tokens 预算，上界约 0.0772 USD，现有单条 0.10 USD 报价仍覆盖。该推算只适用于固定模型、当前图像预处理与标准服务档位，不能套用到其他模型或新价格。请求显式使用 `service_tier=default`，不自动切换加速档位；账本按上限保守估算结算，报告另存供应商请求编号与实际 token 回执，不把估算声称为供应商账单。
 
