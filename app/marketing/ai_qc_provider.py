@@ -6,6 +6,7 @@ import json
 import httpx
 from PIL import Image, ImageOps
 from app import config
+from app.providers.llm_registry import OPENAI_CHAT_MODELS
 from .ai_qc_contracts import AICheckFullTranscribedReport, AICheckTranscribedReport, report_model
 from . import ai_qc_text as text
 
@@ -195,10 +196,16 @@ async def visual_completion(provider, model, credential, inputs, images):
         for frozen, image in zip(inputs["images"], images):
             content += [{"type": "input_text", "text": frozen["role"] + ": " + frozen["asset_version_id"]},
                 {"type": "input_image", "detail": "high", "image_url": "data:" + image["mime"] + ";base64," + base64.b64encode(image["bytes"]).decode()}]
+        body = {"model": model, "store": False, "service_tier": "default",
+            "max_output_tokens": MAX_OUTPUT_TOKENS, "input": [{"role": "system", "content": system}, {"role": "user", "content": content}],
+            "text": {"format": {"type": "json_schema", "name": "marketing_qc", "strict": True, "schema": output_schema(inputs)}}}
+        # A reasoning model's hidden tokens come out of ``max_output_tokens``; send the registry's effort (``none`` for
+        # gpt-6-luna, #349) so its default cannot leave the report incomplete. Models outside the registry get none.
+        spec = OPENAI_CHAT_MODELS.get(model)
+        if spec is not None and spec.reasoning_effort:
+            body["reasoning"] = {"effort": spec.reasoning_effort}
         response = await client.post(f"{config.OPENAI_BASE_URL}/responses",
-            headers={"Authorization": "Bearer " + credential.decode()}, json={"model": model, "store": False, "service_tier": "default",
-                "max_output_tokens": MAX_OUTPUT_TOKENS, "input": [{"role": "system", "content": system}, {"role": "user", "content": content}],
-                "text": {"format": {"type": "json_schema", "name": "marketing_qc", "strict": True, "schema": output_schema(inputs)}}})
+            headers={"Authorization": "Bearer " + credential.decode()}, json=body)
         response.raise_for_status()
         data = response.json()
         if data.get("status") != "completed":

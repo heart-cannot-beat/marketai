@@ -151,7 +151,7 @@ GOLDEN_REFERENCE_ONE = (
 
 def _qc(images: int) -> Decimal:
     """Issue #169: each image's quality check (the default chat model, image + references)."""
-    return qc_max_cost("openai", "gpt-5.4-mini", images)
+    return qc_max_cost("openai", "gpt-6-luna", images)
 
 
 def _sha(content: bytes) -> str:

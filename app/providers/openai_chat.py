@@ -273,7 +273,10 @@ def _payload(request: ResolvedLlmChatRequest, reasoning_effort: str | None) -> d
                     "image_url": {
                         "url": f"data:{image.mime_type};base64,"
                         + base64.b64encode(image.content).decode("ascii"),
-                        "detail": "auto",
+                        # ``high`` is what ``auto`` means for the gpt-5.4 and gpt-4o
+                        # families; it keeps a gpt-6-luna image within the registry's
+                        # ceiling (its gpt-6 / gpt-5.6 siblings read ``auto`` as original size).
+                        "detail": "high",
                     },
                 }
                 for image in request.images

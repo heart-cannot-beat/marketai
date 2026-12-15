@@ -199,13 +199,6 @@ class ScanFixtures(CompetitorFixtures):
                                 plaintext=b"sk-test-placeholder")
             admin.bind(session, owner, binding_scope="generation", provider="openai",
                        credential_version_id=meta.credential_version_id)
-            # A BYOK scan of these fixtures reserves about $5.52 on gpt-5.4-mini (#348), above a new
-            # workspace's $5 per-operation default. These tests are about the reservations, not that
-            # limit (test_the_guardrail_sees_both_lines_together sets its own).
-            from decimal import Decimal
-
-            from app.generation.spend import ensure_spend_guardrail
-            ensure_spend_guardrail(session, owner).per_operation_limit = Decimal("10")
 
     def _rotate_market_data(self) -> str:
         owner = self.owner_ctx(self.ctx)

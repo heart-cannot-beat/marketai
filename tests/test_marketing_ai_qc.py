@@ -332,6 +332,35 @@ class TestMarketingAIQC(MarketingAIQCFixtures):
                 self.assertEqual(result.usage,{'input_tokens':1200,'output_tokens':600})
                 self.assertEqual(result.request_id,'real-provider-receipt')
 
+    def test_openai_check_sends_the_registry_reasoning_effort(self):
+        # gpt-6-luna reasons at medium by default, out of the same max_output_tokens the report needs (#349).
+        import json,httpx
+        from app.marketing.ai_qc_provider import visual_completion, prepare_image, MAX_OUTPUT_TOKENS
+        from tests.support.library_fixtures import png_bytes
+        from app.marketing.ai_qc import frozen_input
+        import hashlib
+        project,row=self.setup_round()
+        with tenant_session(self.context) as session:
+            from app.marketing.workflow import get_round
+            inputs=frozen_input(session,self.context,get_round(session,self.context,row['id']),row['assets'][0]['asset_version_id'],kind='single')
+        content=png_bytes();prepared=prepare_image(content,hashlib.sha256(content).hexdigest())
+        images=[prepared for _ in inputs['images']]
+        original=httpx.AsyncClient
+        for model,reasoning in (('gpt-6-luna',{'effort':'none'}),('gpt-5.4-mini',{'effort':'low'}),
+                                ('gpt-4.1-mini-2025-04-14',None),('vision-test',None)):
+            with self.subTest(model=model):
+                requests=[]
+                def response(request):
+                    requests.append(json.loads(request.content))
+                    return httpx.Response(200,json={'status':'completed','usage':{},'output':[{'type':'message','content':[
+                        {'type':'output_text','text':json.dumps(self.report(inputs))}]}]})
+                with patch('app.marketing.ai_qc_provider.httpx.AsyncClient',side_effect=lambda **kwargs:original(transport=httpx.MockTransport(response),**kwargs)):
+                    asyncio.run(visual_completion('openai',model,b'tenant-only-key',inputs,images))
+                self.assertEqual(requests[0]['model'],model)
+                self.assertEqual(requests[0]['max_output_tokens'],MAX_OUTPUT_TOKENS)
+                self.assertEqual(requests[0].get('reasoning'),reasoning)
+                self.assertEqual('reasoning' in requests[0],reasoning is not None)
+
     def test_missing_reference_never_erases_an_observed_product_failure(self):
         from app.marketing.ai_qc import frozen_input,normalize_report
         from app.marketing.workflow import get_round

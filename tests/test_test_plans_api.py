@@ -267,7 +267,7 @@ class PlanFixtures(LibraryFixtures):
 def openai_completion(content: str):
     return httpx.Response(200, json={
         "id": "chatcmpl-plan",
-        "model": "gpt-5.4-mini-2026-03-17",
+        "model": "gpt-6-luna",
         "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 3000, "completion_tokens": 1500},
     })
@@ -583,7 +583,7 @@ class TestRevise(PlanFixtures):
         self.assertEqual(plan["defaults"]["execution_mode"], "byok")
         self.assertEqual(plan["defaults"]["model"], "gpt-image-2")
         # One image plus its quality check (Issue #169; no references bound).
-        unit = Decimal("0.053") + qc_max_cost("openai", "gpt-5.4-mini", 1)
+        unit = Decimal("0.053") + qc_max_cost("openai", "gpt-6-luna", 1)
         self.assertEqual(Decimal(plan["stages"]["full"]["max_cost"]["amount"]), unit * 48)
 
         revised = self._revise(plan["plan_id"], {
@@ -705,7 +705,7 @@ class TestDefaults(PlanFixtures):
         self.assertEqual(run["defaults"]["execution_mode"], "byok")
         # Three images, each with its quality check (Issue #169): the card,
         # the preview and the reservation agree to the micro-dollar.
-        expected = format((Decimal("0.053") + qc_max_cost("openai", "gpt-5.4-mini", 1)) * 3, "f")
+        expected = format((Decimal("0.053") + qc_max_cost("openai", "gpt-6-luna", 1)) * 3, "f")
         self.assertEqual(run["counts"]["max_cost"], {"amount": expected, "currency": "USD"})
         with tenant_session(self.ctx) as session:
             record = session.get(GenerationRunRecord, run["run_id"])

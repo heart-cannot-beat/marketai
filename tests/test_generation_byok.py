@@ -55,7 +55,7 @@ from app.providers.llm_chat import llm_call_key
 
 #: Issue #169: every byok image is quality-checked by GPT-5.4 mini (no
 #: references bound in these tests: the generated image only).
-QC = qc_max_cost("openai", "gpt-5.4-mini", 1)
+QC = qc_max_cost("openai", "gpt-6-luna", 1)
 from tests.support.library_fixtures import LibraryFixtures
 
 PNG = (

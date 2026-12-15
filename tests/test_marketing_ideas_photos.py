@@ -281,7 +281,7 @@ class PaidCheckPhotoTests(PhotoFixtures):
                                                json_schema={}))
         self.llm_client._adapters["openai"] = OpenAIChatAdapter(
             base_url="https://openai.test/v1", timeout=5, transport=httpx.MockTransport(lambda request: httpx.Response(
-                200, json={"id": "chatcmpl-photos", "model": "gpt-5.4-mini-2026-03-17",
+                200, json={"id": "chatcmpl-photos", "model": "gpt-6-luna",
                            "choices": [{"index": 0, "message": {"role": "assistant", "content": json.dumps(reading)},
                                         "finish_reason": "stop"}],
                            "usage": {"prompt_tokens": 900, "completion_tokens": 300}})))

@@ -8,12 +8,19 @@ quote a *maximum* cost before the call is made (ADR 0005, contract §11):
   ask for (a platform cap well under the model's own limit, so one call can
   never reserve more than a few cents);
 * ``image_input_tokens_ceiling`` -- an upper bound on what one input image
-  can cost in input tokens at ``detail: auto``, from OpenAI's vision sizing
-  rules (patch-based models top out at 1536 patches times the model's
-  multiplier; ``gpt-4o-mini`` bills images at a fixed high rate).
+  can cost in input tokens at ``detail: high`` (what ``openai_chat`` sends),
+  from OpenAI's vision sizing rules (patch-based models resize to a
+  2,500-patch budget at ``high`` and bill the model's multiplier per patch;
+  ``gpt-4o-mini`` bills images at a fixed high rate);
+* ``long_context_input_tokens`` -- where a model bills a long prompt at a
+  higher rate: a request with more input tokens than this pays
+  ``long_context_input_factor`` times the input (and cached) price and
+  ``long_context_output_factor`` times the output price, for the whole
+  request.
 
 Prices are USD per 1M tokens, Standard tier, checked 2026-10 against the
-published OpenAI price list (``gpt-5.4-mini`` re-checked 2026-12-14).
+published OpenAI price list (``gpt-5.4-mini`` re-checked 2026-12-14,
+``gpt-6-luna`` read from its model page 2026-12-15).
 ``LLM_PRICE_RULE_VERSION`` is bumped whenever any number here changes -- a
 model added or removed, or the default (the mock is priced like it); every
 quote, usage report and settlement records which revision priced it.
@@ -27,8 +34,9 @@ from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal
 from typing import Mapping
 
-#: 2026-12: gpt-5-mini shut down by OpenAI, default now gpt-5.4-mini (#348).
-LLM_PRICE_RULE_VERSION = "openai-chat-2026-12"
+#: 2026-12: gpt-5-mini shut down by OpenAI, default gpt-5.4-mini (#348);
+#: 2026-12b: gpt-6-luna added and made the default (#349).
+LLM_PRICE_RULE_VERSION = "openai-chat-2026-12b"
 
 OPENAI_PROVIDER = "openai"
 MOCK_PROVIDER = "mock"
@@ -69,6 +77,9 @@ class LlmModelSpec:
     image_input_tokens_ceiling: int
     #: Sent as ``reasoning_effort`` to reasoning models; ``None`` for others.
     reasoning_effort: str | None = None
+    long_context_input_tokens: int | None = None
+    long_context_input_factor: Decimal = Decimal(1)
+    long_context_output_factor: Decimal = Decimal(1)
 
 
 def _openai(
@@ -80,6 +91,7 @@ def _openai(
     output_price: str,
     image_ceiling: int,
     reasoning_effort: str | None,
+    long_context: tuple[int, str, str] | None = None,
 ) -> LlmModelSpec:
     return LlmModelSpec(
         provider=OPENAI_PROVIDER,
@@ -92,16 +104,37 @@ def _openai(
         max_output_tokens=16_384,
         image_input_tokens_ceiling=image_ceiling,
         reasoning_effort=reasoning_effort,
+        **({
+            "long_context_input_tokens": long_context[0],
+            "long_context_input_factor": Decimal(long_context[1]),
+            "long_context_output_factor": Decimal(long_context[2]),
+        } if long_context else {}),
     )
 
 
-#: Vision-capable, structured-output-capable chat models. ``gpt-5.4-mini`` is
-#: the default: mini-class price, reads images, honours strict JSON-schema
-#: output, and has no announced shutdown (OpenAI's deprecations page, read
-#: 2026-12-14).
+#: Vision-capable, structured-output-capable chat models. ``gpt-6-luna`` is
+#: the default (#349): OpenAI's recommended replacement for the shut-down
+#: mini models, reads images, honours strict JSON-schema output on Chat
+#: Completions, and costs $0.10 / $0.01 / $0.50 (its model page, read
+#: 2026-12-15). Its reasoning effort is ``none``: the default (``medium``)
+#: would spend the same ``max_completion_tokens`` the answer needs, and the
+#: calls it replaces (``gpt-4.1-mini``) never reasoned either.
+#:
+#: Its image ceiling: OpenAI's sizing table does not list ``gpt-6-luna`` yet.
+#: Every model it lists from ``gpt-5.4`` to ``gpt-6-astra`` and
+#: ``gpt-5.6-luna`` resizes ``detail: high`` to 2,500 patches, and every
+#: patch-based model in its multiplier table from ``gpt-5.2`` on bills 1.2
+#: tokens a patch: 3,000 tokens, under the 4,000 the other models carry. A
+#: prompt over 272K input tokens is billed at 2x input and 1.5x output.
 OPENAI_CHAT_MODELS: dict[str, LlmModelSpec] = {
     spec.model: spec
     for spec in (
+        _openai(
+            "gpt-6-luna", "GPT-6 Luna",
+            input_price="0.10", cached_price="0.01", output_price="0.50",
+            image_ceiling=4_000, reasoning_effort="none",
+            long_context=(272_000, "2", "1.5"),
+        ),
         _openai(
             "gpt-5.4-mini", "GPT-5.4 mini",
             input_price="0.75", cached_price="0.075", output_price="4.50",
@@ -120,7 +153,7 @@ OPENAI_CHAT_MODELS: dict[str, LlmModelSpec] = {
         ),
     )
 }
-DEFAULT_OPENAI_CHAT_MODEL = "gpt-5.4-mini"
+DEFAULT_OPENAI_CHAT_MODEL = "gpt-6-luna"
 
 #: Models the provider has shut down, with the day it did. They have no
 #: registry entry, so a stored recipe or request that still names one fails
@@ -205,11 +238,19 @@ def _per_token(price_per_mtok: Decimal) -> Decimal:
     return price_per_mtok / _MILLION
 
 
+def _long_context_factors(spec: LlmModelSpec, input_tokens: int) -> tuple[Decimal, Decimal]:
+    """The (input, output) price factors a request with ``input_tokens`` input tokens pays."""
+    if spec.long_context_input_tokens is not None and input_tokens > spec.long_context_input_tokens:
+        return spec.long_context_input_factor, spec.long_context_output_factor
+    return Decimal(1), Decimal(1)
+
+
 def request_max_cost(spec: LlmModelSpec, *, input_tokens: int, max_output_tokens: int) -> Decimal:
     """Most one provider request can cost: every input token uncached, every output token used."""
+    input_factor, output_factor = _long_context_factors(spec, input_tokens)
     amount = (
-        Decimal(input_tokens) * _per_token(spec.input_per_mtok)
-        + Decimal(max_output_tokens) * _per_token(spec.output_per_mtok)
+        Decimal(input_tokens) * _per_token(spec.input_per_mtok) * input_factor
+        + Decimal(max_output_tokens) * _per_token(spec.output_per_mtok) * output_factor
     )
     return amount.quantize(_CENT_FRACTION, rounding=ROUND_CEILING)
 
@@ -226,10 +267,11 @@ def usage_cost(spec: LlmModelSpec, usage: Mapping[str, int]) -> Decimal:
     input_tokens = int(usage.get("input_tokens", 0) or 0)
     cached = min(int(usage.get("cached_input_tokens", 0) or 0), input_tokens)
     output_tokens = int(usage.get("output_tokens", 0) or 0)
+    input_factor, output_factor = _long_context_factors(spec, input_tokens)
     amount = (
-        Decimal(input_tokens - cached) * _per_token(spec.input_per_mtok)
-        + Decimal(cached) * _per_token(spec.cached_input_per_mtok)
-        + Decimal(output_tokens) * _per_token(spec.output_per_mtok)
+        Decimal(input_tokens - cached) * _per_token(spec.input_per_mtok) * input_factor
+        + Decimal(cached) * _per_token(spec.cached_input_per_mtok) * input_factor
+        + Decimal(output_tokens) * _per_token(spec.output_per_mtok) * output_factor
     )
     return amount.quantize(_CENT_FRACTION, rounding=ROUND_CEILING)
 
