@@ -415,6 +415,28 @@ class AdditionTests(RevisionFixtures):
         made = next(ad for ad in self.read_ideas(project)["ads"] if ad["combination_id"] == added[0]["id"])
         self.assertEqual((made["origin"], made["status"], made["angle_id"]), ("generated", "draft", "a1"))
 
+    def test_a_way_of_telling_whose_elements_come_as_pairs_is_added(self):
+        """OpenAI's strict format writes ``elements`` as key/value pairs; one added way of telling answers with a
+        single ``combination``, and its pairs become the elements again (#358)."""
+        project = self.finished()
+        real, sent = planner.example_result, {}
+
+        def as_pairs(kind, inputs):
+            data = real(kind, inputs)
+            sent.update(data["combination"]["elements"])
+            data["combination"]["elements"] = [{"key": k, "value": v} for k, v in sent.items()]
+            return data
+
+        self.add(project, {"kind": "expression", "angle_id": "a1"})
+        with patch("app.marketing.planner.example_result", side_effect=as_pairs):
+            self.drain(job_types=("marketing.plan",))
+        after = self.read_ideas(project)
+        self.assertEqual(after["latest_call"]["state"], "succeeded", after["latest_call"])
+        self.assertTrue(sent)
+        new_expression = next(a for a in after["ideas"]["angles"] if a["id"] == "a1")["expressions"][-1]
+        added = [c for c in after["ideas"]["combinations"] if c["expression_id"] == new_expression["id"]]
+        self.assertEqual([c["elements"] for c in added], [sent])
+
     def test_adding_a_claim_adds_its_ways_of_telling_under_new_ids(self):
         project = self.finished()
         before, statuses = self.read_ideas(project), self.statuses(project)

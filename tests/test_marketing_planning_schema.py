@@ -72,3 +72,16 @@ class TestPlanningSchema(TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate_element_names"):
             domain_document({"combinations": [{"elements": [
                 {"key": "场景", "value": "one"}, {"key": " 场景 ", "value": "two"}]}]})
+
+    def test_one_added_way_of_telling_gets_its_element_names_back(self):
+        """Adding one way of telling answers with a single ``combination`` (#358): its pairs are restored too."""
+        data = {"expression": {"id": "e3"}, "combination": {"id": "c1_3", "elements": [
+            {"key": "场景", "value": "车库"}, {"key": "Cable detail", "value": "Coiled on the wall hook"}]}}
+        self.assertEqual(domain_document(data)["combination"]["elements"],
+                         {"场景": "车库", "Cable detail": "Coiled on the wall hook"})
+
+    def test_one_added_way_of_telling_refuses_duplicate_or_malformed_pairs(self):
+        with self.assertRaisesRegex(ValueError, "duplicate_element_names"):
+            domain_document({"combination": {"elements": [{"key": "场景", "value": "one"}, {"key": "场景 ", "value": "two"}]}})
+        with self.assertRaisesRegex(ValueError, "invalid_element_pairs"):
+            domain_document({"combination": {"elements": [{"key": " ", "value": "one"}]}})

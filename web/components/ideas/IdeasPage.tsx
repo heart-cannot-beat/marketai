@@ -22,7 +22,7 @@ import {
   type UseImageSettings,
 } from '@/hooks/ideas/useImageSettings';
 import { usePaidImage } from '@/hooks/ideas/usePaidImage';
-import { errorMessage, errorCodeMessage } from '@/lib/i18n/domain-errors';
+import { errorMessage } from '@/lib/i18n/domain-errors';
 import { adsMade, costLabel, costsMore } from '@/lib/ideas/first-batch-view';
 import { firstBatchHref } from '@/lib/workspace-navigator';
 import {
@@ -50,7 +50,7 @@ import { CheckSheet } from './CheckSheet';
 import { ClaimMenu, type ClaimPanel } from './ClaimMenu';
 import { EditAd } from './EditAd';
 import { QcReject } from './QcReject';
-import { AddClaim, AddTelling } from './IdeasAdditions';
+import { AddClaim, AddTelling, additionFailure } from './IdeasAdditions';
 import {
   answersOf,
   GuidingQuestions,
@@ -528,11 +528,7 @@ function IdeasProject({
         )}
         {additionFailed && (
           <p className="text-sm text-red-700 dark:text-red-300" role="alert">
-            {call?.error_code === 'planner_output_invalid'
-              ? t('ideas-adding-refused')
-              : t('ideas-adding-failed', {
-                  reason: errorCodeMessage(t, call?.error_code),
-                })}
+            {additionFailure(t, call?.error_code)}
           </p>
         )}
       </div>

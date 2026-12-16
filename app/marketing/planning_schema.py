@@ -41,12 +41,16 @@ def openai_format(system):
 
 
 def domain_document(data):
-    """Restore element maps, refusing ambiguous duplicate names or malformed pairs."""
+    """Restore element maps, refusing ambiguous duplicate names or malformed pairs.
+
+    Ads come as ``combinations``, or as one ``combination`` when a single way of telling is added (#358)."""
     if not isinstance(data, dict):
         return data
     combinations = data.get("combinations", [])
     if not isinstance(combinations, list):
         return data  # the domain validator reports the malformed field
+    if isinstance(data.get("combination"), dict):
+        combinations = [*combinations, data["combination"]]
     for combo in combinations:
         if not isinstance(combo, dict):
             continue
