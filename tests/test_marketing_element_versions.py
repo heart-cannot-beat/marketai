@@ -460,17 +460,20 @@ class ElementsRoundTests(ElementVersionsImages):
         return groups
 
     def test_a_later_test_keeps_the_original_apart_from_earlier_versions(self):
-        """Versions passed in one test ride into a later test's ways round in the original's group; when that way
-        wins, the quote, the version drafts and the elements round all take the original as the way's first ad."""
+        """Versions passed in one test wait for a later test's elements round (#334): its claims and ways rounds
+        carry the original only. When that way wins, the quote, the version drafts and the elements round all take
+        the original as the way's first ad, against the earlier versions."""
         first, _ = self.ways_won()
         done = self.make_element_versions(first["id"])
         v1, v2 = done["versions"]
         self.end_ladder(first["id"])
         test = self.start_ladder(done["project"], start_date="2025-06-01")
+        claims = self.round_row(test["current_round_id"])["snapshot"]["plan"]
+        self.assertFalse({v1, v2} & {cid for g in claims["groups"] for cid in g["combination_ids"]})
         self.won_evenly(test["id"], ORIGINAL)
         self.start_round(test["id"], start_date="2025-07-01")
         [won] = [g for g in self.won_evenly(test["id"], ORIGINAL) if ORIGINAL in g["combination_ids"]]
-        self.assertEqual(sorted(won["combination_ids"]), sorted([ORIGINAL, v1, v2]))
+        self.assertEqual(won["combination_ids"], [ORIGINAL])
         self.assertEqual(self.ladder(test["id"])["rounds"][1]["result"], "winner")
 
         quote = self.element_quote(test["id"], count=0)

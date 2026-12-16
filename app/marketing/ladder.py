@@ -103,6 +103,9 @@ def quote(session, ctx, ideas_row, answers) -> dict:
     """``MarketingLadderQuote``: what the claims round of these ideas' passed ads compares, whether the money is
     enough, what the three rounds cost and when the first result is due. Reads only.
 
+    The round carries each way of telling's original only (``ladder_rounds.originals``, #334): a passed version
+    waits for an elements round and is counted nowhere here.
+
     ``available`` is false, with the first of these, when: the ideas are not ready (``ideas_not_ready``), no ad
     has passed (``no_passed_ads``), the passed ads make one claim only (``passed_claims_too_few``), a passed ad may not
     be exported (``ads_not_exportable``, each named), passed ads mix Controlled Mock and real ones
@@ -113,10 +116,10 @@ def quote(session, ctx, ideas_row, answers) -> dict:
 
 
 def quoted(session, ctx, ideas_row, answers):
-    """The quote, and what starting takes from it: the passed ads with their images and recipes (``pairs``,
+    """The quote, and what starting takes from it: the passed originals with their images and recipes (``pairs``,
     ``kept``), the plan, the round to freeze and the three rounds' estimate. Starting runs this same computation,
     so the hash it confirms covers exactly what it starts."""
-    from . import ad_test_plans as plans, ad_tests, ideas_qc
+    from . import ad_test_plans as plans, ad_tests, ideas_qc, ladder_rounds
     from .ideas_contracts import Ideas
     from .workflow_contracts import FreezeRound
     service.ensure_active(session, ctx)
@@ -125,6 +128,14 @@ def quoted(session, ctx, ideas_row, answers):
     ready = ideas_row.state == "ideas_ready" and bool(ideas_row.ideas_json)
     pairs = ideas_qc.passed_ads(session, ctx, ideas_row) if ready else []
     passed = [ad_tests.kept_ad(version, recipe) for version, recipe in pairs]
+    try:
+        doc = Ideas.model_validate(ideas_row.ideas_json) if passed else None
+    except ValueError:  # stored ideas a later contract no longer reads: their ads are not exportable either
+        doc = None
+    if doc is not None:  # each way of telling brings its original's pictures; a version waits for elements (#334)
+        firsts = {ad.asset_version_id for ad in ladder_rounds.originals(doc, passed)}
+        pairs = [pair for pair in pairs if pair[0].id in firsts]
+        passed = [ad for ad in passed if ad.asset_version_id in firsts]
     claims = len({ad.angle_id for ad in passed})
     reason, plan_error, refused = None, None, []
     if not ready:
@@ -149,10 +160,6 @@ def quoted(session, ctx, ideas_row, answers):
     default_budget = Decimal(estimated["media_budget"])
     conditions = replace(delivery.conditions, media_budget=answers.media_budget or default_budget)
 
-    try:
-        doc = Ideas.model_validate(ideas_row.ideas_json) if passed else None
-    except ValueError:  # stored ideas a later contract no longer reads: their ads are not exportable either
-        doc = None
     # A passed ad of a claim or ad taken out of the ideas since (it needs making again) is not a compared object.
     present = doc is not None and all(ad.angle_id in {a.id for a in doc.angles}
                                       and ad.combination_id in {c.id for c in doc.combinations} for ad in passed)

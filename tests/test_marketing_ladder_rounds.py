@@ -217,9 +217,10 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
         self.assertEqual(self.ads(project)[combination_id]["status"], "exportable")
         return combination_id
 
-    def add_picture(self, project, combination_id, mode="mock") -> str:
+    def add_picture(self, project, combination_id, mode="mock", colour=(90, 60, 30)) -> str:
         """Another exportable, passed image of ``combination_id`` made in ``mode``, through the endpoints as
-        ``add_version`` makes one; its asset version id."""
+        ``add_version`` makes one, in ``colour`` (pictures alike to the byte are checked together as one); its asset
+        version id."""
         current = self.read_ideas(project)
         seen = {ad["asset_version_id"] for ad in current["ads"]}
         image = {"provider": "mock", "model": "mock-v1"} if mode == "mock" else {"provider": "openai",
@@ -228,7 +229,7 @@ class NextRoundFixtures(LadderReading, LadderFixtures):
                                     headers=self.headers(current["revision"]), json=image)
         self.assertEqual(prepared.status_code, 201, prepared.text)
         self.run_drafts([d["draft_id"] for d in prepared.json()["drafts"] if d["combination_id"] == combination_id],
-                        colour=(90, 60, 30))
+                        colour=colour)
         [made] = [ad["asset_version_id"] for ad in self.read_ideas(project)["ads"] if ad["asset_version_id"] not in seen]
         self.start_checks(project, mode)
         if mode == "mock":
@@ -1113,6 +1114,50 @@ def kept(asset_version_id, combination_id):
     return ad_test_plans.KeptAd(asset_version_id=asset_version_id, combination_id=combination_id, angle_id=angle,
                                 expression_id=expression, intent_hash=asset_version_id.ljust(64, "0"),
                                 execution_mode="mock")
+
+
+class OriginalsOnlyTests(NextRoundFixtures):
+    """Claims and ways-of-telling rounds carry each way of telling's original only (#334): a version (a later
+    combination of the same claim and way of telling, design §5.7) waits for an elements round, so a passed version
+    neither adds pictures to its way's group nor makes a claim new."""
+
+    def test_a_claims_round_leaves_a_passed_version_out(self):
+        project = self.exportable()
+        self.pass_ads(project, *CLAIMS_AB)
+        version = self.add_version(project, "c1_1", "scene", "driveway")
+        quote, ads = self.ladder_quote(project), self.ads(project)
+        self.assertEqual((quote["available"], quote["unavailable_reason"]), (True, None))
+        self.assertEqual([(s["angle_id"], s["combination_ids"], s["asset_version_ids"]) for s in quote["subjects"]],
+                         [(angle, list(cids), [ads[c]["asset_version_id"] for c in cids])
+                          for angle, cids in (("a1", ("c1_1", "c1_2")), ("a2", ("c2_1", "c2_2")))])
+        self.assertEqual(quote["checks"]["quantity"], 4)
+        test = self.start_ladder(project, quote)
+        frozen = self.round_row(test["current_round_id"])["snapshot"]["plan"]
+        self.assertEqual(sorted(c["id"] for c in frozen["combinations"]), sorted(CLAIMS_AB))
+        self.assertNotIn(version, [cid for g in frozen["groups"] for cid in g["combination_ids"]])
+
+    def test_a_ways_of_telling_round_carries_each_way_s_original_only(self):
+        test, project = self.claims_round({"a1": "20"})
+        self.add_version(project, "c1_1", "scene", "driveway")
+        quote, ads = self.round_quote(test["id"]), self.ads(project)
+        self.assertEqual((quote["available"], quote["unavailable_reason"]), (True, None))
+        self.assertEqual([(s["combination_ids"], s["asset_version_ids"]) for s in quote["subjects"]],
+                         [([c], [ads[c]["asset_version_id"]]) for c in ("c1_1", "c1_2")])
+        self.assertEqual(quote["checks"]["quantity"], 2)
+        started = self.start_round(test["id"], quote)
+        frozen = self.round_row(started["current_round_id"])["snapshot"]["plan"]
+        self.assertEqual(sorted(c["id"] for c in frozen["combinations"]), ["c1_1", "c1_2"])
+
+    def test_new_claims_count_and_carry_originals_only(self):
+        test, project = self.claims_round({})
+        self.add_version(project, "c3_1", "scene", "garage")  # c3_1 itself is not passed: claim a3 is not new
+        self.assertEqual(self.round_quote(test["id"], kind="new_claims")["unavailable_reason"], "no_new_claims")
+        self.pass_ads(project, "c3_1")
+        quote, ads = self.round_quote(test["id"], kind="new_claims"), self.ads(project)
+        self.assertEqual((quote["available"], quote["unavailable_reason"]), (True, None))
+        self.assertEqual([(s["angle_id"], s["combination_ids"]) for s in quote["subjects"]],
+                         [("a1", ["c1_1", "c1_2"]), ("a2", ["c2_1", "c2_2"]), ("a3", ["c3_1"])])
+        self.assertEqual(quote["subjects"][2]["asset_version_ids"], [ads["c3_1"]["asset_version_id"]])
 
 
 class ElementGroupingTests(unittest.TestCase):

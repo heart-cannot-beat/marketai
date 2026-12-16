@@ -593,6 +593,27 @@ describe('ladder start page', () => {
     expect(mockGateway.getMarketingLadderQuote).not.toHaveBeenCalled();
   });
 
+  it('counts in the title what round 1 carries once quoted, not a version (#334)', async () => {
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcOf({ av_1: 'passed', av_2: 'passed', av_3: 'passed' }))
+    );
+    renderPage();
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: 'Test 3 ads that passed review',
+      })
+    ).toBeInTheDocument();
+    await answer();
+    // The quote leaves av_2 out, as it leaves out a version of an ad.
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: 'Test 2 ads that passed review',
+      })
+    ).toBeInTheDocument();
+  });
+
   it('says no ad passed yet, links back, and cannot start', async () => {
     mockGateway.listMarketingIdeasQc.mockResolvedValue(
       ok(qcOf({ av_1: 'rejected', av_2: 'unchecked', av_3: 'unchecked' }))
@@ -945,6 +966,21 @@ describe('ladder start page', () => {
     const quotes = mockGateway.getMarketingLadderQuote.mock.calls.length;
     mockGateway.listMarketingIdeasQc.mockResolvedValue(
       ok(qcOf({ av_1: 'passed', av_2: 'passed', av_3: 'passed' }))
+    );
+    const [first, second] = ladderQuote().subjects;
+    mockGateway.getMarketingLadderQuote.mockResolvedValue(
+      ok(
+        ladderQuote({
+          subjects: [
+            {
+              ...first,
+              combination_ids: ['c1', 'c2'],
+              asset_version_ids: ['av_1', 'av_2'],
+            },
+            second,
+          ],
+        })
+      )
     );
     fireEvent.focus(window);
     expect(

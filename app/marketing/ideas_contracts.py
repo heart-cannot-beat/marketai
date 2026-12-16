@@ -380,6 +380,11 @@ class IdeasQc(Document):
     passed_claim_count: int
 
 
+#: The most pictures of one ad (the original) versions are made from at once (#321): a ladder's elements quote
+#: refuses an original with more before any paid call (#334).
+MAX_BASE_PICTURES = 4
+
+
 class PrepareIdeasGeneration(Document):
     """Image settings for the ads of these ideas: one generation draft per combination (#191).
 
@@ -392,7 +397,8 @@ class PrepareIdeasGeneration(Document):
     variants: int = Field(default=1, ge=1, le=4)
     # Pictures of one ad (the original) to make versions from (#321): one draft per version of that ad and per
     # picture, the picture as the edit source. None or empty: one draft per ad of the ideas, as without it.
-    base_asset_version_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(default=None, max_length=4)
+    base_asset_version_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(
+        default=None, max_length=MAX_BASE_PICTURES)
 
     @model_validator(mode="after")
     def _distinct_bases(self):

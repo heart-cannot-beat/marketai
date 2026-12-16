@@ -13,6 +13,7 @@ from app.generation.selection import SelectionError, authorize_paid, check_budge
 
 from . import ad_tests, ideas, ideas_checks, ideas_export, ideas_qc, ladder, ladder_rounds, service
 from .first_batch import check_unit, image_choice, image_unit, money, planning_maximum
+from .ideas_contracts import MAX_BASE_PICTURES
 
 
 def quote(session, ctx, test, answers) -> dict:
@@ -26,7 +27,9 @@ def quote(session, ctx, test, answers) -> dict:
     (``step_not_available``); the ideas are gone or not ready -- for ``elements`` also the way of telling or all the
     original's pictures are gone (``ideas_not_ready``); the product's first batch is still running
     (``first_batch_running``); a drafting call is queued, running or uncertain (``planning_in_progress``); the new
-    ways or versions do not fit (``ideas_full``); for ``elements``, an original picture is an upload
+    ways or versions do not fit (``ideas_full``); for ``elements``, an original picture is no longer passed
+    (``ads_not_passed``, as starting the elements round would answer), the original has more pictures than versions
+    are made from (``original_pictures_too_many``, over ``MAX_BASE_PICTURES``), an original picture is an upload
     (``external_creative_not_regenerable``) or shows what the ideas no longer hold under its ad (``ideas_changed``,
     as preparing its versions' pictures would answer); a price, a drafting or a check is not available (their codes); or, in
     BYOK, the paid calls are refused (``authorize_paid``, the dearest call over the per-call cap or the total over
@@ -70,6 +73,10 @@ def quote(session, ctx, test, answers) -> dict:
     elif reason is None and count > 0 and (len(doc.combinations) + count > ideas.MAX_COMBINATIONS if elements
                                            else ideas.expressions_full(doc, angle, count)):
         reason = "ideas_full"
+    elif reason is None and elements and set(original.images) - {v.id for v, _ in ideas_qc.passed_ads(session, ctx, ideas_row)}:
+        reason = "ads_not_passed"  # the elements round would refuse to start without them (#334)
+    elif reason is None and elements and len(bases) > MAX_BASE_PICTURES:
+        reason = "original_pictures_too_many"  # versions are made from at most that many (#334)
     elif reason is None and elements and uploaded(original.ads):
         reason = "external_creative_not_regenerable"
     elif reason is None and elements and not current(ideas_row, original.ads):
@@ -201,15 +208,15 @@ def counted_pictures(session, ctx, ideas_row, wanted, mode: str) -> list[tuple[s
 
 
 def way_images(session, ctx, ideas_row, doc, angle, mode: str, in_round=frozenset()) -> list[dict]:
-    """Each way of telling of the claim, in the claim's order: the combination that makes its pictures (the first of
-    the ideas), the pictures it has and those it lacks. A picture counts when it is an ad of any of the way's
-    combinations made in this execution mode that does not need to be made again and is not rejected, and each
-    picture on the way (queued or running) counts as one."""
+    """Each way of telling of the claim, in the claim's order: the combination that makes its pictures (its original,
+    the first of the ideas), the pictures it has and those it lacks. A picture counts when it is an ad of the original
+    made in this execution mode that does not need to be made again and is not rejected, and each picture on the way
+    (queued or running) counts as one: the ways round carries the original's pictures only, not a version's (#334)."""
     own = {e.id: [c.id for c in doc.combinations if c.angle_id == angle.id and c.expression_id == e.id]
            for e in angle.expressions}
-    counted = [cid for cid, _ in counted_pictures(session, ctx, ideas_row, {cid for cids in own.values() for cid in cids}, mode)]
+    counted = [cid for cid, _ in counted_pictures(session, ctx, ideas_row, {cids[0] for cids in own.values() if cids}, mode)]
     return [{"expression_id": expression_id, "combination_id": combinations[0],
-             "images": (images := sum(counted.count(cid) for cid in combinations)),
+             "images": (images := counted.count(combinations[0])),
              "missing": max(0, ladder.IMAGES_PER_WAY - images),
              "in_latest_round": any(cid in in_round for cid in combinations)}
             for expression_id, combinations in own.items() if combinations]
