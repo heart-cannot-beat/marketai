@@ -489,7 +489,9 @@ class AdditionTests(RevisionFixtures):
         self.assertEqual(self.count(SpendReservationRecord), before + 1)
 
 
-PRE_L6_PROMPT_DIGEST = "1e35636a81d40310d0457413cedb04ef9d5553fd664205aad0ca4b35c6efb9fb"
+#: The one-way addition prompt. L6 (#317) left it as it was; #354 added only the sentence that asks for what the
+#: user reads in the strategy language (``planner.strategy_text``), which the prompt is rebuilt with when a call runs.
+ONE_WAY_PROMPT_DIGEST = "a28f5f1a84cdcf4fcd3f4e986bfe3331d44616bf3d35c8d4c27d153f744ba6ba"
 
 
 class SeveralWaysTests(RevisionFixtures):
@@ -514,7 +516,7 @@ class SeveralWaysTests(RevisionFixtures):
         self.assertNotIn("count", explicit["addition"])
         self.assertNotIn("executions", explicit["addition"])
         prompt = planner.system_prompt("ideas", {**plain, "ideas": {}, "addition": plain["addition"]})
-        self.assertEqual(hashlib.sha256(prompt.encode()).hexdigest(), PRE_L6_PROMPT_DIGEST)
+        self.assertEqual(hashlib.sha256(prompt.encode()).hexdigest(), ONE_WAY_PROMPT_DIGEST)
 
     def test_two_ways_with_two_pictures_each_come_in_one_call(self):
         project = self.finished()
