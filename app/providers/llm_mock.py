@@ -341,6 +341,7 @@ class MockLlmChatAdapter:
         usage = {
             "input_tokens": request.estimated_input_tokens,
             "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
             "output_tokens": min(estimate_output_tokens(content), request.max_output_tokens),
             "reasoning_tokens": 0,
         }

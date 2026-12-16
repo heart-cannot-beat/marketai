@@ -14,13 +14,23 @@ quote a *maximum* cost before the call is made (ADR 0005, contract §11):
   ``gpt-4o-mini`` bills images at a fixed high rate);
 * ``long_context_input_tokens`` -- where a model bills a long prompt at a
   higher rate: a request with more input tokens than this pays
-  ``long_context_input_factor`` times the input (and cached) price and
-  ``long_context_output_factor`` times the output price, for the whole
-  request.
+  ``long_context_input_factor`` times the input (cached and cache-write)
+  price and ``long_context_output_factor`` times the output price, for the
+  whole request;
+* ``cache_write_input_per_mtok`` -- what writing an input token to the
+  provider's prompt cache costs, on models that charge for it. OpenAI bills
+  every input token at exactly one of three rates (uncached, cached, cache
+  write); GPT-5.6 and later write a prompt of 1,024 tokens or more to the
+  cache by default, at 1.25 times the input price with the default 30-minute
+  TTL (2.5 times with the Responses API's 12-hour TTL, which nothing here
+  asks for). Earlier models charge nothing extra (``None``: a write is
+  billed as ordinary input). A quote therefore prices every input token at
+  the dearest of the two.
 
 Prices are USD per 1M tokens, Standard tier, checked 2026-10 against the
 published OpenAI price list (``gpt-5.4-mini`` re-checked 2026-12-14,
-``gpt-6-luna`` read from its model page 2026-12-15).
+``gpt-6-luna`` read from its model page 2026-12-15, cache writes from the
+prompt-caching guide the same day).
 ``LLM_PRICE_RULE_VERSION`` is bumped whenever any number here changes -- a
 model added or removed, or the default (the mock is priced like it); every
 quote, usage report and settlement records which revision priced it.
@@ -35,8 +45,9 @@ from decimal import ROUND_CEILING, Decimal
 from typing import Mapping
 
 #: 2026-12: gpt-5-mini shut down by OpenAI, default gpt-5.4-mini (#348);
-#: 2026-12b: gpt-6-luna added and made the default (#349).
-LLM_PRICE_RULE_VERSION = "openai-chat-2026-12b"
+#: 2026-12b: gpt-6-luna added and made the default (#349);
+#: 2026-12c: gpt-6-luna's cache-write price quoted and settled (#353).
+LLM_PRICE_RULE_VERSION = "openai-chat-2026-12c"
 
 OPENAI_PROVIDER = "openai"
 MOCK_PROVIDER = "mock"
@@ -80,6 +91,8 @@ class LlmModelSpec:
     long_context_input_tokens: int | None = None
     long_context_input_factor: Decimal = Decimal(1)
     long_context_output_factor: Decimal = Decimal(1)
+    #: ``None``: the model charges nothing extra to write its prompt cache.
+    cache_write_input_per_mtok: Decimal | None = None
 
 
 def _openai(
@@ -92,6 +105,7 @@ def _openai(
     image_ceiling: int,
     reasoning_effort: str | None,
     long_context: tuple[int, str, str] | None = None,
+    cache_write_price: str | None = None,
 ) -> LlmModelSpec:
     return LlmModelSpec(
         provider=OPENAI_PROVIDER,
@@ -104,6 +118,7 @@ def _openai(
         max_output_tokens=16_384,
         image_input_tokens_ceiling=image_ceiling,
         reasoning_effort=reasoning_effort,
+        cache_write_input_per_mtok=Decimal(cache_write_price) if cache_write_price else None,
         **({
             "long_context_input_tokens": long_context[0],
             "long_context_input_factor": Decimal(long_context[1]),
@@ -116,9 +131,10 @@ def _openai(
 #: the default (#349): OpenAI's recommended replacement for the shut-down
 #: mini models, reads images, honours strict JSON-schema output on Chat
 #: Completions, and costs $0.10 / $0.01 / $0.50 (its model page, read
-#: 2026-12-15). Its reasoning effort is ``none``: the default (``medium``)
-#: would spend the same ``max_completion_tokens`` the answer needs, and the
-#: calls it replaces (``gpt-4.1-mini``) never reasoned either.
+#: 2026-12-15), and $0.125 to write the prompt cache (#353). Its reasoning
+#: effort is ``none``: the default (``medium``) would spend the same
+#: ``max_completion_tokens`` the answer needs, and the calls it replaces
+#: (``gpt-4.1-mini``) never reasoned either.
 #:
 #: Its image ceiling: OpenAI's sizing table does not list ``gpt-6-luna`` yet.
 #: Every model it lists from ``gpt-5.4`` to ``gpt-6-astra`` and
@@ -132,6 +148,7 @@ OPENAI_CHAT_MODELS: dict[str, LlmModelSpec] = {
         _openai(
             "gpt-6-luna", "GPT-6 Luna",
             input_price="0.10", cached_price="0.01", output_price="0.50",
+            cache_write_price="0.125",
             image_ceiling=4_000, reasoning_effort="none",
             long_context=(272_000, "2", "1.5"),
         ),
@@ -177,6 +194,7 @@ MOCK_CHAT_MODELS: dict[str, LlmModelSpec] = {
         output_per_mtok=OPENAI_CHAT_MODELS[DEFAULT_OPENAI_CHAT_MODEL].output_per_mtok,
         max_output_tokens=16_384,
         image_input_tokens_ceiling=4_000,
+        cache_write_input_per_mtok=OPENAI_CHAT_MODELS[DEFAULT_OPENAI_CHAT_MODEL].cache_write_input_per_mtok,
     ),
 }
 
@@ -245,11 +263,18 @@ def _long_context_factors(spec: LlmModelSpec, input_tokens: int) -> tuple[Decima
     return Decimal(1), Decimal(1)
 
 
+def _write_price(spec: LlmModelSpec) -> Decimal:
+    """What one input token written to the prompt cache costs per 1M tokens."""
+    return spec.input_per_mtok if spec.cache_write_input_per_mtok is None else spec.cache_write_input_per_mtok
+
+
 def request_max_cost(spec: LlmModelSpec, *, input_tokens: int, max_output_tokens: int) -> Decimal:
-    """Most one provider request can cost: every input token uncached, every output token used."""
+    """Most one provider request can cost: every input token at the dearest rate it can be billed at (uncached,
+    or written to the prompt cache on a model that charges for that, #353), every output token used."""
     input_factor, output_factor = _long_context_factors(spec, input_tokens)
+    dearest_input = max(spec.input_per_mtok, _write_price(spec))
     amount = (
-        Decimal(input_tokens) * _per_token(spec.input_per_mtok) * input_factor
+        Decimal(input_tokens) * _per_token(dearest_input) * input_factor
         + Decimal(max_output_tokens) * _per_token(spec.output_per_mtok) * output_factor
     )
     return amount.quantize(_CENT_FRACTION, rounding=ROUND_CEILING)
@@ -263,14 +288,17 @@ def call_max_cost(spec: LlmModelSpec, *, input_tokens: int, max_output_tokens: i
 
 
 def usage_cost(spec: LlmModelSpec, usage: Mapping[str, int]) -> Decimal:
-    """What reported usage costs at list price (cached input billed at its own rate)."""
+    """What reported usage costs at list price: cached input and input written to the prompt cache each billed at
+    their own rate (a write as ordinary input on a model that charges nothing extra for it)."""
     input_tokens = int(usage.get("input_tokens", 0) or 0)
     cached = min(int(usage.get("cached_input_tokens", 0) or 0), input_tokens)
+    written = min(int(usage.get("cache_write_input_tokens", 0) or 0), input_tokens - cached)
     output_tokens = int(usage.get("output_tokens", 0) or 0)
     input_factor, output_factor = _long_context_factors(spec, input_tokens)
     amount = (
-        Decimal(input_tokens - cached) * _per_token(spec.input_per_mtok) * input_factor
+        Decimal(input_tokens - cached - written) * _per_token(spec.input_per_mtok) * input_factor
         + Decimal(cached) * _per_token(spec.cached_input_per_mtok) * input_factor
+        + Decimal(written) * _per_token(_write_price(spec)) * input_factor
         + Decimal(output_tokens) * _per_token(spec.output_per_mtok) * output_factor
     )
     return amount.quantize(_CENT_FRACTION, rounding=ROUND_CEILING)
@@ -293,6 +321,7 @@ def describe_models(provider: str) -> dict[str, dict]:
                 "unit": "1M tokens",
                 "input": str(spec.input_per_mtok),
                 "cached_input": str(spec.cached_input_per_mtok),
+                "cache_write_input": str(_write_price(spec)),
                 "output": str(spec.output_per_mtok),
             },
         }

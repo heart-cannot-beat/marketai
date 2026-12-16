@@ -96,15 +96,16 @@ SCHEMA = {
     "additionalProperties": False,
 }
 ANSWER = {"name": "Charger X", "selling_points": ["fast", "small"], "price": 19.9}
-#: 1,200 prompt tokens (200 cached), 300 completion tokens (50 reasoning).
+#: 1,200 prompt tokens (200 read from the cache, the other 1,000 written to
+#: it, as gpt-6-luna reports), 300 completion tokens (50 reasoning).
 USAGE = {
     "prompt_tokens": 1200,
     "completion_tokens": 300,
-    "prompt_tokens_details": {"cached_tokens": 200},
+    "prompt_tokens_details": {"cached_tokens": 200, "cache_write_tokens": 1000},
     "completion_tokens_details": {"reasoning_tokens": 50},
 }
-# gpt-6-luna (the default, #349): 1,000 x 0.10 + 200 x 0.01 + 300 x 0.50 per 1M tokens.
-ANSWER_COST = Decimal("0.000252")
+# gpt-6-luna (the default, #349): 1,000 written x 0.125 + 200 cached x 0.01 + 300 x 0.50 per 1M tokens (#353).
+ANSWER_COST = Decimal("0.000277")
 
 
 def _completion(content: str, *, usage: dict | None = None, refusal: str | None = None) -> dict:
@@ -226,18 +227,19 @@ class TestLlmPricing(unittest.TestCase):
         spec = model_spec("openai", None)
         self.assertEqual(spec.model, "gpt-6-luna")
         one = request_max_cost(spec, input_tokens=4000, max_output_tokens=1000)
-        # 4,000 x 0.10 + 1,000 x 0.50 per 1M tokens.
-        self.assertEqual(one, Decimal("0.0009"))
-        self.assertEqual(call_max_cost(spec, input_tokens=4000, max_output_tokens=1000), Decimal("0.0018"))
+        # Every input token at the dearest rate it can be billed at, a cache write (#353):
+        # 4,000 x 0.125 + 1,000 x 0.50 per 1M tokens.
+        self.assertEqual(one, Decimal("0.001"))
+        self.assertEqual(call_max_cost(spec, input_tokens=4000, max_output_tokens=1000), Decimal("0.002"))
         quote = quote_llm_chat(execution_mode="byok", max_output_tokens=1000, input_tokens=4000)
-        self.assertEqual(quote.amount, Decimal("0.0018"))
+        self.assertEqual(quote.amount, Decimal("0.002"))
         self.assertEqual(quote.max_requests, 2)
         self.assertEqual(quote.price_rule_version, LLM_PRICE_RULE_VERSION)
 
     def test_mock_quotes_zero_real_and_a_simulated_amount(self):
         quote = quote_llm_chat(execution_mode="mock", max_output_tokens=1000, input_tokens=4000)
         self.assertEqual(quote.amount, Decimal("0"))
-        self.assertEqual(quote.simulated_amount, Decimal("0.0018"))
+        self.assertEqual(quote.simulated_amount, Decimal("0.002"))
 
     def test_gpt_6_luna_is_the_default_at_its_published_price_and_gpt_5_4_mini_stays_usable(self):
         # OpenAI's gpt-6-luna model page, read 2026-12-15 (#349).
@@ -246,6 +248,9 @@ class TestLlmPricing(unittest.TestCase):
             (luna.model, luna.input_per_mtok, luna.cached_input_per_mtok, luna.output_per_mtok),
             ("gpt-6-luna", Decimal("0.10"), Decimal("0.01"), Decimal("0.50")),
         )
+        # OpenAI's prompt-caching guide, read 2026-12-15 (#353): GPT-5.6 and later write a prompt of
+        # 1,024 tokens or more to the cache by default, at 1.25x the input price with the default 30m TTL.
+        self.assertEqual(luna.cache_write_input_per_mtok, Decimal("0.125"))
         self.assertTrue(luna.vision)
         self.assertEqual(luna.reasoning_effort, "none")
         # 2,500 patches at detail: high x 1.2 tokens a patch = 3,000, with room.
@@ -256,19 +261,28 @@ class TestLlmPricing(unittest.TestCase):
             (mini.input_per_mtok, mini.output_per_mtok, mini.reasoning_effort),
             (Decimal("0.75"), Decimal("4.50"), "low"),
         )
+        # GPT-5.5 and earlier charge nothing extra to write the cache.
+        self.assertIsNone(mini.cache_write_input_per_mtok)
+        self.assertEqual(request_max_cost(mini, input_tokens=4000, max_output_tokens=1000), Decimal("0.0075"))
 
     def test_a_prompt_over_272k_tokens_is_priced_at_the_long_context_rate(self):
         luna = model_spec("openai", "gpt-6-luna")
-        # At the threshold: 272,000 x 0.10 + 1,000 x 0.50 per 1M tokens.
-        self.assertEqual(request_max_cost(luna, input_tokens=272_000, max_output_tokens=1000), Decimal("0.0277"))
+        # At the threshold: 272,000 x 0.125 (a cache write) + 1,000 x 0.50 per 1M tokens.
+        self.assertEqual(request_max_cost(luna, input_tokens=272_000, max_output_tokens=1000), Decimal("0.0345"))
         # One token over: the whole request at 2x input and 1.5x output.
         self.assertEqual(
-            request_max_cost(luna, input_tokens=272_001, max_output_tokens=1000), Decimal("0.0551502"),
+            request_max_cost(luna, input_tokens=272_001, max_output_tokens=1000), Decimal("0.06875025"),
         )
         # Settlement too, cached input included: 300,000 reported, 100,000 of them cached.
         self.assertEqual(
             usage_cost(luna, {"input_tokens": 300_000, "cached_input_tokens": 100_000, "output_tokens": 1000}),
             Decimal("0.04275"),
+        )
+        # Cache writes as well: 50,000 x 0.10 + 100,000 x 0.01 + 150,000 x 0.125, all x2, + 1,000 x 0.50 x 1.5.
+        self.assertEqual(
+            usage_cost(luna, {"input_tokens": 300_000, "cached_input_tokens": 100_000,
+                              "cache_write_input_tokens": 150_000, "output_tokens": 1000}),
+            Decimal("0.05025"),
         )
         # A model without the rule is unchanged past the threshold.
         mini = model_spec("openai", "gpt-5.4-mini")
@@ -279,7 +293,22 @@ class TestLlmPricing(unittest.TestCase):
     def test_usage_cost_bills_cached_input_at_its_own_rate(self):
         spec = model_spec("openai", "gpt-6-luna")
         cost = usage_cost(spec, {"input_tokens": 1200, "cached_input_tokens": 200, "output_tokens": 300})
-        self.assertEqual(cost, ANSWER_COST)
+        # 1,000 x 0.10 + 200 x 0.01 + 300 x 0.50 per 1M tokens.
+        self.assertEqual(cost, Decimal("0.000252"))
+
+    def test_usage_cost_bills_cache_writes_at_their_own_rate(self):
+        usage = {"input_tokens": 1200, "cached_input_tokens": 200, "cache_write_input_tokens": 1000,
+                 "output_tokens": 300}
+        self.assertEqual(usage_cost(model_spec("openai", "gpt-6-luna"), usage), ANSWER_COST)
+        # A model that charges nothing extra for a write bills it as ordinary input:
+        # 1,000 x 0.75 + 200 x 0.075 + 300 x 4.50 per 1M tokens.
+        self.assertEqual(usage_cost(model_spec("openai", "gpt-5.4-mini"), usage), Decimal("0.002115"))
+        # A report can never bill more written and cached tokens than it had input.
+        self.assertEqual(
+            usage_cost(model_spec("openai", "gpt-6-luna"),
+                       {"input_tokens": 100, "cached_input_tokens": 60, "cache_write_input_tokens": 90}),
+            Decimal("0.0000056"),
+        )
 
     def test_unknown_models_and_out_of_range_ceilings_are_refused(self):
         with self.assertRaises(LlmChatError) as raised:
@@ -360,7 +389,8 @@ class TestOpenAIChatAdapter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.provider_request_id, "req_llm_1")
         self.assertEqual(
             result.output.usage,
-            {"input_tokens": 1200, "cached_input_tokens": 200, "output_tokens": 300, "reasoning_tokens": 50},
+            {"input_tokens": 1200, "cached_input_tokens": 200, "cache_write_input_tokens": 1000,
+             "output_tokens": 300, "reasoning_tokens": 50},
         )
         cost = result.reported_cost
         self.assertEqual(cost.provider_amount, ANSWER_COST)
