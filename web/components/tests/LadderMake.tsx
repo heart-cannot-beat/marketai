@@ -102,9 +102,12 @@ function reasonText(
   t: ReturnType<typeof useTranslation>['t'],
   reason: string | null | undefined
 ): string {
-  return reason === 'openai_key_required'
-    ? t('ladder-make-openai_key_required')
-    : errorCodeMessage(t, reason);
+  if (reason === 'openai_key_required')
+    return t('ladder-make-openai_key_required');
+  // Only the elements quote gives it (#334): no service refuses with it.
+  if (reason === 'original_pictures_too_many')
+    return t('ladder-make-original_pictures_too_many');
+  return errorCodeMessage(t, reason);
 }
 
 /**

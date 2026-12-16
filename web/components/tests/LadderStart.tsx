@@ -116,6 +116,15 @@ export function LadderStart({
   }, []);
   const data = quote.kind === 'ok' ? quote.data : null;
   const current = quote.kind === 'ok' && quote.current;
+  // Once quoted, the title counts what round 1 carries: each way of telling's
+  // original, not a version made to compare elements (#334).
+  const tested =
+    data && current && data.subjects.length > 0
+      ? data.subjects.reduce(
+          (sum, subject) => sum + subject.asset_version_ids.length,
+          0
+        )
+      : qc.counts.passed;
 
   useEffect(() => {
     if (!data) return;
@@ -224,7 +233,7 @@ export function LadderStart({
         <h2 className="text-xl font-bold sm:text-2xl">
           {qc.counts.passed === 0
             ? t('ladder-title-none')
-            : t('ladder-title', { count: qc.counts.passed })}
+            : t('ladder-title', { count: tested })}
         </h2>
         <p className="text-sm text-gray-600 dark:text-gray-400">
           {t('ladder-intro')}

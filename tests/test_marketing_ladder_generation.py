@@ -19,7 +19,7 @@ from app.adapters.persistence.models import new_id
 from app.entitlements.cost_models import SpendGuardrailRecord, SpendReservationRecord
 from app.generation import selection
 from app.generation.selection import SelectionError
-from app.marketing import ad_test_plans, ai_qc, first_batch, ideas, ladder, ladder_rounds
+from app.marketing import ad_test_plans, ai_qc, first_batch, ideas, ideas_contracts, ladder, ladder_rounds
 from app.marketing.ad_tests_contracts import MarketingLadderGenerationAnswers, MarketingLadderGenerationQuote
 from app.marketing.models import MarketingProjectRecord
 from tests.test_marketing_ladder_rounds import NextRoundFixtures
@@ -256,6 +256,11 @@ class GenerationQuoteTests(ExpressionsImages):
         self.assertEqual((quote["available"], quote["count"]), (True, 0))
         self.assertEqual([(s["step"], s["quantity"]) for s in quote["steps"]],
                          [("ways_of_telling", 0), ("images", 2), ("checks", 2)])
+
+    def test_a_way_of_telling_counts_its_original_s_pictures_only(self):  # #334
+        test, project = self.claims_won({"a1": "20"})
+        self.add_version(project, "c1_1", "scene", "driveway")  # a passed version is not a picture of the way's original
+        self.assertEqual(self.ways(self.generation_quote(test["id"], count=0)), {"c1_1": (1, 1), "c1_2": (1, 1)})
 
     def test_without_a_winner_the_ways_of_telling_are_not_available(self):
         test, _ = self.claims_won({})  # no claim won
@@ -552,6 +557,32 @@ class ElementsQuoteTests(WaysWon):
         self.unavailable(changed, "ideas_changed")
         self.assertEqual(changed["base_asset_version_ids"], self.frozen(test["id"]))
         self.assertEqual([s["step"] for s in changed["steps"]], ["element_versions", "images", "checks"])
+
+    def test_a_rejected_original_picture_is_named_before_any_click(self):  # #334
+        test, project = self.ways_won()
+        bases = self.frozen(test["id"])
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ads/{bases[0]}/qc",
+                                    json={"decision": "rejected", "reasons": ["unusable"], "note": ""},
+                                    headers={"Idempotency-Key": new_id("k")})
+        self.assertEqual(response.status_code, 200, response.text)
+        quote = self.element_quote(test["id"], count=2)
+        self.unavailable(quote, "ads_not_passed")
+        self.assertEqual(quote["base_asset_version_ids"], bases)
+        self.assertEqual([s["step"] for s in quote["steps"]], ["element_versions", "images", "checks"])
+
+    def test_an_original_of_more_pictures_than_versions_can_be_made_from_is_refused(self):  # #334
+        test, project = self.claims_won({"a1": "20"})
+        for n in range(ideas_contracts.MAX_BASE_PICTURES):  # five pictures of the original c1_1, all passed
+            self.add_picture(project, "c1_1", colour=(90, 60, 30 + n))
+        self.start_round(test["id"])
+        plan = self.round_row(self.ladder(test["id"])["current_round_id"])["snapshot"]["plan"]
+        [won] = [g["id"] for g in plan["groups"] if "c1_1" in g["combination_ids"]]
+        [other] = [g["id"] for g in plan["groups"] if g["id"] != won]  # one ad spends what c1_1's five spend
+        self.round_result(test["id"], {won: {"adds_to_cart": "20"}, other: {"spend_times": 5}})
+        quote = self.element_quote(test["id"], count=2)
+        self.unavailable(quote, "original_pictures_too_many")
+        self.assertEqual(quote["base_asset_version_ids"], self.frozen(test["id"]))
+        self.assertEqual(len(quote["base_asset_version_ids"]), ideas_contracts.MAX_BASE_PICTURES + 1)
 
     def test_why_elements_are_not_available(self):
         test, project = self.ways_won(pictures=1)

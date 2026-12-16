@@ -384,6 +384,24 @@ def present(doc: Ideas, ads) -> list:
     return [ad for ad in ads if ad.angle_id in angles and ad.combination_id in combos]
 
 
+def original_of(doc: Ideas) -> dict[tuple[str, str], str]:
+    """The original of each way of telling: its first combination in the ideas, by (claim, way of telling).
+    Versions are added after it (``ideas.start_addition``), so a later combination of the same way is a version."""
+    first: dict[tuple[str, str], str] = {}
+    for combination in doc.combinations:
+        first.setdefault((combination.angle_id, combination.expression_id), combination.id)
+    return first
+
+
+def originals(doc: Ideas, ads) -> list:
+    """The ads a claims or ways-of-telling round carries (#334): those of each way of telling's original, in their
+    order. A version's ads wait for an elements round, so each way of telling brings its original's pictures only.
+    An ad whose combination is no longer in the ideas stays, for ``present`` and ``ads_not_exportable`` to judge."""
+    combos, first = {c.id: c for c in doc.combinations}, original_of(doc)
+    return [ad for ad in ads if (c := combos.get(ad.combination_id)) is None
+            or first[(c.angle_id, c.expression_id)] == c.id]
+
+
 def frozen_images(session, ctx, row) -> list[tuple[str, str]]:
     """(combination id, image) of each ad a round was frozen with, in the order they were put in."""
     links = sorted(workflow.scoped(session, ctx, Reuse, round_id=row.id), key=lambda link: (link.created_at, link.id))
@@ -424,16 +442,16 @@ def original_pictures(session, ctx, ideas_row, doc: Ideas | None, held, won) -> 
     version drafts and the elements round.
 
     The original is the first ad of the way of telling that won ``held`` (the latest ways-of-telling round), in the
-    ideas as they are now: versions are added after it and copy what they keep from it (``ideas.start_addition``),
-    and only its pictures are edited into theirs (``ideas.generation_drafts``). Its pictures are the winning group's
-    pictures as ``held`` was frozen with them, in the order they were put in, whose combination is the original: a
-    version made before that round rides in the same group but is never the original.
+    ideas as they are now (``original_of``): versions are added after it and copy what they keep from it
+    (``ideas.start_addition``), and only its pictures are edited into theirs (``ideas.generation_drafts``). Its
+    pictures are the winning group's pictures as ``held`` was frozen with them, in the order they were put in, whose
+    combination is the original. A ways round carries originals only (``originals``, #334); one frozen before that
+    may also hold a version's pictures in the same group, never as the original.
 
     ``combination_id``: the original (None when the ideas no longer hold that way of telling); ``images``: its
     pictures as frozen; ``ads``: (image, recipe) of those still ads of the ideas, in the same order."""
     way = next(c for c in held.snapshot_json["plan"]["combinations"] if c["id"] == won["combination_ids"][0])
-    original = next((c.id for c in doc.combinations if (c.angle_id, c.expression_id) == (way["angle_id"], way["expression_id"])),
-                    None) if doc is not None else None
+    original = original_of(doc).get((way["angle_id"], way["expression_id"])) if doc is not None else None
     images = [image for cid, image in frozen_images(session, ctx, held) if cid == original and cid in won["combination_ids"]]
     known = {version.id: (version, recipe) for version, recipe in ideas.project_ads(session, ctx, ideas_row)} if images else {}
     return SimpleNamespace(combination_id=original, images=images, ads=[known[image] for image in images if image in known])
@@ -465,14 +483,17 @@ def grouped(session, ctx, now, ideas_row, doc: Ideas, answers) -> SimpleNamespac
     those no longer passed are ``not_passed``. ``reason`` is ``no_new_claims`` or ``ads_not_passed`` when either
     stops the round.
 
-    - ``expressions``: each way of telling the winning claim, with all its passed images;
+    - ``expressions``: each way of telling the winning claim, with its original's passed images;
     - ``new_claims``: each claim with passed images that no claims round of the test has had, the claims the user
       adds back (``answers.claim_ids``: each one an earlier claims round had, still in the ideas with passed
-      images, else ``ladder_claim_not_retestable``, 409) and the latest round's best two claims, with all their
-      passed images; ``no_new_claims`` without a claim new to the test or added back;
+      images, else ``ladder_claim_not_retestable``, 409) and the latest round's best two claims, with their
+      originals' passed images; ``no_new_claims`` without a claim new to the test or added back;
     - ``rerun_top_two``: the latest round's best two groups, as it froze them (names, combinations, images);
     - ``elements``: ``element_items`` of the latest ways-of-telling round's winner, its original
-      ``original_pictures``."""
+      ``original_pictures``.
+
+    ``expressions`` and ``new_claims`` count and carry ``originals`` only (#334): a version's images wait for an
+    elements round."""
     passed_pairs = ideas_qc.passed_ads(session, ctx, ideas_row)
     passed = [ad_tests.kept_ad(*pair) for pair in passed_pairs]
     pairs = {pair[0].id: pair for pair in passed_pairs}
@@ -480,13 +501,14 @@ def grouped(session, ctx, now, ideas_row, doc: Ideas, answers) -> SimpleNamespac
     angle_of = {c["id"]: c["angle_id"] for c in plan["combinations"]}
     reason, not_passed = None, []
     if answers.kind in ("expressions", "new_claims"):
+        firsts = originals(doc, passed)
         if answers.kind == "expressions":
             claims = {winning_claim(now)}
         else:
             tested = {c["angle_id"] for r in now.rows if r.snapshot_json["plan"]["stage"] == "screen_angles"
                       for c in r.snapshot_json["plan"]["combinations"]}
             # A claim taken out of the ideas is never a new claim, so its images stay out of the round.
-            with_ads = {ad.angle_id for ad in passed} & {a.id for a in doc.angles}
+            with_ads = {ad.angle_id for ad in firsts} & {a.id for a in doc.angles}
             fresh, back = with_ads - tested, set(answers.claim_ids)
             refused = sorted(back - (with_ads & tested))
             if refused:  # only a claim an earlier claims round had comes back, and only with passed images
@@ -496,7 +518,7 @@ def grouped(session, ctx, now, ideas_row, doc: Ideas, answers) -> SimpleNamespac
             reason = None if fresh or back else "no_new_claims"
             claims = fresh | back | {angle_of[g["combination_ids"][0]] for g in plan["groups"]
                                      if g["id"] in now.read["top_two"]}
-        carried = [ad for ad in passed if ad.angle_id in claims]
+        carried = [ad for ad in firsts if ad.angle_id in claims]
         items = plans.subjects(doc, present(doc, carried), "expressions" if answers.kind == "expressions" else "claims")
     else:
         known = {version.id: (version, recipe) for version, recipe in ideas.project_ads(session, ctx, ideas_row)}

@@ -562,6 +562,21 @@ describe('the quote cannot be used', () => {
     ).toHaveLength(1);
   });
 
+  it('an original with more than 4 pictures: its own reason, no paid button (#334)', () => {
+    const data = generation({
+      available: false,
+      unavailable_reason: 'original_pictures_too_many',
+      maximum_cost: '0',
+    });
+    renderMake(made({ quote: okQuote(data) }));
+    expect(paidButtons()).toHaveLength(0);
+    expect(
+      screen.getByText(
+        "The winning way of telling's original had more than 4 ads in the last round. Versions are made from 4 at most, so this test can't take this step."
+      )
+    ).toBeInTheDocument();
+  });
+
   it('gives the existing copy for any other reason', () => {
     const data = generation({
       available: false,
