@@ -221,6 +221,42 @@ describe('ideas page actions (#201)', () => {
     );
   });
 
+  it.each([
+    ['queued', null, /^Started\. It appears here/],
+    [
+      'failed',
+      'planner_output_invalid',
+      /^The last idea didn't come out right/,
+    ],
+    ['succeeded', null, null],
+  ] as const)(
+    'beside the button, a way of telling that is %s says so (#358)',
+    async (state, errorCode, says) => {
+      await renderPage();
+      const first = within(claim(1));
+      const add = await first.findByRole('button', {
+        name: 'Another way of telling · up to $0.08',
+      });
+      const after = ideasDetail();
+      after.latest_call = {
+        ...call,
+        state,
+        error_code: errorCode,
+        addition: { kind: 'expression', angle_id: 'a1' },
+      };
+      mockGateway.getMarketingIdeas.mockResolvedValue(ok(after));
+      fireEvent.click(add);
+      await waitFor(() =>
+        expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(2)
+      );
+      if (says) expect(await first.findByText(says)).toBeInTheDocument();
+      if (state !== 'queued')
+        await waitFor(() =>
+          expect(first.queryByText(/^Started\./)).not.toBeInTheDocument()
+        );
+    }
+  );
+
   it('marks the types a claim already has, and asks for a description of a new one', async () => {
     const detail = ideasDetail();
     detail.ideas = {

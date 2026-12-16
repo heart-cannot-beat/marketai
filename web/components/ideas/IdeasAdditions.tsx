@@ -3,6 +3,7 @@ import { useTranslation } from 'next-i18next';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import { costLabel } from '@/lib/ideas/first-batch-view';
+import { errorCodeMessage } from '@/lib/i18n/domain-errors';
 import { ideasProblem, quoteReason } from '@/lib/ideas/ideas-problems';
 import { TELLING_TYPES } from '@/lib/ideas/mechanisms';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
@@ -17,6 +18,7 @@ import { SpendLimitLink, isSpendLimit } from './SpendLimitLink';
 
 type Angle = components['schemas']['Angle'];
 type GuidingAnswer = components['schemas']['IdeasGuidingAnswer'];
+type Translate = ReturnType<typeof useTranslation>['t'];
 
 const OTHER = 'other';
 const INPUT =
@@ -56,6 +58,52 @@ export function tellingNote(mechanism: string, description: string): string {
   return own ? `${wish} ${own}` : wish;
 }
 
+/**
+ * Why the last addition was not added (#200): a draft the checks refused, or
+ * the call's own error.
+ */
+export function additionFailure(
+  t: Translate,
+  errorCode: string | null | undefined
+): string {
+  return errorCode === 'planner_output_invalid'
+    ? t('ideas-adding-refused')
+    : t('ideas-adding-failed', { reason: errorCodeMessage(t, errorCode) });
+}
+
+/**
+ * Beside the button that started it (#358): the call while it runs, its
+ * failure where the user is looking, nothing once it is added (the new idea
+ * shows on the page). Another call since then hides it.
+ */
+function AdditionNote({
+  detail,
+  callId,
+  failure = true,
+}: {
+  detail: IdeasDetail;
+  callId: string | null;
+  /** Says a failure here too; the claim button sits under the page's own. */
+  failure?: boolean;
+}) {
+  const { t } = useTranslation('ideas');
+  const call = detail.latest_call;
+  if (!callId || call?.id !== callId) return null;
+  if (call.state === 'queued' || call.state === 'running')
+    return (
+      <p className="text-sm" role="status">
+        {t('add-started')}
+      </p>
+    );
+  if (call.state === 'failed' && failure)
+    return (
+      <p className="text-sm text-red-700 dark:text-red-300" role="alert">
+        {additionFailure(t, call.error_code)}
+      </p>
+    );
+  return null;
+}
+
 interface AdditionProps {
   detail: IdeasDetail;
   commands: Pick<IdeasCommands, 'addIdeas'>;
@@ -77,7 +125,7 @@ function useAddition({ detail, commands, answers }: AdditionProps) {
   async function add(
     addition: Omit<IdeasAddition, 'guiding_answers' | 'count' | 'executions'>
   ) {
-    if (quote.kind !== 'ok' || !quote.data.available || busy) return false;
+    if (quote.kind !== 'ok' || !quote.data.available || busy) return null;
     setBusy(true);
     setProblem(undefined);
     try {
@@ -92,13 +140,13 @@ function useAddition({ detail, commands, answers }: AdditionProps) {
         },
         quote.data.quote_hash
       );
-      if (outcome.kind === 'done') return true;
+      if (outcome.kind === 'done') return outcome.data.id;
       if (outcome.kind === 'refused') {
         setProblem(outcome.problem);
         if (outcome.problem.code === 'planner_unavailable')
           await quote.refresh();
       } else setProblem(null);
-      return false;
+      return null;
     } finally {
       setBusy(false);
     }
@@ -151,16 +199,17 @@ export function AddClaim(props: AdditionProps) {
   const { quote, busy, problem, blocked, add } = useAddition(props);
   const [own, setOwn] = useState(false);
   const [note, setNote] = useState('');
-  const [added, setAdded] = useState(false);
+  const [started, setStarted] = useState<string | null>(null);
   const cost =
     quote.kind === 'ok' && quote.data.available
       ? costLabel(i18n.language, quote.data.maximum_cost)
       : null;
   const usable = Boolean(cost) && !blocked && !busy;
   async function start(withNote: string) {
-    setAdded(false);
-    if (await add({ kind: 'claim', note: withNote })) {
-      setAdded(true);
+    setStarted(null);
+    const callId = await add({ kind: 'claim', note: withNote });
+    if (callId) {
+      setStarted(callId);
       setOwn(false);
       setNote('');
     }
@@ -213,11 +262,7 @@ export function AddClaim(props: AdditionProps) {
       )}
       <QuoteState quote={quote} blocked={blocked} />
       {problem !== undefined && <ProblemNote problem={problem} />}
-      {added && (
-        <p className="text-sm" role="status">
-          {t('add-started')}
-        </p>
-      )}
+      <AdditionNote detail={props.detail} callId={started} failure={false} />
     </div>
   );
 }
@@ -253,16 +298,17 @@ export function AddTelling({
   const firstFree = TELLING_TYPES.find((key) => !used.has(key)) ?? OTHER;
   const [mechanism, setMechanism] = useState<string>(firstFree);
   const [description, setDescription] = useState('');
-  const [added, setAdded] = useState(false);
+  const [started, setStarted] = useState<string | null>(null);
   const cost =
     quote.kind === 'ok' && quote.data.available
       ? costLabel(i18n.language, quote.data.maximum_cost)
       : null;
   const usable = Boolean(cost) && !blocked && !busy;
   async function start(note: string) {
-    setAdded(false);
-    if (await add({ kind: 'expression', angle_id: angle.id, note })) {
-      setAdded(true);
+    setStarted(null);
+    const callId = await add({ kind: 'expression', angle_id: angle.id, note });
+    if (callId) {
+      setStarted(callId);
       onOpenChange(false);
       setDescription('');
     }
@@ -335,11 +381,7 @@ export function AddTelling({
       )}
       {explain && <QuoteState quote={quote} blocked={blocked} />}
       {problem !== undefined && <ProblemNote problem={problem} />}
-      {added && (
-        <p className="text-sm" role="status">
-          {t('add-started')}
-        </p>
-      )}
+      <AdditionNote detail={props.detail} callId={started} />
     </div>
   );
 }
