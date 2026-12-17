@@ -8,7 +8,7 @@ from app.adapters.persistence.database import tenant_session, platform_session
 from app.adapters.persistence.models import WorkspaceRecord
 from app.marketing.models import MarketingProjectRecord, MarketingRevisionRecord, PlanningCallRecord
 from app.marketing.planner import example_result, system_prompt
-from app.marketing.languages import script_matches
+from app.marketing.languages import english_brief_fields, english_brief_matches, script_matches
 from app.marketing.plan_review import legacy_review_projection, legacy_style_projection, plan_document
 from app.marketing.workflow_models import MarketingRoundRecord
 from tests.test_marketing_planning import MarketingPlanningFixtures
@@ -387,3 +387,27 @@ def test_legacy_market_inference_is_a_candidate_even_with_region_details():
     candidate = plan_projection({'market': '中国大陆'})
     assert candidate['ad_language'] == 'zh-CN'
     assert candidate['language_confirmation_required'] is True
+
+
+def _combo(**changes):
+    """An ad the image model gets as written: everything English unless ``changes`` says otherwise (#360)."""
+    from app.marketing.contracts import CreativeCombination
+    brief = changes.pop("image_brief", {})
+    if brief is not None:
+        brief = {"proposition": "Charge at home.", "expression": "A garage scene.", "hold_constant": ["Same charger."],
+                 "checks": ["No invented specs."], **brief}
+    return CreativeCombination.model_validate({
+        "id": "c1", "angle_id": "a1", "expression_id": "e1", "headline": "Charge at home", "body_copy": "Plug in overnight.",
+        "visual_brief": "A charger on a garage wall.", "elements": {"scene": "Garage at night"}, "image_brief": brief,
+        "checks": ["核对型号"], **changes})
+
+
+def test_english_brief_fields_name_only_what_is_not_english():
+    assert english_brief_fields(_combo()) == []
+    assert english_brief_matches(_combo())
+    assert english_brief_fields(_combo(elements={"流程第一步": "核对连接器规格"})) == ["elements"]
+    assert english_brief_fields(_combo(elements={"scene": "车库"})) == ["elements"]
+    assert english_brief_fields(_combo(visual_brief="车库里的充电器")) == ["visual_brief"]
+    assert english_brief_fields(_combo(image_brief={"checks": ["不要虚构参数"]})) == ["image_brief.checks"]
+    assert english_brief_fields(_combo(image_brief=None)) == ["image_brief"]
+    assert not english_brief_matches(_combo(elements={"场景": "Garage"}))

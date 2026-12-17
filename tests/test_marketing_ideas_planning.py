@@ -260,6 +260,14 @@ class IdeasRejectionTests(IdeasPlanningFixtures):
         self.assertEqual(self.rejected(project, draft).output_json["validation_errors"][0]["type"],
                          "image_brief_language_mismatch")
 
+    def test_elements_that_are_not_english_are_named_where_they_are(self):
+        """The refusal says which part the image model would get in another language (#360)."""
+        project = self.understood_ideas()
+        draft = self.example_ideas(project)
+        draft["combinations"][1]["elements"] = {"场景": "车库"}
+        [error] = self.rejected(project, draft).output_json["validation_errors"]
+        self.assertEqual((error["type"], error["loc"]), ("image_brief_language_mismatch", ["combinations", 1, "elements"]))
+
     def test_the_market_is_the_projects_own(self):
         project = self.understood_ideas()
         draft = self.example_ideas(project)

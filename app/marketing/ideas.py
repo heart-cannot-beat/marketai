@@ -894,7 +894,7 @@ def added_ideas(row, data, inputs, call_id: str):
     from copy import deepcopy
     from .competitor_review import compact
     from .ideas_contracts import ClaimAddition, ExpressionAddition, ExpressionsAddition, Ideas, IdeasUnderstanding
-    from .languages import english_brief_matches, script_matches
+    from .languages import english_brief_fields, english_brief_refusal, script_matches
     from .expression_catalog import normalize_mechanism
     wanted = inputs["addition"]
     count = wanted.get("count", 1)
@@ -956,9 +956,9 @@ def added_ideas(row, data, inputs, call_id: str):
         if not all(script_matches(text, doc.ad_language) for text in (combo.headline, combo.body_copy)):
             raise service.MarketingError("copy_language_mismatch", "Ad headline and body copy must use the selected advertising language.",
                                          fields=_fields(f"{where}.headline", f"{where}.body_copy"))
-        if not english_brief_matches(combo):
-            raise service.MarketingError("image_brief_language_mismatch", "Write the English image brief for every ad.",
-                                         fields=_fields(f"{where}.image_brief"))
+        if bad := english_brief_fields(combo):
+            raise service.MarketingError("image_brief_language_mismatch", english_brief_refusal(bad),
+                                         fields=_fields(*(f"{where}.{field}" for field in bad)))
     parts = [*(_said_by_angle(angle, "angle") if angle is not None else ()),
              *(part for ei, expression in enumerate(expressions)
                for part in _said_by_expression(expression, f"{path}.{ei}" if indexed else path)),
@@ -1003,7 +1003,7 @@ def _added_versions(row, doc, understanding, data, wanted, call_id: str):
     is built, never checked. Refused like any draft: the call is then ``planner_output_invalid``."""
     from copy import deepcopy
     from .ideas_contracts import ElementVersionsAddition, ElementVersionsResult, HeadlineVersionsAddition, Ideas
-    from .languages import english_brief_matches, script_matches
+    from .languages import english_brief_fields, english_brief_refusal, script_matches
     element, count = wanted["element"], wanted["count"]
     original = next(c for c in doc.combinations if c.id == wanted["combination_id"])
     headline = element == "headline"
@@ -1035,9 +1035,9 @@ def _added_versions(row, doc, understanding, data, wanted, call_id: str):
         else:
             changed = {"visual_brief": version.visual_brief, "image_brief": version.image_brief, "checks": version.checks}
         combo = original.model_copy(update={"elements": {element: version.value}, **changed})
-        if not english_brief_matches(combo):
-            raise service.MarketingError("image_brief_language_mismatch", "Write the English image brief for every ad.",
-                                         fields=_fields(where))
+        if bad := english_brief_fields(combo):  # a version's element is its ``value``
+            raise service.MarketingError("image_brief_language_mismatch", english_brief_refusal(bad),
+                                         fields=_fields(*(f"{where}.{'value' if field == 'elements' else field}" for field in bad)))
         combinations.append(combo)
     _refuse_unsourced(understanding, [part for vi, combo in enumerate(combinations)
                                       for part in _said_by_combination(combo, f"versions.{vi}")])
@@ -1102,7 +1102,7 @@ def checked_ideas(row, value, inputs):
     carries the errors. The project's market and the product's brand baseline are the application's."""
     from .contracts import BrandKitRef
     from .ideas_contracts import IdeasUnderstanding
-    from .languages import english_brief_matches, english_text, script_matches
+    from .languages import english_brief_fields, english_brief_refusal, english_text, script_matches
     from .plan_review import indistinct_expressions
     if value.ad_language != inputs.get("ad_language") or value.strategy_language != inputs.get("strategy_language", "en-US"):
         raise service.MarketingError("planning_language_mismatch", "The plan must retain the requested languages.")
@@ -1131,9 +1131,9 @@ def checked_ideas(row, value, inputs):
             raise service.MarketingError("copy_language_mismatch",
                                          "Ad headline and body copy must use the selected advertising language.",
                                          fields=_fields(f"combinations.{ci}.headline", f"combinations.{ci}.body_copy"))
-        if not english_brief_matches(combo):
-            raise service.MarketingError("image_brief_language_mismatch",
-                                         "Write the English image brief for every ad.", fields=_fields(f"combinations.{ci}.image_brief"))
+        if bad := english_brief_fields(combo):
+            raise service.MarketingError("image_brief_language_mismatch", english_brief_refusal(bad),
+                                         fields=_fields(*(f"combinations.{ci}.{field}" for field in bad)))
     if not english_text(value.style_notes):
         raise service.MarketingError("image_brief_language_mismatch", "Write the visual style notes in English for the image model.",
                                      fields=_fields("style_notes"))

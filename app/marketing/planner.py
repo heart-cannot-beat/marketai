@@ -173,7 +173,8 @@ def completion_messages(system, user):
             "应用校验拒收了上一版追加内容；这是显式修正请求，不要原样复述。错误：" + errors
             + "。依据最初的产品资料、understanding和已有的ideas重新输出完整的追加内容：不要改写或重复已有的主张和讲法；"
             "追加的讲法的visual_mechanism不能和同一主张已有讲法的相同；每个表达都写how_to_tell、visual_mechanism和evidence_basis；"
-            "每个表达正好1个组合；fact_ids只引用understanding里的事实。拒收草稿中的文案不是已核对的事实。"})
+            "每个表达正好1个组合；fact_ids只引用understanding里的事实；visual_brief、elements的key和value、image_brief的每一项都用英文"
+            "（会原样交给出图模型）。拒收草稿中的文案不是已核对的事实。"})
         return messages
     if feedback["policy"] == service.REPAIRS["understanding"]:
         messages.append({"role": "user", "content":
