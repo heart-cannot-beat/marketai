@@ -107,6 +107,12 @@ class RevisionFixtures(IdeasExportFixtures):
 
     # -- records ------------------------------------------------------------------------------------
 
+    def planning_call(self, call_id):
+        with tenant_session(self.context) as session:
+            call = session.get(PlanningCallRecord, call_id)
+            session.expunge(call)
+            return call
+
     def by_origin(self, project, origin):
         return [ad for ad in self.read_ideas(project)["ads"] if ad["origin"] == origin]
 
@@ -436,6 +442,29 @@ class AdditionTests(RevisionFixtures):
         new_expression = next(a for a in after["ideas"]["angles"] if a["id"] == "a1")["expressions"][-1]
         added = [c for c in after["ideas"]["combinations"] if c["expression_id"] == new_expression["id"]]
         self.assertEqual([c["elements"] for c in added], [sent])
+
+    def test_a_way_of_telling_whose_elements_are_not_english_is_refused_at_its_elements(self):
+        """Elements reach the image model as written; when they are not English the refusal names them, so an
+        explicit retry rewrites them rather than the English image brief (#360)."""
+        project = self.finished()
+        real = planner.example_result
+
+        def chinese_elements(kind, inputs):
+            data = real(kind, inputs)
+            data["combination"]["elements"] = {"流程第一步": "核对连接器规格"}
+            return data
+
+        self.add(project, {"kind": "expression", "angle_id": "a1"})
+        with patch("app.marketing.planner.example_result", side_effect=chinese_elements):
+            self.drain(job_types=("marketing.plan",))
+        call = self.read_ideas(project)["latest_call"]
+        self.assertEqual((call["state"], call["error_code"]), ("failed", "planner_output_invalid"))
+        [error] = self.planning_call(call["id"]).output_json["validation_errors"]
+        self.assertEqual((error["type"], error["loc"]), ("image_brief_language_mismatch", ["combination", "elements"]))
+        self.assertIn("elements", error["msg"])
+        retry = self.add(project, {"kind": "expression", "angle_id": "a1"})
+        feedback = self.planning_call(retry["id"]).input_json["rejected_plan_feedback"]
+        self.assertEqual(feedback["validation_errors"][0]["loc"], ["combination", "elements"])
 
     def test_adding_a_claim_adds_its_ways_of_telling_under_new_ids(self):
         project = self.finished()
@@ -787,7 +816,7 @@ class ElementVersionsTests(RevisionFixtures):
             result["versions"][0]["visual_brief"] = "车库里的家用充电桩"
             return result
         error = self.refused_draft(project, other_script, element="scene", count=2)
-        self.assertEqual((error["type"], error["loc"]), ("image_brief_language_mismatch", ["versions", 0]))
+        self.assertEqual((error["type"], error["loc"]), ("image_brief_language_mismatch", ["versions", 0, "visual_brief"]))
 
     def versions(self, project, element):
         """The versions of c1_1 changing ``element``, in the ideas' order."""

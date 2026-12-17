@@ -62,13 +62,28 @@ def guidance_matches(text, language):
     return language.split("-")[0].lower() not in LATIN_LANGUAGES or english_text(text)
 
 
-def english_brief_matches(combo):
-    if combo.image_brief is None:
-        return False
+def english_brief_fields(combo):
+    """What of an ad the image model gets as written and is not English (#360): ``visual_brief``, ``elements``
+    (a name or a value), a missing ``image_brief`` or one of its own fields."""
+    bad = [] if english_text(combo.visual_brief) else ["visual_brief"]
+    if not all(english_text(text) for pair in combo.elements.items() for text in pair):
+        bad.append("elements")
     brief = combo.image_brief
-    return all(english_text(text) for text in [combo.visual_brief,
-        *combo.elements.keys(), *combo.elements.values(), brief.proposition, brief.expression,
-        *brief.hold_constant, *brief.checks])
+    if brief is None:
+        return [*bad, "image_brief"]
+    return bad + [f"image_brief.{name}" for name, texts in (
+        ("proposition", [brief.proposition]), ("expression", [brief.expression]),
+        ("hold_constant", brief.hold_constant), ("checks", brief.checks)) if not all(english_text(t) for t in texts)]
+
+
+def english_brief_matches(combo):
+    return not english_brief_fields(combo)
+
+
+def english_brief_refusal(fields):
+    """What a refusal of these ``english_brief_fields`` says, so a retry rewrites them and nothing else (#360)."""
+    named = ["elements (names and values)" if field == "elements" else field for field in fields]
+    return "The image model reads these as written, so write them in English: " + ", ".join(named) + "."
 
 
 def style_brief_fields(plan):

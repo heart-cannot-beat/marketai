@@ -7,7 +7,7 @@ import httpx
 
 from app.marketing.contracts import TestPlan as MarketingTestPlan
 from app.marketing.planner import text_completion, system_prompt, example_result, completion_messages
-from app.marketing.planning_schema import domain_document, strict_schema
+from app.marketing.planning_schema import domain_document, openai_format, strict_schema
 
 
 class TestPlanningSchema(TestCase):
@@ -85,3 +85,18 @@ class TestPlanningSchema(TestCase):
             domain_document({"combination": {"elements": [{"key": "场景", "value": "one"}, {"key": "场景 ", "value": "two"}]}})
         with self.assertRaisesRegex(ValueError, "invalid_element_pairs"):
             domain_document({"combination": {"elements": [{"key": " ", "value": "one"}]}})
+
+    def test_the_strict_format_says_element_names_and_values_are_english(self):
+        """The image model reads elements as written (#360): the note on the key/value pairs says so."""
+        prompt, _ = openai_format(system_prompt("plan"))
+        note = prompt.rpartition("Schema:\n")[0]
+        self.assertIn("key和value都用英文", note)
+
+    def test_an_addition_retry_says_which_parts_are_english(self):
+        from app.marketing import service
+        inputs = {"source_text": "x", "rejected_plan_feedback": {
+            "policy": service.REPAIRS["ideas_addition"], "rejected_plan": {"combination": {"id": "c1"}},
+            "validation_errors": [{"type": "image_brief_language_mismatch", "loc": ["combination", "elements"], "msg": "x"}]}}
+        last = completion_messages("system", json.dumps(inputs))[-1]["content"]
+        self.assertIn("elements的key和value", last)
+        self.assertIn("visual_brief", last)

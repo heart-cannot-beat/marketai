@@ -34,7 +34,7 @@ def openai_format(system):
     if not separator:
         raise ValueError("planning_schema_missing")
     schema = strict_schema(json.loads(schema_text))
-    instruction = ("元素elements使用key/value数组，key可自由命名；服务端会还原为元素对象。"
+    instruction = ("元素elements使用key/value数组，key可自由命名，key和value都用英文写（会原样交给出图模型）；服务端会还原为元素对象。"
         "数字字段只返回数字，待确认状态放在说明中。Schema:\n")
     return prefix + instruction + json.dumps(schema, ensure_ascii=False), {
         "type": "json_schema", "json_schema": {"name": "marketai_planning", "strict": True, "schema": schema}}
