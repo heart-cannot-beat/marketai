@@ -60,8 +60,12 @@ export function PaidImageAction({
     const dollars = previewCost(phase.preview);
     // A platform that bills in its own unit shows it beside the dollar ceiling.
     const units = platformUnits(phase.preview.provider, dollars);
+    // The copy joins the two, so each language keeps its own punctuation.
     const cost = units
-      ? `${costLabel(i18n.language, dollars)} (${t(`paid-units-${units.unit}`, { count: units.amount })})`
+      ? t('paid-cost-with-units', {
+          cost: costLabel(i18n.language, dollars),
+          units: t(`paid-units-${units.unit}`, { count: units.amount }),
+        })
       : costLabel(i18n.language, dollars);
     return (
       <div className={classNames('space-y-2', className)}>

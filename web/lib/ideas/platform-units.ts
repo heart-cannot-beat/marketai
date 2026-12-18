@@ -3,7 +3,9 @@
  * table here, because the API adds no field. A supplier that bills in US
  * dollars has no entry.
  */
-const PLATFORM_UNITS: Record<string, { unit: string; perUsdDigits: number }> = {
+export const PLATFORM_UNITS: Readonly<
+  Record<string, { unit: string; perUsdDigits: number }>
+> = {
   // 1 Gem = $0.001, so the amount is the dollars shifted three places.
   mage: { unit: 'gems', perUsdDigits: 3 },
 };
