@@ -2612,6 +2612,7 @@
   "error-value_error": "This value is invalid.",
   "error-variant_selection_required": "This link has several styles. Choose the one to set up.",
   "error-variants_exceed_model_limit": "This model allows fewer variants per combination.",
+  "error-waiting_on_provider": "The platform has accepted this image and is making it. It is collected when ready and is never submitted twice.",
   "error-winner_ineligible": "This winner is not eligible for scaling.",
   "error-winner_target_mismatch": "This winner does not match the delivery target.",
   "error-worker_failed": "The background task failed.",

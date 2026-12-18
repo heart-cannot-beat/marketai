@@ -2612,6 +2612,7 @@
   "error-value_error": "这个值无效。",
   "error-variant_selection_required": "这个链接包含多个款式，请选择要建立的款式。",
   "error-variants_exceed_model_limit": "这个模型每个组合允许的变体更少。",
+  "error-waiting_on_provider": "平台已经接下这张图，正在出图。出好后会自动取回，不会重复提交。",
   "error-winner_ineligible": "这个胜出素材不符合放量条件。",
   "error-winner_target_mismatch": "这个胜出素材与投放目标不一致。",
   "error-worker_failed": "后台任务失败。",
