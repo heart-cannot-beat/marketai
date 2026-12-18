@@ -72,7 +72,7 @@ def credential_binding(session: Session, ctx: TenantContext, provider: str, *, i
 
 
 def selection_only_adapter(provider: str) -> dict | None:
-    """A registry-shaped description of a supplier offered only on this path (R10), else None.
+    """A registry-shaped description of a supplier offered only on this path (#365, design §3.1), else None.
 
     A supplier that delivers later (``deferred``) is run by ``paid_execution`` alone, so it stays out of
     ``PLATFORM_ADAPTER_REGISTRY`` and the other path never offers it. The preview still needs a description to
