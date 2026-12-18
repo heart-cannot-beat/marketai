@@ -2418,6 +2418,7 @@
   "error-provider_reference_delivery_unverified": "The image provider did not confirm it received the reference images. Nothing was saved.",
   "error-provider_refused": "The image provider refused this request.",
   "error-provider_rejected": "The AI provider rejected the request.",
+  "error-provider_reported_failure": "The platform did not make this image. You can redo it, or choose another provider.",
   "error-provider_timeout": "The AI provider took too long to answer.",
   "error-provider_unreachable": "The AI provider could not be reached. Try again shortly.",
   "error-qc_admission_changed": "The check's permissions changed before it ran. Start the check again.",

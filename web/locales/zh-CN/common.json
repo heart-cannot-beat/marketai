@@ -2418,6 +2418,7 @@
   "error-provider_reference_delivery_unverified": "图片服务没有确认收到参考图，没有保存结果。",
   "error-provider_refused": "图片服务拒绝了这个请求。",
   "error-provider_rejected": "AI 服务拒绝了请求。",
+  "error-provider_reported_failure": "平台没有出这张图。可以重出，或换一个供应商。",
   "error-provider_timeout": "AI 服务响应超时。",
   "error-provider_unreachable": "暂时无法连接 AI 服务，请稍后重试。",
   "error-qc_admission_changed": "检查运行前权限发生了变化，请重新发起检查。",
