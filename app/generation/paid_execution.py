@@ -8,6 +8,7 @@ from app.marketing.blob_read import write_generated
 
 import io
 import asyncio
+import time
 from contextlib import nullcontext
 from decimal import Decimal
 
@@ -347,13 +348,34 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
     fmt = recipe["selection"]["format"]
     provider = adapter or get_provider(recipe["provider"])
     result = None
+    waited = {}
     try:
         with prepared["credential_scope"] as credential:
-            result = await provider.execute(ProviderCallRequest(
+            request = ProviderCallRequest(
                 prompt=prepared["prompt"], reference_inputs=tuple(references), aspect_ratio=fmt["aspect_ratio"],
                 image_size=fmt["image_size"], model=recipe["model"], idempotency_key=item_id, credential=credential,
                 edit_operation=tool_spec["kind"] if tool_spec else None, edit_mask=edit_mask,
-            ))
+            )
+            # ``is True``: a test double answers any attribute with a truthy mock.
+            if getattr(provider, "deferred", False) is True:
+                # Submitted once; the request id is committed before any wait, so it is only ever looked up again.
+                from . import deferred_call
+                submitted = await provider.submit(request)
+                with tenant_session(ctx) as session:
+                    deferred_call.record_acceptance(session, ctx, attempt_id=prepared["attempt_id"], submitted=submitted)
+                accepted_at = time.monotonic()
+                finished = await deferred_call.wait_for(provider, submitted.handle, credential,
+                                                        seconds=provider.single_wait_seconds)
+                waited = {"waited_seconds": round(time.monotonic() - accepted_at, 3)}
+                result = deferred_call.as_result(submitted.request_id, submitted.metadata,
+                                                 submitted.idempotency_key_accepted, finished)
+                if finished.reported.get("charge"):
+                    with tenant_session(ctx) as session:
+                        append_event(session, workspace_id=ctx.workspace_id, provider_call_attempt_id=prepared["attempt_id"],
+                                     event_type="usage_reported", payload={"usage": finished.reported["charge"]},
+                                     executor="worker")
+            else:
+                result = await provider.execute(request)
         if references and recipe["execution_mode"] == "byok":
             from app.providers.base import reference_delivery_metadata
             expected_delivery = reference_delivery_metadata(references)
@@ -447,7 +469,8 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
             output["aspect_ratio"] = f"{tool_evidence['width'] // divisor}:{tool_evidence['height'] // divisor}"
         append_event(session, workspace_id=ctx.workspace_id, provider_call_attempt_id=attempt.id,
                      event_type="response_received", payload={**output, "provider_request_id": result.provider_request_id,
-                              "reference_delivery": {k: result.metadata[k] for k in ("reference_delivery_policy", "reference_input_sha256") if k in result.metadata}},
+                              "reference_delivery": {k: result.metadata[k] for k in ("reference_delivery_policy", "reference_input_sha256") if k in result.metadata},
+                              **waited},
                      executor="worker")
         from app.adapters.persistence.models import AssetRecord, AssetVersionRecord
         source = session.get(AssetVersionRecord, item.source_asset_version_id) if item.source_asset_version_id else None

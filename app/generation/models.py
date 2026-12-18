@@ -278,7 +278,7 @@ class ProviderAttemptEventRecord(Base):
         CheckConstraint(
             "event_type IN ('dispatch_started', 'response_received', "
             "'failure_classified', 'usage_reported', 'certainty_resolved', "
-            "'reconciled', 'legacy_state_imported')",
+            "'reconciled', 'legacy_state_imported', 'provider_accepted')",
             name="ck_provider_attempt_event_type",
         ),
         CheckConstraint("sequence >= 1", name="ck_provider_attempt_event_seq"),
