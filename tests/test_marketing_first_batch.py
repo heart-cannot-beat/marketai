@@ -892,7 +892,10 @@ class FirstBatchDeferredImageTests(FirstBatchFixtures):
         self.assertEqual(self.images.calls, 6, "the waiting image was collected, not submitted again")
         self.assertEqual(sorted(item.state for item in self.items()), ["succeeded"] * 6)
 
-    def test_batch_goes_on_after_a_platform_reported_failure(self):
+    def test_platform_reported_failure_stops_the_batch_resumably_with_the_other_images_made(self):
+        """A platform's "failed" answer stops the batch resumably at the images step, the other images made.
+
+        Unchanged in P1 (ruling R20): whether the batch goes on past it belongs to a later block."""
         self.images = DeferredImages(failing={1})
         batch = self.start("byok")
         self.drain()
