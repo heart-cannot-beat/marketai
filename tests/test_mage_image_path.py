@@ -1,12 +1,13 @@
 """Mage as a selectable supplier on the main image path (#365, Task 2.3).
 
 Mage answers through a fake transport here; nothing reaches the network. Keys are bound with ``CredentialAdmin``
-directly (ruling R1), except where a Member's refusal over HTTP is the point."""
+directly (#365), except where a Member's refusal over HTTP is the point."""
 from __future__ import annotations
 
 import asyncio
 import base64
 import hashlib
+import io
 import json
 from datetime import timedelta
 from decimal import Decimal
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from PIL import Image
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -27,8 +29,8 @@ from app.entitlements.credential_protector import CredentialProtector
 from app.entitlements.models import EntitlementProjectionRecord
 from app.generation import image_tools
 from app.generation.deferred_call import StillWaiting
-from app.generation.models import ProviderAttemptEventRecord, RunItemRecord
-from app.generation.paid_execution import execute_run_item
+from app.generation.models import ProviderAttemptEventRecord, RunItemAssetVersionBindingRecord, RunItemRecord
+from app.generation.paid_execution import asset_blob_ref, execute_run_item
 from app.main import app
 from app.platform.http_identity import request_tenant_context
 from app.providers.mage import MODELS, MageProvider
@@ -338,6 +340,51 @@ class TestMageImagePath(LibraryFixtures):
             assert (attempt.provider, attempt.model) == ("mage", "mango-v4")
         assert self._reservations(item_id) == ["settled"]
         assert "mage-test-key" not in json.dumps([e.payload_json for e in events])
+
+    def _stored_after_a_run(self, picture):
+        self._ready()
+        job_id, item_id, _ = self._queued_item()
+        fake = FakeMage(**{f"GET {RESULT_URL}": answer(200, content=picture)})
+        with pytest.raises(StillWaiting):
+            self._run(fake, job_id, item_id)
+        fake.status(completed())
+        self._run(fake, job_id, item_id)
+        assert self._item(item_id).state == "succeeded"
+        events = {e.event_type: e.payload_json for e in self._events(item_id)}
+        with tenant_session(self.context) as session:
+            binding = session.scalar(select(RunItemAssetVersionBindingRecord).where(
+                RunItemAssetVersionBindingRecord.workspace_id == self.context.workspace_id,
+                RunItemAssetVersionBindingRecord.run_item_id == item_id))
+            version = session.get(AssetVersionRecord, binding.asset_version_id)
+            stored = asyncio.run(self.blobs.read_committed(asset_blob_ref(session, self.context, version.id),
+                                                           20 * 1024 * 1024))
+        return stored, events
+
+    def test_a_mage_picture_off_the_chosen_ratio_is_fitted_and_recorded(self):
+        buffer = io.BytesIO()
+        Image.new("RGB", (896, 1152), (30, 160, 60)).save(buffer, format="JPEG")
+        picture = buffer.getvalue()
+        stored, events = self._stored_after_a_run(picture)
+        with Image.open(io.BytesIO(stored)) as image:
+            assert (image.format, image.size) == ("JPEG", (896, 1120))
+        fit = events["response_received"]["canvas_fit"]
+        assert (fit["policy"], fit["aspect_ratio"], fit["provider_width"], fit["provider_height"]) == (
+            "blur-pad-v1", "4:5", 896, 1152)
+        assert (fit["width"], fit["height"]) == (896, 1120)
+        assert fit["provider_output_sha256"] == hashlib.sha256(picture).hexdigest()
+        assert "canvas_fit" not in events["dispatch_started"]
+
+    def test_a_mage_picture_in_the_chosen_ratio_is_stored_byte_for_byte(self):
+        stored, events = self._stored_after_a_run(OUTPUT)
+        assert stored == OUTPUT
+        assert "canvas_fit" not in events["response_received"]
+
+    def test_the_text_sent_to_mage_has_no_frame_note(self):
+        from app.generation.paid_execution import dispatch_prompt
+        frozen = {"product": {"content": {"name": "Acme Charge 65W"}}, "prompt": "A charger on a desk.",
+                  "format": {"aspect_ratio": "4:5", "variants": 1}}
+        assert "Frame:" not in dispatch_prompt(frozen, 0, "mage")
+        assert "Frame:" in dispatch_prompt(frozen, 0, "openai")
 
     def test_a_refused_mage_submit_releases_the_reservation(self):
         self._ready()

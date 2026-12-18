@@ -68,7 +68,7 @@ def create_preview(
         from .selection import selection_only_adapter
         description = selection_only_adapter(draft.provider)
         if description is not None:
-            # This one preview only; the shared registry is never changed (R10).
+            # This one preview only; the shared registry is never changed (#365, design §3.1).
             registry = {**registry, draft.provider: description}
 
     resolution = resolve_preview(

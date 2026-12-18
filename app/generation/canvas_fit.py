@@ -11,6 +11,8 @@ canvas is scaled into the chosen ratio and the space left over is filled with th
 padded ad comes back as a reference image. The provider's own size, the hash of its bytes and where its
 picture sits in the delivered image are recorded as evidence next to the stored image.
 
+Providers in ``FIT_TO_OUTPUT`` (Mage, #365) do not promise their pixels: the returned image is measured and fitted
+(``plan_for_output``) only when it is more than ``RATIO_TOLERANCE`` off the chosen ratio.
 Only the pairs in ``RENDERED_CANVAS`` are fitted. Other providers render the ratio they are asked for,
 other GPT-Image ratios keep the provider's canvas, and image-tool edits are already resized to their
 source by ``image_tools.finish``.
@@ -27,6 +29,12 @@ POLICY = "blur-pad-v1"
 
 #: (provider, chosen aspect ratio) -> the canvas the provider renders for it (as sent and priced).
 RENDERED_CANVAS: dict[tuple[str, str], tuple[int, int]] = {("openai", "4:5"): (1024, 1536)}
+
+#: Providers whose pixel size is not known beforehand: the image that came back is measured (#365).
+FIT_TO_OUTPUT = frozenset({"mage"})
+
+#: An output whose ratio is within this fraction of the chosen one is delivered as it came.
+RATIO_TOLERANCE = 0.01
 
 #: How much the margins are blurred, in pixels of the delivered image.
 BLUR_RADIUS = 32
@@ -68,6 +76,24 @@ def plan(provider: str | None, aspect_ratio: str | None, image_tool: dict | None
     if canvas is None:
         return None
     return CanvasFit(aspect_ratio, canvas, _central(canvas, aspect_ratio))
+
+
+def plan_for_output(provider: str | None, aspect_ratio: str | None, content: bytes,
+                    image_tool: dict | None = None) -> CanvasFit | None:
+    """The fit for a provider that does not promise its pixels, from the image it returned, else ``None``."""
+    if image_tool or provider not in FIT_TO_OUTPUT or not aspect_ratio:
+        return None
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            size = image.size
+    except Exception:
+        # Not an image: the output validation after the fit reports it as it does for every provider.
+        return None
+    rw, rh = _ratio(aspect_ratio)
+    wanted = rw / rh
+    if abs(size[0] / size[1] - wanted) / wanted <= RATIO_TOLERANCE:
+        return None
+    return CanvasFit(aspect_ratio, size, _central(size, aspect_ratio))
 
 
 def note(fit: CanvasFit) -> str:

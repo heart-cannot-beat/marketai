@@ -442,7 +442,8 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
             content = result.output_bytes
             # GPT-Image renders 4:5 as 2:3; pad all of it to the 4:5 the user chose (#268, #295).
             from . import canvas_fit
-            fitted = canvas_fit.plan(recipe["provider"], fmt["aspect_ratio"])
+            fitted = (canvas_fit.plan(recipe["provider"], fmt["aspect_ratio"])
+                      or canvas_fit.plan_for_output(recipe["provider"], fmt["aspect_ratio"], content))
             if fitted:
                 content, fit_evidence = canvas_fit.fit(content, fitted)
         with Image.open(io.BytesIO(content)) as image:
