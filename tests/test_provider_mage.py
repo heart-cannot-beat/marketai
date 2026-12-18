@@ -11,6 +11,7 @@ import pytest
 from PIL import Image
 
 from app import config
+from app.providers import mage as mage_module
 from app.providers.adapter import ProviderCallRequest, ProviderDispatchError
 from app.providers.base import reference_delivery_metadata
 from app.providers.deferred import CollectFailed, CollectFinished, CollectPending, SubmittedCall
@@ -625,14 +626,17 @@ def test_private_request_lines_are_withheld_but_api_lines_are_kept(caplog):
         assert private not in text
 
 
-def test_importing_mage_leaves_the_httpx_logger_alone(caplog):
-    import importlib
-
-    import app.providers.mage as mage
-
-    before = logging.getLogger("httpx").level
-    importlib.reload(mage)
-    assert logging.getLogger("httpx").level == before
+def test_mage_never_sets_a_logger_level(caplog):
+    # No reload: the router holds a MageProvider, and a reload would swap the class under it.
+    names = ("httpx", "httpcore", *mage_module.FILTERED_LOGGERS)
+    before = {name: logging.getLogger(name).level for name in names}
+    mage_module.install_log_filter()
+    photo = jpeg_bytes()
+    fake, _ = upload_fake([photo])
+    submit(fake, reference_inputs=(photo,))
+    fake.routes[("GET", STATUS_URL)] = answer(200, completed_body())
+    collect(fake)
+    assert {name: logging.getLogger(name).level for name in names} == before
     caplog.set_level(logging.INFO, logger="httpx")
     other = Fake(**{"GET https://other.example/path": answer(200, {})})
     asyncio.run(_plain_get(other))
@@ -644,13 +648,24 @@ async def _plain_get(fake):
         await client.get("https://other.example/path")
 
 
-def test_the_log_filter_is_installed_once_even_after_a_reload():
-    import importlib
+def test_the_log_filter_sits_on_every_emitting_logger_once():
+    mage_module.install_log_filter()
+    mage_module.install_log_filter()
+    # httpcore logs through these child loggers; a filter on "httpcore" itself would never see their records.
+    assert {"httpcore.connection", "httpcore.http11", "httpcore.http2", "httpcore.proxy"} <= set(
+        mage_module.FILTERED_LOGGERS)
+    for name in mage_module.FILTERED_LOGGERS:
+        ours = [f for f in logging.getLogger(name).filters if isinstance(f, mage_module._WithholdPrivateRequests)]
+        assert len(ours) == 1, name
 
-    import app.providers.mage as mage
 
-    importlib.reload(mage)
-    importlib.reload(mage)
-    for name in ("httpx", "httpcore"):
-        ours = [f for f in logging.getLogger(name).filters if type(f).__name__ == "_WithholdPrivateRequests"]
-        assert len(ours) == 1
+def test_a_child_logger_record_is_withheld_during_a_private_request(caplog, monkeypatch):
+    caplog.set_level(logging.DEBUG, logger="httpcore")
+    child = logging.getLogger("httpcore.http11")
+    monkeypatch.setattr(child, "disabled", False)   # Alembic's fileConfig may have disabled existing loggers
+    with mage_module._private():
+        child.debug("send_request_headers.started for storage.example")
+    child.debug("send_request_headers.started for api")
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name == "httpcore.http11")
+    assert "storage.example" not in text
+    assert "for api" in text

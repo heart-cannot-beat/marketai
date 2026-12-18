@@ -62,12 +62,20 @@ class _WithholdPrivateRequests(logging.Filter):
         return not _private_request.get()
 
 
-for _logger_name in ("httpx", "httpcore"):
-    _logger = logging.getLogger(_logger_name)
-    # Replace, not add, so a reload leaves one filter and it reads the live context variable.
-    for _old in [f for f in _logger.filters if type(f).__name__ == _WithholdPrivateRequests.__name__]:
-        _logger.removeFilter(_old)
-    _logger.addFilter(_WithholdPrivateRequests())
+#: The loggers that emit records for a request. A filter on a parent logger never sees a child's records, so
+#: httpcore's own child loggers are named one by one.
+FILTERED_LOGGERS = ("httpx", "httpcore.connection", "httpcore.http11", "httpcore.http2", "httpcore.proxy",
+                    "httpcore.socks")
+_FILTER = _WithholdPrivateRequests()
+
+
+def install_log_filter() -> None:
+    """Attach the one filter to each emitting logger; calling it again adds nothing. No level is changed."""
+    for name in FILTERED_LOGGERS:
+        logging.getLogger(name).addFilter(_FILTER)   # addFilter skips a filter already attached
+
+
+install_log_filter()
 
 POLL_SECONDS = 4.0
 API_TIMEOUT = 30.0
