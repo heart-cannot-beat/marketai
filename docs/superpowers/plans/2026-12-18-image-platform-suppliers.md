@@ -468,7 +468,7 @@ def test_cancelling_while_waiting_does_not_release_the_reservation(self):       
 | `collect` 里的任何异常只算一次查询失败，程序错误不会马上暴露 | Task 2.2 的测试把 `collect` 的每一种回答都钉住；上线文档写明要看 `deferred_lookup_failed` 日志 |
 | `handle`、`code`、原话原样进证据 | M4、M5、M6；Task 2.2 有“Key 和带签名的地址哪里都不出现”的测试 |
 | 登记以后 `get_provider` 的旧调用方也拿得到它，它也出现在 `providers_info()` 里 | Task 2.3：`providers_info()` 跳过先受理后出图的供应商；`POST /api/runs` 因为 `available()` 是 `False` 照旧拒绝；两处都有测试 |
-| `recovery_preview.py` 入队时不带“可以安全回队”的标记；Run 页“重试失败条目”对预留已经释放的条目以 `reservation_required` 结束 | 这一块不改那个入口。Task 2.3 加测试证明它不会让同一个条目提交第二次；“可以重出”走广告自己的重出（新条目）。写进上线文档，另开 Issue 跟进 |
+| `recovery_preview.py` 入队时不带“可以安全回队”的标记；Run 页“重试失败条目”对预留已经释放的条目以 `reservation_required` 结束 | 这一块不改那个入口。Task 2.3 加测试证明它不会让同一个条目提交第二次；“可以重出”走广告自己的重出（新条目）。写进上线文档，另开 Issue 跟进。实现时量到的现状：对 Mage 的条目，这个入口在重新预留时就以 `unpriced_call` 拒绝（它读 `app/generation/pricing.py`，里面没有 Mage），比 `reservation_required` 更早，什么都不入队 |
 | 非 BYOK 模式下的延后调用不会去查结果 | Mage 只有 BYOK：`available()` 恒为 `False`，`selection` 里它的模式只能是 `byok` |
 | 等图期间工作区授权版本变了，这张图记为不确定 | 这一块不改：Mage 的等待只有几十秒，窗口很小。写进 PR 的剩余风险和上线文档 |
 | 每个新供应商要补 `image-provider-name-<id>` | `image-provider-name-mage` 已经随 #373 加好；Task 2.7 检查两套文案都有 |
@@ -693,6 +693,6 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
     3. 价格：**没有过**。把门槛 1 量到的“带满参考图”的 Gem 数（美元 = Gem 数 ÷ 1000）配进生产环境的 `MARKETAI_GENERATION_MAX_COSTS_JSON` 的 `mage` 一段，每个上架模型 1K、2K 各一个数；按意见重出比平时多一张参考图，上限按 5 张参考图定。改生产环境文件和运行 `deploy.sh` 都要维护者在聊天里同意。
   - 部署后验证：维护者在设置页绑定自己的 Mage Key；经他同意，用 Acme Charge 在出图设置里选 Mage 出一张图，看到“在等平台出图”变成一张过了检查的广告，证据里有 Mage 的请求号和 Gem 数。
   - 要看的日志和告警：`deferred_lookup_failed`（查结果出错，包括适配代码自己的错误，只会在这里看到）、`deferred_lookup_key_unavailable`、`generation charge above maximum`。
-  - 已知的限制：Run 页的“重试失败条目”对预留已经释放的条目以 `reservation_required` 结束，Mage 的失败图用广告自己的“重出”来补；等图期间工作区的成员或权限变了，这张图会记为不确定；Mage 的账号如果开了自动充值，余额不足时 Mage 会扣客户的卡；无限套餐不适用于接口；买的 Gem 90 天过期。
+  - 已知的限制：Run 页的“重试失败条目”对 Mage 的条目以 `unpriced_call` 拒绝（见上面的交接表），Mage 的失败图用广告自己的“重出”来补；Mage 不能存成测试计划的默认出图设置；等图期间工作区的成员或权限变了，这张图会记为不确定；Mage 的账号如果开了自动充值，余额不足时 Mage 会扣客户的卡；无限套餐不适用于接口；买的 Gem 90 天过期。
   - 回滚：把 `mage` 从价格配置里拿掉，它就不可选；已经在等的图照常取回。
 - [ ] **Step 2：提交。**
