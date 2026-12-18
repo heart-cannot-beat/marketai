@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -417,3 +418,27 @@ class TestDeferredImageCall(LibraryFixtures):
             assert record_reported_charge(session, self.context, attempt_id=attempt_id, reported=REPORTED) is True
             assert record_reported_charge(session, self.context, attempt_id=attempt_id, reported=REPORTED) is False
         assert self._event_types(item_id).count("usage_reported") == 1
+
+    def test_key_that_fails_to_open_keeps_waiting_and_is_logged_without_the_key(self):
+        job_id, item_id = self._accepted_and_waiting()
+
+        class BrokenKms:
+            def open(self, envelope, context):
+                raise ValueError("decrypt failed for test-secret")   # a message that carries key material
+
+        logger = logging.getLogger("app.generation.deferred_call")
+        self.addCleanup(setattr, logger, "disabled", logger.disabled)
+        logger.disabled = False  # Alembic's fileConfig disables existing loggers
+        platform = FakePlatform(collect=[CollectFinished(PNG_4x5, REPORTED)])
+        with patch("app.entitlements.credential_protector.CredentialProtector.local_only", return_value=BrokenKms()), \
+             self.assertLogs(logger, level="WARNING") as logged:
+            with pytest.raises(StillWaiting):
+                self._run(platform, job_id, item_id)
+        assert platform.submits == 0 and platform.collects == 0
+        assert self._item(item_id).state == "running"
+        assert self._reservation(item_id).state == "reserved"
+        output = "\n".join(logged.output)
+        assert "deferred_lookup_key_unavailable" in output
+        assert self.context.workspace_id in output and item_id in output and "openai" in output
+        assert "ValueError" in output
+        assert "test-secret" not in output

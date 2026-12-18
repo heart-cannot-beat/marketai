@@ -146,7 +146,8 @@ def _prepare(session, ctx, job_id, item_id, *, provider=None):
             if getattr(platform, "deferred", False) is True and not deferred_call.past_total_wait(accepted, platform):
                 return {"resume": accepted, "attempt_id": accepted.attempt_id, "reservation_id": accepted.reservation_id,
                         "run_id": run.id, "recipe": recipe, "item_revision": item.revision,
-                        "credential_scope": deferred_call.credential_scope(session, ctx, recipe["provider"], item.execution_mode),
+                        "credential_scope": deferred_call.credential_scope(session, ctx, recipe["provider"], item.execution_mode,
+                                                                         item_id=item.id),
                         "prompt": dispatch_prompt(recipe["selection"], item.variant_index, recipe["provider"])}
         # An earlier process crossed the committed fence and disappeared.
         # A new lease must never cause a second paid dispatch.

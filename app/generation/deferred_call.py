@@ -10,6 +10,7 @@ next run finds the ``AcceptedCall`` and only looks the result up again, never su
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -24,6 +25,8 @@ from app.providers.deferred import CollectFailed, CollectFinished, CollectPendin
 
 from .models import ProviderAttemptEventRecord, RunItemRecord
 from .provider_attempt import append_event
+
+logger = logging.getLogger(__name__)
 
 ACCEPTED_EVENT = "provider_accepted"
 #: Events that close an accepted call: the platform answered and the outcome was recorded.
@@ -91,11 +94,12 @@ def waited_seconds(accepted: AcceptedCall) -> float:
     return round(max(0.0, (utcnow() - accepted.accepted_at).total_seconds()), 3)
 
 
-def credential_scope(session, ctx, provider_name: str, execution_mode: str):
+def credential_scope(session, ctx, provider_name: str, execution_mode: str, *, item_id: str):
     """The key for looking an accepted call up again; ``None`` inside when it can no longer be opened.
 
     The platform may already be charging for this picture, so a removed or unreadable key never fails
-    the item or releases its reservation: the lookup waits, and past the total wait it is uncertain."""
+    the item or releases its reservation: the lookup waits, and past the total wait it is uncertain.
+    A removed key is expected and silent; any other failure is logged (its type only, never the key)."""
     if execution_mode != "byok":
         return nullcontext(None)
     from app.entitlements.credential_protector import (CredentialEncryptionContext, CredentialProtector,
@@ -111,7 +115,10 @@ def credential_scope(session, ctx, provider_name: str, execution_mode: str):
         enc_ctx = CredentialEncryptionContext(ctx.workspace_id, cred.id, cred.credential_key,
                                               cred.provider, cred.version_no, cred.aad_schema_version)
         return CredentialProtector.local_only().open(envelope, enc_ctx)
-    except Exception:
+    except Exception as exc:
+        # Only the exception's type: its message could carry key material.
+        logger.warning("deferred_lookup_key_unavailable: workspace=%s run_item=%s provider=%s error=%s",
+                       ctx.workspace_id, item_id, provider_name, type(exc).__name__)
         return nullcontext(None)
 
 
