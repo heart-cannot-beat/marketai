@@ -16,9 +16,11 @@ import { utf8ToBase64 } from '@/lib/credentials/plaintext';
 /**
  * Settings → Provider credentials: the Owner's BYOK keys.
  *
- * OpenAI, Gemini and Seedream pay for Generate (`binding_scope=generation`);
- * ScrapeCreators pays for competitor ad scans (`binding_scope=market_data`).
- * All four share the existing protected credential commands. The Workspace
+ * OpenAI, Gemini, Seedream and Mage pay for Generate
+ * (`binding_scope=generation`); ScrapeCreators pays for competitor ad scans
+ * (`binding_scope=market_data`). Mage is shown only where the deployment
+ * offers it (see `onlyWhenOffered`). Every supplier shares the existing
+ * protected credential commands. The Workspace
  * keeps one credential lineage per provider (`credential_key` below).
  * A generation key is "ready" when its active version is what the Domain's
  * `generation` binding points at, which is exactly when
@@ -51,7 +53,25 @@ const SCOPE_COPY = {
   },
 } as const satisfies Record<BindingScope, Record<string, string>>;
 
-const PROVIDERS = [
+/** A supplier's block in this section. */
+interface ProviderDefinition {
+  provider: string;
+  credentialKey: string;
+  copyKey: string;
+  bindingScope: BindingScope;
+  /** Shown only while `get_generation_capabilities` lists it in
+   * `provider_options` (the deployment priced it) or a key for it is
+   * already listed, so a key bound earlier can still be replaced or
+   * removed. */
+  onlyWhenOffered?: boolean;
+  /** `settings:provider-credentials.<key>` in place of the scope's hint. */
+  hintKey?: string;
+  /** A line above the hint linking to the supplier's terms: the copy key
+   * (with a `<terms>` element) and the link. */
+  terms?: { copyKey: string; url: string };
+}
+
+const PROVIDERS: ReadonlyArray<ProviderDefinition> = [
   {
     provider: 'openai',
     credentialKey: 'openai_api_key',
@@ -75,6 +95,12 @@ const PROVIDERS = [
     credentialKey: 'mage_api_key',
     copyKey: 'provider-mage',
     bindingScope: 'generation',
+    onlyWhenOffered: true,
+    hintKey: 'provider-mage-hint',
+    terms: {
+      copyKey: 'provider-mage-terms',
+      url: 'https://www.mage.space/terms-and-conditions',
+    },
   },
   {
     provider: 'scrapecreators',
@@ -82,13 +108,7 @@ const PROVIDERS = [
     copyKey: 'provider-scrapecreators',
     bindingScope: 'market_data',
   },
-] as const satisfies ReadonlyArray<{
-  provider: string;
-  credentialKey: string;
-  copyKey: string;
-  bindingScope: BindingScope;
-}>;
-type ProviderDefinition = (typeof PROVIDERS)[number];
+];
 
 const REVOKE_REASON = 'removed from workspace settings';
 
@@ -178,8 +198,6 @@ function formatDate(iso: string, locale: string): string {
   const parsed = Date.parse(iso);
   return Number.isNaN(parsed) ? iso : formatLocaleDate(locale, parsed);
 }
-
-const MAGE_TERMS_URL = 'https://www.mage.space/terms-and-conditions';
 
 /** Mage's key check answers by reason; the other suppliers keep the generic
  * wording of `error-provider_key_rejected`. */
@@ -282,6 +300,20 @@ export function ProviderCredentialsSection() {
       | { credential_readiness?: Record<string, CredentialReadiness> }
       | undefined
   )?.credential_readiness;
+  const offered = useMemo(() => {
+    const options = (
+      capabilities as { provider_options?: Array<{ id?: unknown }> } | undefined
+    )?.provider_options;
+    return new Set(
+      Array.isArray(options) ? options.map((option) => option?.id) : []
+    );
+  }, [capabilities]);
+  const shown = (definition: ProviderDefinition) =>
+    !definition.onlyWhenOffered ||
+    (offered.has(definition.provider) &&
+      !capabilitiesProblem &&
+      !capabilitiesLoading) ||
+    credentials.some((c) => c.provider === definition.provider);
   const refreshAll = useCallback(async () => {
     await Promise.all([refreshList(), refreshCapabilities()]);
   }, [refreshList, refreshCapabilities]);
@@ -320,7 +352,7 @@ export function ProviderCredentialsSection() {
           )}
           {!listLoading &&
             !listProblem &&
-            PROVIDERS.map((definition) => (
+            PROVIDERS.filter(shown).map((definition) => (
               <ProviderCredentialEditor
                 key={`${current.workspaceId ?? current.slug}:${definition.provider}`}
                 definition={definition}
@@ -625,16 +657,16 @@ function ProviderCredentialEditor({
         <h3 className="text-sm font-semibold">
           {t(`provider-credentials.${definition.copyKey}`)}
         </h3>
-        {definition.provider === 'mage' && (
+        {definition.terms && (
           <p className="text-xs text-gray-500">
             <Trans
               t={t}
-              i18nKey="provider-credentials.provider-mage-terms"
+              i18nKey={`provider-credentials.${definition.terms.copyKey}`}
               components={{
                 terms: (
                   <a
                     className="link"
-                    href={MAGE_TERMS_URL}
+                    href={definition.terms.url}
                     target="_blank"
                     rel="noreferrer noopener"
                   />
@@ -644,11 +676,7 @@ function ProviderCredentialEditor({
           </p>
         )}
         <p className="text-xs text-gray-500">
-          {t(
-            definition.provider === 'mage'
-              ? 'provider-credentials.provider-mage-hint'
-              : `provider-credentials.${copy.hint}`
-          )}
+          {t(`provider-credentials.${definition.hintKey ?? copy.hint}`)}
         </p>
         {/* Spec §10: said when the Workspace first configures the vendor. */}
         {isMarketData && !credential && (

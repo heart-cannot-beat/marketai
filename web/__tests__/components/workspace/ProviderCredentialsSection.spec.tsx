@@ -74,15 +74,18 @@ function queryState(data: unknown, refresh: jest.Mock, problem?: unknown) {
   } as any;
 }
 
-/** Points `useDomainQuery` at the two reads the section makes. */
+/** Points `useDomainQuery` at the two reads the section makes. `offered`
+ * lists the suppliers in the capabilities' `provider_options`. */
 function arrangeReads({
   credentials = [] as CredentialMetadata[],
   readiness = {} as Record<string, unknown>,
   listProblem = undefined as unknown,
+  offered = ['gemini', 'openai', 'seedream', 'mock'] as string[],
 }: {
   credentials?: CredentialMetadata[];
   readiness?: Record<string, unknown>;
   listProblem?: unknown;
+  offered?: string[];
 } = {}) {
   mockUseDomainQuery.mockImplementation(((operationId: string) => {
     if (operationId === 'list_credentials') {
@@ -99,6 +102,7 @@ function arrangeReads({
           models: {},
           modes: ['mock'],
           credential_readiness: readiness,
+          provider_options: offered.map((id) => ({ id })),
         },
         mockRefreshCapabilities
       );
@@ -1016,6 +1020,14 @@ describe('ProviderCredentialsSection — ScrapeCreators (market data)', () => {
 
 describe('ProviderCredentialsSection — Mage', () => {
   const section = () => screen.getByTestId('mage-credential-section');
+  const OFFERED = ['gemini', 'openai', 'seedream', 'mage', 'mock'];
+  const MAGE_KEY: CredentialMetadata = {
+    ...OPENAI_KEY,
+    provider: 'mage',
+    credential_key: 'mage_api_key',
+    credential_version_id: 'cv_mage_1',
+  };
+  const OTHERS = ['openai', 'gemini', 'seedream', 'scrapecreators'];
 
   beforeEach(() => {
     mockWorkspace = { workspaceId: 'ws_test', slug: 'test-ws' };
@@ -1030,7 +1042,7 @@ describe('ProviderCredentialsSection — Mage', () => {
     status: number,
     params?: Record<string, unknown>
   ) {
-    arrangeReads();
+    arrangeReads({ offered: OFFERED });
     arrangeFetch();
     executeByOperation.create_credential.mockResolvedValue(
       problem(code, status, params)
@@ -1044,8 +1056,63 @@ describe('ProviderCredentialsSection — Mage', () => {
     return waitFor(() => screen.getByTestId('mage-credential-problem'));
   }
 
-  test('stands beside the other suppliers with its terms link and its own hint', () => {
+  test('is not shown where the deployment does not offer it and no Mage key exists', () => {
     arrangeReads();
+    render(<ProviderCredentialsSection />);
+    expect(
+      screen.queryByTestId('mage-credential-section')
+    ).not.toBeInTheDocument();
+    for (const provider of OTHERS)
+      expect(
+        screen.getByTestId(`add-${provider}-credential`)
+      ).toBeInTheDocument();
+  });
+
+  test('a Mage key bound earlier can still be replaced or removed once Mage is no longer offered', () => {
+    arrangeReads({
+      credentials: [MAGE_KEY],
+      readiness: {
+        mage: {
+          has_active_credential: true,
+          credential_version_id: 'cv_mage_1',
+        },
+      },
+    });
+    render(<ProviderCredentialsSection />);
+    expect(screen.getByTestId('mage-credential-status')).toHaveAttribute(
+      'data-bound',
+      'true'
+    );
+    expect(screen.getByTestId('replace-mage-credential')).toBeEnabled();
+    expect(screen.getByTestId('remove-mage-credential')).toBeEnabled();
+  });
+
+  test.each([
+    ['loading', { isLoading: true }],
+    ['failed', { problem: { code: 'service_unavailable', status: 503 } }],
+  ])(
+    'while capabilities are %s, no Mage block and the others render as before',
+    (_state, capabilitiesState) => {
+      mockUseDomainQuery.mockImplementation(((operationId: string) =>
+        operationId === 'list_credentials'
+          ? queryState([], mockRefreshList)
+          : {
+              ...queryState(undefined, mockRefreshCapabilities),
+              ...capabilitiesState,
+            }) as any);
+      render(<ProviderCredentialsSection />);
+      expect(
+        screen.queryByTestId('mage-credential-section')
+      ).not.toBeInTheDocument();
+      for (const provider of OTHERS)
+        expect(
+          screen.getByTestId(`add-${provider}-credential`)
+        ).toBeInTheDocument();
+    }
+  );
+
+  test('stands beside the other suppliers with its terms link and its own hint', () => {
+    arrangeReads({ offered: OFFERED });
     render(<ProviderCredentialsSection />);
     expect(section()).toHaveTextContent(
       'Make images with your own Mage account.'
@@ -1067,7 +1134,7 @@ describe('ProviderCredentialsSection — Mage', () => {
   });
 
   test('a key saved for Mage is bound to generation', async () => {
-    arrangeReads();
+    arrangeReads({ offered: OFFERED });
     arrangeFetch();
     executeByOperation.create_credential.mockResolvedValue(
       success({
