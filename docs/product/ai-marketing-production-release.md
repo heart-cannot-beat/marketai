@@ -29,6 +29,7 @@
   2. 出图设置里出现 Mage 和三个模型；预览里美元上限旁边有“约 N Gem”。
   3. 经维护者同意，用 Acme Charge 选 Mage 出一张图：先看到“在等平台出图”，然后是一张过了检查的广告；这张图的证据里有 Mage 的请求号和实际扣的 Gem 数。
   4. 另一个工作区（没绑 Mage Key）选不到 Mage：广告想法页的出图设置里没有它；旧的生成页和营销测试页的供应商下拉里它显示为还不能用（要先绑定 Key）。
+- **页面长什么样**（本机演示环境、虚构数据、假的 Key，2026-12-19 截的；演示用的上限 $0.071 不是价格）：设置页的 Mage 区块[还没绑 Key](images/issue-365/settings-mage-add.png)、[绑了之后](images/issue-365/settings-mage-bound.png)；广告想法页的[出图设置里选 Mage](images/issue-365/image-settings-mage.png)；[付费按钮上的美元上限和 Gem 数](images/issue-365/paid-button-mage-gems.png)。
 - **要看的日志和告警。**
   - `deferred_lookup_failed`：查结果出错。适配代码自己的错误也只会在这里出现（任何查询异常都只算“这次没查到”，过一会儿再查，到总时限 30 分钟才记为不确定），所以上线头几天要看这一行。
   - `deferred_lookup_key_unavailable`：存着的 Key 打不开（解密出错）时才有这一行。等图期间 Key 被移除**没有**日志：任务每 60 秒再问一次，到总时限（30 分钟）这张图记为不确定；Key 被换成另一个时，直接用新的去查。
