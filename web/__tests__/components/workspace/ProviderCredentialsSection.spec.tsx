@@ -1068,6 +1068,26 @@ describe('ProviderCredentialsSection — Mage', () => {
       ).toBeInTheDocument();
   });
 
+  test('a revoked Mage key alone does not keep the block once Mage is not offered', () => {
+    arrangeReads({
+      credentials: [
+        {
+          ...MAGE_KEY,
+          state: 'revoked',
+          revoked_at: '2026-11-01T00:00:00Z',
+        },
+      ],
+    });
+    render(<ProviderCredentialsSection />);
+    expect(
+      screen.queryByTestId('mage-credential-section')
+    ).not.toBeInTheDocument();
+    for (const provider of OTHERS)
+      expect(
+        screen.getByTestId(`add-${provider}-credential`)
+      ).toBeInTheDocument();
+  });
+
   test('a Mage key bound earlier can still be replaced or removed once Mage is no longer offered', () => {
     arrangeReads({
       credentials: [MAGE_KEY],
