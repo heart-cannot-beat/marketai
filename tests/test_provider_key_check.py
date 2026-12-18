@@ -158,8 +158,8 @@ class OpenAIKeyCheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(check.diagnostic, "models answered 401")
 
 
-class OpenAIKeyVerifyApiTests(LibraryFixtures):
-    """``verify`` on the Settings page's credential commands, over HTTP."""
+class _KeyApiCase(LibraryFixtures):
+    """An Owner's HTTP client and the helpers both key-check API suites share."""
 
     def setUp(self) -> None:
         self.ctx = self.owner_ctx(self._make_context(role="owner", actor="owner_a"))
@@ -216,6 +216,11 @@ class OpenAIKeyVerifyApiTests(LibraryFixtures):
                 .where(AuditEventRecord.workspace_id == self.ctx.workspace_id,
                        AuditEventRecord.event_type == CHECK_EVENT)
                 .order_by(AuditEventRecord.created_at)))
+
+
+
+class OpenAIKeyVerifyApiTests(_KeyApiCase):
+    """``verify`` on the Settings page's credential commands, over HTTP."""
 
     # -- verify -------------------------------------------------------------
 
@@ -352,6 +357,185 @@ class OpenAIKeyVerifyApiTests(LibraryFixtures):
         self.ctx = owner
         (listed,) = self._listed()
         self.assertEqual((listed["credential_version_id"], listed["version_no"]), (version_id, 1))
+
+
+MAGE_URL = "https://api.mage.example/v1"
+MAGE_KEY = b"fixture-mage-key"
+MAGE_ACCOUNT = {"gems": {"balance": 1250}}
+# Mage's own wording must never be kept; only the short code may be.
+MAGE_MESSAGE = "Fixture: your account needs a first payment before the API opens."
+
+
+def _mage_error(status: int, code: str | None) -> httpx.Response:
+    return httpx.Response(status, json={"error": {"code": code, "message": MAGE_MESSAGE}})
+
+
+class MageKeyCheckTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        base_url = patch.object(config, "MAGE_BASE_URL", MAGE_URL)
+        base_url.start()
+        self.addCleanup(base_url.stop)
+
+    async def _check(self, mage: _OpenAI, key: bytes = MAGE_KEY):
+        return await check_key("mage", key, transport=mage.transport())
+
+    def test_mage_is_checked_and_always_checked(self):
+        self.assertTrue(checks_key("mage"))
+        self.assertTrue(provider_key_check.always_checked("mage"))
+        self.assertEqual(provider_key_check.CHECKED_PROVIDERS, frozenset({"openai", "mage"}))
+        self.assertEqual(provider_key_check.ALWAYS_CHECKED, frozenset({"mage"}))
+        for provider in ("openai", "gemini", "seedream", ""):
+            self.assertFalse(provider_key_check.always_checked(provider))
+
+    async def test_an_account_answer_means_the_key_is_valid(self):
+        mage = _OpenAI(MAGE_ACCOUNT)
+        check = await self._check(mage)
+        self.assertEqual((check.provider, check.outcome, check.reason, check.http_status), ("mage", "valid", None, 200))
+        (request,) = mage.requests
+        self.assertEqual((request.method, str(request.url)), ("GET", f"{MAGE_URL}/account"))
+        self.assertEqual(request.headers["authorization"], f"Bearer {MAGE_KEY.decode()}")
+        self.assertEqual(request.content, b"")
+        self.assertNotIn(MAGE_KEY.decode(), repr(check))
+
+    async def test_each_refusal_has_its_reason(self):
+        cases = {"key_invalid": _mage_error(401, "unauthorized"),
+                 "payment_required": _mage_error(402, "payment_required"),
+                 "access_denied": _mage_error(403, "forbidden")}
+        for reason, reply in cases.items():
+            with self.subTest(reason=reason):
+                check = await self._check(_OpenAI(reply))
+                self.assertEqual((check.provider, check.outcome, check.reason), ("mage", "rejected", reason))
+
+    async def test_anything_else_is_unavailable(self):
+        replies = [httpx.Response(200, json={"gems": "many"}), httpx.Response(200, json=["x"]),
+                   httpx.Response(200, text="not json"), _mage_error(402, "insufficient_gems"),
+                   _mage_error(402, None), httpx.Response(402, text="pay"), httpx.Response(429),
+                   httpx.Response(500), httpx.Response(503, text="maintenance"),
+                   httpx.ReadTimeout("slow"), httpx.ConnectError("down")]
+        for reply in replies:
+            with self.subTest(reply=repr(reply)):
+                check = await self._check(_OpenAI(reply))
+                self.assertEqual((check.provider, check.outcome, check.reason), ("mage", "unavailable", None))
+
+    async def test_a_key_a_header_cannot_carry_is_rejected_without_a_request(self):
+        for key in (b"", b"  \n", "fixture-密钥".encode(), b"fixture key", b"fixture\x07key"):
+            with self.subTest(key=key):
+                mage = _OpenAI(MAGE_ACCOUNT)
+                check = await self._check(mage, key)
+                self.assertEqual((check.provider, check.outcome, check.reason), ("mage", "rejected", "key_invalid"))
+                self.assertEqual(mage.requests, [])
+
+    async def test_the_key_and_mages_words_are_not_kept(self):
+        # Alembic's `fileConfig` in other tests disables already-imported loggers (see the OpenAI test above).
+        logger = provider_key_check.logger
+        self.addCleanup(setattr, logger, "disabled", logger.disabled)
+        logger.disabled = False
+        cases = ((_mage_error(402, "payment_required"), "account answered 402 (payment_required)"),
+                 (_mage_error(401, "Bad key fixture-mage-key!"), "account answered 401"))
+        for reply, diagnostic in cases:
+            with self.subTest(diagnostic=diagnostic), self.assertLogs(logger, "INFO") as logs:
+                check = await self._check(_OpenAI(reply))
+            self.assertEqual(check.diagnostic, diagnostic)
+            kept = repr(check) + "\n".join(logs.output) + json.dumps(provider_key_check._details(check))
+            self.assertNotIn(MAGE_KEY.decode(), kept)
+            self.assertNotIn("first payment", kept)
+
+
+class MageKeyVerifyApiTests(_KeyApiCase):
+    """Mage keys are checked on every save, whatever the request says."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        base_url = patch.object(config, "MAGE_BASE_URL", MAGE_URL)
+        base_url.start()
+        self.addCleanup(base_url.stop)
+
+    def _mage_create(self, plaintext: bytes = MAGE_KEY, **extra):
+        return self._create(plaintext, provider="mage", key="mage_api_key", **extra)
+
+    def _mage_rotate(self, plaintext: bytes, **extra):
+        return self._rotate(plaintext, key="mage_api_key", **extra)
+
+    def test_a_mage_key_is_checked_with_verify_false_true_or_absent(self):
+        mage = self._with_openai(MAGE_ACCOUNT)
+        for extra in ({}, {"verify": False}, {"verify": True}):
+            with self.subTest(extra=extra):
+                created = self._create(MAGE_KEY, provider="mage", key=f"mage_{len(mage.requests)}", **extra)
+                self.assertEqual(created.status_code, 200, created.text)
+                self.assertEqual(created.json()["provider"], "mage")
+                self._assert_no_secret(created.text, MAGE_KEY)
+        self.assertEqual([str(r.url) for r in mage.requests], [f"{MAGE_URL}/account"] * 3)
+        self.assertEqual({r.headers["authorization"] for r in mage.requests}, {f"Bearer {MAGE_KEY.decode()}"})
+        self.assertEqual([e.details_json["provider"] for e in self._check_events()], ["mage"] * 3)
+
+    def test_a_first_payment_missing_is_refused_with_its_own_reason(self):
+        self._with_openai(_mage_error(402, "payment_required"))
+        for extra in ({}, {"verify": False}, {"verify": True}):
+            with self.subTest(extra=extra):
+                refused = self._mage_create(**extra)
+                problem = self._assert_problem(refused, 422, "provider_key_rejected")
+                self.assertEqual(problem["params"], {"provider": "mage", "reason": "payment_required"})
+                self._assert_no_secret(refused.text, MAGE_KEY)
+                self.assertNotIn("first payment", refused.text)
+        self.assertEqual(self._listed(), [])
+        events = self._check_events()
+        self.assertEqual(len(events), 3)
+        for event in events:
+            self.assertEqual((event.resource_type, event.resource_id), ("credential_key", "mage_api_key"))
+            self.assertEqual((event.details_json["provider"], event.details_json["reason"], event.details_json["http_status"]),
+                             ("mage", "payment_required", 402))
+            self._assert_no_secret(json.dumps(event.details_json), MAGE_KEY)
+            self.assertNotIn("first payment", json.dumps(event.details_json))
+
+    def test_a_check_that_could_not_run_stores_nothing(self):
+        self._with_openai(httpx.Response(503, text="maintenance"))
+        problem = self._assert_problem(self._mage_create(), 503, "provider_key_check_unavailable")
+        self.assertTrue(problem["retryable"])
+        self.assertEqual(problem["params"], {"provider": "mage"})
+        self.assertEqual(self._listed(), [])
+
+    def test_replacing_a_mage_key_is_checked_and_a_refusal_keeps_the_current_one(self):
+        mage = self._with_openai(MAGE_ACCOUNT, _mage_error(402, "payment_required"), MAGE_ACCOUNT)
+        first = self._mage_create().json()["credential_version_id"]
+        refused = self._mage_rotate(b"fixture-mage-wrong")
+        problem = self._assert_problem(refused, 422, "provider_key_rejected")
+        self.assertEqual(problem["params"], {"provider": "mage", "reason": "payment_required"})
+        self._assert_no_secret(refused.text, b"fixture-mage-wrong")
+        (still,) = self._listed()
+        self.assertEqual((still["credential_version_id"], still["version_no"]), (first, 1))
+        rotated = self._mage_rotate(b"fixture-mage-right", verify=False)
+        self.assertEqual(rotated.status_code, 200, rotated.text)
+        self.assertEqual(rotated.json()["version_no"], 2)
+        self.assertEqual([r.headers["authorization"] for r in mage.requests],
+                         ["Bearer fixture-mage-key", "Bearer fixture-mage-wrong", "Bearer fixture-mage-right"])
+
+    def test_a_duplicate_mage_key_is_refused_before_mage_is_asked(self):
+        mage = self._with_openai(MAGE_ACCOUNT)
+        self.assertEqual(self._mage_create().status_code, 200)
+        self._assert_problem(self._mage_create(b"fixture-second-key"), 409, "credential_key_active")
+        self.assertEqual(len(mage.requests), 1)
+
+    def test_members_are_refused_before_any_mage_request(self):
+        mage = self._with_openai(MAGE_ACCOUNT)
+        version_id = self._mage_create().json()["credential_version_id"]
+        owner = self.ctx
+        self.ctx = self._make_context(owner.workspace_id, role="member", actor="member_b")
+        self._assert_problem(self._create(MAGE_KEY, provider="mage", key="member_mage"), 403, "owner_role_required")
+        self._assert_problem(self._mage_rotate(b"fixture-member-key"), 403, "owner_role_required")
+        self.assertEqual(len(mage.requests), 1)
+        self.ctx = owner
+        (listed,) = self._listed()
+        self.assertEqual(listed["credential_version_id"], version_id)
+
+    def test_other_providers_are_unchanged(self):
+        mage = self._with_openai(MODEL_LIST)
+        for provider in ("openai", "gemini", "seedream"):
+            created = self._create(provider=provider, key=f"{provider}_key")
+            self.assertEqual(created.status_code, 200, created.text)
+            self.assertEqual(self._rotate(b"fixture-rotated", key=f"{provider}_key").status_code, 200)
+        self.assertEqual(mage.requests, [])
+        self._assert_problem(self._create(provider="seedream", key="seedream_two", verify=True),
+                             422, "provider_key_check_unsupported")
 
 
 if __name__ == "__main__":
