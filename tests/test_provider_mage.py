@@ -605,3 +605,52 @@ def test_mage_has_no_platform_key_and_waits_by_deferring():
     assert provider.total_wait_seconds == 1800.0
     assert provider.default_model == "mango-v4"
     assert (provider.name, provider.label, provider.supports_ref) == ("mage", "Mage", True)
+
+
+# --- logging: only Mage's own private requests are withheld ----------------------------------
+
+
+def test_private_request_lines_are_withheld_but_api_lines_are_kept(caplog):
+    caplog.set_level(logging.INFO, logger="httpx")
+    photo = jpeg_bytes()
+    fake, _ = upload_fake([photo])
+    submit(fake, reference_inputs=(photo,))
+    fake.routes[("GET", STATUS_URL)] = answer(200, completed_body())
+    collect(fake)
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name == "httpx")
+    assert f"{BASE}/mango/generate" in text
+    assert f"{BASE}/uploads" in text
+    assert STATUS_URL in text
+    for private in ("storage.example", "cdn.example", "X-Goog-Signature"):
+        assert private not in text
+
+
+def test_importing_mage_leaves_the_httpx_logger_alone(caplog):
+    import importlib
+
+    import app.providers.mage as mage
+
+    before = logging.getLogger("httpx").level
+    importlib.reload(mage)
+    assert logging.getLogger("httpx").level == before
+    caplog.set_level(logging.INFO, logger="httpx")
+    other = Fake(**{"GET https://other.example/path": answer(200, {})})
+    asyncio.run(_plain_get(other))
+    assert any("https://other.example/path" in r.getMessage() for r in caplog.records)
+
+
+async def _plain_get(fake):
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+        await client.get("https://other.example/path")
+
+
+def test_the_log_filter_is_installed_once_even_after_a_reload():
+    import importlib
+
+    import app.providers.mage as mage
+
+    importlib.reload(mage)
+    importlib.reload(mage)
+    for name in ("httpx", "httpcore"):
+        ours = [f for f in logging.getLogger(name).filters if type(f).__name__ == "_WithholdPrivateRequests"]
+        assert len(ours) == 1
