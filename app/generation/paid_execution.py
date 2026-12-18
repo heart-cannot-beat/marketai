@@ -395,7 +395,8 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
                     if not (isinstance(submitted, SubmittedCall) and isinstance(submitted.request_id, str)
                             and submitted.request_id.strip()):
                         # Submitted, but nothing to look it up by: the same as a lost answer, never sent again.
-                        raise ProviderDispatchError("may_have_dispatched", "submitted_without_request_id")
+                        raise ProviderDispatchError(dispatch_certainty="may_have_dispatched",
+                                                    message="submitted_without_request_id")
                     with tenant_session(ctx) as session:
                         deferred_call.record_acceptance(session, ctx, attempt_id=prepared["attempt_id"], submitted=submitted)
                         accepted = deferred_call.accepted_call(session, ctx, item_id)

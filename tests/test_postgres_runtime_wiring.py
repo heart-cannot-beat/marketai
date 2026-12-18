@@ -1123,8 +1123,8 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
         workspace = f"ws_accepted_{suffix}"
         row = {"w": workspace, "product": product, "plan": plan, "operation": operation, "job": job,
                "run": run, "item": item, "key": f"acceptance:{job}", "reservation": f"sr_acc_{suffix}"}
-        # A Workspace of its own: its rows stay behind (attempt events are append-only), every id unique. The
-        # Job only anchors the attempt; it is finished so that no later claim in this database picks it up.
+        # A Workspace of its own, every id unique. The Job only anchors the attempt; it is finished so that no
+        # later claim in this database picks it up. These seeded rows stay behind like this file's other tests'.
         with self.owner.begin() as connection:
             for statement in (
                 "INSERT INTO workspaces (id, name, default_currency, authorization_epoch, lifecycle, budget_currency,"
@@ -1165,6 +1165,10 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
         previous = database.SessionLocal
         database.SessionLocal = sessions
         self.addCleanup(setattr, database, "SessionLocal", previous)
+        # One Worker transaction, rolled back at the end. The acceptance event must not stay: events are
+        # append-only (a trigger refuses DELETE), this database is shared with suites that downgrade it, and
+        # migration ``zzzb364a1b2c3`` refuses to downgrade while a ``provider_accepted`` event exists. The
+        # CHECK, the grants and RLS are all applied when the statement runs, so nothing is lost by not committing.
         with database.tenant_session(context) as session:
             self.assertEqual(session.scalar(self.text("SELECT current_user")), "marketai_domain_worker")
             attempt_id = prepare_attempt(
@@ -1172,10 +1176,13 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
                 spend_reservation_id=row["reservation"], run_item_id=item, step_kind="generation", call_semantic_key_hash=item,
                 attempt_no=0, execution_mode="byok", provider="openai", model="fake-1",
                 provider_idempotency_key=item, request_fingerprint_hash=item, chargeability="charged").id
-        with database.tenant_session(context) as session:
             deferred_call.record_acceptance(session, context, attempt_id=attempt_id, submitted=SubmittedCall(
                 request_id="req-acc", handle={"status": "/requests/req-acc"}, metadata={}))
-        with database.tenant_session(context) as session:
+            session.flush()
+            stored = session.execute(self.text(
+                "SELECT event_type, request_id FROM provider_attempt_events WHERE provider_call_attempt_id = :a"
+                " ORDER BY sequence"), {"a": attempt_id}).all()
+            self.assertEqual([tuple(event) for event in stored], [("provider_accepted", "req-acc")])
             accepted = deferred_call.accepted_call(session, context, item)
             self.assertEqual((accepted.attempt_id, accepted.request_id), (attempt_id, "req-acc"))
             locked = deferred_call.still_current(session, context, item, 3)
@@ -1187,12 +1194,11 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
                     other.execute(self.text("SELECT id FROM run_items WHERE workspace_id = :w AND id = :item"
                                             " FOR UPDATE NOWAIT"), row)
                 self.assertEqual(refused.exception.orig.sqlstate, "55P03")   # lock_not_available
+            session.rollback()
         with self.owner.connect() as connection:
-            stored = connection.execute(self.text(
-                "SELECT event_type, request_id FROM provider_attempt_events WHERE provider_call_attempt_id = :a"
-                " ORDER BY sequence"), {"a": attempt_id}).all()
-        self.assertEqual([tuple(event) for event in stored], [("provider_accepted", "req-acc")])
-
+            left = connection.execute(self.text(
+                "SELECT count(*) FROM provider_attempt_events WHERE workspace_id = :w"), row).scalar()
+        self.assertEqual(left, 0, "a provider_accepted event left in this database blocks every later downgrade")
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
