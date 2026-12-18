@@ -13115,7 +13115,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       note: { type: 'string', maxLength: 1200, default: '' },
       provider: {
         type: 'string',
-        enum: ['gemini', 'openai', 'seedream', 'mock'],
+        enum: ['gemini', 'openai', 'seedream', 'mage', 'mock'],
       },
       model: { type: 'string', maxLength: 200, minLength: 1 },
       image_tool: {
@@ -13136,7 +13136,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       },
       provider: {
         type: 'string',
-        enum: ['gemini', 'openai', 'seedream', 'mock'],
+        enum: ['gemini', 'openai', 'seedream', 'mage', 'mock'],
       },
       model: { type: 'string', maxLength: 200, minLength: 1 },
       aspect_ratio: {
@@ -13159,7 +13159,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       note: { type: 'string', maxLength: 1200, default: '' },
       provider: {
         type: 'string',
-        enum: ['gemini', 'openai', 'seedream', 'mock'],
+        enum: ['gemini', 'openai', 'seedream', 'mage', 'mock'],
       },
       model: { type: 'string', maxLength: 200, minLength: 1 },
       image_tool: {
@@ -13179,7 +13179,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     properties: {
       provider: {
         type: 'string',
-        enum: ['gemini', 'openai', 'seedream', 'mock'],
+        enum: ['gemini', 'openai', 'seedream', 'mage', 'mock'],
       },
       model: { type: 'string', maxLength: 200, minLength: 1 },
       aspect_ratio: {
@@ -25337,7 +25337,7 @@ const SCHEMAS: Record<string, object> = {
       note: { type: 'string', maxLength: 1200, default: '' },
       provider: {
         type: 'string',
-        enum: ['gemini', 'openai', 'seedream', 'mock'],
+        enum: ['gemini', 'openai', 'seedream', 'mage', 'mock'],
       },
       model: { type: 'string', maxLength: 200, minLength: 1 },
       image_tool: {
@@ -25440,7 +25440,7 @@ const SCHEMAS: Record<string, object> = {
       },
       provider: {
         type: 'string',
-        enum: ['gemini', 'openai', 'seedream', 'mock'],
+        enum: ['gemini', 'openai', 'seedream', 'mage', 'mock'],
       },
       model: { type: 'string', maxLength: 200, minLength: 1 },
       aspect_ratio: {
@@ -25487,7 +25487,7 @@ const SCHEMAS: Record<string, object> = {
       note: { type: 'string', maxLength: 1200, default: '' },
       provider: {
         type: 'string',
-        enum: ['gemini', 'openai', 'seedream', 'mock'],
+        enum: ['gemini', 'openai', 'seedream', 'mage', 'mock'],
       },
       model: { type: 'string', maxLength: 200, minLength: 1 },
       image_tool: {
@@ -25522,7 +25522,7 @@ const SCHEMAS: Record<string, object> = {
     properties: {
       provider: {
         type: 'string',
-        enum: ['gemini', 'openai', 'seedream', 'mock'],
+        enum: ['gemini', 'openai', 'seedream', 'mage', 'mock'],
       },
       model: { type: 'string', maxLength: 200, minLength: 1 },
       aspect_ratio: {

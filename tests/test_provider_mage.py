@@ -611,7 +611,13 @@ def test_mage_has_no_platform_key_and_waits_by_deferring():
 # --- logging: only Mage's own private requests are withheld ----------------------------------
 
 
-def test_private_request_lines_are_withheld_but_api_lines_are_kept(caplog):
+@pytest.fixture
+def httpx_enabled(monkeypatch):
+    """Alembic's fileConfig, run by earlier database tests, disables loggers that already exist."""
+    monkeypatch.setattr(logging.getLogger("httpx"), "disabled", False)
+
+
+def test_private_request_lines_are_withheld_but_api_lines_are_kept(caplog, httpx_enabled):
     caplog.set_level(logging.INFO, logger="httpx")
     photo = jpeg_bytes()
     fake, _ = upload_fake([photo])
@@ -626,7 +632,7 @@ def test_private_request_lines_are_withheld_but_api_lines_are_kept(caplog):
         assert private not in text
 
 
-def test_mage_never_sets_a_logger_level(caplog):
+def test_mage_never_sets_a_logger_level(caplog, httpx_enabled):
     # No reload: the router holds a MageProvider, and a reload would swap the class under it.
     names = ("httpx", "httpcore", *mage_module.FILTERED_LOGGERS)
     before = {name: logging.getLogger(name).level for name in names}

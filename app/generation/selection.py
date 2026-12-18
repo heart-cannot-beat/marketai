@@ -30,7 +30,7 @@ from app.entitlements.types import EntitlementRequirements
 from app.platform.tenancy import TenantContext
 from app.providers.router import get_provider
 
-PROVIDERS = ("gemini", "openai", "seedream", "mock")
+PROVIDERS = ("gemini", "openai", "seedream", "mage", "mock")
 ASPECT_RATIOS = ("1:1", "4:5", "9:16", "16:9")
 IMAGE_SIZES = ("1K", "2K")
 MAX_VARIANTS = 4
@@ -69,6 +69,27 @@ def credential_binding(session: Session, ctx: TenantContext, provider: str, *, i
             CredentialVersionRecord.state == "active",
         )
     ).first()
+
+
+def selection_only_adapter(provider: str) -> dict | None:
+    """A registry-shaped description of a supplier offered only on this path (R10), else None.
+
+    A supplier that delivers later (``deferred``) is run by ``paid_execution`` alone, so it stays out of
+    ``PLATFORM_ADAPTER_REGISTRY`` and the other path never offers it. The preview still needs a description to
+    admit it; its price ceiling comes from the selection, not from here."""
+    from .capabilities import PLATFORM_ADAPTER_REGISTRY
+    if provider not in PROVIDERS or provider in PLATFORM_ADAPTER_REGISTRY:
+        return None
+    adapter = get_provider(provider)
+    if getattr(adapter, "deferred", False) is not True:
+        return None
+    return {
+        "version": "v1",
+        "capabilities": {"image_generation": True},
+        "advertised": True,
+        "cost_policy": {"true_payable": "provider_quoted", "currency": "USD"},
+        "models": {model: {"supports_reference_images": bool(adapter.supports_ref)} for model in adapter.models},
+    }
 
 
 def maximum_unit_cost(provider: str, model: str, size: str) -> Decimal:

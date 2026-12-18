@@ -64,6 +64,12 @@ def create_preview(
 
     from .capabilities import PLATFORM_ADAPTER_REGISTRY
     registry = adapter_registry if adapter_registry is not None else PLATFORM_ADAPTER_REGISTRY
+    if draft.provider not in registry:
+        from .selection import selection_only_adapter
+        description = selection_only_adapter(draft.provider)
+        if description is not None:
+            # This one preview only; the shared registry is never changed (R10).
+            registry = {**registry, draft.provider: description}
 
     resolution = resolve_preview(
         session,
