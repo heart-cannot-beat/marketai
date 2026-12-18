@@ -26,8 +26,11 @@ from app.generation.models import GenerationRecipeSnapshotRecord, ProviderAttemp
 from app.generation.provider_attempt import prepare_attempt, append_event
 from app.generation.selection import authorize_paid, credential_binding, SelectionError
 from app.generation.worker import _get_run_item, _transition_item, _persist_output, _sync_run_state_best_effort
+from app.generation import deferred_call
+from app.generation.deferred_call import StillWaiting
 from app.platform.operations import get_operation, transition_operation, OperationState
 from app.providers.adapter import ProviderCallRequest, ProviderDispatchError
+from app.providers.deferred import CollectFailed, SubmittedCall
 from app.providers.router import get_provider
 from app.platform.runtime_role import WORKER_ROLE, runs_as
 
@@ -69,6 +72,19 @@ def _settle(session, reservation, attempt_id, *, called: bool):
         reservation.settled_at = utcnow()
     else:
         reservation.released_at = utcnow()
+
+
+def mark_uncertain(session, ctx, item, run_id):
+    """The paid call may have happened and its outcome is unknown: the item and its reservation end
+    ``uncertain`` (nothing released, nothing sent again) and the Run and its Operation follow."""
+    _transition_item(session, ctx, item, state="uncertain", error_summary="provider_outcome_unknown")
+    reservation = session.scalar(select(SpendReservationRecord).where(
+        SpendReservationRecord.workspace_id == ctx.workspace_id,
+        SpendReservationRecord.run_item_id == item.id,
+    ))
+    if reservation and item.execution_mode == "byok":
+        reservation.state = "uncertain"
+    _sync_operation(session, ctx, run_id)
 
 
 def _notify_first_batch(session, ctx, run):
@@ -131,21 +147,27 @@ def dispatch_prompt(frozen, variant_index, provider=None):
             + json.dumps(frozen["product"]["content"], ensure_ascii=False))
 
 
-def _prepare(session, ctx, job_id, item_id):
+def _prepare(session, ctx, job_id, item_id, *, provider=None):
     item = _get_run_item(session, ctx, item_id)
     run = session.get(GenerationRunRecord, item.generation_run_id)
     snapshot = session.get(GenerationRecipeSnapshotRecord, run.recipe_snapshot_id)
     if item.state == "running":
+        # The platform accepted this call and is still working on it (#364): look it up again, never resend.
+        accepted = deferred_call.accepted_call(session, ctx, item.id)
+        if accepted is not None:
+            recipe = snapshot.canonical_json
+            platform = provider or get_provider(recipe["provider"])
+            if getattr(platform, "deferred", False) is True:
+                # Past the total wait one last lookup decides; only no answer is uncertain (R19).
+                return {"resume": accepted, "final_lookup": deferred_call.past_total_wait(accepted, platform),
+                        "attempt_id": accepted.attempt_id, "reservation_id": accepted.reservation_id,
+                        "run_id": run.id, "recipe": recipe, "item_revision": item.revision,
+                        "credential_scope": deferred_call.credential_scope(session, ctx, recipe["provider"], item.execution_mode,
+                                                                         item_id=item.id),
+                        "prompt": dispatch_prompt(recipe["selection"], item.variant_index, recipe["provider"])}
         # An earlier process crossed the committed fence and disappeared.
         # A new lease must never cause a second paid dispatch.
-        _transition_item(session, ctx, item, state="uncertain", error_summary="provider_outcome_unknown")
-        reservation = session.scalar(select(SpendReservationRecord).where(
-            SpendReservationRecord.workspace_id == ctx.workspace_id,
-            SpendReservationRecord.run_item_id == item.id,
-        ))
-        if reservation and item.execution_mode == "byok":
-            reservation.state = "uncertain"
-        _sync_operation(session, ctx, run.id)
+        mark_uncertain(session, ctx, item, run.id)
         return None
     if item.state not in ("pending", "queued"):
         return None
@@ -251,7 +273,7 @@ def _prepare(session, ctx, job_id, item_id):
                                                          **({"canvas_fit": canvas_fit.POLICY} if fitted else {})},
                  executor="worker")
     prompt = dispatch_prompt(frozen, item.variant_index, recipe["provider"])
-    return {"attempt_id": attempt.id, "run_id": run.id, "recipe": recipe,
+    return {"attempt_id": attempt.id, "run_id": run.id, "recipe": recipe, "item_revision": item.revision,
             "credential_scope": credential_scope, "prompt": prompt, "reservation_id": reservation.id}
 
 
@@ -289,6 +311,14 @@ def record_execution_failure(ctx, job_id, item_id):
                 else:
                     reservation.state = "uncertain"
         _sync_operation(session, ctx, item.generation_run_id)
+
+
+def _check_reference_delivery(references, recipe, metadata):
+    """A paid call must prove it carried exactly the product photos that were read and hash-checked."""
+    if references and recipe["execution_mode"] == "byok":
+        from app.providers.base import reference_delivery_metadata
+        if any(metadata.get(k) != v for k, v in reference_delivery_metadata(references).items()):
+            raise ValueError("provider_reference_delivery_unverified")
 
 
 @runs_as(WORKER_ROLE)
@@ -340,25 +370,67 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
         record_execution_failure(ctx, job_id, item_id)
         raise
     with tenant_session(ctx) as session:
-        prepared = _prepare(session, ctx, job_id, item_id)
+        prepared = _prepare(session, ctx, job_id, item_id, provider=adapter)
     if prepared is None:
         return
     recipe = prepared["recipe"]
     fmt = recipe["selection"]["format"]
     provider = adapter or get_provider(recipe["provider"])
+    # ``is True``: a test double answers any attribute with a truthy mock.
+    deferred = getattr(provider, "deferred", False) is True
     result = None
+    waited = {}
     try:
         with prepared["credential_scope"] as credential:
-            result = await provider.execute(ProviderCallRequest(
+            request = ProviderCallRequest(
                 prompt=prepared["prompt"], reference_inputs=tuple(references), aspect_ratio=fmt["aspect_ratio"],
                 image_size=fmt["image_size"], model=recipe["model"], idempotency_key=item_id, credential=credential,
                 edit_operation=tool_spec["kind"] if tool_spec else None, edit_mask=edit_mask,
-            ))
-        if references and recipe["execution_mode"] == "byok":
-            from app.providers.base import reference_delivery_metadata
-            expected_delivery = reference_delivery_metadata(references)
-            if any(result.metadata.get(k) != v for k, v in expected_delivery.items()):
-                raise ValueError("provider_reference_delivery_unverified")
+            )
+            if deferred:
+                # Submitted once; the request id is committed before any wait, so it is only ever looked up again.
+                accepted = prepared.get("resume")
+                if accepted is None:
+                    submitted = await provider.submit(request)
+                    if not (isinstance(submitted, SubmittedCall) and isinstance(submitted.request_id, str)
+                            and submitted.request_id.strip()):
+                        # Submitted, but nothing to look it up by: the same as a lost answer, never sent again.
+                        raise ProviderDispatchError(dispatch_certainty="may_have_dispatched",
+                                                    message="submitted_without_request_id")
+                    with tenant_session(ctx) as session:
+                        deferred_call.record_acceptance(session, ctx, attempt_id=prepared["attempt_id"], submitted=submitted)
+                        accepted = deferred_call.accepted_call(session, ctx, item_id)
+                    # Checked once, after the request id is kept: a resumed run no longer has the references.
+                    _check_reference_delivery(references, recipe, submitted.metadata)
+                try:
+                    finished = await deferred_call.collect(provider, accepted, credential,
+                                                           final=prepared.get("final_lookup", False))
+                except deferred_call.OutOfTime:
+                    # Past the total wait and still no answer: uncertain, nothing released.
+                    with tenant_session(ctx) as session:
+                        item = deferred_call.still_current(session, ctx, item_id, prepared["item_revision"])
+                        if item is not None:
+                            mark_uncertain(session, ctx, item, prepared["run_id"])
+                    return
+                if isinstance(finished, CollectFailed):
+                    # The platform answered that it failed: terminal, settled by what it says it charged.
+                    with tenant_session(ctx) as session:
+                        deferred_call.record_platform_failure(session, ctx, finished, job_id=job_id, item_id=item_id,
+                                                              prepared=prepared, accepted=accepted)
+                    return
+                waited = {"waited_seconds": deferred_call.waited_seconds(accepted),
+                          **deferred_call.reported_facts(finished.reported)}
+                result = deferred_call.as_result(accepted.request_id, accepted.metadata,
+                                                 accepted.idempotency_key_accepted, finished)
+                with tenant_session(ctx) as session:
+                    if deferred_call.record_reported_charge(session, ctx, attempt_id=prepared["attempt_id"],
+                                                            reported=finished.reported):
+                        deferred_call.alert_if_above_maximum(
+                            session, ctx, job_id=job_id, item_id=item_id, reservation_id=prepared["reservation_id"],
+                            provider=recipe["provider"], model=recipe["model"], reported=finished.reported)
+            else:
+                result = await provider.execute(request)
+        _check_reference_delivery(references, recipe, result.metadata)
         tool_evidence = fit_evidence = None
         if tool_spec:
             from .image_tools import delivery_metadata, finish
@@ -381,11 +453,16 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
         extension = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[mime]
         key = f"committed/{ctx.workspace_id}/generation/{prepared['attempt_id']}.{extension}"
         blob = await write_generated(blob_store, key, content, mime)
+    except StillWaiting:
+        # Accepted and not finished yet: the item stays running and its reservation reserved.
+        raise
     except Exception as exc:
         certain_no_call = isinstance(exc, ProviderDispatchError) and exc.dispatch_certainty == "not_dispatched"
         from .image_tools import ImageToolOutputError
         invalid_tool_output = isinstance(exc, ImageToolOutputError)
         with tenant_session(ctx) as session:
+            if deferred and deferred_call.still_current(session, ctx, item_id, prepared["item_revision"]) is None:
+                return  # another run of this Job already recorded the outcome; this one changes nothing
             item = _get_run_item(session, ctx, item_id)
             reservation = session.get(SpendReservationRecord, prepared["reservation_id"])
             # If output arrived but storage failed, charge is known; the
@@ -433,7 +510,13 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
     thumbnail = await commit_thumbnail_best_effort(blob_store, ctx.workspace_id, content,
         log_context={"run_item_id": item_id, "object_key": blob.committed_key})
     with tenant_session(ctx) as session:
-        item = _get_run_item(session, ctx, item_id)
+        if deferred:
+            # Another run of this Job stored the picture first: this copy is discarded and settles nothing.
+            item = deferred_call.still_current(session, ctx, item_id, prepared["item_revision"])
+            if item is None:
+                return
+        else:
+            item = _get_run_item(session, ctx, item_id)
         attempt = session.get(ProviderCallAttemptRecord, prepared["attempt_id"])
         import hashlib
         output = {"object_key": blob.committed_key, "storage_version": blob.storage_version_id,
@@ -447,7 +530,8 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
             output["aspect_ratio"] = f"{tool_evidence['width'] // divisor}:{tool_evidence['height'] // divisor}"
         append_event(session, workspace_id=ctx.workspace_id, provider_call_attempt_id=attempt.id,
                      event_type="response_received", payload={**output, "provider_request_id": result.provider_request_id,
-                              "reference_delivery": {k: result.metadata[k] for k in ("reference_delivery_policy", "reference_input_sha256") if k in result.metadata}},
+                              "reference_delivery": {k: result.metadata[k] for k in ("reference_delivery_policy", "reference_input_sha256") if k in result.metadata},
+                              **waited},
                      executor="worker")
         from app.adapters.persistence.models import AssetRecord, AssetVersionRecord
         source = session.get(AssetVersionRecord, item.source_asset_version_id) if item.source_asset_version_id else None

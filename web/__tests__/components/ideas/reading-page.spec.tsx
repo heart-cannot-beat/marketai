@@ -684,13 +684,45 @@ describe('ReadingPage (#195)', () => {
     const stop = screen.getByTestId('reading-stop');
     expect(
       within(stop).getByText(
-        'To avoid paying twice, the image is never asked for again on its own. Choose Check it and say in the image record whether it was made (your OpenAI usage records can tell); then come back here to continue.'
+        'To avoid paying twice, the image is never asked for again on its own. Choose Check it and say in the image record whether it was made (the usage records of OpenAI can tell); then come back here to continue.'
       )
     ).toBeInTheDocument();
     expect(
       within(stop).getByRole('link', { name: 'Check it' })
     ).toHaveAttribute('href', '/w/acme/generate/runs/run_7');
     expect(within(stop).queryByRole('button')).toBeNull();
+  });
+
+  it('the uncertain image notice names the platform that makes the images (#364)', async () => {
+    const uncertain = {
+      ...READ,
+      state: 'needs_attention' as const,
+      needs_attention: true,
+      attention: {
+        reason: 'uncertain' as const,
+        step: 'images' as const,
+        combination_ids: ['c1'],
+        run_ids: ['run_7'],
+        resumable: false,
+      },
+      resume: null,
+    };
+    const { unmount } = await renderPage(
+      batch({ ...uncertain, image_provider: 'mage' })
+    );
+    const mageText = within(screen.getByTestId('reading-stop')).getByText(
+      /^To avoid paying twice/
+    ).textContent;
+    expect(mageText).toContain('the usage records of Mage');
+    expect(mageText).not.toContain('OpenAI');
+    unmount();
+    // A platform the page has no name for reads as "the image platform".
+    await renderPage(batch({ ...uncertain, image_provider: 'unlisted' }));
+    expect(
+      within(screen.getByTestId('reading-stop')).getByText(
+        /^To avoid paying twice/
+      ).textContent
+    ).toContain('the usage records of the image platform');
   });
 
   it('several uncertain images each get their own check (#204)', async () => {

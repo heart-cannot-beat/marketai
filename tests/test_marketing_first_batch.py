@@ -37,6 +37,8 @@ from app.platform import jobs
 from app.products import intake_extraction as extraction
 from app.products.intake_fetch import SafeFetcher
 from app.providers.adapter import ProviderCallResult, ProviderDispatchError
+from app.providers.base import reference_delivery_metadata
+from app.providers.deferred import CollectFailed, CollectFinished, CollectPending, DeferredImageProvider, SubmittedCall
 from app.providers.llm_mock import register_llm_mock_fixture
 from app.worker_runtime import WorkerRuntime
 from tests.support.image_models import RETIRED, offering
@@ -207,6 +209,35 @@ class RefusedImages(FakeImages):
         self.calls += 1
         raise ProviderDispatchError("not_dispatched", "OpenAI 403: organization must be verified",
                                     error_code="credential_rejected")
+
+
+class DeferredImages(DeferredImageProvider):
+    """A platform that accepts every image and delivers it later: the images named in ``hold`` (by the order they
+    were accepted) stay waiting until they are released; the others are ready at the first look. ``failing`` ones
+    are answered "failed" by the platform."""
+    name = "fake"
+    label = "Fake platform"
+    models = ["mock-v1", *config.OPENAI_IMAGE_MODELS]
+    single_wait_seconds = 0.5
+    total_wait_seconds = 600.0
+
+    def __init__(self, hold=(), failing=()):
+        self.hold, self.failing = set(hold), set(failing)
+        self.calls = 0
+
+    async def submit(self, request):
+        self.calls += 1
+        return SubmittedCall(request_id=f"deferred-{self.calls}", handle={"n": self.calls},
+                             metadata=reference_delivery_metadata(request.reference_inputs))
+
+    async def collect(self, handle, credential):
+        n = handle["n"]
+        if n in self.hold:
+            return CollectPending(5)
+        if n in self.failing:
+            return CollectFailed(code="fake_moderation", said="The fixture refuses.", charge="none",
+                                 reported={"model": None, "outputs": 0, "charge": None})
+        return CollectFinished(png_bytes(colour=(12, 34, 56 + n % 100)), {"model": None, "outputs": 1, "charge": None})
 
 
 class OpenAIRefuses(FakeImages):
@@ -806,6 +837,81 @@ class FirstBatchImageFailureTests(FirstBatchFixtures):
         self.assertEqual(summaries, {"provider_rejected: openai_400: invalid_value"})
         from app.generation.run_queries import error_code_of
         self.assertEqual({error_code_of(summary) for summary in summaries}, {"provider_rejected"})
+
+
+class FirstBatchDeferredImageTests(FirstBatchFixtures):
+    """Images made by a platform that accepts a job and delivers later (#364)."""
+
+    def setUp(self):
+        super().setUp()
+        self.byok()
+
+    def items(self):
+        with tenant_session(self.context) as session:
+            rows = session.scalars(select(RunItemRecord).where(RunItemRecord.workspace_id == self.context.workspace_id)
+                                   .order_by(RunItemRecord.created_at, RunItemRecord.id)).all()
+            for row in rows:
+                session.expunge(row)
+            return rows
+
+    def waiting_jobs(self):
+        with tenant_session(self.context) as session:
+            return session.scalars(select(JobRecord).where(JobRecord.workspace_id == self.context.workspace_id,
+                                                           JobRecord.error_code == "waiting_on_provider")).all()
+
+    def look_again_now(self):
+        with tenant_session(self.context) as session:
+            session.execute(update(JobRecord).where(JobRecord.workspace_id == self.context.workspace_id,
+                                                    JobRecord.error_code == "waiting_on_provider")
+                            .values(next_attempt_at=utcnow() - timedelta(seconds=1)))
+
+    def test_batch_keeps_running_while_an_image_waits_on_its_platform(self):
+        self.images = DeferredImages(hold={1})
+        batch = self.start("byok")
+        self.drain()
+        waiting = self.batch(batch["id"])
+        self.assertEqual(waiting["state"], "generating", waiting["attention"])
+        self.assertFalse(waiting["needs_attention"])
+        self.assertIsNone(waiting["resume"])
+        items = self.items()
+        self.assertEqual(sorted(item.state for item in items), ["running"] + ["succeeded"] * 5)
+        from app.generation.deferred_call import accepted_call
+        running = next(item for item in items if item.state == "running")
+        with tenant_session(self.context) as session:
+            self.assertIsNotNone(accepted_call(session, self.context, running.id))
+        self.assertEqual(len(self.waiting_jobs()), 1)
+        # Asking again while it still waits changes nothing.
+        self.advance_again(batch["id"])
+        self.assertEqual(self.batch(batch["id"])["state"], "generating")
+        # The platform delivers: the same image is collected, never sent again, and the batch goes on.
+        self.images.hold.clear()
+        self.look_again_now()
+        self.drain()
+        done = self.batch(batch["id"])
+        self.assertEqual(done["state"], "done", done["attention"])
+        self.assertEqual(self.images.calls, 6, "the waiting image was collected, not submitted again")
+        self.assertEqual(sorted(item.state for item in self.items()), ["succeeded"] * 6)
+
+    def test_platform_reported_failure_stops_the_batch_resumably_with_the_other_images_made(self):
+        """A platform's "failed" answer stops the batch resumably at the images step, the other images made.
+
+        Unchanged in P1 (ruling R20): whether the batch goes on past it belongs to a later block."""
+        self.images = DeferredImages(failing={1})
+        batch = self.start("byok")
+        self.drain()
+        stopped = self.batch(batch["id"])
+        # Like a refused image: the batch stops for the failed one only, names the platform's failure code
+        # and does not treat it as uncertain; the other five were made and checked as usual.
+        self.assertEqual((stopped["state"], stopped["attention"]["reason"], stopped["attention"]["step"]),
+                         ("needs_attention", "step_failed", "images"))
+        self.assertEqual(stopped["attention"]["code"], "provider_reported_failure")
+        self.assertEqual(len(stopped["attention"]["combination_ids"]), 1)
+        self.assertIsNotNone(stopped["resume"])
+        items = self.items()
+        self.assertEqual(sorted(item.state for item in items), ["failed"] + ["succeeded"] * 5)
+        failed = next(item for item in items if item.state == "failed")
+        self.assertTrue(failed.error_summary.startswith("provider_reported_failure: "), failed.error_summary)
+        self.assertEqual(self.images.calls, 6)
 
 
 class FirstBatchRetiredModelTests(FirstBatchFixtures):
