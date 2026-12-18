@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import unittest
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -71,7 +72,7 @@ class FakePlatform(DeferredImageProvider):
         self.collects += 1
         self.collected_handles.append(handle)
         answer = self.answers.pop(0)
-        if isinstance(answer, Exception):
+        if isinstance(answer, BaseException):
             raise answer
         return answer
 
@@ -118,6 +119,122 @@ def test_wait_for_gives_up_after_its_seconds_with_the_last_suggestion():
         asyncio.run(wait_for(platform, {}, None, seconds=10, sleep=sleep, clock=lambda: now[0]))
     assert waiting.value.retry_after == 7
     assert platform.collects == 2
+
+
+class TestDeferredCallRules(unittest.TestCase):
+    """Rulings R15 and R16: how the platform's answers and lookup errors are read."""
+
+    def _logger(self):
+        logger = logging.getLogger("app.generation.deferred_call")
+        self.addCleanup(setattr, logger, "disabled", logger.disabled)
+        logger.disabled = False  # Alembic's fileConfig disables existing loggers
+        return logger
+
+    def test_only_a_consistent_no_charge_answer_releases(self):
+        from app.generation.deferred_call import _nothing_charged
+
+        def charge(amount=..., **extra):
+            body = {"unit": "credits", "usd": None, **extra}
+            if amount is not ...:
+                body["amount"] = amount
+            return {"model": "fake-1", "outputs": 0, "charge": body}
+
+        for label, said, reported, released in (
+            ("none, nothing reported", "none", NO_CHARGE, True),
+            ("none, no reported key at all", "none", {}, True),
+            ("none, zero", "none", charge("0.00"), True),
+            ("none, a charge", "none", charge("0.02"), False),
+            ("none, unreadable amount", "none", charge("a lot"), False),
+            ("none, charge without amount", "none", charge(), False),
+            ("none, charge not a mapping", "none", {"charge": "free"}, False),
+            ("reported, 0", "reported", charge("0"), True),
+            ("reported, 0.00", "reported", charge("0.00"), True),
+            ("reported, a charge", "reported", charge("0.02"), False),
+            ("reported, missing amount", "reported", charge(), False),
+            ("reported, no charge", "reported", NO_CHARGE, False),
+            ("reported, unreadable", "reported", charge("zero"), False),
+            ("reported, not a number", "reported", charge(["0"]), False),
+            ("unknown", "unknown", NO_CHARGE, False),
+            ("unknown, zero", "unknown", charge("0"), False),
+        ):
+            with self.subTest(label):
+                failed = CollectFailed("fake_failed", "", said, reported)
+                self.assertIs(_nothing_charged(failed), released)
+
+    def test_an_unreadable_reported_usd_never_raises_out_of_the_alert(self):
+        from app.generation.deferred_call import alert_if_above_maximum
+
+        class Session:
+            def get(self, model, key):
+                class Reservation:
+                    maximum_provider_amount = Decimal("0.30")
+                return Reservation()
+
+        ctx = type("Ctx", (), {"workspace_id": "ws_acme"})()
+        for label, reported in (("text usd", {"charge": {"usd": "a lot"}}),
+                                ("list usd", {"charge": {"usd": ["0.45"]}}),
+                                ("charge not a mapping", {"charge": "0.45"}),
+                                ("reported not a mapping", None)):
+            with self.subTest(label), patch("app.platform.ops_alerts.emit") as emit:
+                alert_if_above_maximum(Session(), ctx, job_id="job_1", item_id="ri_1", reservation_id="sr_1",
+                                       provider="openai", model="fake-1", reported=reported)
+                emit.assert_not_called()
+
+    def _wait(self, answers, *, seconds=0):
+        platform = FakePlatform(collect=answers)
+        slept = []
+
+        async def sleep(value):
+            slept.append(value)
+
+        try:
+            outcome = asyncio.run(wait_for(platform, {"status": "/requests/req-1"}, None, seconds=seconds,
+                                           sleep=sleep, clock=lambda: 0.0))
+        except StillWaiting as waiting:
+            outcome = waiting
+        return platform, slept, outcome
+
+    def test_any_lookup_error_is_a_failed_lookup_logged_by_type_only(self):
+        from app.generation.deferred_call import LOOKUP_ERROR_RETRY_SECONDS
+        finished = CollectFinished(PNG_4x5, REPORTED)
+        logger = self._logger()
+        for error in (ProviderDispatchError("may_have_dispatched", "502 from req-1"),
+                      RuntimeError("socket closed; handle /requests/req-1 key test-secret"),
+                      KeyError("status"), ValueError("bad json"), TimeoutError()):
+            with self.subTest(type(error).__name__), self.assertLogs(logger, level="WARNING") as logged:
+                platform, slept, outcome = self._wait([error, finished], seconds=60)
+                assert outcome is finished
+                assert slept == [LOOKUP_ERROR_RETRY_SECONDS]
+                output = "\n".join(logged.output)
+                assert len(logged.output) == 1
+                assert "deferred_lookup_failed" in output and type(error).__name__ in output
+                assert "test-secret" not in output and "req-1" not in output and "bad json" not in output
+
+    def test_an_answer_that_is_not_one_of_the_three_is_a_failed_lookup(self):
+        from app.generation.deferred_call import LOOKUP_ERROR_RETRY_SECONDS
+        finished = CollectFinished(PNG_4x5, REPORTED)
+        logger = self._logger()
+        for answer in (None, {"status": "done"}, "finished", PNG_4x5):
+            with self.subTest(repr(answer)[:20]), self.assertLogs(logger, level="WARNING"):
+                platform, slept, outcome = self._wait([answer, finished], seconds=60)
+                assert outcome is finished
+                assert slept == [LOOKUP_ERROR_RETRY_SECONDS]
+
+    def test_an_unusable_retry_after_falls_back_to_the_failed_lookup_default(self):
+        from app.generation.deferred_call import LOOKUP_ERROR_RETRY_SECONDS
+        finished = CollectFinished(PNG_4x5, REPORTED)
+        for retry_after in (None, "5", float("nan"), float("inf"), -1, -0.5, True, False, [5]):
+            with self.subTest(retry_after=retry_after):
+                platform, slept, outcome = self._wait([CollectPending(retry_after), finished], seconds=60)
+                assert outcome is finished
+                assert slept == [LOOKUP_ERROR_RETRY_SECONDS]
+        with self.subTest("a usable suggestion is kept"):
+            platform, slept, outcome = self._wait([CollectPending(7), finished], seconds=60)
+            assert slept == [7]
+
+    def test_cancelling_the_wait_passes_through(self):
+        with pytest.raises(asyncio.CancelledError):
+            self._wait([asyncio.CancelledError()], seconds=60)
 
 
 class TestDeferredImageCall(LibraryFixtures):
@@ -320,8 +437,13 @@ class TestDeferredImageCall(LibraryFixtures):
         assert self._item(item_id).state == "uncertain"
         assert self._reservation(item_id).state == "uncertain"
 
-    def test_past_the_total_wait_the_item_is_uncertain(self):
+    def test_past_the_total_wait_without_a_key_the_item_is_uncertain_without_a_lookup(self):
+        # R19: past the total wait one last lookup decides (``test_past_the_total_wait_one_last_lookup_decides``);
+        # without a usable key there is none, and the outcome is uncertain at once.
         job_id, item_id = self._accepted_and_waiting()
+        with tenant_session(self.context) as session:
+            CredentialAdmin(CredentialProtector.local_only()).revoke(
+                session, self.owner_ctx(self.context), credential_key="image-key", reason="rotated")
         platform = FakePlatform(total_wait_seconds=0, collect=[CollectFinished(PNG_4x5, REPORTED)])
         self._run(platform, job_id, item_id)
         assert platform.submits == 0 and platform.collects == 0
@@ -593,3 +715,317 @@ class TestDeferredImageCall(LibraryFixtures):
         assert platform.submits == 0 and platform.collects == 1
         assert self._reservation(item_id).state == "settled"
         assert [entry.entry_type for entry in self._ledger(item_id)] == ["estimated_settlement"]
+
+    # -- Final-review fixes (R14-R19) ------------------------------------------------------------------
+
+    def _logger(self):
+        logger = logging.getLogger("app.generation.deferred_call")
+        self.addCleanup(setattr, logger, "disabled", logger.disabled)
+        logger.disabled = False  # Alembic's fileConfig disables existing loggers
+        return logger
+
+    def test_outcome_events_carry_the_reported_model_and_output_count(self):
+        # R17: only model and outputs, each only when given; the charge stays in usage_reported.
+        for label, outcome, event_type, expected in (
+            ("finished", CollectFinished(PNG_4x5, REPORTED), "response_received", {"model": "fake-1", "outputs": 1}),
+            ("failed", CollectFailed("fake_failed", "render error", "unknown", REPORTED), "failure_classified",
+             {"model": "fake-1", "outputs": 1}),
+            ("failed, model not given", CollectFailed("fake_failed", "", "none", NO_CHARGE), "failure_classified",
+             {"outputs": 0}),
+            ("failed, nothing given", CollectFailed("fake_failed", "", "unknown", {}), "failure_classified", None),
+        ):
+            with self.subTest(label):
+                self._fresh_workspace()
+                job_id, item_id = self._queued_item()
+                self._run(FakePlatform(collect=[outcome]), job_id, item_id)
+                payload = self._last_event(item_id, event_type).payload_json
+                if expected is None:
+                    assert "reported" not in payload
+                else:
+                    assert payload["reported"] == expected
+                assert "charge" not in json.dumps(payload.get("reported", {}))
+
+    def test_a_failure_to_record_the_reported_charge_never_changes_the_outcome(self):
+        from sqlalchemy.exc import IntegrityError
+        from app.generation import deferred_call
+        real_append = deferred_call.append_event
+
+        def append(session, **kwargs):
+            event = real_append(session, **kwargs)
+            if kwargs["event_type"] == "usage_reported":
+                session.flush()
+                raise IntegrityError("INSERT provider_attempt_events", {}, Exception("duplicate sequence"))
+            return event
+
+        logger = self._logger()
+        for outcome, final_state, reservation_state in (
+                (CollectFinished(PNG_4x5, REPORTED), "succeeded", "settled"),
+                (CollectFailed("fake_failed", "render error", "reported", ZERO_CHARGE), "failed", "released")):
+            with self.subTest(type(outcome).__name__):
+                self._fresh_workspace()
+                job_id, item_id = self._queued_item()
+                with patch.object(deferred_call, "append_event", side_effect=append), \
+                     self.assertLogs(logger, level="WARNING") as logged:
+                    self._run(FakePlatform(collect=[outcome]), job_id, item_id)
+                assert self._item(item_id).state == final_state
+                assert self._reservation(item_id).state == reservation_state
+                types = self._event_types(item_id)
+                assert "usage_reported" not in types
+                assert types[-1] in ("response_received", "failure_classified")
+                output = "\n".join(logged.output)
+                assert "deferred_reported_charge_not_recorded" in output and "IntegrityError" in output
+                assert "duplicate sequence" not in output
+
+    def test_a_submit_without_a_request_id_is_uncertain_and_never_sent_again(self):
+        # M2: the platform may have accepted the job, but there is nothing to look it up by.
+        for label, answer in (("empty", SubmittedCall("", {}, {})), ("blank", SubmittedCall("   ", {}, {})),
+                              ("not text", SubmittedCall(None, {}, {})),
+                              ("not a submitted call", {"request_id": "req-1"}), ("nothing", None)):
+            with self.subTest(label):
+                self._fresh_workspace()
+
+                class NoRequestId(FakePlatform):
+                    async def submit(inner, request):
+                        inner.submits += 1
+                        return answer
+
+                platform = NoRequestId(collect=[CollectFinished(PNG_4x5, REPORTED)])
+                job_id, item_id = self._queued_item()
+                self._run(platform, job_id, item_id)
+                self._run(platform, job_id, item_id)
+                assert platform.submits == 1 and platform.collects == 0
+                assert self._item(item_id).state == "uncertain"
+                assert self._reservation(item_id).state == "uncertain"
+                assert "provider_accepted" not in self._event_types(item_id)
+
+    def test_a_run_that_stands_aside_says_so_in_the_log(self):
+        # M3: one info line naming the Workspace and the run item, on the success and the failure path.
+        logger = self._logger()
+        for answer in (CollectFinished(PNG_4x5, REPORTED), CollectFailed("fake_failed", "blocked", "unknown", NO_CHARGE),
+                       RuntimeError("store down")):
+            with self.subTest(type(answer).__name__):
+                self._fresh_workspace()
+                job_id, item_id = self._accepted_and_waiting()
+                second = FakePlatform(collect=[CollectFinished(PNG_4x5, REPORTED)])
+
+                class FirstStillLooking(FakePlatform):
+                    async def collect(inner, handle, credential):
+                        await execute_run_item(self.context, job_id, item_id, self.blobs, adapter=second)
+                        return await super().collect(handle, credential)
+
+                first = FirstStillLooking(collect=[answer if not isinstance(answer, Exception)
+                                                   else CollectFinished(b"not a picture", REPORTED)])
+                with self.assertLogs(logger, level="INFO") as logged:
+                    self._run(first, job_id, item_id)
+                stood_aside = [line for line in logged.output if "deferred_run_stood_aside" in line]
+                assert len(stood_aside) == 1
+                assert self.context.workspace_id in stood_aside[0] and item_id in stood_aside[0]
+                assert self._item(item_id).state == "succeeded"
+
+    def test_a_resumed_run_that_ends_in_a_platform_failure(self):
+        # M4: acceptance already recorded, then a fresh run whose only lookup answers "failed".
+        job_id, item_id = self._accepted_and_waiting()
+        platform = FakePlatform(collect=[CollectFailed("fake_failed", "render error", "unknown", NO_CHARGE)])
+        self._run(platform, job_id, item_id)
+        assert platform.submits == 0 and platform.collects == 1
+        item = self._item(item_id)
+        assert item.state == "failed"
+        assert item.error_summary.startswith("provider_reported_failure: fake_failed")
+        assert self._reservation(item_id).state == "settled"      # D5: "unknown" settles at the maximum
+        assert [entry.entry_type for entry in self._ledger(item_id)] == ["estimated_settlement"]
+        assert self._event_types(item_id).count("failure_classified") == 1
+
+    def test_past_the_total_wait_one_last_lookup_decides(self):
+        # R19: one lookup without sleeping; only no answer (or no key) is uncertain.
+        for label, answer, final_state, reservation_state in (
+            ("finished", CollectFinished(PNG_4x5, REPORTED), "succeeded", "settled"),
+            ("failed", CollectFailed("fake_failed", "render error", "unknown", NO_CHARGE), "failed", "settled"),
+            ("pending", CollectPending(5), "uncertain", "uncertain"),
+            ("failed lookup", RuntimeError("platform 503"), "uncertain", "uncertain"),
+        ):
+            with self.subTest(label):
+                self._fresh_workspace()
+                job_id, item_id = self._accepted_and_waiting()
+                platform = FakePlatform(total_wait_seconds=0, collect=[answer, CollectFinished(PNG_4x5, REPORTED)])
+                with patch("asyncio.sleep", side_effect=AssertionError("no sleep past the total wait")):
+                    self._run(platform, job_id, item_id)
+                assert platform.submits == 0 and platform.collects == 1
+                item = self._item(item_id)
+                assert item.state == final_state
+                assert self._reservation(item_id).state == reservation_state
+                assert len(self._versions(item_id)) == (1 if final_state == "succeeded" else 0)
+                assert len(self._settlements(item_id)) == (1 if reservation_state == "settled" else 0)
+                if final_state == "failed":
+                    assert item.error_summary.startswith("provider_reported_failure: fake_failed")
+                if final_state == "uncertain":
+                    assert item.error_summary == "provider_outcome_unknown"
+                    assert self._settlements(item_id) == []
+
+    def test_a_deferred_job_wakes_at_the_total_wait(self):
+        # R19: the delay is at most the time left until the total wait, and never below the minimum.
+        from app.generation import deferred_call
+        from app.generation.deferred_call import AcceptedCall, MINIMUM_RETRY_SECONDS
+
+        def accepted(seconds_ago):
+            return AcceptedCall("pca_1", "sr_1", "req-1", {"status": "/requests/req-1"}, {}, False,
+                                utcnow() - timedelta(seconds=seconds_ago))
+
+        for label, seconds_ago, credential, answer, expected in (
+            ("platform suggests longer than is left", 90, b"key", CollectPending(30), (MINIMUM_RETRY_SECONDS, 10)),
+            ("almost at the limit", 99.8, b"key", CollectPending(30), (MINIMUM_RETRY_SECONDS, MINIMUM_RETRY_SECONDS)),
+            ("plenty left", 0, b"key", CollectPending(30), (30, 30)),
+            ("no key", 90, None, None, (MINIMUM_RETRY_SECONDS, 10)),
+        ):
+            with self.subTest(label):
+                platform = FakePlatform(single_wait_seconds=0, total_wait_seconds=100,
+                                        collect=[answer] if answer else [])
+                with pytest.raises(StillWaiting) as waiting:
+                    asyncio.run(deferred_call.collect(platform, accepted(seconds_ago), credential))
+                low, high = expected
+                assert low <= waiting.value.retry_after <= high
+
+    def _waiting_in_retry_wait(self):
+        """A waiting item whose Job the real Worker handler deferred (``retry_wait``, ``waiting_on_provider``)."""
+        from app.worker_runtime import WorkerRuntime
+        job_id, item_id = self._queued_item()
+        owner = "deferred-image-worker"
+        with tenant_session(self.context) as session:
+            job = session.get(JobRecord, job_id)
+            job.attempt, job.state, job.lease_owner = job.attempt + 1, "leased", owner
+            job.lease_expires_at = utcnow() + timedelta(minutes=5)
+            claimed = ClaimedJob(job.id, job.type, job.payload_json, job.attempt, job.max_attempts, owner,
+                                 _frozen_system_context(job))
+        platform = FakePlatform(single_wait_seconds=0, collect=[CollectPending(5)])
+        with patch("app.generation.paid_execution.get_provider", return_value=platform):
+            asyncio.run(WorkerRuntime(owner=owner)._generation_run_item(claimed))
+        assert self._job(job_id).state == "retry_wait"
+        return job_id, item_id, owner
+
+    def _bump_epoch(self):
+        """What the control plane does when a member's access changes; the test's own context follows."""
+        from dataclasses import replace
+        from app.adapters.persistence.database import platform_session
+        from app.adapters.persistence.models import WorkspaceRecord
+        from app.platform.runtime_role import entered_as
+        with entered_as(None), platform_session() as session:   # the control plane, not the Worker
+            workspace = session.get(WorkspaceRecord, self.context.workspace_id)
+            workspace.authorization_epoch += 1
+            epoch = workspace.authorization_epoch
+        stale = self.context
+        try:
+            self.context = replace(stale, authorization_epoch=epoch)
+        except Exception:
+            self.context = replace(stale, authorization_epoch=epoch, identity_kind=None)
+        return epoch
+
+    def _run_and_operation(self, item_id):
+        from app.platform.operations import get_operation
+        with tenant_session(self.context) as session:
+            run = session.get(GenerationRunRecord, session.get(RunItemRecord, item_id).generation_run_id)
+            return run.status, get_operation(session, run.creation_operation_id).state
+
+    def test_a_permission_change_while_waiting_ends_the_item_uncertain(self):
+        # R14: the stale Job is failed without its handler; the accepted item and its reservation end uncertain.
+        from app import legacy_operations
+        from app.platform import jobs
+        job_id, item_id, _ = self._waiting_in_retry_wait()
+        epoch = self._bump_epoch()
+        platform = FakePlatform(collect=[CollectFinished(PNG_4x5, REPORTED)])
+        with patch("app.generation.paid_execution.get_provider", return_value=platform):
+            jobs.recover_expired_jobs()
+            job = self._job(job_id)
+            assert (job.state, job.error_code) == ("failed", "authorization_epoch_stale")
+            legacy_operations.fold_legacy_job(job_id, workspace_id=self.context.workspace_id,
+                                              authorization_epoch=epoch)
+        assert platform.submits == 0 and platform.collects == 0
+        item = self._item(item_id)
+        assert (item.state, item.error_summary) == ("uncertain", "provider_outcome_unknown")
+        assert self._reservation(item_id).state == "uncertain"
+        assert self._settlements(item_id) == []
+        assert self._run_and_operation(item_id) == ("uncertain", "uncertain")
+        # Folding again changes nothing.
+        legacy_operations.fold_legacy_job(job_id, workspace_id=self.context.workspace_id, authorization_epoch=epoch)
+        assert self._item(item_id).state == "uncertain"
+
+    def test_a_permission_change_leaves_a_running_item_without_an_accepted_call_alone(self):
+        from app import legacy_operations
+        from app.platform import jobs
+        job_id, item_id = self._queued_item()
+        with tenant_session(self.context) as session:
+            _prepare(session, self.context, job_id, item_id)       # dispatch started, no request id kept
+        epoch = self._bump_epoch()
+        jobs.recover_expired_jobs()
+        assert self._job(job_id).state == "failed"
+        legacy_operations.fold_legacy_job(job_id, workspace_id=self.context.workspace_id, authorization_epoch=epoch)
+        assert self._item(item_id).state == "running"
+        assert self._reservation(item_id).state == "reserved"
+
+    def test_another_workspace_cannot_resolve_a_waiting_item(self):
+        from app import legacy_operations
+        from app.platform import jobs
+        job_id, item_id, _ = self._waiting_in_retry_wait()
+        epoch = self._bump_epoch()
+        jobs.recover_expired_jobs()
+        other = self._make_context()
+        assert legacy_operations.fold_legacy_job(job_id, workspace_id=other.workspace_id,
+                                                 authorization_epoch=other.authorization_epoch) is None
+        with tenant_session(other) as session:
+            job = session.get(JobRecord, job_id)
+            assert job is None or job.workspace_id != other.workspace_id
+            from app.legacy_operations import _resolve_run_item
+            stale_job = JobRecord(id=job_id, workspace_id=other.workspace_id, type="generation.run_item",
+                                  state="failed", operation_id="op_x", resource_id=item_id,
+                                  payload_json={"run_item_id": item_id})
+            assert _resolve_run_item(session, other, stale_job) is None
+        assert self._item(item_id).state == "running"
+        assert self._reservation(item_id).state == "reserved"
+        legacy_operations.fold_legacy_job(job_id, workspace_id=self.context.workspace_id, authorization_epoch=epoch)
+        assert self._item(item_id).state == "uncertain"
+
+    def test_a_permission_change_during_the_wait_inside_the_handler(self):
+        # The epoch moves while the Worker is inside ``collect``: the handler cannot write under its old
+        # epoch, the Job's lease runs out, the dispatcher fails it as stale and the fold ends the item.
+        from app import legacy_operations
+        from app.platform import jobs
+        from app.worker_runtime import WorkerRuntime
+        job_id, item_id = self._queued_item()
+        owner = "deferred-image-worker"
+        with tenant_session(self.context) as session:
+            job = session.get(JobRecord, job_id)
+            job.attempt, job.state, job.lease_owner = job.attempt + 1, "leased", owner
+            job.lease_expires_at = utcnow() + timedelta(minutes=5)
+            claimed = ClaimedJob(job.id, job.type, job.payload_json, job.attempt, job.max_attempts, owner,
+                                 _frozen_system_context(job))
+        epochs = []
+
+        class EpochMovesWhileWaiting(FakePlatform):
+            async def collect(inner, handle, credential):
+                epochs.append(self._bump_epoch())
+                return await super().collect(handle, credential)
+
+        platform = EpochMovesWhileWaiting(collect=[CollectFinished(PNG_4x5, REPORTED)])
+        with patch("app.generation.paid_execution.get_provider", return_value=platform):
+            try:
+                asyncio.run(WorkerRuntime(owner=owner)._generation_run_item(claimed))
+            except Exception as exc:  # what escapes the handler is recorded below
+                escaped = type(exc).__name__
+            else:
+                escaped = None
+        assert platform.submits == 1 and platform.collects == 1
+        self.handler_escaped = escaped
+        assert self._item(item_id).state == "running"           # nothing could be written under the old epoch
+        assert self._reservation(item_id).state == "reserved"
+        assert self._versions(item_id) == []
+        # The lease runs out; the dispatcher fails the stale Job and the fold resolves the item.
+        from app.adapters.persistence.database import platform_session
+        with platform_session() as session:
+            session.get(JobRecord, job_id).lease_expires_at = utcnow() - timedelta(seconds=1)
+        jobs.recover_expired_jobs()
+        job = self._job(job_id)
+        assert (job.state, job.error_code) == ("failed", "authorization_epoch_stale")
+        legacy_operations.fold_legacy_job(job_id, workspace_id=self.context.workspace_id,
+                                          authorization_epoch=epochs[-1])
+        assert self._item(item_id).state == "uncertain"
+        assert self._reservation(item_id).state == "uncertain"
+        assert platform.submits == 1 and platform.collects == 1
+        assert escaped == "TenantScopeError", escaped

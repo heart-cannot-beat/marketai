@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -47,6 +48,10 @@ class StillWaiting(Exception):
     def __init__(self, retry_after: float):
         self.retry_after = retry_after
         super().__init__(f"still waiting on the provider; ask again in {retry_after} seconds")
+
+
+class OutOfTime(Exception):
+    """Past the total wait, the one last lookup brought no answer: the outcome is uncertain."""
 
 
 @dataclass(frozen=True)
@@ -95,6 +100,20 @@ def waited_seconds(accepted: AcceptedCall) -> float:
     return round(max(0.0, (utcnow() - accepted.accepted_at).total_seconds()), 3)
 
 
+def seconds_left(accepted: AcceptedCall, provider) -> float:
+    return provider.total_wait_seconds - (utcnow() - accepted.accepted_at).total_seconds()
+
+
+def reported_facts(reported) -> dict:
+    """The platform's reported model and output count for an outcome event (design §5.13).
+
+    Only those two, each only when the platform gave it; its charge is kept in ``usage_reported``."""
+    if not isinstance(reported, dict):
+        return {}
+    facts = {key: reported[key] for key in ("model", "outputs") if reported.get(key) is not None}
+    return {"reported": facts} if facts else {}
+
+
 def credential_scope(session, ctx, provider_name: str, execution_mode: str, *, item_id: str):
     """The key for looking an accepted call up again; ``None`` inside when it can no longer be opened.
 
@@ -130,7 +149,10 @@ def still_current(session, ctx, item_id: str, revision: int) -> RunItemRecord | 
     waited). The first to store it changes the item; the other discards its copy and settles nothing."""
     item = session.scalar(select(RunItemRecord).where(
         RunItemRecord.workspace_id == ctx.workspace_id, RunItemRecord.id == item_id).with_for_update())
-    return item if item is not None and item.revision == revision else None
+    if item is not None and item.revision == revision:
+        return item
+    logger.info("deferred_run_stood_aside: workspace=%s run_item=%s", ctx.workspace_id, item_id)
+    return None
 
 
 def record_acceptance(session, ctx, *, attempt_id: str, submitted: SubmittedCall) -> None:
@@ -147,17 +169,26 @@ def record_acceptance(session, ctx, *, attempt_id: str, submitted: SubmittedCall
 def record_reported_charge(session, ctx, *, attempt_id: str, reported: dict) -> bool:
     """Append the platform's reported charge as ``usage_reported``, once per attempt; True only if appended.
 
-    Two runs of the same Job can both fetch the outcome; the second finds the event and adds nothing.
-    Under true database concurrency both could still append, and the two payloads are then identical."""
-    if not reported.get("charge"):
+    Two runs of the same Job can both fetch the outcome; one that comes later finds the event and adds
+    nothing. Two runs at the same moment can both find none: both then append to the same attempt, and
+    the later insert collides with the earlier one on the attempt's event sequence. Any failure to append
+    is contained in a savepoint and logged by type only: it never changes the picture's outcome."""
+    if not isinstance(reported, dict) or not reported.get("charge"):
         return False
-    if session.scalar(select(ProviderAttemptEventRecord.id).where(
-            ProviderAttemptEventRecord.workspace_id == ctx.workspace_id,
-            ProviderAttemptEventRecord.provider_call_attempt_id == attempt_id,
-            ProviderAttemptEventRecord.event_type == "usage_reported").limit(1)) is not None:
+    try:
+        with session.begin_nested():
+            if session.scalar(select(ProviderAttemptEventRecord.id).where(
+                    ProviderAttemptEventRecord.workspace_id == ctx.workspace_id,
+                    ProviderAttemptEventRecord.provider_call_attempt_id == attempt_id,
+                    ProviderAttemptEventRecord.event_type == "usage_reported").limit(1)) is not None:
+                return False
+            append_event(session, workspace_id=ctx.workspace_id, provider_call_attempt_id=attempt_id,
+                         event_type="usage_reported", payload={"usage": reported["charge"]}, executor="worker")
+            session.flush()
+    except Exception as exc:  # noqa: BLE001 -- evidence of a charge never changes the picture's outcome
+        logger.warning("deferred_reported_charge_not_recorded: workspace=%s attempt=%s error=%s",
+                       ctx.workspace_id, attempt_id, type(exc).__name__)
         return False
-    append_event(session, workspace_id=ctx.workspace_id, provider_call_attempt_id=attempt_id,
-                 event_type="usage_reported", payload={"usage": reported["charge"]}, executor="worker")
     return True
 
 
@@ -166,10 +197,10 @@ def alert_if_above_maximum(session, ctx, *, job_id: str, item_id: str, reservati
     """Warn operations when a newly recorded charge is above what this call reserved (D4).
 
     Only an alert: it never changes the item, and a failure to emit it is logged and swallowed."""
-    usd = (reported.get("charge") or {}).get("usd")
-    if usd is None:
-        return
     try:
+        usd = (reported.get("charge") or {}).get("usd")
+        if usd is None:
+            return
         reservation = session.get(SpendReservationRecord, reservation_id)
         maximum = reservation.maximum_provider_amount
         if Decimal(str(usd)) <= maximum:
@@ -184,16 +215,28 @@ def alert_if_above_maximum(session, ctx, *, job_id: str, item_id: str, reservati
                        ctx.workspace_id, item_id, type(exc).__name__)
 
 
-def _nothing_charged(failed: CollectFailed) -> bool:
-    """D5: only the platform saying it charged nothing releases the reservation."""
-    if failed.charge == "none":
-        return True
-    if failed.charge != "reported":
+def _zero_amount(charge) -> bool:
+    if not isinstance(charge, dict) or not isinstance(charge.get("amount"), (str, int, float, Decimal)) \
+            or isinstance(charge.get("amount"), bool):
         return False
     try:
-        return Decimal(str((failed.reported.get("charge") or {})["amount"])) == 0
-    except (KeyError, TypeError, ArithmeticError):
+        return Decimal(str(charge["amount"])) == 0
+    except ArithmeticError:
         return False
+
+
+def _nothing_charged(failed: CollectFailed) -> bool:
+    """D5 and R15: only a consistent "charged nothing" releases the reservation.
+
+    ``none`` with no reported charge, or a reported amount of zero; ``reported`` with an amount of zero.
+    A contradictory, missing or unreadable answer, and ``unknown``, settle at the maximum."""
+    reported = failed.reported if isinstance(failed.reported, dict) else {}
+    charge = reported.get("charge")
+    if failed.charge == "none":
+        return charge is None or _zero_amount(charge)
+    if failed.charge == "reported":
+        return _zero_amount(charge)
+    return False
 
 
 def record_platform_failure(session, ctx, failed: CollectFailed, *, job_id: str, item_id: str,
@@ -219,7 +262,7 @@ def record_platform_failure(session, ctx, failed: CollectFailed, *, job_id: str,
                  event_type="failure_classified",
                  payload={"classification": "terminal", "code": "provider_reported_failure",
                           "provider": {"code": failed.code, "said": failed.said[:300]},
-                          "waited_seconds": waited_seconds(accepted)},
+                          "waited_seconds": waited_seconds(accepted), **reported_facts(failed.reported)},
                  executor="worker", request_id=accepted.request_id)
     _transition_item(session, ctx, item, state="failed",
                      error_summary=f"provider_reported_failure: {failed.code}"[:1000])
@@ -231,11 +274,53 @@ def record_platform_failure(session, ctx, failed: CollectFailed, *, job_id: str,
     _sync_operation(session, ctx, prepared["run_id"])
 
 
-async def collect(provider, accepted: AcceptedCall, credential) -> CollectFinished | CollectFailed:
-    """This run's wait for an accepted call; without a key nothing is asked and the Job waits."""
-    if credential is None:
-        raise StillWaiting(NO_CREDENTIAL_RETRY_SECONDS)
-    return await wait_for(provider, accepted.handle, credential, seconds=provider.single_wait_seconds)
+async def collect(provider, accepted: AcceptedCall, credential, *, final: bool = False
+                  ) -> CollectFinished | CollectFailed:
+    """This run's wait for an accepted call; without a key nothing is asked and the Job waits.
+
+    ``final``: the total wait is over. One lookup, no sleep; no answer (or no key) is ``OutOfTime``.
+    Otherwise a run that stops waiting defers the Job for at most the time left until the total wait,
+    so the Job wakes at the limit instead of long after it (R19)."""
+    if final:
+        if credential is None:
+            raise OutOfTime()
+        outcome = await _lookup(provider, accepted.handle, credential)
+        if isinstance(outcome, CollectPending):
+            raise OutOfTime()
+        return outcome
+    try:
+        if credential is None:
+            raise StillWaiting(NO_CREDENTIAL_RETRY_SECONDS)
+        return await wait_for(provider, accepted.handle, credential, seconds=provider.single_wait_seconds)
+    except StillWaiting as waiting:
+        capped = min(waiting.retry_after, max(seconds_left(accepted, provider), MINIMUM_RETRY_SECONDS))
+        if capped == waiting.retry_after:
+            raise
+        raise StillWaiting(capped) from None
+
+
+def _usable_delay(value) -> bool:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and value >= 0)
+
+
+async def _lookup(provider, handle: dict, credential) -> CollectPending | CollectFinished | CollectFailed:
+    """One ``provider.collect``; a failed lookup (any error, or an answer that is none of the three) is pending.
+
+    Logged by the error's type only: its message could carry the handle or key material."""
+    try:
+        outcome = await provider.collect(handle, credential)
+    except Exception as exc:  # noqa: BLE001 -- R16: every lookup error is asked again later
+        logger.warning("deferred_lookup_failed: provider=%s error=%s",
+                       getattr(provider, "name", "?"), type(exc).__name__)
+        return CollectPending(LOOKUP_ERROR_RETRY_SECONDS)
+    if isinstance(outcome, (CollectFinished, CollectFailed)):
+        return outcome
+    if isinstance(outcome, CollectPending):
+        return outcome if _usable_delay(outcome.retry_after) else CollectPending(LOOKUP_ERROR_RETRY_SECONDS)
+    logger.warning("deferred_lookup_failed: provider=%s answer=%s",
+                   getattr(provider, "name", "?"), type(outcome).__name__)
+    return CollectPending(LOOKUP_ERROR_RETRY_SECONDS)
 
 
 async def wait_for(provider, handle: dict, credential, *, seconds: float,
@@ -245,10 +330,7 @@ async def wait_for(provider, handle: dict, credential, *, seconds: float,
     A failed lookup is not an answer: it is asked again later and never changes the item."""
     deadline = clock() + seconds
     while True:
-        try:
-            outcome = await provider.collect(handle, credential)
-        except ProviderDispatchError:
-            outcome = CollectPending(LOOKUP_ERROR_RETRY_SECONDS)
+        outcome = await _lookup(provider, handle, credential)
         if not isinstance(outcome, CollectPending):
             return outcome
         retry_after = max(outcome.retry_after, MINIMUM_RETRY_SECONDS)

@@ -30,7 +30,7 @@ from app.generation import deferred_call
 from app.generation.deferred_call import StillWaiting
 from app.platform.operations import get_operation, transition_operation, OperationState
 from app.providers.adapter import ProviderCallRequest, ProviderDispatchError
-from app.providers.deferred import CollectFailed
+from app.providers.deferred import CollectFailed, SubmittedCall
 from app.providers.router import get_provider
 from app.platform.runtime_role import WORKER_ROLE, runs_as
 
@@ -72,6 +72,19 @@ def _settle(session, reservation, attempt_id, *, called: bool):
         reservation.settled_at = utcnow()
     else:
         reservation.released_at = utcnow()
+
+
+def mark_uncertain(session, ctx, item, run_id):
+    """The paid call may have happened and its outcome is unknown: the item and its reservation end
+    ``uncertain`` (nothing released, nothing sent again) and the Run and its Operation follow."""
+    _transition_item(session, ctx, item, state="uncertain", error_summary="provider_outcome_unknown")
+    reservation = session.scalar(select(SpendReservationRecord).where(
+        SpendReservationRecord.workspace_id == ctx.workspace_id,
+        SpendReservationRecord.run_item_id == item.id,
+    ))
+    if reservation and item.execution_mode == "byok":
+        reservation.state = "uncertain"
+    _sync_operation(session, ctx, run_id)
 
 
 def _notify_first_batch(session, ctx, run):
@@ -144,22 +157,17 @@ def _prepare(session, ctx, job_id, item_id, *, provider=None):
         if accepted is not None:
             recipe = snapshot.canonical_json
             platform = provider or get_provider(recipe["provider"])
-            if getattr(platform, "deferred", False) is True and not deferred_call.past_total_wait(accepted, platform):
-                return {"resume": accepted, "attempt_id": accepted.attempt_id, "reservation_id": accepted.reservation_id,
+            if getattr(platform, "deferred", False) is True:
+                # Past the total wait one last lookup decides; only no answer is uncertain (R19).
+                return {"resume": accepted, "final_lookup": deferred_call.past_total_wait(accepted, platform),
+                        "attempt_id": accepted.attempt_id, "reservation_id": accepted.reservation_id,
                         "run_id": run.id, "recipe": recipe, "item_revision": item.revision,
                         "credential_scope": deferred_call.credential_scope(session, ctx, recipe["provider"], item.execution_mode,
                                                                          item_id=item.id),
                         "prompt": dispatch_prompt(recipe["selection"], item.variant_index, recipe["provider"])}
         # An earlier process crossed the committed fence and disappeared.
         # A new lease must never cause a second paid dispatch.
-        _transition_item(session, ctx, item, state="uncertain", error_summary="provider_outcome_unknown")
-        reservation = session.scalar(select(SpendReservationRecord).where(
-            SpendReservationRecord.workspace_id == ctx.workspace_id,
-            SpendReservationRecord.run_item_id == item.id,
-        ))
-        if reservation and item.execution_mode == "byok":
-            reservation.state = "uncertain"
-        _sync_operation(session, ctx, run.id)
+        mark_uncertain(session, ctx, item, run.id)
         return None
     if item.state not in ("pending", "queued"):
         return None
@@ -384,19 +392,33 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
                 accepted = prepared.get("resume")
                 if accepted is None:
                     submitted = await provider.submit(request)
+                    if not (isinstance(submitted, SubmittedCall) and isinstance(submitted.request_id, str)
+                            and submitted.request_id.strip()):
+                        # Submitted, but nothing to look it up by: the same as a lost answer, never sent again.
+                        raise ProviderDispatchError("may_have_dispatched", "submitted_without_request_id")
                     with tenant_session(ctx) as session:
                         deferred_call.record_acceptance(session, ctx, attempt_id=prepared["attempt_id"], submitted=submitted)
                         accepted = deferred_call.accepted_call(session, ctx, item_id)
                     # Checked once, after the request id is kept: a resumed run no longer has the references.
                     _check_reference_delivery(references, recipe, submitted.metadata)
-                finished = await deferred_call.collect(provider, accepted, credential)
+                try:
+                    finished = await deferred_call.collect(provider, accepted, credential,
+                                                           final=prepared.get("final_lookup", False))
+                except deferred_call.OutOfTime:
+                    # Past the total wait and still no answer: uncertain, nothing released.
+                    with tenant_session(ctx) as session:
+                        item = deferred_call.still_current(session, ctx, item_id, prepared["item_revision"])
+                        if item is not None:
+                            mark_uncertain(session, ctx, item, prepared["run_id"])
+                    return
                 if isinstance(finished, CollectFailed):
                     # The platform answered that it failed: terminal, settled by what it says it charged.
                     with tenant_session(ctx) as session:
                         deferred_call.record_platform_failure(session, ctx, finished, job_id=job_id, item_id=item_id,
                                                               prepared=prepared, accepted=accepted)
                     return
-                waited = {"waited_seconds": deferred_call.waited_seconds(accepted)}
+                waited = {"waited_seconds": deferred_call.waited_seconds(accepted),
+                          **deferred_call.reported_facts(finished.reported)}
                 result = deferred_call.as_result(accepted.request_id, accepted.metadata,
                                                  accepted.idempotency_key_accepted, finished)
                 with tenant_session(ctx) as session:

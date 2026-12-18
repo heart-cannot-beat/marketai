@@ -433,8 +433,20 @@ def _resolve_run_item(session: Session, context: TenantContext, job: JobRecord) 
         return None
 
     def fail(code: str) -> bool:
-        # Only an item that never started: a ``running`` one may have sent
-        # its paid call, and the Run's recovery reads that back.
+        if item.state == "running":
+            # A platform accepted this item's call and was still making the
+            # picture when the Job was failed (#364, R14): nobody will look it
+            # up again, and it may be charged. It ends uncertain, as past the
+            # total wait. Any other ``running`` item may have sent its paid
+            # call, and the Run's recovery reads that back.
+            from .generation.deferred_call import accepted_call
+            from .generation.paid_execution import mark_uncertain
+
+            if accepted_call(session, context, item.id) is None:
+                return False
+            mark_uncertain(session, context, item, item.generation_run_id)
+            return True
+        # Otherwise only an item that never started.
         if item.state not in ("pending", "queued"):
             return False
         reservation = session.scalar(
