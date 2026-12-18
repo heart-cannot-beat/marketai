@@ -564,7 +564,13 @@ function StopPanel({
                 cost: costLabel(i18n.language, batch.confirmed_max_cost),
               })
             : view.reason === 'uncertain' && view.runIds.length > 0
-              ? t('stop-uncertain-images-body')
+              ? t('stop-uncertain-images-body', {
+                  // The platform that makes this batch's images, as the page names it elsewhere.
+                  provider: t([
+                    `image-provider-name-${batch.image_provider}`,
+                    'image-provider-name-fallback',
+                  ]),
+                })
               : t(`stop-${view.reason}-body`);
   const why =
     view.reason === 'step_failed'
