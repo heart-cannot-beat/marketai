@@ -560,7 +560,7 @@ Mage 的接口（官方页面，2026-12-19）：
   - `test_mage_has_no_platform_key_and_waits_by_deferring`：`available() is False`，`deferred is True`，`single_wait_seconds == 0.0`，`total_wait_seconds == 1800.0`，`default_model == "mango-v4"`。
 - [ ] **Step 2：跑，预期失败。**
 - [ ] **Step 3：实现 `app/providers/mage.py`。** `httpx.AsyncClient(transport=self._transport, trust_env=False, follow_redirects=False)`；调 Mage 接口的超时 30 秒，上传和下载 60 秒。下载到的内容超过 50 MB 当作下载失败。模块开头的说明写清 M4、M5、M6 和“为什么异常的文字是固定的”。
-- [ ] **Step 4：跑，预期通过。再跑 `cd web && npx jest domain-error`（前端会读后端的错误码）。提交。**
+- [ ] **Step 4：跑，预期通过。再跑 `cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts`（前端会读后端的错误码）。提交。**
 
 ### Task 2.3：登记成可选的供应商
 
@@ -585,7 +585,7 @@ Mage 的接口（官方页面，2026-12-19）：
   - `router._PROVIDERS` 加 `MageProvider()`；`providers_info()` 跳过 `deferred is True` 的供应商（那条旧路径用不了它）。
   - 五处名单各加 `"mage"`。
   - 如果 `test_a_retried_mage_item_is_never_submitted_twice` 在不改代码时就通过，把它留作回归测试。如果它失败（出现了第二次 `/generate`）：在 `paid_execution._prepare` 新开调用之前，对先受理后出图的供应商检查这个条目有没有带 `provider_accepted` 事件的旧调用；有就把条目记为 `failed`（`error_summary="already_submitted"`）、释放这次新做的预留、不调用平台，并补两套文案 `error-already_submitted`。
-- [ ] **Step 4：跑，预期通过。重新生成前端的领域客户端，把生成结果一起提交。跑 `cd web && npx jest domain-error` 和用到生成客户端的测试。提交。**
+- [ ] **Step 4：跑，预期通过。重新生成前端的领域客户端，把生成结果一起提交。跑 `cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts` 和用到生成客户端的测试。提交。**
 
 ### Task 2.4：按拿回来的图适配画布
 
@@ -633,12 +633,12 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
   - `mage_handle_in_prompt`：“这张图的说明里有“@”加字母，Mage 会把它当成引用，所以没有发出，没有扣费。可以改文案后重出，或换一个供应商。”
   - `mage_payment_required`：“这个 Mage 账号还没有成功付过款，Mage 的接口暂不开放（注册赠送的 Gem 只能在 Mage 网页里用）。没有发出，没有扣费。”
   - `mage_upload_failed`：“产品照片没能传到 Mage，这张图没有发出，没有扣费。可以重出。”
-- [ ] **Step 4：跑，预期通过；`cd web && npx jest domain-error`。提交。**
+- [ ] **Step 4：跑，预期通过；`cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts`。提交。**
 
 ### Task 2.6：保存 Key 时检查
 
 **Files:**
-- Modify: `app/entitlements/provider_key_check.py`、`app/entitlements/api.py`（新建和更换 Key 的两处 `body.verify` 判断）、两套文案
+- Modify: `app/entitlements/provider_key_check.py`、`app/entitlements/api.py`（新建和更换 Key 的两处 `body.verify` 判断）
 - Test: `tests/test_provider_key_check.py`，以及测 Key 保存接口的现有测试文件（先 `grep -rl provider_key_rejected tests`）
 
 **Interfaces:**
@@ -648,10 +648,11 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
   - `GET {MAGE_BASE_URL}/account`，头 `Authorization: Bearer <key>`。回 `200` 且 `{"gems": {"balance": 1250}}` → `valid`；`200` 但不是这个形状 → `unavailable`；`401` → `rejected` / `key_invalid`；`402` 且 `error.code == "payment_required"` → `rejected` / `payment_required`；`403` → `rejected` / `access_denied`；超时、连接错误、`429`、`5xx`、其余 `402` → `unavailable`。
   - Key 里有请求头装不下的字符 → `rejected` / `key_invalid`，没有请求发出。
   - 日志和审计证据里没有 Key，也没有 Mage 的原话；`provider` 是 `mage`。
+  - 接口：Member 保存或更换 Mage 的 Key 在检查之前就被拒绝，没有请求发给 Mage。
   - 接口：保存 `provider="mage"` 的 Key 时，请求里没有 `verify` 也会检查；被拒绝时回 `422 provider_key_rejected`，`params == {"provider": "mage", "reason": "payment_required"}`，什么都没存；查不了时回 `503 provider_key_check_unavailable`，什么都没存；更换 Key 同样。保存 OpenAI、Gemini、Seedream 的 Key 的行为和今天完全一样（不带 `verify` 就不检查）。
 - [ ] **Step 2：跑，预期失败。**
 - [ ] **Step 3：实现。** `check_key` 按供应商分派到各自的检查函数；`_result` 带上供应商名。OpenAI 的行为和测试不变。
-- [ ] **Step 4：跑，预期通过；`cd web && npx jest domain-error`。提交。**
+- [ ] **Step 4：跑，预期通过；`cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts`。提交。**
 
 ### Task 2.7：设置页和出图设置
 
@@ -661,7 +662,7 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
 - Test: 这几个组件现有的测试文件；`web/lib/ideas/provider-billing.test.ts`
 
 **Interfaces:**
-- Produces：`export function platformUnits(provider: string, usd: string): { unit: string; amount: number } | null`；`platformUnits('mage', '0.009')` 返回 `{ unit: 'gems', amount: 9 }`，`platformUnits('mage', '0.0645')` 返回 `{ unit: 'gems', amount: 65 }`（向上取整），`platformUnits('openai', '0.2')` 和读不出数字时返回 `null`。
+- Produces：`export function platformUnits(provider: string, usd: string): { unit: string; amount: number } | null`；`platformUnits('mage', '0.009')` 返回 `{ unit: 'gems', amount: 9 }`，`platformUnits('mage', '0.0645')` 返回 `{ unit: 'gems', amount: 65 }`（向上取整），`platformUnits('openai', '0.2')` 和读不出数字时返回 `null`。换算不能带进浮点误差（`0.009 × 1000` 不能变成 10）。
 
 - [ ] **Step 1：写失败的测试。**
   - 设置页出现 Mage 区块。文案（中文）：“用你自己的 Mage 账号出图。图片和产品照片会进入你的 Mage 账号，Mage 怎么使用这些内容见它的使用条款。”，“使用条款”链接到 `https://www.mage.space/terms-and-conditions`（新窗口打开，`rel="noreferrer noopener"`）；另一句：“Mage 的接口要这个账号先成功付过一次款才开放；保存时会向 Mage 查一次账户（不花钱）。”
