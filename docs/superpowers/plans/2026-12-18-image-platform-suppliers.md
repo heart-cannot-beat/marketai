@@ -125,6 +125,7 @@ class DeferredImageProvider(ImageProvider):
 - `ladder_generation.py` 的报价和 `web/hooks/tests/useLadderMake.ts` 的准备，改为读这个项目首批的 `progress_json["image"]`；那个供应商不再可选时沿用现有回退（`first_batch.py` 里 `_offered` 那一行），不改。
 - 前端：确认总价那一步多一个“用谁出图”的选择，列出目录里可用的供应商和模型，记住这个工作区上一次的选择（照 `useImageSettings.ts` 的做法存在浏览器里）；总价随选择重算。
 - Mage 首批里说明带 `@` 的图：P2 已经让它在出图那一步记为“没有发出”；P3 的测试要证明这样一张图不会让整批停住。
+- P2 没有给 Mage 提交时的拒绝原因配页面文案（`mage_handle_in_prompt`、`mage_payment_required`、`mage_upload_failed`、`mage_<状态码>`，以及余额不足的 `quota_exhausted` 现在的说法只提 OpenAI）：P2 里没有页面显示它们。首批停下时按原因说话的那张表（`ReadingPage.tsx` 的 `STEP_FAILED_WHY`、`domain-errors.ts` 的 `provider_http_error` 一族）在 P3 一起补，并按供应商说话。
 - 验收：设计 §9 的“首批”和“梯子”两条。
 
 ### P4 Lovart
@@ -620,19 +621,19 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
 ### Task 2.5：预览时拒绝带 `@` 的说明
 
 **Files:**
-- Modify: `app/generation/selection.py`（`resolve_selection`）、`web/lib/i18n/domain-errors.ts`、两套文案（`web/locales/zh-CN`、`web/locales/en`）
-- Test: `tests/test_generation_selection.py`、`domain-errors` 现有的测试文件
+- Modify: `app/generation/selection.py`（`resolve_selection`）、两套文案（`web/locales/zh-CN/common.json`、`web/locales/en/common.json`）
+- Test: `tests/test_generation_selection.py`、`web/__tests__/locales/error-codes.spec.ts`（它自己会要求新错误码有两套文案）
 
 - [ ] **Step 1：写失败的测试。**
   - `test_mage_preview_refuses_a_prompt_with_a_handle`：供应商是 `mage`、说明里有 `@acme` 时 `resolve_selection` 抛 `SelectionError`，`code == "prompt_handle_not_supported"`，`params == {"handle": "@acme"}`；同一个说明换成 `openai` 不抛。
   - `test_mage_preview_refuses_a_handle_in_the_product_facts`：说明里没有 `@`，但产品资料里有 `help@acme.example` 时同样拒绝（`handle == "@acme"`）。
-  - 前端：`prompt_handle_not_supported` 有两套文案，带 `{{handle}}`；`mage_handle_in_prompt`、`mage_payment_required`、`mage_upload_failed` 和 `mage_429` 这样的 `mage_<状态码>` 在出图失败的原因里有说法（`domain-errors.ts` 里 `^(?:openai|gemini|seedream)_\d{3}$` 那条加 `mage`）。
+  - 前端：`prompt_handle_not_supported` 有两套文案，都带 `{{handle}}`。
 - [ ] **Step 2：跑，预期失败。**
 - [ ] **Step 3：实现。** `resolve_selection` 组好要返回的冻结内容以后，供应商是 `mage` 时对 `paid_execution.dispatch_prompt(冻结内容, 0, "mage")` 调 `mage.unsupported_handle`（在函数里导入，避免循环导入）。文案（中文）：
   - `prompt_handle_not_supported`：“Mage 会把“@”后面的字母当成引用，这张图的说明（包括产品资料）里有 {{handle}}。请改掉它，或换一个供应商出这张图。”
-  - `mage_handle_in_prompt`：“这张图的说明里有“@”加字母，Mage 会把它当成引用，所以没有发出，没有扣费。可以改文案后重出，或换一个供应商。”
-  - `mage_payment_required`：“这个 Mage 账号还没有成功付过款，Mage 的接口暂不开放（注册赠送的 Gem 只能在 Mage 网页里用）。没有发出，没有扣费。”
-  - `mage_upload_failed`：“产品照片没能传到 Mage，这张图没有发出，没有扣费。可以重出。”
+
+提交时被 Mage 拒绝的具体原因（`mage_payment_required`、`mage_upload_failed`、`mage_<状态码>` 等）这一块不配文案：现在的页面对一张失败的图只说“这张没出来”（广告卡片）或只按开头的错误码说话（Run 页），这些细分的码没有地方显示。首批停下时按原因说话的那张表是 P3 的事（设计 §5.6“原因写清楚”说的是首批），到时一起补。
+
 - [ ] **Step 4：跑，预期通过；`cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts`。提交。**
 
 ### Task 2.6：保存 Key 时检查
