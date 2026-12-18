@@ -162,7 +162,7 @@ def check_budget(session: Session, ctx: TenantContext, amount: Decimal):
 
 
 def listed_only_when_priced(adapter) -> bool:
-    """A "submit, collect later" platform is offered only where the deployment priced it (R15): until then the
+    """A "submit, collect later" platform is offered only where the deployment priced it (#365): until then the
     catalog leaves it out entirely, so no page asks for its key. The other suppliers are listed priced or not."""
     return getattr(adapter, "deferred", False) is True
 

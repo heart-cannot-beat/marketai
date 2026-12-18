@@ -219,7 +219,7 @@ class TestMageImagePath(LibraryFixtures):
 
     def test_mage_is_offered_only_with_a_bound_key_and_a_price(self):
         eligible(self.context)
-        # No price on this deployment: Mage is not listed at all, key or no key (R15).
+        # No price on this deployment: Mage is not listed at all, key or no key (#365).
         self.prices({"openai": PRICES["openai"]})
         assert "mage" not in self._catalog()
         self.prices(PRICES)
