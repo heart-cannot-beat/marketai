@@ -11,12 +11,17 @@ paid, else ``quota_exhausted``), 403/451 with ``content_blocked`` (``moderation_
 (``mage_<status>``). A 200 or 202 with a usable request id is acceptance (200 is an idempotent replay). A 5xx that
 still names a request id in ``error.request_id`` is acceptance too: the job exists, so it is looked up, not lost.
 Everything else (timeout, connection error, a 5xx without an id, an unreadable body, a redirect) is
-``may_have_dispatched``. Upload problems are always ``not_dispatched``: the generate call was never sent.
+``may_have_dispatched``. Upload problems are always ``not_dispatched``: the generate call was never sent. A
+reference that cannot be re-encoded is refused as ``invalid_reference`` before any request.
+
+The stored handle (M4) holds only ``status_url``. It must lie under ``{MAGE_BASE_URL}/requests/``: checked when
+``submit`` keeps it and again before ``collect`` sends the key to it.
 
 How a status answer is classified (M6). ``queued`` and ``in_progress`` are pending. ``completed`` with a picture is
 downloaded (without the key) and returned; without a picture it is ``mage_no_image``. ``failed`` and ``cancelled``
 are failures the platform stated. Anything else (401, 402, 404, 5xx, a network problem, an unreadable answer, an
-unknown status, a picture that cannot be downloaded) raises ``ProviderDispatchError``: not looked up this time.
+unknown status, a picture that cannot be downloaded or does not open as an image) raises
+``ProviderDispatchError``: not looked up this time.
 The charge is ``gems_charged`` minus ``gems_refunded``, on success and failure alike.
 
 Exception messages are fixed English phrases and never ``str()`` of an httpx error: that text can hold a URL,
@@ -179,8 +184,7 @@ def _charge(body: dict) -> dict | None:
 
 def _reported(body: dict) -> dict:
     results = body.get("results")
-    model = body.get("model_id")
-    return {"model": model if isinstance(model, str) else None,
+    return {"model": _identifier(body.get("model_id")),
             "outputs": len(results) if isinstance(results, list) else 0, "charge": _charge(body)}
 
 
@@ -191,12 +195,37 @@ def _said(error: dict) -> str:
     return " ".join(_ADDRESS.sub(" ", message).split())[:SAID_LIMIT]
 
 
+# What Pillow raises for bytes it cannot decode.
+_IMAGE_ERRORS = (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError)
+
+
 def _as_png(content: bytes) -> bytes:
     """The platform takes JPEG and PNG only; WebP is re-encoded losslessly."""
     with Image.open(io.BytesIO(content)) as image:
         out = io.BytesIO()
         image.save(out, format="PNG")
         return out.getvalue()
+
+
+def _sendable(mime: str, content: bytes) -> tuple[str, bytes]:
+    """A reference as it will be uploaded. A file that verified but does not decode is refused here, before any
+    request, rather than escaping as an unexpected error after something was sent."""
+    if mime != "image/webp":
+        return mime, content
+    try:
+        return "image/png", _as_png(content)
+    except _IMAGE_ERRORS:
+        raise _refuse("not_dispatched", "invalid reference image", "invalid_reference") from None
+
+
+def _picture(content: bytes) -> bytes:
+    """The download if it decodes as an image; anything else (an error page, a cut-off file) is asked again."""
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            image.load()
+    except _IMAGE_ERRORS:
+        raise _refuse("may_have_dispatched", "the picture download is not an image") from None
+    return content
 
 
 class MageProvider(DeferredImageProvider):
@@ -239,6 +268,7 @@ class MageProvider(DeferredImageProvider):
             references = validated_reference_inputs(request.reference_inputs)
         except InvalidReferenceError:
             raise _refuse("not_dispatched", "invalid reference image", "invalid_reference") from None
+        references = [_sendable(mime, content) for mime, content in references]
         headers = {"Authorization": f"Bearer {key}"}
         async with self._client() as client:
             urls = [await _upload(client, headers, mime, content) for mime, content in references]
@@ -279,7 +309,7 @@ class MageProvider(DeferredImageProvider):
                 url = _result_url(body)
                 if url is None:
                     return _failed("mage_no_image", "", body)
-                return CollectFinished(output_bytes=await _download(client, url), reported=_reported(body))
+                return CollectFinished(output_bytes=_picture(await _download(client, url)), reported=_reported(body))
             if status == "failed":
                 error = _error_of(body)
                 code = _identifier(error.get("code"))
@@ -340,9 +370,7 @@ async def _download(client: httpx.AsyncClient, url: str) -> bytes:
 
 
 async def _upload(client: httpx.AsyncClient, headers: dict, mime: str, content: bytes) -> str:
-    """Put one reference on Mage's storage and return the address to name it by."""
-    if mime == "image/webp":
-        mime, content = "image/png", _as_png(content)
+    """Put one reference (already JPEG or PNG) on Mage's storage and return the address to name it by."""
     failed = _refuse("not_dispatched", "a reference image could not be uploaded", "mage_upload_failed")
     try:
         response = await client.post(f"{config.MAGE_BASE_URL}/uploads", json={"content_type": mime},
@@ -402,6 +430,7 @@ def _accepted(response: httpx.Response, metadata: dict) -> SubmittedCall:
     if 500 <= status < 600:
         request_id = _identifier(error.get("request_id"), _REQUEST_ID)
         if request_id is not None:
+            # idempotency_key_accepted stays False on purpose: a 5xx does not prove Mage recorded the key.
             return SubmittedCall(request_id=request_id, handle={"status_url": _status_address(request_id)},
                                  metadata=metadata)
         raise _refuse("may_have_dispatched", "the platform failed while taking the job", diagnostics=diagnostics)

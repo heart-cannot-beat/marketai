@@ -11,11 +11,12 @@ canvas is scaled into the chosen ratio and the space left over is filled with th
 padded ad comes back as a reference image. The provider's own size, the hash of its bytes and where its
 picture sits in the delivered image are recorded as evidence next to the stored image.
 
+Of the providers whose canvas is known beforehand, only the pairs in ``RENDERED_CANVAS`` are fitted
+(``plan``). Other providers render the ratio they are asked for, other GPT-Image ratios keep the provider's
+canvas, and image-tool edits are already resized to their source by ``image_tools.finish``.
+
 Providers in ``FIT_TO_OUTPUT`` (Mage, #365) do not promise their pixels: the returned image is measured and fitted
 (``plan_for_output``) only when it is more than ``RATIO_TOLERANCE`` off the chosen ratio.
-Only the pairs in ``RENDERED_CANVAS`` are fitted. Other providers render the ratio they are asked for,
-other GPT-Image ratios keep the provider's canvas, and image-tool edits are already resized to their
-source by ``image_tools.finish``.
 """
 from __future__ import annotations
 

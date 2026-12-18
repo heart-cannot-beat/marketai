@@ -77,6 +77,21 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(evidence["content_box"], [12, 0, 883, 1120])
         self.assertEqual(evidence["provider_output_sha256"], hashlib.sha256(raw).hexdigest())
 
+    def test_the_one_percent_edge(self):
+        # 4:5 is 0.8: 807x1000 is 0.875% off (kept), 809x1000 is 1.125% off (fitted to its central 4:5 size).
+        self.assertIsNone(canvas_fit.plan_for_output("mage", "4:5", striped(size=(807, 1000), band=10)))
+        planned = canvas_fit.plan_for_output("mage", "4:5", striped(size=(809, 1000), band=10))
+        self.assertEqual((planned.canvas, planned.size), ((809, 1000), (800, 1000)))
+
+    def test_an_output_wider_than_the_ratio_is_fitted_with_margins_at_the_top_and_bottom(self):
+        raw = striped(size=(1000, 1000), band=0)
+        planned = canvas_fit.plan_for_output("mage", "4:5", raw)
+        # Delivered at the largest 4:5 area of its size; the whole picture is scaled into it, nothing is cut.
+        self.assertEqual((planned.canvas, planned.size), ((1000, 1000), (800, 1000)))
+        content, evidence = canvas_fit.fit(raw, planned)
+        self.assertEqual(opened(content).size, (800, 1000))
+        self.assertEqual(evidence["content_box"], [0, 100, 800, 900])
+
     def test_only_listed_providers_are_measured(self):
         raw = striped(size=(896, 1152))
         for provider in ("openai", "gemini", "seedream", "mock", None):
