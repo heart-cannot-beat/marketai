@@ -60,9 +60,9 @@ interface ProviderDefinition {
   copyKey: string;
   bindingScope: BindingScope;
   /** Shown only while `get_generation_capabilities` lists it in
-   * `provider_options` (the deployment priced it) or a key for it is
-   * already listed, so a key bound earlier can still be replaced or
-   * removed. */
+   * `provider_options` (the deployment priced it) or the Workspace holds an
+   * active key for it (bound or not), so that key can still be replaced or
+   * removed. A revoked key leaves nothing to manage and does not count. */
   onlyWhenOffered?: boolean;
   /** `settings:provider-credentials.<key>` in place of the scope's hint. */
   hintKey?: string;
@@ -313,7 +313,9 @@ export function ProviderCredentialsSection() {
     (offered.has(definition.provider) &&
       !capabilitiesProblem &&
       !capabilitiesLoading) ||
-    credentials.some((c) => c.provider === definition.provider);
+    credentials.some(
+      (c) => c.provider === definition.provider && c.state === 'active'
+    );
   const refreshAll = useCallback(async () => {
     await Promise.all([refreshList(), refreshCapabilities()]);
   }, [refreshList, refreshCapabilities]);
