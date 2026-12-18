@@ -157,11 +157,11 @@ class TestMageImagePath(LibraryFixtures):
         bind(ctx, self.owner_ctx(ctx), provider)
         eligible(ctx)
 
-    def _draft(self, provider="mage", model="mango-v4", size="1K"):
+    def _draft(self, provider="mage", model="mango-v4", size="1K", prompt="Acme Charge power bank on a desk"):
         response = self.client.post("/api/v1/generation/drafts", headers=self._headers(), json={
             "product_id": self.product, "provider": provider, "model": model,
             "execution_mode": "byok", "combination_strategy": {"mode": "single"},
-            "selectors": {"prompt": "Acme Charge power bank on a desk"},
+            "selectors": {"prompt": prompt},
             "format_config": {"aspect_ratio": "4:5", "image_size": size, "variants": 1}})
         assert response.status_code == 201, response.text
         return response.json()
@@ -309,6 +309,55 @@ class TestMageImagePath(LibraryFixtures):
             explicit = create_preview(session, self.context, draft["id"], draft["revision"],
                                       adapter_registry=PLATFORM_ADAPTER_REGISTRY).preview_hash
         assert default == explicit
+
+    # -- text Mage would refuse -------------------------------------------------------------------
+
+    def _resolve(self, draft):
+        from app.generation.models import GenerationDraftRecord
+        from app.generation.selection import resolve_selection
+        with tenant_session(self.context) as session:
+            return resolve_selection(session, self.context, session.get(GenerationDraftRecord, draft["id"]))
+
+    def _same_prompt_on_openai(self, prompt):
+        bind(self.context, self.owner_ctx(self.context), "openai")
+        return self._draft(provider="openai", model=config.OPENAI_IMAGE_MODEL, prompt=prompt)
+
+    def test_mage_preview_refuses_a_prompt_with_a_handle(self):
+        from app.generation.selection import SelectionError
+        self._ready()
+        prompt = "Acme Charge power bank, as seen on @acme at the airport"
+        with pytest.raises(SelectionError) as refused:
+            self._resolve(self._draft(prompt=prompt))
+        assert refused.value.code == "prompt_handle_not_supported"
+        assert refused.value.params == {"handle": "@acme"}
+        assert self._resolve(self._same_prompt_on_openai(prompt))["prompt"] == prompt
+
+    def test_mage_preview_refuses_a_handle_in_the_product_facts(self):
+        from app.adapters.persistence.models import ProductRecord
+        from app.generation.selection import SelectionError
+        self._ready()
+        with tenant_session(self.context) as session:
+            session.get(ProductRecord, self.product).description = "Questions: help@acme.example"
+        with pytest.raises(SelectionError) as refused:
+            self._resolve(self._draft())
+        assert refused.value.code == "prompt_handle_not_supported"
+        assert refused.value.params == {"handle": "@acme"}
+        assert self._resolve(self._same_prompt_on_openai("Acme Charge power bank on a desk"))["prompt"]
+
+    def test_the_preview_refusal_reaches_the_page_with_the_handle(self):
+        from app.adapters.persistence.models import ResolutionPreviewRecord
+        self._ready()
+        fake = FakeMage()
+        draft = self._draft(prompt="Acme Charge power bank, as seen on @acme at the airport")
+        refused = self._preview(draft)
+        assert refused.status_code == 422, refused.text
+        body = refused.json()
+        assert body["code"] == "prompt_handle_not_supported"
+        assert body["params"] == {"handle": "@acme"}
+        with tenant_session(self.context) as session:
+            assert session.scalar(select(ResolutionPreviewRecord.id).where(
+                ResolutionPreviewRecord.workspace_id == self.context.workspace_id)) is None
+        assert fake.calls == []
 
     # -- through the deferred path ----------------------------------------------------------------
 

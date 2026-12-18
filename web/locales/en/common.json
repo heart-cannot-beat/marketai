@@ -1800,6 +1800,7 @@
   "error-output_unavailable": "This earlier creative has no downloadable file.",
   "error-preview_dependencies_changed": "The product changed. Preview again.",
   "error-price_unavailable": "No maximum cost is configured for this model and resolution yet. Contact your administrator.",
+  "error-prompt_handle_not_supported": "Mage reads the letters after “@” as a reference, and this image’s description (including the product details) contains {{handle}}. Change it, or pick another supplier for this image.",
   "error-product_unavailable": "This product is not published or no longer available. Confirm its product card first.",
   "error-prompt_invalid": "Describe the creative in no more than 4,000 characters.",
   "error-provider_unavailable": "Choose an image provider that is connected.",

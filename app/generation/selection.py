@@ -269,6 +269,14 @@ def product_input(session: Session, ctx: TenantContext, product_id: str, *, ensu
             "content": content}
 
 
+def unsupported_prompt_handle(provider: str, text: str) -> str | None:
+    """The part of ``text`` this supplier refuses outright, or None; each platform's own text rule goes here."""
+    if provider == "mage":
+        from app.providers.mage import unsupported_handle
+        return unsupported_handle(text)
+    return None
+
+
 def resolve_selection(session: Session, ctx: TenantContext, draft) -> dict:
     if draft.state == "archived":
         raise SelectionError("draft_archived", "该草稿已归档。")
@@ -372,7 +380,7 @@ def resolve_selection(session: Session, ctx: TenantContext, draft) -> dict:
     brand_logo = (draft.selectors_json or {}).get("brand_logo")
     if brand_logo:
         _assert_brand_logo(session, ctx, brand_logo)
-    return {
+    frozen = {
         "product": product, "prompt": prompt.strip(),
         **({"source_image": edit_source} if edit_source else {}),
         **({"image_tool": image_tool} if image_tool else {}),
@@ -386,6 +394,13 @@ def resolve_selection(session: Session, ctx: TenantContext, draft) -> dict:
                        "quantity": variants},
         "credential_evidence": credential_evidence,
     }
+    # The whole text that would be sent, product facts included; variation lines differ only by number.
+    from .paid_execution import dispatch_prompt
+    handle = unsupported_prompt_handle(draft.provider, dispatch_prompt(frozen, 0, draft.provider))
+    if handle:
+        raise SelectionError("prompt_handle_not_supported", "这张图的说明（包括产品资料）里有“@”开头的名字，该供应商会把它当成引用而拒绝。",
+                             params={"handle": handle})
+    return frozen
 
 
 def _assert_brand_logo(session: Session, ctx: TenantContext, logo: dict):

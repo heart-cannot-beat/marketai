@@ -570,6 +570,7 @@ const PARAMETERISED = [
   'error-competitor_name_too_long: limit',
   'error-competitor_resolution_expired: hours',
   'error-outside_round_dates: end,start',
+  'error-prompt_handle_not_supported: handle',
   'error-reporting_context_mismatch: attribution_window,currency,timezone',
   'error-row_attribution_mismatch: expected,found',
   'error-row_currency_mismatch: expected,found',
