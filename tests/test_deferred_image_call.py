@@ -371,6 +371,7 @@ class TestDeferredImageCall(LibraryFixtures):
                 assert self._reservation(item_id).state == "settled"
                 events = self._event_types(item_id)
                 assert events.count("response_received") == 1
+                assert events.count("usage_reported") == 1             # both runs saw the charge; it is kept once
                 assert "failure_classified" not in events
 
     def test_another_workspace_cannot_resume_the_item(self):
@@ -405,3 +406,14 @@ class TestDeferredImageCall(LibraryFixtures):
         assert job.lease_owner is None
         assert self._item(item_id).state == "running"
         assert self._reservation(item_id).state == "reserved"
+
+    def test_reported_charge_is_recorded_once_per_attempt(self):
+        from app.generation.deferred_call import record_reported_charge
+        job_id, item_id = self._accepted_and_waiting()
+        attempt_id = self._attempts(item_id)[0]
+        with tenant_session(self.context) as session:
+            assert record_reported_charge(session, self.context, attempt_id=attempt_id,
+                                          reported={**REPORTED, "charge": None}) is False
+            assert record_reported_charge(session, self.context, attempt_id=attempt_id, reported=REPORTED) is True
+            assert record_reported_charge(session, self.context, attempt_id=attempt_id, reported=REPORTED) is False
+        assert self._event_types(item_id).count("usage_reported") == 1

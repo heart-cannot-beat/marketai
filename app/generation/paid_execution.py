@@ -303,6 +303,14 @@ def record_execution_failure(ctx, job_id, item_id):
         _sync_operation(session, ctx, item.generation_run_id)
 
 
+def _check_reference_delivery(references, recipe, metadata):
+    """A paid call must prove it carried exactly the product photos that were read and hash-checked."""
+    if references and recipe["execution_mode"] == "byok":
+        from app.providers.base import reference_delivery_metadata
+        if any(metadata.get(k) != v for k, v in reference_delivery_metadata(references).items()):
+            raise ValueError("provider_reference_delivery_unverified")
+
+
 @runs_as(WORKER_ROLE)
 async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
     # Read and hash-check product photos before committing the paid-call fence.
@@ -377,22 +385,18 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
                     with tenant_session(ctx) as session:
                         deferred_call.record_acceptance(session, ctx, attempt_id=prepared["attempt_id"], submitted=submitted)
                         accepted = deferred_call.accepted_call(session, ctx, item_id)
+                    # Checked once, after the request id is kept: a resumed run no longer has the references.
+                    _check_reference_delivery(references, recipe, submitted.metadata)
                 finished = await deferred_call.collect(provider, accepted, credential)
                 waited = {"waited_seconds": deferred_call.waited_seconds(accepted)}
                 result = deferred_call.as_result(accepted.request_id, accepted.metadata,
                                                  accepted.idempotency_key_accepted, finished)
-                if finished.reported.get("charge"):
-                    with tenant_session(ctx) as session:
-                        append_event(session, workspace_id=ctx.workspace_id, provider_call_attempt_id=prepared["attempt_id"],
-                                     event_type="usage_reported", payload={"usage": finished.reported["charge"]},
-                                     executor="worker")
+                with tenant_session(ctx) as session:
+                    deferred_call.record_reported_charge(session, ctx, attempt_id=prepared["attempt_id"],
+                                                         reported=finished.reported)
             else:
                 result = await provider.execute(request)
-        if references and recipe["execution_mode"] == "byok":
-            from app.providers.base import reference_delivery_metadata
-            expected_delivery = reference_delivery_metadata(references)
-            if any(result.metadata.get(k) != v for k, v in expected_delivery.items()):
-                raise ValueError("provider_reference_delivery_unverified")
+        _check_reference_delivery(references, recipe, result.metadata)
         tool_evidence = fit_evidence = None
         if tool_spec:
             from .image_tools import delivery_metadata, finish

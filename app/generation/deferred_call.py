@@ -136,6 +136,23 @@ def record_acceptance(session, ctx, *, attempt_id: str, submitted: SubmittedCall
                  executor="worker", request_id=submitted.request_id)
 
 
+def record_reported_charge(session, ctx, *, attempt_id: str, reported: dict) -> bool:
+    """Append the platform's reported charge as ``usage_reported``, once per attempt; True only if appended.
+
+    Two runs of the same Job can both fetch the outcome; the second finds the event and adds nothing.
+    Under true database concurrency both could still append, and the two payloads are then identical."""
+    if not reported.get("charge"):
+        return False
+    if session.scalar(select(ProviderAttemptEventRecord.id).where(
+            ProviderAttemptEventRecord.workspace_id == ctx.workspace_id,
+            ProviderAttemptEventRecord.provider_call_attempt_id == attempt_id,
+            ProviderAttemptEventRecord.event_type == "usage_reported").limit(1)) is not None:
+        return False
+    append_event(session, workspace_id=ctx.workspace_id, provider_call_attempt_id=attempt_id,
+                 event_type="usage_reported", payload={"usage": reported["charge"]}, executor="worker")
+    return True
+
+
 async def collect(provider, accepted: AcceptedCall, credential) -> CollectFinished | CollectFailed:
     """This run's wait for an accepted call; without a key nothing is asked and the Job waits."""
     if credential is None:

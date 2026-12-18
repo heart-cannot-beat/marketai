@@ -52,13 +52,14 @@ class ProductPhotoFixtures(MarketingWorkflowFixtures):
         return self.client.post(f"/api/v1/marketing/projects/{project['id']}/generation-drafts",headers=self.headers(project['revision']),
             json={'provider':provider,'model':'mock-v1' if provider=='mock' else config.OPENAI_IMAGE_MODEL,'product_references':selection})
 
-    def execute_prepared(self,project,delivery_verified=True):
-        adapter=AsyncMock()
-        async def dispatch(request):
-            from app.providers.base import reference_delivery_metadata
-            return ProviderCallResult(png_bytes(colour=(50,60,70)),'fixture-provider',False,
-                metadata=reference_delivery_metadata(request.reference_inputs) if delivery_verified else {})
-        adapter.execute.side_effect=dispatch
+    def execute_prepared(self,project,delivery_verified=True,adapter=None):
+        if adapter is None:
+            adapter=AsyncMock()
+            async def dispatch(request):
+                from app.providers.base import reference_delivery_metadata
+                return ProviderCallResult(png_bytes(colour=(50,60,70)),'fixture-provider',False,
+                    metadata=reference_delivery_metadata(request.reference_inputs) if delivery_verified else {})
+            adapter.execute.side_effect=dispatch
         for draft_id in project['generation_draft_ids']:
             draft=self.client.get(f'/api/v1/generation/drafts/{draft_id}').json()
             preview=self.client.post(f'/api/v1/generation/drafts/{draft_id}/previews',headers=self.headers(draft['revision']))
@@ -165,6 +166,37 @@ class TestMarketingProductReferences(ProductPhotoFixtures):
                 item=s.scalar(select(RunItemRecord).where(RunItemRecord.workspace_id==self.context.workspace_id))
                 self.assertEqual(item.state,'uncertain')
                 self.assertIsNone(s.scalar(select(RunItemAssetVersionBindingRecord).where(RunItemAssetVersionBindingRecord.run_item_id==item.id)))
+
+    def test_deferred_platform_that_did_not_take_the_photos_is_caught_at_acceptance(self):
+        # Checked once, when the photos are in hand: a resumed run no longer reads them (#364).
+        from tests.test_deferred_image_call import FakePlatform
+        from app.providers.deferred import CollectFinished, SubmittedCall
+        from app.generation.models import ProviderAttemptEventRecord
+        from app.entitlements.cost_models import SpendReservationRecord
+
+        class PhotosDropped(FakePlatform):
+            async def submit(self, request):
+                self.submits += 1
+                return SubmittedCall(request_id="req-1", handle={"status": "/requests/req-1"}, metadata={})
+
+        self.paid_setup()
+        with patch.object(config,'GENERATION_MAX_COSTS_JSON','{"openai":{"'+config.OPENAI_IMAGE_MODEL+'":{"1K":"0.30","2K":"0.50"}}}'):
+            project=self.confirmed();photo,_=self.photo()
+            selection={'reference_version_ids':[photo],'source':'Exact controlled fixture','confirms_real_product':True}
+            response=self.prepare(project,selection,'openai');self.assertEqual(response.status_code,201,response.text)
+            prepared=response.json();prepared['generation_draft_ids']=prepared['generation_draft_ids'][:1]
+            platform=PhotosDropped(collect=[CollectFinished(png_bytes(colour=(50,60,70)),{"model":None,"outputs":1,"charge":None})])
+            self.execute_prepared(prepared,adapter=platform)
+        self.assertEqual((platform.submits,platform.collects),(1,0))
+        with tenant_session(self.context) as s:
+            item=s.scalar(select(RunItemRecord).where(RunItemRecord.workspace_id==self.context.workspace_id))
+            self.assertEqual(item.state,'uncertain')
+            accepted=s.scalars(select(ProviderAttemptEventRecord).where(ProviderAttemptEventRecord.workspace_id==self.context.workspace_id,
+                ProviderAttemptEventRecord.event_type=='provider_accepted')).all()
+            self.assertEqual([e.request_id for e in accepted],['req-1'])
+            reservation=s.scalar(select(SpendReservationRecord).where(SpendReservationRecord.workspace_id==self.context.workspace_id,
+                SpendReservationRecord.run_item_id==item.id))
+            self.assertEqual(reservation.state,'uncertain')
 
 
 class TestProductReferenceSetSelection(ProductPhotoFixtures):
