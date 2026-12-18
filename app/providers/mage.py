@@ -22,10 +22,12 @@ The charge is ``gems_charged`` minus ``gems_refunded``, on success and failure a
 Exception messages are fixed English phrases and never ``str()`` of an httpx error: that text can hold a URL,
 and the caller keeps ``handle``, ``metadata``, error codes and ``said`` as evidence and logs exception types. No
 key, signed upload address or result address may reach any of them. For the same reason httpx's own INFO log line
-(which prints every URL it requests) is silenced below.
+(which prints every URL it requests) is withheld for those two requests, and only those.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import io
 import logging
 import re
@@ -41,8 +43,31 @@ from .adapter import ProviderCallRequest, ProviderCapabilities, ProviderDispatch
 from .base import InvalidReferenceError, reference_delivery_metadata, validated_reference_inputs
 from .deferred import (CollectFailed, CollectFinished, CollectPending, DeferredImageProvider, SubmittedCall)
 
-# httpx logs "HTTP Request: <method> <full url>" at INFO; signed upload and result addresses must stay out of logs.
-logging.getLogger("httpx").setLevel(logging.WARNING)
+# httpx logs "HTTP Request: <method> <full url>" at INFO. The signed upload address and the result address are
+# secrets, so while one of those two requests is being sent its log line is withheld; every other line is kept.
+_private_request = contextvars.ContextVar("mage_private_request", default=False)
+
+
+@contextlib.contextmanager
+def _private():
+    token = _private_request.set(True)
+    try:
+        yield
+    finally:
+        _private_request.reset(token)
+
+
+class _WithholdPrivateRequests(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _private_request.get()
+
+
+for _logger_name in ("httpx", "httpcore"):
+    _logger = logging.getLogger(_logger_name)
+    # Replace, not add, so a reload leaves one filter and it reads the live context variable.
+    for _old in [f for f in _logger.filters if type(f).__name__ == _WithholdPrivateRequests.__name__]:
+        _logger.removeFilter(_old)
+    _logger.addFilter(_WithholdPrivateRequests())
 
 POLL_SECONDS = 4.0
 API_TIMEOUT = 30.0
@@ -289,15 +314,16 @@ async def _download(client: httpx.AsyncClient, url: str) -> bytes:
     chunks: list[bytes] = []
     size = 0
     try:
-        async with client.stream("GET", url, timeout=TRANSFER_TIMEOUT) as response:
-            if response.status_code != 200:
-                raise _refuse("may_have_dispatched", "the picture could not be downloaded",
-                              diagnostics={"http_status": response.status_code})
-            async for chunk in response.aiter_bytes():
-                size += len(chunk)
-                if size > MAX_DOWNLOAD_BYTES:
-                    raise _refuse("may_have_dispatched", "the picture is larger than the limit")
-                chunks.append(chunk)
+        with _private():
+            async with client.stream("GET", url, timeout=TRANSFER_TIMEOUT) as response:
+                if response.status_code != 200:
+                    raise _refuse("may_have_dispatched", "the picture could not be downloaded",
+                                  diagnostics={"http_status": response.status_code})
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > MAX_DOWNLOAD_BYTES:
+                        raise _refuse("may_have_dispatched", "the picture is larger than the limit")
+                    chunks.append(chunk)
     except _NETWORK_ERRORS:
         raise _refuse("may_have_dispatched", "the picture could not be downloaded") from None
     if not size:
@@ -332,7 +358,8 @@ async def _upload(client: httpx.AsyncClient, headers: dict, mime: str, content: 
         raise failed
     try:
         # The ticket's headers exactly, and never the key: the address is signed storage, not Mage's API.
-        put = await client.put(upload_url, content=content, headers=required, timeout=TRANSFER_TIMEOUT)
+        with _private():
+            put = await client.put(upload_url, content=content, headers=required, timeout=TRANSFER_TIMEOUT)
     except _NETWORK_ERRORS:
         raise failed from None
     if not 200 <= put.status_code < 300:
