@@ -623,15 +623,16 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
 ### Task 2.5：预览时拒绝带 `@` 的说明
 
 **Files:**
-- Modify: `app/generation/selection.py`（`resolve_selection`）、两套文案（`web/locales/zh-CN/common.json`、`web/locales/en/common.json`）
-- Test: `tests/test_generation_selection.py`、`web/__tests__/locales/error-codes.spec.ts`（它自己会要求新错误码有两套文案）
+- Modify: `app/generation/selection.py`（`resolve_selection`）、`app/generation/selected_preview.py`（把 `SelectionError` 的 `params` 带进 `PreviewError`）、两套文案（`web/locales/zh-CN/common.json`、`web/locales/en/common.json`）
+- Test: `tests/test_generation_selection.py`、`tests/test_mage_image_path.py`、`web/__tests__/locales/error-codes.spec.ts`（它自己会要求新错误码有两套文案）
 
 - [ ] **Step 1：写失败的测试。**
   - `test_mage_preview_refuses_a_prompt_with_a_handle`：供应商是 `mage`、说明里有 `@acme` 时 `resolve_selection` 抛 `SelectionError`，`code == "prompt_handle_not_supported"`，`params == {"handle": "@acme"}`；同一个说明换成 `openai` 不抛。
   - `test_mage_preview_refuses_a_handle_in_the_product_facts`：说明里没有 `@`，但产品资料里有 `help@acme.example` 时同样拒绝（`handle == "@acme"`）。
+  - `test_the_preview_refusal_reaches_the_page_with_the_handle`（`tests/test_mage_image_path.py`，走 HTTP 预览接口）：回 `422`，`code == "prompt_handle_not_supported"`，`params == {"handle": "@acme"}`；没有建出预览，没有任何请求发给 Mage。
   - 前端：`prompt_handle_not_supported` 有两套文案，都带 `{{handle}}`。
 - [ ] **Step 2：跑，预期失败。**
-- [ ] **Step 3：实现。** `resolve_selection` 组好要返回的冻结内容以后，供应商是 `mage` 时对 `paid_execution.dispatch_prompt(冻结内容, 0, "mage")` 调 `mage.unsupported_handle`（在函数里导入，避免循环导入）。文案（中文）：
+- [ ] **Step 3：实现。** `resolve_selection` 组好要返回的冻结内容以后，供应商是 `mage` 时对 `paid_execution.dispatch_prompt(冻结内容, 0, "mage")` 调 `mage.unsupported_handle`（在函数里导入，避免循环导入）。`selected_preview.create_preview` 今天把 `SelectionError` 转成 `PreviewError` 时丢掉了 `params`（`PreviewError` 和接口的错误处理本来就支持 `params`）：改成带上 `exc.params`，否则 `{{handle}}` 到不了页面。文案（中文）：
   - `prompt_handle_not_supported`：“Mage 会把“@”后面的字母当成引用，这张图的说明（包括产品资料）里有 {{handle}}。请改掉它，或换一个供应商出这张图。”
 
 提交时被 Mage 拒绝的具体原因（`mage_payment_required`、`mage_upload_failed`、`mage_<状态码>` 等）这一块不配文案：现在的页面对一张失败的图只说“这张没出来”（广告卡片）或只按开头的错误码说话（Run 页），这些细分的码没有地方显示。首批停下时按原因说话的那张表是 P3 的事（设计 §5.6“原因写清楚”说的是首批），到时一起补。
