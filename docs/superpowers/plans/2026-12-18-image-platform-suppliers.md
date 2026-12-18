@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-18-image-platform-suppliers-design.md`](../specs/2026-12-18-image-platform-suppliers-design.md)
 
-**这份计划怎么用：** 拆成 8 块。一块对应一个 GitHub Issue、一个分支、一个 PR，按顺序做，不并行（它们改同一批清单）。本文给出全部分块、块与块之间的接口，以及 P0–P2 的逐步计划；P3–P6 和 Z 在开工时再写逐步计划，写的时候以本文“各块说明”和 P1 定下的接口为准。设计 §7 的第 1 步在这里是 P1 加 P2 两块：共用办法单独一块，可以不依赖任何真实平台先合并。
+**这份计划怎么用：** 拆成 8 块。一块对应一个 GitHub Issue、一个分支、一个 PR，按顺序做，不并行（它们改同一批清单）。本文给出全部分块、块与块之间的接口，以及 P0–P2 的逐步计划（P2 一节在 #365 开工时按官方页面的核对结果重写过）；P3–P6 和 Z 在开工时再写逐步计划，写的时候以本文“各块说明”和 P1 定下的接口为准。设计 §7 的第 1 步在这里是 P1 加 P2 两块：共用办法单独一块，可以不依赖任何真实平台先合并。
 
 ## Global Constraints
 
@@ -26,7 +26,7 @@
 - 两套文案（`web/locales/zh-CN`、`web/locales/en`），键一一对应。用语：在等平台出图、没有发出、不确定、可以重出、估计。
 - 每个按工作区存取的数据，都有“另一个工作区读不到、用不了”的负向测试；绑定和更换 Key 有“Member 做不了”的权限测试。
 - 真实调用只在维护者在聊天里明确同意以后做，用维护者自己在设置页或终端里填的 Key；计划、脚本和代理都不替他填。
-- P1 有一个迁移：供应商调用事件的类型在数据库里是一张固定名单（`ck_provider_attempt_event_type`），加 `provider_accepted` 要放宽它，文件是 `zzzb364a1b2c3_provider_accepted_event.py`（只放宽，旧版本照常运行；有这种事件时拒绝降级）。任务行不用改。P2 预计不需要迁移。以后需要时：文件名 `zzz` + 下一个字母 + Issue 编号 + `a1b2c3`，下一个字母是 `c`，开工时先确认。
+- P1 有一个迁移：供应商调用事件的类型在数据库里是一张固定名单（`ck_provider_attempt_event_type`），加 `provider_accepted` 要放宽它，文件是 `zzzb364a1b2c3_provider_accepted_event.py`（只放宽，旧版本照常运行；有这种事件时拒绝降级）。任务行不用改。P2 不需要迁移（数据库里没有哪条约束列出供应商的名字）。以后需要时：文件名 `zzz` + 下一个字母 + Issue 编号 + `a1b2c3`，下一个字母是 `c`，开工时先确认。
 - Meta 写入保持关闭；`META_WRITE_ACCESS_TOKEN` 保持为空。
 - 每块合并前跑 `make verify`；动了 `web/` 的块再跑 `npm run verify`。
 
@@ -48,7 +48,7 @@
 | --- | --- | --- | --- | --- |
 | P0 | #363 | 设计、计划入库；`CLAUDE.md` 加一条路由 | 无 | 全文 |
 | P1 | #364 | 后端：提交后等结果的共用办法（用假平台测试，不碰真实平台） | P0 | §4.3、§5.4、§5.8 |
-| P2 | #365 | Mage 供应商：真实调用核对、收发格式、登记、`@` 检查、Key 检查、设置页 | P1 | §3.2、§5.2–§5.8、§5.10 |
+| P2 | #365 | Mage 供应商：官方页面核对、收发格式、登记、画布、`@` 检查、Key 检查、设置页、上线门槛 | P1 | §3.2、§5.2–§5.8、§5.10、§5.14 |
 | P3 | #366 | 首批用谁出图可以选；梯子测试的新图跟首批 | P2 | §5.9 |
 | P4 | #367 | Lovart 供应商；费用例外的 ADR 和费用契约修订 | P3 | §4.4、§5.6–§5.8、§5.10 |
 | P5 | #368 | Krea 供应商 | P4（只依赖 P1 的接口；排在后面是为了不并行） | §3.2、§5.8 |
@@ -170,6 +170,8 @@ class DeferredImageProvider(ImageProvider):
 ## P1：后端：提交后等结果的共用办法
 
 用测试里的假平台驱动，不调用任何真实平台，不登记任何新供应商。合并后线上行为不变。
+
+已随 #373 合并。实际落地和最初的计划有四处不一样，下文已经改成实际的样子：事件类型在数据库里是一张固定名单，所以有一个迁移（见 Global Constraints）；出图任务入队时已经可以安全回队，受理时不用再标（D3）；过了总时限先再查最后一次，还没有结果才记为不确定；推迟任务的时间不超过离总时限还剩的时间。
 
 测试都放 `tests/test_deferred_image_call.py`，搭法照 `tests/test_generation_selection.py`（`LibraryFixtures`，`execute_run_item(self.context, job_id, item_id, self.blobs, adapter=adapter)`）。假平台是测试文件里的一个 `DeferredImageProvider` 子类 `FakePlatform`，记录 `submit` 被调用的次数，`collect` 按预先排好的一串结果依次返回。
 
@@ -299,9 +301,10 @@ def test_running_item_without_a_request_id_is_uncertain_as_before(self):        
     asyncio.run(execute_run_item(...))
     assert platform.submits == 0 and self._item(item_id).state == "uncertain"
 
-def test_past_the_total_wait_the_item_is_uncertain(self):
+def test_past_the_total_wait_one_last_lookup_decides(self):
     ... 受理事件的 accepted_at 早于 total_wait_seconds ...
-    assert self._item(item_id).state == "uncertain" and platform.collects == 0
+    # 过了总时限先再查最后一次（不等待）：有结果照常收下；还没有结果、或 Key 打不开，才记为不确定
+    assert self._item(item_id).state == "uncertain" and platform.collects == 1
 
 def test_key_removed_while_waiting_keeps_waiting_and_never_releases(self):       # Review Focus 2
     ... 受理后撤销这个工作区对 "fake" 的绑定 ...
@@ -327,12 +330,12 @@ def test_worker_defers_a_waiting_job(self):
 - [ ] **Step 2：跑，预期失败。**
 - [ ] **Step 3：实现。**
   - `_prepare` 里 `item.state == "running"` 的分支最前面：`accepted = accepted_call(session, ctx, item.id)`。有、并且 `get_provider(recipe["provider"])`（或传进来的 `adapter`）是 `deferred`：
-    - `utcnow() - accepted.accepted_at > total_wait_seconds`：走原来的“记为不确定”。
+    - `utcnow() - accepted.accepted_at > total_wait_seconds`：再查最后一次，不等待；有结果照常收下，还没有结果才走原来的“记为不确定”（设计 §5.4 第 4 步）。
     - 否则返回 `{"resume": accepted, "attempt_id": accepted.attempt_id, "reservation_id": accepted.reservation_id, "run_id": run.id, "recipe": recipe, "credential_scope": ..., "prompt": None}`，不新开调用、不改条目状态。凭据打不开时 `credential_scope` 给一个产出 `None` 的上下文，不抛错、不改状态。
     - `_prepare` 需要知道平台对象：给它加一个仅限关键字的参数 `provider=None`，`execute_run_item` 传进来。
   - `execute_run_item`：`prepared.get("resume")` 存在时跳过 `submit` 和 `record_acceptance`，直接 `wait_for(provider, resume.handle, credential, ...)`；凭据是 `None` 时不调 `collect`，直接抛 `StillWaiting(60)`。成功时用 `resume` 里的 `request_id`、`metadata`、`idempotency_key_accepted` 组 `result`。
   - `StillWaiting` 不进 `execute_run_item` 里通用的 `except Exception`（那里会把条目记成不确定）。
-  - `worker_runtime.py`：在 `except Exception` 之前加 `except StillWaiting as waiting: jobs.defer(job.context, job.id, self.owner, code="waiting_on_provider", detail="在等平台出图", delay_seconds=waiting.retry_after)`。
+  - `worker_runtime.py`：在 `except Exception` 之前加 `except StillWaiting as waiting: jobs.defer(job.context, job.id, self.owner, code="waiting_on_provider", detail="在等平台出图", delay_seconds=waiting.retry_after)`。推迟的时间不超过离总时限还剩的时间（至少 1 秒），任务在总时限到点时醒来，而不是之后很久。
   - 两次接着查只存一个版本：条目状态变更本来就是带版本号的比较后写入（`_transition_item`）。后到的那次写入失败时，丢弃它那份图、不结算、任务正常结束。
 - [ ] **Step 4：跑，预期全过；`tests/test_postgres_runtime_wiring.py` 也过。**
 - [ ] **Step 5：提交。**
@@ -401,128 +404,290 @@ def test_cancelling_while_waiting_does_not_release_the_reservation(self):       
 
 ## P2：Mage 供应商
 
-### Task 2.1：真实调用核对（门槛，要维护者同意）
+这一节在 #365 开工时（2026-12-19）按官方页面的核对结果和 #364 的交接重写过。原来的 Task 2.1 要做的真实调用现在做不了（账号要先付款，见下），改成上线前的门槛；其余任务据此调整并重新编号。
 
-**Files:**
-- Create（只在本地，不进仓库）：`data/measurements/mage/check.py`、`data/measurements/mage/results/`
+**这一块合并以后线上行为不变**：生产环境不配 Mage 的价格，它就不可选（Task 2.8）。
 
-- [ ] **Step 1：向维护者要同意**：说明要做的调用（见 Step 3）和预计花费（按设计 §3.2 的价目，几次 1K 出图合计不到 1 美元的 Gem），等他在聊天里说可以。Key 由他自己放到 `data/measurements/mage/mage.key`（或终端里粘贴），不经过聊天。
-- [ ] **Step 2：不花钱的两次读取**：`GET /v1/account`（余额、鉴权方式）、`GET /v1/architectures`（每个模型的字段、默认值、每一档的 Gem 价）。把原始回答存进 `results/`。
-- [ ] **Step 3：四次出图**，每次只发一遍、不重试，图片和文案都是虚构的 Acme Charge：
-  1. 纯文字，4:5，1K：记下提交的回答（状态码、请求号、状态地址）、查结果的回答、图的像素尺寸、`billing.gems_charged`、从提交到完成的秒数。
-  2. 同一个请求、同一个 `Idempotency-Key` 再提交一次：确认拿回的是同一个请求号、没有第二次扣费（余额对比）。
-  3. 带 3 张产品照加 1 张 Logo（签名上传）：记下上传的步骤和字段、参考图字段名。
-  4. 说明里带 `@acme`：确认是提交时就被拒绝（状态码和错误码）。
-- [ ] **Step 4：写核对结果** `data/measurements/mage/findings.md`：设计 §3.2 里 Mage 那一列逐格写“相符 / 不相符（实际是什么）”；定下上架的 2 到 3 个模型（条件：设计 §5.2），每个模型 1K、2K 各用哪组参数、各多少 Gem；定 `single_wait_seconds` 和 `total_wait_seconds`（建议起点 120 和 1800，按量到的时长调整）；记下每个模型 4:5 的实际像素，不是 4:5 的在 Task 2.3 里登记进 `canvas_fit.RENDERED_CANVAS`。
-- [ ] **Step 5：有不相符的地方，先改设计文档 §3.2 和本计划后面的任务，再继续。**
+### 这一块的共同决定
+
+**M1 上架三个模型**，都是 1K、2K 两档，都用 `image` 和 `additional_images` 两个字段送参考图：
+
+| 我们的模型 id（就是 Mage 的 `model_id`） | 提交地址里的那一段 | 每一档固定送的参数 |
+| --- | --- | --- |
+| `mango-v4`（默认） | `mango` | `{"resolution": "1K"}`、`{"resolution": "2K"}` |
+| `nano-banana-v3` | `nano_banana_v2` | 同上，另加 `"web_search": false, "image_search": false`（打开各加 20 Gem） |
+| `seedream-5.5` | `seedream` | 同第一行 |
+
+三个都收得下我们的参考图（产品照最多 3 张、Logo 1 张，按意见重出时再加 1 张广告图；它们的上限分别是 10、14、10）。默认选 `mango-v4`：设计 §5.2 要求优先我们没有单独接的模型，它只在 Mage 上有。2026-12-19 用免费额度在 Mage 网页里把这三个模型和现在的 gpt-image-2 并排比过（记录只在本地 `data/measurements/mage/`）。
+
+**M2 等待。** `single_wait_seconds = 0.0`：一次运行只查一次，没有结果就让出出图通道、推迟任务。平台没出完时 `collect` 建议 4 秒后再查。`total_wait_seconds = 1800.0`：Mage 的图通常几十秒出完，结果保留 30 天。
+
+**M3 幂等键仍是条目 id。** 被记下的拒绝会占用这个键（设计 §3.2），而我们对同一个条目只提交一次，所以不冲突。Task 2.3 有一条测试守住“同一个条目绝不提交第二次”。
+
+**M4 查询凭据只有一项：** `handle == {"status_url": ...}`。平台回的 `status_url` 以 `{MAGE_BASE_URL}/requests/` 开头才用它，否则用请求号自己拼 `{MAGE_BASE_URL}/requests/{request_id}/status`。`collect` 发请求前再检查一次这个开头，不符合就不发：Key 只发给 Mage 的接口地址。上传凭条里的签名地址、结果图片的地址都不进 `handle`、`metadata`、错误信息和日志。
+
+**M5 提交时的回答怎么归类**（`ProviderDispatchError` 一律用关键字参数；`message` 只写固定的英文短句，不带平台的原话和任何地址）：
+
+| 平台的回答 | 归类 | `error_code` |
+| --- | --- | --- |
+| `200` 或 `202`，有请求号 | 受理（`200` 是幂等重放） | |
+| `200` 或 `202`，没有可用的请求号 | `may_have_dispatched` | |
+| `401` | `not_dispatched` | `credential_rejected` |
+| `402`，`error.code` 是 `payment_required` | `not_dispatched` | `mage_payment_required` |
+| `402` 其余（`insufficient_gems`） | `not_dispatched` | `quota_exhausted` |
+| `403` 或 `451`，`error.code` 是 `content_blocked` | `not_dispatched` | `moderation_blocked` |
+| 其余 `4xx`（`400`、`403`、`404`、`410`、`429`…） | `not_dispatched` | `mage_<状态码>` |
+| `5xx`，回答里有可用的 `error.request_id` | 受理：存下请求号去查 | |
+| `5xx` 其余、超时、连接错误、其他状态码 | `may_have_dispatched` | |
+
+`diagnostics` 留 `http_status`、Mage 的 `error.code`（只在它是短标识时）和 `error.request_id`（有的话），不留 `error.message`。
+
+**M6 查结果时的回答怎么归类：**
+
+| 状态 | 返回 |
+| --- | --- |
+| `queued`、`in_progress` | `CollectPending(4.0)` |
+| `completed`，有 `result.url` | 下载这张图（不带 Key），`CollectFinished` |
+| `completed`，没有图 | `CollectFailed(code="mage_no_image", said="")` |
+| `failed` | `CollectFailed(code="mage_<error.code>")`，`error.code` 不是短标识时是 `mage_failed`；`said` 是去掉地址、最多 300 字的 `error.message` |
+| `cancelled` | `CollectFailed(code="mage_cancelled", said="")` |
+| 其余（`401`、`402`、`404`、`5xx`、网络问题、读不懂的回答、不认识的状态、图片下载失败） | 抛 `ProviderDispatchError`：这次没查到，下次再查 |
+
+扣费（成功和失败都一样算）：`billing.gems_charged` 减 `billing.gems_refunded`（没有就是 0），不小于 0。读得出来：`reported["charge"] == {"unit": "gems", "amount": "<整数>", "usd": "<Gem 数 ÷ 1000>"}`，`CollectFailed.charge == "reported"`；读不出来：`reported["charge"] is None`，`CollectFailed.charge == "unknown"`。`reported["model"]` 是回答里的 `model_id`，`reported["outputs"]` 是 `results` 的张数。
+
+**M7 画布。** Mage 的像素事先不知道。图拿回来以后量比例：和所选的相差不到 1% 原样交付，否则用现有的模糊补边适配并留证据（Task 2.4）。发给 Mage 的说明里没有写给 OpenAI 的那句 `Frame:` 画布说明（今天已经如此，Task 2.4 加一条测试守住）。
+
+**M8 保存 Key 时一定检查**，由服务端做，不看请求里的 `verify`：`GET {MAGE_BASE_URL}/account`。账号还没付过款（`402 payment_required`）时不保存，原因单独一种（Task 2.6）。
+
+### #364 的交接事项在这一块怎么处理
+
+| 交接事项 | 处理 |
+| --- | --- |
+| `single_wait_seconds` 要接近 0 | M2：`0.0` |
+| `collect` 里的任何异常只算一次查询失败，程序错误不会马上暴露 | Task 2.2 的测试把 `collect` 的每一种回答都钉住；上线文档写明要看 `deferred_lookup_failed` 日志 |
+| `handle`、`code`、原话原样进证据 | M4、M5、M6；Task 2.2 有“Key 和带签名的地址哪里都不出现”的测试 |
+| 登记以后 `get_provider` 的旧调用方也拿得到它，它也出现在 `providers_info()` 里 | Task 2.3：`providers_info()` 跳过先受理后出图的供应商；`POST /api/runs` 因为 `available()` 是 `False` 照旧拒绝；两处都有测试 |
+| `recovery_preview.py` 入队时不带“可以安全回队”的标记；Run 页“重试失败条目”对预留已经释放的条目以 `reservation_required` 结束 | 这一块不改那个入口。Task 2.3 加测试证明它不会让同一个条目提交第二次；“可以重出”走广告自己的重出（新条目）。写进上线文档，另开 Issue 跟进 |
+| 非 BYOK 模式下的延后调用不会去查结果 | Mage 只有 BYOK：`available()` 恒为 `False`，`selection` 里它的模式只能是 `byok` |
+| 等图期间工作区授权版本变了，这张图记为不确定 | 这一块不改：Mage 的等待只有几十秒，窗口很小。写进 PR 的剩余风险和上线文档 |
+| 每个新供应商要补 `image-provider-name-<id>` | `image-provider-name-mage` 已经随 #373 加好；Task 2.7 检查两套文案都有 |
+| 过了总时限会再查最后一次；总时限按平台保留结果的时间定 | M2：1800 秒，远小于 30 天 |
+| 改了 `app/` 下的代码要重跑前端整套检查；`XxxError("字符串", ...)` 按位置传的字符串会被当成要配文案的错误码 | 每个后端任务的最后一步都跑前端的错误码检查；`ProviderDispatchError` 一律用关键字参数 |
+| PostgreSQL 测试不要把 `provider_accepted` 事件提交进共用的测试库 | 这一块新加的测试都在 SQLite 上跑；如果要加 PostgreSQL 用例，在一个事务里做完并回滚 |
+
+### Task 2.1：官方页面核对（已完成）；真实调用推迟到上线门槛
+
+- [x] 2026-12-19 对照官方页面逐格核对了设计 §3.2 的 Mage 一列，不相符的 7 处已经写进设计（§3.2 表后）和本节。
+- [x] 用维护者自己放在本地的 Key 做了一次不花钱的读取（`GET /v1/account`）：回答 `402 payment_required`。账号成功付过一次款以前，接口上什么都做不了，注册赠送的 Gem 只能在网页里用。
+- [ ] **没有做的**（上线门槛 1，见 Task 2.8）：接口上的一次真实出图、带参考图时的真实扣费、各模型在接口上的实际像素、真实的等待时间。要等账号付过款、维护者在聊天里同意以后做，记录只放本地 `data/measurements/mage/`。
 
 ### Task 2.2：收发格式
 
 **Files:**
 - Create: `app/providers/mage.py`
-- Modify: `app/config.py`（`MAGE_BASE_URL = os.getenv("MAGE_BASE_URL", "https://api.mage.space/v1")`）
+- Modify: `app/config.py`（`MAGE_BASE_URL = os.getenv("MAGE_BASE_URL", "https://api.mage.space/v1").rstrip("/")`）、`.env.example`（加一行注释掉的 `MAGE_BASE_URL` 例子）
 - Test: `tests/test_provider_mage.py`（用 `httpx.MockTransport`，照 `tests/test_image_provider_faults.py` 的做法）
 
 **Interfaces:**
-- Consumes: D2。
+- Consumes: D2（`app/providers/deferred.py`）、`ProviderCallRequest`、`ProviderDispatchError`（`app/providers/adapter.py`）、`validated_reference_inputs` 和 `reference_delivery_metadata`（`app/providers/base.py`）。
 - Produces：
 
 ```python
 @dataclass(frozen=True)
 class MageModel:
     architecture: str               # 提交地址里的那一段
-    model_id: str                   # 请求体里的 model_id
-    label: str                      # 页面上的名字，以“（经 Mage）”结尾
-    params: dict[str, dict]         # {"1K": {...}, "2K": {...}}：这一档固定送的参数（Task 2.1 定）
-    primary_image_field: str | None
-    more_images_field: str | None
+    params: dict[str, dict]         # {"1K": {...}, "2K": {...}}：这一档固定送的参数（M1）
 
-MODELS: dict[str, MageModel]        # 键是我们的模型 id，用 Mage 的 model_id
+MODELS: dict[str, MageModel]        # 键是 M1 表里的三个模型 id，顺序同表
+POLL_SECONDS = 4.0
 
-def unsupported_handle(prompt: str) -> str | None      # 返回第一处 "@字母…"，没有就是 None
+def unsupported_handle(prompt: str) -> str | None
+    # 第一处“@ 后面紧跟一个字母”连同它后面的字母、数字、下划线、连字符，最多 16 个字符；没有就是 None
 
 class MageProvider(DeferredImageProvider):
     name = "mage"; label = "Mage"; supports_ref = True
-    models = list(MODELS); default_model = <Task 2.1 定的第一个>
+    models = list(MODELS); default_model = "mango-v4"
+    single_wait_seconds = 0.0; total_wait_seconds = 1800.0
+    def __init__(self, transport: httpx.AsyncBaseTransport | None = None): ...
+    def available(self) -> bool: return False     # 没有平台自己的 Key，只用工作区绑定的
 ```
 
-- [ ] **Step 1：写失败的测试**（请求和回答的具体字段以 Task 2.1 的记录为准，下面是要钉住的行为）：
-  - `test_submit_sends_bearer_key_idempotency_key_and_fixed_params`：`POST {base}/{architecture}/generate`；`Authorization: Bearer <key>`；`Idempotency-Key` 等于 `request.idempotency_key`；请求体含这一档的 `params`、`aspect_ratio`、`prompt`；返回的 `SubmittedCall.request_id` 是平台的请求号，`handle == {"status_url": ...}`，`idempotency_key_accepted is True`，`metadata` 含 `reference_delivery_metadata(inputs)` 的两项。
-  - `test_references_are_uploaded_then_referenced_in_order`：产品照在前、Logo 最后；每张都先走上传；上传失败抛 `not_dispatched`，并且没有发出生成请求。
-  - `test_handle_in_prompt_is_refused_before_any_request`：`prompt` 里有 `@acme` 时抛 `ProviderDispatchError(dispatch_certainty="not_dispatched")`，`error_code == "mage_handle_in_prompt"`，传输层一次请求都没收到。`unsupported_handle("mail a@b.example")` 返回 `"@b"`；`unsupported_handle("50% @ 9am")` 返回 `None`。
-  - `test_submit_refusals_are_not_dispatched`：参数化 400、401、402、403、422、429。
-  - `test_submit_timeout_or_5xx_may_have_dispatched`。
-  - `test_collect_maps_states`：`queued`、`in_progress` → `CollectPending`；`completed` → 下载第一张图，`CollectFinished`，`reported == {"model": ..., "outputs": n, "charge": {"unit": "gems", "amount": "9", "usd": "0.009"}}`（`usd` = Gem 数 ÷ 1000）；`failed` → `CollectFailed(code="mage_failed", charge="reported", ...)`；`cancelled` → `CollectFailed(code="mage_cancelled", charge="reported", ...)`。
-  - `test_collect_download_failure_is_not_a_failure`（Review Focus 5）：状态是 `completed` 但图片下载超时或 5xx 时，`collect` 抛 `ProviderDispatchError`，不返回 `CollectFailed`。
-  - `test_key_never_appears_in_handle_metadata_or_errors`。
-  - `test_image_tool_request_is_refused`：`request.edit_operation` 不为空时 `not_dispatched`。
+Mage 的接口（官方页面，2026-12-19）：
+
+- 提交：`POST {MAGE_BASE_URL}/{architecture}/generate`，头 `Authorization: Bearer <key>`、`Idempotency-Key`，请求体是 JSON：`model_id`、`prompt`、`aspect_ratio`、这一档的参数；有参考图时 `image` 是第一张的地址，其余的放进 `additional_images`（没有其余的就不带这个字段）。不认识的字段平台会悄悄忽略，所以字段名一个都不能写错。
+- 受理的回答（`202`；幂等重放是 `200`，形状一样）：
+
+```json
+{"request_id": "d7e6c0f3-6699-4f6c-bb45-2ad7fd9158ff", "status": "in_progress", "architecture": "mango",
+ "model_id": "mango-v4", "billing": {"mode": "gems", "gems_charged": 64}, "result": null, "results": [], "error": null,
+ "status_url": "https://api.mage.space/v1/requests/d7e6c0f3-6699-4f6c-bb45-2ad7fd9158ff/status",
+ "cancel_url": "https://api.mage.space/v1/requests/d7e6c0f3-6699-4f6c-bb45-2ad7fd9158ff/cancel"}
+```
+
+- 查结果：`GET <status_url>`，带 Key；回答是同一个形状。`completed` 时 `result` 是 `{"id", "type": "image", "url", "width", "height", "seed", "expires_at", "moderation"}`，`results` 是只有它的数组。`failed` 时 `billing` 多一项 `gems_refunded`，`error` 是 `{"code", "message"}`（可能还有 `reason`、`stage`），`error.code` 见过的有 `generation_failed`、`content_blocked`、`preprocess_refused`、`input_unusable`、`insufficient_gems`。
+- 出错的回答：`{"error": {"code": "...", "message": "...", "request_id": "...", "gems_required": 338}}`，后两项不一定有。
+- 上传参考图：`POST {MAGE_BASE_URL}/uploads`，带 Key，请求体 `{"content_type": "image/jpeg"}`（只收 `image/jpeg`、`image/png`），回答：
+
+```json
+{"upload_url": "https://storage.example/uploads/abc.jpg?X-Goog-Signature=sig", "method": "PUT",
+ "headers": {"Content-Type": "image/jpeg", "x-goog-content-length-range": "0,104857600", "x-goog-if-generation-match": "0"},
+ "url": "https://cdn.example/uploads/abc.jpg", "content_type": "image/jpeg", "max_bytes": 104857600}
+```
+
+  然后 `PUT <upload_url>`，请求体是图片的原始字节，头就是凭条里 `headers` 的每一项，原样、不多不少，**不带 Key**。之后把凭条里的 `url`（不是 `upload_url`）放进 `image` 或 `additional_images`。
+
+- [ ] **Step 1：写失败的测试。** 假传输层按请求的方法和地址回答，并记下收到的每个请求。
+  - `test_submit_sends_bearer_key_idempotency_key_and_fixed_params`：`POST {base}/mango/generate`；`Authorization: Bearer <key>`；`Idempotency-Key` 等于 `request.idempotency_key`；请求体正好是 `model_id`、`prompt`、`aspect_ratio`、`resolution` 这几项（没有参考图时没有 `image`、`additional_images`）；返回的 `SubmittedCall.request_id` 是平台的请求号，`handle == {"status_url": <回答里的 status_url>}`，`idempotency_key_accepted is True`，`metadata == reference_delivery_metadata(request.reference_inputs)`。
+  - `test_each_listed_model_and_tier_sends_its_own_architecture_and_params`：参数化 M1 的三个模型乘两档。
+  - `test_references_are_uploaded_then_referenced_in_order`：两张 JPEG 产品照加一张 PNG Logo。每张先 `POST /uploads`（`content_type` 是它自己的类型）再 `PUT`；`PUT` 的头正好等于凭条的 `headers`（比较时不分大小写，忽略 httpx 自己加的 `host`、`content-length`、`accept`、`accept-encoding`、`connection`、`user-agent`），没有 `Authorization`，请求体是这张图的原始字节；生成请求的 `image` 是第一张凭条的 `url`，`additional_images` 是后两张的，顺序不变。
+  - `test_a_webp_reference_is_sent_as_png_with_the_same_pixels`：WebP 的参考图以 `image/png` 上传，解码后的像素和原图一样；`metadata` 里的哈希仍是原始字节的。
+  - `test_a_failed_upload_is_not_dispatched_and_no_generation_is_sent`：参数化：要凭条时 `402 payment_required`（`error_code == "mage_payment_required"`）、`401`（`credential_rejected`）、`500`、连接错误、凭条缺 `upload_url` 或 `url`、凭条的地址不是 `https`；`PUT` 回 `403`、`PUT` 连接错误（这些都是 `mage_upload_failed`）。每种都是 `not_dispatched`，传输层没有收到 `/generate`。
+  - `test_handle_in_prompt_is_refused_before_any_request`：`prompt` 里有 `@acme` 时抛 `ProviderDispatchError`，`dispatch_certainty == "not_dispatched"`，`error_code == "mage_handle_in_prompt"`，传输层一次请求都没收到。
+  - `test_unsupported_handle`：`"mail a@b.example"` 返回 `"@b"`；`"follow @acme_charge now"` 返回 `"@acme_charge"`；`"50% @ 9am"`、`"@2x"`、`"no handle"` 返回 `None`；`"@é"` 开头的也算（任何语言的字母）。
+  - `test_submit_refusals_are_not_dispatched`：参数化 M5 表里每一行 `not_dispatched`，核对 `error_code` 和 `diagnostics`（有 `http_status`、Mage 的 `error.code`，回答带请求号时有 `request_id`；没有 `error.message` 的内容）。
+  - `test_a_lost_or_broken_submit_may_have_dispatched`：超时、连接错误、`500` 不带请求号、`502` 回的不是 JSON、`202` 但没有 `request_id`、`302`。
+  - `test_a_5xx_that_carries_a_request_id_is_accepted`：返回 `SubmittedCall`，`handle` 是用请求号拼出来的状态地址。
+  - `test_an_idempotent_replay_is_accepted_like_a_new_request`：`200` 和 `202` 一样。
+  - `test_a_status_url_outside_the_api_base_is_not_kept`：回答里的 `status_url` 指向别的主机时，`handle` 里是自己拼的地址。
+  - `test_collect_never_sends_the_key_anywhere_else`：`handle` 的 `status_url` 不以 `{base}/requests/` 开头时抛 `ProviderDispatchError`，传输层没有收到请求。
+  - `test_collect_maps_states`：M6 表逐行。`completed`：下载请求没有 `Authorization` 头，`CollectFinished.output_bytes` 是下载到的字节，`reported == {"model": "mango-v4", "outputs": 1, "charge": {"unit": "gems", "amount": "64", "usd": "0.064"}}`。`failed` 且全额退回：`code == "mage_generation_failed"`，`charge == "reported"`，`reported["charge"]["amount"] == "0"`。`failed` 且没有退（`content_blocked`，没有 `gems_refunded`）：`amount == "64"`。`cancelled`：`code == "mage_cancelled"`。`billing` 读不出来（缺 `gems_charged`，或它不是数字）：`charge == "unknown"`，`reported["charge"] is None`。`completed` 但 `result` 是 `null`：`code == "mage_no_image"`。
+  - `test_said_keeps_the_platforms_words_without_addresses`：`error.message` 里有 `https://…?sig=…` 时 `said` 里没有它，长度不超过 300。
+  - `test_collect_download_failure_is_not_a_failure`（Review Focus 5）：状态是 `completed` 但图片下载超时、`503`、回的是空内容、`result.url` 不是 `https` 时，`collect` 抛 `ProviderDispatchError`，不返回 `CollectFailed`。
+  - `test_collect_lookup_problems_are_raised_not_answered`：`401`、`402`、`404`、`500`、连接错误、回的不是 JSON、状态是不认识的词。
+  - `test_key_and_signed_addresses_never_leave_the_request`：跑一遍带参考图的受理、完成、失败和各种拒绝，把得到的 `handle`、`metadata`、`reported`、`said`、每个异常的 `str()`、`diagnostics` 以及这期间的日志拼成一段文字，里面没有 Key、没有 `X-Goog-Signature`、没有上传地址和结果地址。
+  - `test_image_tool_request_is_refused`：`request.edit_operation` 不为空时 `not_dispatched`，没有请求发出。
+  - `test_without_a_key_nothing_is_sent`：`request.credential is None`，或 Key 里有请求头装不下的字符时，`not_dispatched`（`error_code == "credential_rejected"`），没有请求发出。
+  - `test_mage_has_no_platform_key_and_waits_by_deferring`：`available() is False`，`deferred is True`，`single_wait_seconds == 0.0`，`total_wait_seconds == 1800.0`，`default_model == "mango-v4"`。
 - [ ] **Step 2：跑，预期失败。**
-- [ ] **Step 3：实现 `app/providers/mage.py`。** `httpx.AsyncClient`，构造函数可注入 `transport`；`available()` 恒为 `False`（没有平台自己的 Key，只用工作区绑定的）；`single_wait_seconds`、`total_wait_seconds` 用 Task 2.1 定的值。
-- [ ] **Step 4：跑，预期通过。提交。**
+- [ ] **Step 3：实现 `app/providers/mage.py`。** `httpx.AsyncClient(transport=self._transport, trust_env=False, follow_redirects=False)`；调 Mage 接口的超时 30 秒，上传和下载 60 秒。下载到的内容超过 50 MB 当作下载失败。模块开头的说明写清 M4、M5、M6 和“为什么异常的文字是固定的”。
+- [ ] **Step 4：跑，预期通过。再跑 `cd web && npx jest domain-error`（前端会读后端的错误码）。提交。**
 
 ### Task 2.3：登记成可选的供应商
 
 **Files:**
-- Modify: `app/providers/router.py`、`app/generation/selection.py`（`PROVIDERS`）、`app/marketing/api.py`、`app/marketing/feedback.py`、`app/marketing/ideas_contracts.py`（四处 `Literal`）、`app/schemas.py`（注释）、`.env.example`（`MARKETAI_GENERATION_MAX_COSTS_JSON` 的例子加 `mage`）
-- Test: `tests/test_marketing_provider_choice.py`、`tests/test_generation_selection.py`、`tests/test_generation_capabilities.py`
+- Modify: `app/providers/router.py`、`app/generation/selection.py`（`PROVIDERS`）、`app/marketing/api.py`、`app/marketing/feedback.py`、`app/marketing/ideas_contracts.py`（两处）、`app/schemas.py`（注释）、`.env.example`（`MARKETAI_GENERATION_MAX_COSTS_JSON` 的例子加 `mage`，数字写明只是例子）
+- Modify（生成的）：`web/lib/domain-client/generated/`（用 `scripts/generate_all.sh`，先读它）
+- Test: `tests/test_marketing_provider_choice.py`、`tests/test_generation_selection.py`、`tests/test_generation_capabilities.py`，新建 `tests/test_mage_image_path.py`（搭法照 `tests/test_deferred_image_call.py` 的 `TestDeferredImageCall`，Key 绑在 `provider="mage"` 上，价格配置里加 `mage`，平台用 `MageProvider(transport=假传输)` 从 `adapter=` 传进去）
 
 - [ ] **Step 1：写失败的测试。**
-  - `test_mage_is_offered_only_with_a_bound_key_and_a_price`：没绑 Key → 目录里 `mage` 的 `available is False`、`unavailable_reason == "credential_required"`；绑了 Key 但没配价格 → `"price_unavailable"`；两样都有 → 可用，`maximum_costs` 等于配置里的数。
-  - `test_mage_cannot_use_another_workspaces_key`：工作区 A 绑了 Key，工作区 B 的目录里 `mage` 不可用，B 直接提交 `provider="mage"` 的草稿被拒绝。
+  - `test_mage_is_offered_only_with_a_bound_key_and_a_price`：没绑 Key → 目录里 `mage` 的 `available is False`、`unavailable_reason == "credential_required"`；绑了 Key 但没配价格 → `"price_unavailable"`；两样都有 → 可用，`maximum_costs` 等于配置里的数，`execution_mode == "byok"`。
+  - `test_mage_cannot_use_another_workspaces_key`：工作区 A 绑了 Key，工作区 B 的目录里 `mage` 不可用，B 提交 `provider="mage"` 的草稿预览被拒绝。
   - `test_member_cannot_bind_a_mage_key`：照现有 Key 绑定的权限测试。
-  - `test_mage_is_not_on_the_other_image_path`：`capabilities.PLATFORM_ADAPTER_REGISTRY` 里没有 `mage`。
-  - `test_mage_draft_runs_through_the_deferred_path`：用 `MageProvider(transport=假传输)` 走完一张图，条目 `succeeded`，素材版本的证据里供应商是 `mage`。
-  - `test_correction_with_mage_sends_the_ad_image_as_a_reference`：按意见重出选 Mage 时，草稿能准备出来，提交给平台的参考图里有这张广告图。
+  - `test_mage_is_not_on_the_other_image_path`：`capabilities.PLATFORM_ADAPTER_REGISTRY` 里没有 `mage`；`GET /api/providers` 的返回里没有 `mage`，其余和登记前一样；`POST /api/runs` 带 `provider="mage"` 被拒绝（`400`）。
+  - `test_mage_draft_runs_through_the_deferred_path`：第一次运行提交并抛 `StillWaiting`（等 4 秒）；第二次运行取回图片，条目 `succeeded`；全程只有一次 `/generate`，它的 `Idempotency-Key` 是条目 id；证据里供应商是 `mage`、有平台的请求号，`usage_reported` 记了 Gem 数。
+  - `test_a_refused_mage_submit_releases_the_reservation`：`402 insufficient_gems` → 条目 `failed`，`error_summary` 以 `provider_rejected: quota_exhausted` 开头，预留释放。
+  - `test_a_failed_mage_generation_that_was_refunded_releases_the_reservation`：`failed` 且全额退回 → 条目 `failed`，`error_summary == "provider_reported_failure: mage_generation_failed"`，预留释放。
+  - `test_correction_with_mage_sends_the_ad_image_as_a_reference`：按意见重出选 Mage 时，草稿能准备出来，提交给平台的第一张参考图是这张广告图。
   - `test_mage_offers_no_image_tools`：`image_tools.supported_tools("mage", model) == []`；用 Mage 做放大、去背景、擦除的请求被拒绝。Mage 出的图用 OpenAI 的图片工具处理照常可以。
+  - `test_a_retried_mage_item_is_never_submitted_twice`：一张 Mage 的图以平台失败结束以后，走 Run 页的“重试失败条目”（`recovery_preview`）再跑这个条目：传输层收到的 `/generate` 总共还是一次。失败时退了 Gem（预留已释放）和没有退（按上限结算）两种都测。
 - [ ] **Step 2：跑，预期失败。**
-- [ ] **Step 3：实现。** `router._PROVIDERS` 加 `MageProvider()`；五处名单各加 `"mage"`。
-- [ ] **Step 4：跑，预期通过。重新生成前端的领域客户端**（`web/lib/domain-client/generated/`，用仓库里现有的生成脚本；先看 `web/package.json` 和 `Makefile` 找到它），把生成结果一起提交。
+- [ ] **Step 3：实现。**
+  - `router._PROVIDERS` 加 `MageProvider()`；`providers_info()` 跳过 `deferred is True` 的供应商（那条旧路径用不了它）。
+  - 五处名单各加 `"mage"`。
+  - 如果 `test_a_retried_mage_item_is_never_submitted_twice` 在不改代码时就通过，把它留作回归测试。如果它失败（出现了第二次 `/generate`）：在 `paid_execution._prepare` 新开调用之前，对先受理后出图的供应商检查这个条目有没有带 `provider_accepted` 事件的旧调用；有就把条目记为 `failed`（`error_summary="already_submitted"`）、释放这次新做的预留、不调用平台，并补两套文案 `error-already_submitted`。
+- [ ] **Step 4：跑，预期通过。重新生成前端的领域客户端，把生成结果一起提交。跑 `cd web && npx jest domain-error` 和用到生成客户端的测试。提交。**
 
-### Task 2.4：预览时拒绝带 `@` 的说明
+### Task 2.4：按拿回来的图适配画布
 
 **Files:**
-- Modify: `app/generation/selection.py`（`resolve_selection`）、`web/lib/i18n/domain-errors.ts`、两套文案
-- Test: `tests/test_generation_selection.py`
-
-- [ ] **Step 1：写失败的测试** `test_mage_preview_refuses_a_prompt_with_a_handle`：供应商是 `mage`、说明里有 `@acme` 时 `resolve_selection` 抛 `SelectionError`，`code == "prompt_handle_not_supported"`；同一个说明换成 `openai` 不抛。
-- [ ] **Step 2：跑，预期失败。**
-- [ ] **Step 3：实现。** 供应商是 `mage` 时对最终的出图说明调 `mage.unsupported_handle`。文案（中文）：“Mage 会把“@”后面的字母当成引用，这段说明里有 {{handle}}。请改文案，或换一个供应商出这张图。”
-- [ ] **Step 4：跑，预期通过。提交。**
-
-### Task 2.5：保存 Key 时检查
-
-**Files:**
-- Modify: `app/entitlements/provider_key_check.py`
-- Test: `tests/test_provider_key_check.py`
-
-- [ ] **Step 1：写失败的测试**（照文件里 OpenAI 的几条）：`GET {MAGE_BASE_URL}/account` 返回 200 → `valid`；401 → `rejected` / `key_invalid`；403 → `rejected` / `access_denied`；超时、429、5xx → `unavailable`；日志和审计证据里没有 Key。
-- [ ] **Step 2：跑，预期失败。**
-- [ ] **Step 3：实现。** `CHECKED_PROVIDERS` 加 `"mage"`；按供应商分派到各自的检查函数。OpenAI 的行为和测试不变。
-- [ ] **Step 4：跑，预期通过。提交。**
-
-### Task 2.6：设置页和出图设置
-
-**Files:**
-- Modify: `web/components/workspace/ProviderCredentialsSection.tsx`（`PROVIDERS` 加 `{ provider: 'mage', credentialKey: 'mage_api_key', copyKey: 'provider-mage', bindingScope: 'generation' }`）、`web/locales/zh-CN/settings.json`、`web/locales/en/settings.json`、`web/components/workspace/MarketingWorkspace.tsx`（供应商的类型）、`web/lib/i18n/domain-errors.ts`（`^(?:openai|gemini|seedream)_\d{3}$` 那条加 `mage`）
-- Create: `web/lib/ideas/provider-billing.ts`
-- Test: 这几个组件和 `domain-errors` 现有的测试文件；`web/lib/ideas/provider-billing.test.ts`
+- Modify: `app/generation/canvas_fit.py`、`app/generation/paid_execution.py`（`execute_run_item` 里适配画布的那几行）
+- Test: 现有的画布适配测试文件（先 `grep -rl canvas_fit tests`）、`tests/test_mage_image_path.py`
 
 **Interfaces:**
-- Produces：`export function platformUnits(provider: string, usd: string): { unit: string; amount: number } | null`；`platformUnits('mage', '0.009')` 返回 `{ unit: 'gems', amount: 9 }`，`platformUnits('openai', '0.2')` 返回 `null`。
+- Produces（`canvas_fit.py`）：
 
-- [ ] **Step 1：写失败的测试。** 设置页出现 Mage 区块，文案含“图片和产品照片会进入你的 Mage 账号”和 Mage 使用条款的链接；Member 看到“已绑定”而没有输入框；`platformUnits` 的两个例子；出图预览选了 Mage 时在美元上限旁边显示“约 9 Gem”。
+```python
+#: 像素事先不知道、要量拿回来的图的供应商（#365）。
+FIT_TO_OUTPUT = frozenset({"mage"})
+#: 宽高比和所选的相差不超过这么多就原样交付。
+RATIO_TOLERANCE = 0.01
+
+def plan_for_output(provider: str | None, aspect_ratio: str | None, content: bytes,
+                    image_tool: dict | None = None) -> CanvasFit | None
+```
+
+`plan_for_output`：有 `image_tool`、供应商不在 `FIT_TO_OUTPUT`、没有比例时返回 `None`；量出图的宽高，`abs(宽/高 - 比例) / 比例 <= RATIO_TOLERANCE` 时返回 `None`；否则返回 `CanvasFit(aspect_ratio, (宽, 高), _central((宽, 高), aspect_ratio))`，交给现有的 `fit`。
+
+- [ ] **Step 1：写失败的测试。**
+  - `test_an_output_within_one_percent_of_the_ratio_is_delivered_as_it_came`：895×1120、所选 4:5 → `None`。
+  - `test_an_output_off_the_ratio_is_fitted_without_cutting`：896×1152、所选 4:5 → 适配成 896×1120，整张图缩小后放在中间，两边补模糊；证据里有 `provider_width == 896`、`provider_height == 1152`、`content_box`、原图的哈希。
+  - `test_only_listed_providers_are_measured`：`openai`、`gemini`、`seedream`、`mock` 和有 `image_tool` 时都是 `None`；`canvas_fit.plan` 的返回和今天完全一样。
+  - `tests/test_mage_image_path.py`：`test_a_mage_picture_off_the_chosen_ratio_is_fitted_and_recorded`（假平台回一张 896×1152 的 JPEG，存下来的图是 896×1120，`response_received` 事件里有 `canvas_fit`）；`test_a_mage_picture_in_the_chosen_ratio_is_stored_byte_for_byte`；`test_the_text_sent_to_mage_has_no_frame_note`（`dispatch_prompt(frozen, 0, "mage")` 里没有 `Frame:`，同一个 `frozen` 换成 `"openai"` 且比例是 4:5 时有）。
+- [ ] **Step 2：跑，预期失败。**
+- [ ] **Step 3：实现。** `execute_run_item` 里：`fitted = canvas_fit.plan(recipe["provider"], fmt["aspect_ratio"]) or canvas_fit.plan_for_output(recipe["provider"], fmt["aspect_ratio"], content)`。OpenAI 那条路一个字节都不变。
+- [ ] **Step 4：跑，预期通过。提交。**
+
+### Task 2.5：预览时拒绝带 `@` 的说明
+
+**Files:**
+- Modify: `app/generation/selection.py`（`resolve_selection`）、`web/lib/i18n/domain-errors.ts`、两套文案（`web/locales/zh-CN`、`web/locales/en`）
+- Test: `tests/test_generation_selection.py`、`domain-errors` 现有的测试文件
+
+- [ ] **Step 1：写失败的测试。**
+  - `test_mage_preview_refuses_a_prompt_with_a_handle`：供应商是 `mage`、说明里有 `@acme` 时 `resolve_selection` 抛 `SelectionError`，`code == "prompt_handle_not_supported"`，`params == {"handle": "@acme"}`；同一个说明换成 `openai` 不抛。
+  - `test_mage_preview_refuses_a_handle_in_the_product_facts`：说明里没有 `@`，但产品资料里有 `help@acme.example` 时同样拒绝（`handle == "@acme"`）。
+  - 前端：`prompt_handle_not_supported` 有两套文案，带 `{{handle}}`；`mage_handle_in_prompt`、`mage_payment_required`、`mage_upload_failed` 和 `mage_429` 这样的 `mage_<状态码>` 在出图失败的原因里有说法（`domain-errors.ts` 里 `^(?:openai|gemini|seedream)_\d{3}$` 那条加 `mage`）。
+- [ ] **Step 2：跑，预期失败。**
+- [ ] **Step 3：实现。** `resolve_selection` 组好要返回的冻结内容以后，供应商是 `mage` 时对 `paid_execution.dispatch_prompt(冻结内容, 0, "mage")` 调 `mage.unsupported_handle`（在函数里导入，避免循环导入）。文案（中文）：
+  - `prompt_handle_not_supported`：“Mage 会把“@”后面的字母当成引用，这张图的说明（包括产品资料）里有 {{handle}}。请改掉它，或换一个供应商出这张图。”
+  - `mage_handle_in_prompt`：“这张图的说明里有“@”加字母，Mage 会把它当成引用，所以没有发出，没有扣费。可以改文案后重出，或换一个供应商。”
+  - `mage_payment_required`：“这个 Mage 账号还没有成功付过款，Mage 的接口暂不开放（注册赠送的 Gem 只能在 Mage 网页里用）。没有发出，没有扣费。”
+  - `mage_upload_failed`：“产品照片没能传到 Mage，这张图没有发出，没有扣费。可以重出。”
+- [ ] **Step 4：跑，预期通过；`cd web && npx jest domain-error`。提交。**
+
+### Task 2.6：保存 Key 时检查
+
+**Files:**
+- Modify: `app/entitlements/provider_key_check.py`、`app/entitlements/api.py`（新建和更换 Key 的两处 `body.verify` 判断）、两套文案
+- Test: `tests/test_provider_key_check.py`，以及测 Key 保存接口的现有测试文件（先 `grep -rl provider_key_rejected tests`）
+
+**Interfaces:**
+- Produces：`CHECKED_PROVIDERS == frozenset({"openai", "mage"})`；`ALWAYS_CHECKED = frozenset({"mage"})`；`def always_checked(provider: str) -> bool`；`ProviderKeyCheck.provider` 是被检查的那个供应商；被拒绝的原因多一种 `payment_required`。
+
+- [ ] **Step 1：写失败的测试**（照文件里 OpenAI 的几条，用 `httpx.MockTransport`）：
+  - `GET {MAGE_BASE_URL}/account`，头 `Authorization: Bearer <key>`。回 `200` 且 `{"gems": {"balance": 1250}}` → `valid`；`200` 但不是这个形状 → `unavailable`；`401` → `rejected` / `key_invalid`；`402` 且 `error.code == "payment_required"` → `rejected` / `payment_required`；`403` → `rejected` / `access_denied`；超时、连接错误、`429`、`5xx`、其余 `402` → `unavailable`。
+  - Key 里有请求头装不下的字符 → `rejected` / `key_invalid`，没有请求发出。
+  - 日志和审计证据里没有 Key，也没有 Mage 的原话；`provider` 是 `mage`。
+  - 接口：保存 `provider="mage"` 的 Key 时，请求里没有 `verify` 也会检查；被拒绝时回 `422 provider_key_rejected`，`params == {"provider": "mage", "reason": "payment_required"}`，什么都没存；查不了时回 `503 provider_key_check_unavailable`，什么都没存；更换 Key 同样。保存 OpenAI、Gemini、Seedream 的 Key 的行为和今天完全一样（不带 `verify` 就不检查）。
+- [ ] **Step 2：跑，预期失败。**
+- [ ] **Step 3：实现。** `check_key` 按供应商分派到各自的检查函数；`_result` 带上供应商名。OpenAI 的行为和测试不变。
+- [ ] **Step 4：跑，预期通过；`cd web && npx jest domain-error`。提交。**
+
+### Task 2.7：设置页和出图设置
+
+**Files:**
+- Modify: `web/components/workspace/ProviderCredentialsSection.tsx`（`PROVIDERS` 加 `{ provider: 'mage', credentialKey: 'mage_api_key', copyKey: 'provider-mage', bindingScope: 'generation' }`）、`web/locales/zh-CN/settings.json`、`web/locales/en/settings.json`、`web/components/workspace/MarketingWorkspace.tsx`（供应商的类型）、显示出图最高费用的那几个组件（先 `grep -rl "maximum_costs\|unit_maximum" web/components web/hooks`）
+- Create: `web/lib/ideas/provider-billing.ts`
+- Test: 这几个组件现有的测试文件；`web/lib/ideas/provider-billing.test.ts`
+
+**Interfaces:**
+- Produces：`export function platformUnits(provider: string, usd: string): { unit: string; amount: number } | null`；`platformUnits('mage', '0.009')` 返回 `{ unit: 'gems', amount: 9 }`，`platformUnits('mage', '0.0645')` 返回 `{ unit: 'gems', amount: 65 }`（向上取整），`platformUnits('openai', '0.2')` 和读不出数字时返回 `null`。
+
+- [ ] **Step 1：写失败的测试。**
+  - 设置页出现 Mage 区块。文案（中文）：“用你自己的 Mage 账号出图。图片和产品照片会进入你的 Mage 账号，Mage 怎么使用这些内容见它的使用条款。”，“使用条款”链接到 `https://www.mage.space/terms-and-conditions`（新窗口打开，`rel="noreferrer noopener"`）；另一句：“Mage 的接口要这个账号先成功付过一次款才开放；保存时会向 Mage 查一次账户（不花钱）。”
+  - Member 看到“已绑定”而没有输入框（照现有供应商的测试）。
+  - 保存 Mage 的 Key 被拒绝时按原因说话：`payment_required` →“Mage 接受了这个密钥，但这个 Mage 账号还没有成功付过款，接口暂不开放（注册赠送的 Gem 只能在 Mage 网页里用）。请先在 Mage 购买一次 Gem，再回来保存。没有保存。”；`key_invalid` →“Mage 不认识这个密钥，没有保存。请确认粘贴的是完整的密钥。”；`access_denied` →“Mage 拒绝了这个账号的访问，没有保存。”；查不了 →“暂时查不了这个密钥，没有保存。请稍后再试。”
+  - `platformUnits` 的例子。
+  - 出图预览选了 Mage 时，美元上限旁边显示“约 65 Gem”；选 OpenAI 时没有这一段。
+  - 两套文案里都有 `image-provider-name-mage`，键一一对应。
 - [ ] **Step 2：跑，预期失败。**
 - [ ] **Step 3：实现。** 文案两套、键一一对应。
-- [ ] **Step 4：`npm run verify`、`make verify`，预期通过。提交。**
-- [ ] **Step 5：在浏览器里看一遍**（本地示例模式加假的 Mage Key 和本地价格配置）：设置页的 Mage 区块、出图设置里的 Mage 选项、预览里的 Gem 数。截图留在 PR 里，画面里只有虚构品牌。
+- [ ] **Step 4：`npm run verify`、`npm run inventory:licenses:check`，预期通过。提交。**
+- [ ] **Step 5（主持这次实现的会话做）：在浏览器里看一遍**（本地、假的 Mage Key、本地价格配置、只有虚构的 Acme Charge）：设置页的 Mage 区块、出图设置里的 Mage 选项、预览里的 Gem 数。
 
-### Task 2.7：Mage 上线（三道门槛，每一步都要维护者同意）
+### Task 2.8：上线文档和三道门槛
 
 **Files:**
 - Modify: `docs/product/ai-marketing-production-release.md`（新增“出图平台”一节，先只写 Mage）
 
-- [ ] **Step 1：门槛 1 已过**：Task 2.1 的核对结果没有未处理的不相符。
-- [ ] **Step 2：门槛 2**：请维护者确认 Mage 的条款允许客户通过第三方工具、用自己的 Key 调用，并知道 Mage 默认会用内容做训练。他确认以后才往下走；确认的记录不进这个仓库。
-- [ ] **Step 3：门槛 3**：把要加进生产环境 `MARKETAI_GENERATION_MAX_COSTS_JSON` 的 `mage` 那一段（每个上架模型的 1K、2K 上限，美元 = Gem 数 ÷ 1000）交给维护者过目；改生产环境文件和运行 `deploy.sh` 都要他在聊天里同意。
-- [ ] **Step 4：部署后验证**：维护者在设置页绑定自己的 Mage Key；经他同意，用虚构的 Acme Charge 产品在出图设置里选 Mage 出一张图，看到“在等平台出图”变成一张过了检查的广告，证据里有 Mage 的请求号和 Gem 数。
-- [ ] **Step 5：把进度、要配的键和回滚办法写进上线文档**（回滚：把 `mage` 从价格配置里拿掉，它就不可选；已经在等的图照常取回）。提交。
+- [ ] **Step 1：写这一节。** 内容：
+  - 现状：代码合并后生产环境不配 `mage` 的价格，所以它不可选；线上行为不变。
+  - 三道门槛和各自的状态（设计 §5.14）：
+    1. 真实调用核对：**没有过**。官方页面已核对（2026-12-19），用真实 Key 的不花钱读取回答 `402 payment_required`。还要做：账号成功付过一次款以后，经维护者在聊天里同意，用虚构的 Acme Charge 做几次出图（纯文字一张；带 3 张产品照加 Logo 一张；三个上架模型的 1K、2K 各一张），记下提交和查结果的回答、带满参考图时的 `billing.gems_charged`、实际像素、等待时间；同一个幂等键再提交一次确认不重复扣费；说明里带 `@acme` 确认提交时就被拒绝。记录只放本地 `data/measurements/mage/`。有不相符的先改设计、计划和代码。
+    2. 条款：**没有过**。维护者确认 Mage 的条款允许客户通过第三方工具、用自己的 Key 调用，并知道 Mage 怎么使用上传的内容。确认的记录不进这个仓库。
+    3. 价格：**没有过**。把门槛 1 量到的“带满参考图”的 Gem 数（美元 = Gem 数 ÷ 1000）配进生产环境的 `MARKETAI_GENERATION_MAX_COSTS_JSON` 的 `mage` 一段，每个上架模型 1K、2K 各一个数；按意见重出比平时多一张参考图，上限按 5 张参考图定。改生产环境文件和运行 `deploy.sh` 都要维护者在聊天里同意。
+  - 部署后验证：维护者在设置页绑定自己的 Mage Key；经他同意，用 Acme Charge 在出图设置里选 Mage 出一张图，看到“在等平台出图”变成一张过了检查的广告，证据里有 Mage 的请求号和 Gem 数。
+  - 要看的日志和告警：`deferred_lookup_failed`（查结果出错，包括适配代码自己的错误，只会在这里看到）、`deferred_lookup_key_unavailable`、`generation charge above maximum`。
+  - 已知的限制：Run 页的“重试失败条目”对预留已经释放的条目以 `reservation_required` 结束，Mage 的失败图用广告自己的“重出”来补；等图期间工作区的成员或权限变了，这张图会记为不确定；Mage 的账号如果开了自动充值，余额不足时 Mage 会扣客户的卡；无限套餐不适用于接口；买的 Gem 90 天过期。
+  - 回滚：把 `mage` 从价格配置里拿掉，它就不可选；已经在等的图照常取回。
+- [ ] **Step 2：提交。**
