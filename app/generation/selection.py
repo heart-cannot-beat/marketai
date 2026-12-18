@@ -161,6 +161,12 @@ def check_budget(session: Session, ctx: TenantContext, amount: Decimal):
     return guardrail
 
 
+def listed_only_when_priced(adapter) -> bool:
+    """A "submit, collect later" platform is offered only where the deployment priced it (R15): until then the
+    catalog leaves it out entirely, so no page asks for its key. The other suppliers are listed priced or not."""
+    return getattr(adapter, "deferred", False) is True
+
+
 def provider_catalog(session: Session, ctx: TenantContext) -> list[dict]:
     from .image_tools import supported_tools
     options = []
@@ -194,6 +200,8 @@ def provider_catalog(session: Session, ctx: TenantContext) -> list[dict]:
                 "available": reason is None and bool(sizes),
                 "unavailable_reason": reason or (None if sizes else "price_unavailable"),
             })
+        if listed_only_when_priced(adapter) and not any(m["image_sizes"] for m in models):
+            continue
         options.append({
             "id": name, "label": adapter.label, "default_model": adapter.default_model,
             "execution_mode": "mock" if name == "mock" else "byok",
@@ -269,9 +277,14 @@ def product_input(session: Session, ctx: TenantContext, product_id: str, *, ensu
             "content": content}
 
 
+def has_prompt_rule(provider: str) -> bool:
+    """Whether ``unsupported_prompt_handle`` checks anything for this supplier; the others skip building the text."""
+    return provider == "mage"
+
+
 def unsupported_prompt_handle(provider: str, text: str) -> str | None:
     """The part of ``text`` this supplier refuses outright, or None; each platform's own text rule goes here."""
-    if provider == "mage":
+    if has_prompt_rule(provider):
         from app.providers.mage import unsupported_handle
         return unsupported_handle(text)
     return None
@@ -394,9 +407,12 @@ def resolve_selection(session: Session, ctx: TenantContext, draft) -> dict:
                        "quantity": variants},
         "credential_evidence": credential_evidence,
     }
-    # The whole text that would be sent, product facts included; variation lines differ only by number.
-    from .paid_execution import dispatch_prompt
-    handle = unsupported_prompt_handle(draft.provider, dispatch_prompt(frozen, 0, draft.provider))
+    # The whole text that would be sent, product facts included; variation lines differ only by number. Built only
+    # for a supplier with a text rule, so the others preview exactly as before.
+    handle = None
+    if has_prompt_rule(draft.provider):
+        from .paid_execution import dispatch_prompt
+        handle = unsupported_prompt_handle(draft.provider, dispatch_prompt(frozen, 0, draft.provider))
     if handle:
         raise SelectionError("prompt_handle_not_supported", "这张图的说明（包括产品资料）里有“@”开头的名字，该供应商会把它当成引用而拒绝。",
                              params={"handle": handle})

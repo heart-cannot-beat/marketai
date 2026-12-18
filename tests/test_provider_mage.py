@@ -283,6 +283,21 @@ def test_an_unreadable_reference_is_not_dispatched():
     assert fake.calls == []
 
 
+def test_a_webp_reference_that_verifies_but_cannot_be_decoded_is_not_dispatched(monkeypatch):
+    from PIL import WebPImagePlugin
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 30), (10, 200, 30)).save(buffer, format="WEBP", lossless=True)
+
+    def broken(self):
+        raise OSError("broken data stream")
+    # verify() reads the header only; the pixels fail when the re-encoding reads them.
+    monkeypatch.setattr(WebPImagePlugin.WebPImageFile, "load", broken)
+    fake, _ = upload_fake([1, 2])
+    error = refusal(fake, reference_inputs=(jpeg_bytes(), buffer.getvalue()))
+    assert (error.dispatch_certainty, error.error_code) == ("not_dispatched", "invalid_reference")
+    assert fake.calls == []
+
+
 # --- local refusals --------------------------------------------------------------------------
 
 
@@ -449,7 +464,6 @@ def test_collect_failed_without_a_refund_is_still_charged():
     body = failed_body(code="content_blocked", billing={"mode": "gems", "gems_charged": 64})
     failed = collect(Fake(**{f"GET {STATUS_URL}": answer(200, body)}))
     assert (failed.code, failed.charge) == ("mage_content_blocked", "reported")
-    assert failed.charge == "reported"
     assert failed.reported["charge"]["amount"] == "64"
 
 
@@ -514,6 +528,26 @@ def test_collect_download_failure_is_not_a_failure(download):
         collect(fake)
 
 
+@pytest.mark.parametrize("picture", [b"<html>signed link expired</html>", OUTPUT[: len(OUTPUT) // 2]])
+def test_collect_a_download_that_is_not_a_picture_is_asked_again(picture):
+    fake = Fake(**{f"GET {STATUS_URL}": answer(200, completed_body()),
+                   "GET " + RESULT_URL.split("?")[0]: answer(200, content=picture)})
+    with pytest.raises(ProviderDispatchError) as err:
+        collect(fake)
+    assert err.value.dispatch_certainty == "may_have_dispatched"
+    fake.routes[("GET", RESULT_URL.split("?")[0])] = answer(200, content=OUTPUT)
+    finished = collect(fake)
+    assert isinstance(finished, CollectFinished) and finished.output_bytes == OUTPUT
+
+
+@pytest.mark.parametrize("model_id", ["m" * 200, "mango v4 <b>", "Mango\nV4", 7, ""])
+def test_an_unusable_model_id_is_not_kept(model_id):
+    finished = collect(Fake(**{f"GET {STATUS_URL}": answer(200, completed_body(model_id=model_id))}))
+    assert finished.reported["model"] is None
+    failed = collect(Fake(**{f"GET {STATUS_URL}": answer(200, failed_body(model_id=model_id))}))
+    assert failed.reported["model"] is None
+
+
 def test_collect_download_over_the_size_limit_is_not_a_failure():
     big = b"x" * (50 * 1024 * 1024 + 1)
     fake = Fake(**{f"GET {STATUS_URL}": answer(200, completed_body()), "GET " + RESULT_URL.split("?")[0]: answer(200, content=big)})
@@ -552,7 +586,7 @@ def test_collect_lookup_problems_are_raised_not_answered(route):
 # --- secrecy ---------------------------------------------------------------------------------
 
 
-def test_key_and_signed_addresses_never_leave_the_request(caplog):
+def test_key_and_signed_addresses_never_leave_the_request(caplog, httpx_enabled):
     caplog.set_level(logging.DEBUG)
     seen: list[str] = []
 
@@ -591,6 +625,7 @@ def test_key_and_signed_addresses_never_leave_the_request(caplog):
 
     text = "\n".join(seen + [record.getMessage() for record in caplog.records])
     assert seen, "nothing was collected"
+    assert any(record.name == "httpx" for record in caplog.records), "httpx logged nothing: the log half proves nothing"
     for secret in SECRET_PARTS + ["X-Goog", "sig="]:
         assert secret not in text, secret
 

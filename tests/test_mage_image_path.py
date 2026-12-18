@@ -219,21 +219,40 @@ class TestMageImagePath(LibraryFixtures):
 
     def test_mage_is_offered_only_with_a_bound_key_and_a_price(self):
         eligible(self.context)
+        # No price on this deployment: Mage is not listed at all, key or no key (R15).
+        self.prices({"openai": PRICES["openai"]})
+        assert "mage" not in self._catalog()
+        self.prices(PRICES)
         mage = self._catalog()["mage"]
         assert (mage["available"], mage["unavailable_reason"], mage["credential_ready"]) == (
             False, "credential_required", False)
         bind(self.context, self.owner_ctx(self.context), "mage")
-        self.prices({"openai": PRICES["openai"]})
-        mage = self._catalog()["mage"]
-        assert (mage["available"], mage["unavailable_reason"]) == (False, "price_unavailable")
-        assert all(model["unavailable_reason"] == "price_unavailable" for model in mage["models"])
-        self.prices(PRICES)
         mage = self._catalog()["mage"]
         assert (mage["available"], mage["unavailable_reason"], mage["execution_mode"]) == (True, None, "byok")
         assert mage["default_model"] == "mango-v4"
         assert {m["id"]: m["maximum_costs"] for m in mage["models"]} == {
             model: {"1K": "0.12", "2K": "0.24"} for model in MODELS}
         assert all(m["image_tools"] == [] for m in mage["models"])
+        self.prices({"openai": PRICES["openai"]})
+        assert "mage" not in self._catalog()
+
+    def test_an_unpriced_existing_supplier_is_still_listed(self):
+        eligible(self.context)
+        bind(self.context, self.owner_ctx(self.context), "openai")
+        self.prices({})
+        catalog = self._catalog()
+        assert list(catalog) == ["gemini", "openai", "seedream", "mock"]
+        for name in ("gemini", "openai", "seedream"):
+            assert catalog[name]["available"] is False
+            assert catalog[name]["models"]
+            assert all((m["available"], m["maximum_costs"], m["image_sizes"]) == (False, {}, [])
+                       for m in catalog[name]["models"])
+        # The bound one says the price is missing; the unbound ones say the key is, as before.
+        assert catalog["openai"]["unavailable_reason"] == "price_unavailable"
+        assert all(m["unavailable_reason"] == "price_unavailable" for m in catalog["openai"]["models"])
+        assert catalog["gemini"]["unavailable_reason"] == catalog["seedream"]["unavailable_reason"] == (
+            "credential_required")
+        assert catalog["mock"]["available"] is True
 
     def test_mage_cannot_use_another_workspaces_key(self):
         self._ready()
@@ -294,7 +313,8 @@ class TestMageImagePath(LibraryFixtures):
         assert "mage" not in PLATFORM_ADAPTER_REGISTRY
         with tenant_session(self.context) as session:
             capabilities = get_capabilities(session, self.context)
-        assert "mage" not in capabilities["providers"] and "mage" not in capabilities["modes"]
+        # The other path's own lists: suppliers and their models. ("modes" holds execution modes, never a name.)
+        assert "mage" not in capabilities["providers"] and "mage" not in capabilities["models"]
         listed_models = json.dumps(capabilities["models"])
         assert not any(model in listed_models for model in MODELS)
         with pytest.raises(DefaultsProblem) as refused:
@@ -346,8 +366,13 @@ class TestMageImagePath(LibraryFixtures):
 
     def test_the_preview_refusal_reaches_the_page_with_the_handle(self):
         from app.adapters.persistence.models import ResolutionPreviewRecord
+        from app.providers import router
         self._ready()
         fake = FakeMage()
+        # Every Mage adapter the preview could look up talks to the fake, so a request would be recorded.
+        wired = patch.dict(router._PROVIDERS, {"mage": fake.provider})
+        wired.start()
+        self.addCleanup(wired.stop)
         draft = self._draft(prompt="Acme Charge power bank, as seen on @acme at the airport")
         refused = self._preview(draft)
         assert refused.status_code == 422, refused.text
@@ -358,6 +383,43 @@ class TestMageImagePath(LibraryFixtures):
             assert session.scalar(select(ResolutionPreviewRecord.id).where(
                 ResolutionPreviewRecord.workspace_id == self.context.workspace_id)) is None
         assert fake.calls == []
+
+    def test_a_supplier_without_a_prompt_rule_never_builds_the_dispatch_text_at_preview(self):
+        from app.generation import paid_execution
+        from app.generation.selection import has_prompt_rule
+        assert has_prompt_rule("mage") is True
+        assert not any(has_prompt_rule(name) for name in ("openai", "gemini", "seedream", "mock"))
+        draft = self._same_prompt_on_openai("Acme Charge power bank, as seen on @acme at the airport")
+        eligible(self.context)
+
+        def refuse(*_args, **_kwargs):
+            raise AssertionError("the dispatch text was built for a supplier without a prompt rule")
+        with patch.object(paid_execution, "dispatch_prompt", refuse):
+            assert self._resolve(draft)["prompt"].endswith("at the airport")
+
+    def test_a_mage_draft_without_a_prompt_is_refused(self):
+        # A draft with no ``prompt`` selector: the preview still resolves the selection and refuses it there.
+        from app.generation.capabilities import PLATFORM_ADAPTER_REGISTRY
+        from app.generation.models import GenerationDraftRecord
+        from app.generation.selected_preview import PreviewError, create_preview
+        self._ready()
+        draft = self._draft()
+        with tenant_session(self.context) as session:
+            record = session.get(GenerationDraftRecord, draft["id"])
+            record.selectors_json = {}
+        for registry in (None, PLATFORM_ADAPTER_REGISTRY):
+            with tenant_session(self.context) as session, pytest.raises(PreviewError) as refused:
+                create_preview(session, self.context, draft["id"], draft["revision"], adapter_registry=registry)
+            assert refused.value.code == "prompt_invalid"
+
+    def test_a_budget_refusal_reaches_the_page_with_its_params(self):
+        self._ready()
+        self.prices({"mage": {model: {"1K": "6", "2K": "6"} for model in MODELS}})
+        refused = self._preview(self._draft())
+        assert refused.status_code == 422, refused.text
+        body = refused.json()
+        assert body["code"] == "budget_exceeded"
+        assert body["params"] == {"limit": "5", "amount": "6", "currency": "USD"}
 
     # -- through the deferred path ----------------------------------------------------------------
 
@@ -576,3 +638,15 @@ class TestMageCorrection(revisions.RevisionFixtures):
         processed = self.feedback(project, asset_version_id=made["asset_version_id"], note="",
                                   provider="openai", model=config.OPENAI_IMAGE_MODEL, image_tool=tool)
         assert processed["kind"] == "image_tool"
+
+
+@pytest.mark.parametrize("model_path", ["app.marketing.api:PrepareGeneration",
+                                        "app.marketing.ideas_contracts:PrepareIdeasGeneration"])
+def test_the_prepare_requests_accept_mage_and_still_refuse_an_unknown_supplier(model_path):
+    import importlib
+    from pydantic import ValidationError
+    module, _, name = model_path.partition(":")
+    request = getattr(importlib.import_module(module), name)
+    assert request.model_validate({"provider": "mage", "model": "mango-v4"}).provider == "mage"
+    with pytest.raises(ValidationError):
+        request.model_validate({"provider": "northpeak-images", "model": "mango-v4"})
