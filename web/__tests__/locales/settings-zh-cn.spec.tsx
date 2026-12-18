@@ -97,7 +97,7 @@ const ENGLISH_COPY = Array.from(readNamespace('en', 'settings').values())
   .filter(
     (value) => /[a-z]{3,} [a-z]{2,}/i.test(value) || /^[A-Z][a-z]+$/.test(value)
   )
-  .filter((value) => !/^(Meta|Google Gemini)$/.test(value));
+  .filter((value) => !/^(Meta|Google Gemini|Mage)$/.test(value));
 
 describe('Settings sections in zh-CN and en', () => {
   it('renders provider credentials and an active Meta connection in Chinese', () => {
