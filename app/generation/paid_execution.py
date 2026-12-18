@@ -30,6 +30,7 @@ from app.generation import deferred_call
 from app.generation.deferred_call import StillWaiting
 from app.platform.operations import get_operation, transition_operation, OperationState
 from app.providers.adapter import ProviderCallRequest, ProviderDispatchError
+from app.providers.deferred import CollectFailed
 from app.providers.router import get_provider
 from app.platform.runtime_role import WORKER_ROLE, runs_as
 
@@ -389,12 +390,21 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
                     # Checked once, after the request id is kept: a resumed run no longer has the references.
                     _check_reference_delivery(references, recipe, submitted.metadata)
                 finished = await deferred_call.collect(provider, accepted, credential)
+                if isinstance(finished, CollectFailed):
+                    # The platform answered that it failed: terminal, settled by what it says it charged.
+                    with tenant_session(ctx) as session:
+                        deferred_call.record_platform_failure(session, ctx, finished, job_id=job_id, item_id=item_id,
+                                                              prepared=prepared, accepted=accepted)
+                    return
                 waited = {"waited_seconds": deferred_call.waited_seconds(accepted)}
                 result = deferred_call.as_result(accepted.request_id, accepted.metadata,
                                                  accepted.idempotency_key_accepted, finished)
                 with tenant_session(ctx) as session:
-                    deferred_call.record_reported_charge(session, ctx, attempt_id=prepared["attempt_id"],
-                                                         reported=finished.reported)
+                    if deferred_call.record_reported_charge(session, ctx, attempt_id=prepared["attempt_id"],
+                                                            reported=finished.reported):
+                        deferred_call.alert_if_above_maximum(
+                            session, ctx, job_id=job_id, item_id=item_id, reservation_id=prepared["reservation_id"],
+                            provider=recipe["provider"], model=recipe["model"], reported=finished.reported)
             else:
                 result = await provider.execute(request)
         _check_reference_delivery(references, recipe, result.metadata)

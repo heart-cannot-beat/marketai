@@ -18,7 +18,7 @@ from sqlalchemy.exc import NoResultFound
 from app import config
 from app.adapters.blob_store_local import LocalFileBlobStore
 from app.adapters.persistence.database import tenant_session
-from app.adapters.persistence.models import AssetVersionRecord, JobRecord, new_id, utcnow
+from app.adapters.persistence.models import AssetVersionRecord, GenerationRunRecord, JobRecord, new_id, utcnow
 from app.entitlements.cost_models import (ProviderCallAttemptRecord, ProviderCostLedgerEntryRecord,
                                           SpendGuardrailRecord, SpendReservationRecord)
 from app.entitlements.credential_admin import CredentialAdmin
@@ -30,9 +30,10 @@ from app.generation.paid_execution import _prepare, execute_run_item
 from app.main import app
 from app.platform.http_identity import request_tenant_context
 from app.platform.jobs import ClaimedJob, _frozen_system_context
+from app.platform.ops_alerts import AlertCategory, Severity
 from app.providers.adapter import ProviderCallRequest, ProviderDispatchError
 from app.providers.base import reference_delivery_metadata
-from app.providers.deferred import (CollectFinished, CollectPending, DeferredImageProvider,
+from app.providers.deferred import (CollectFailed, CollectFinished, CollectPending, DeferredImageProvider,
                                     SubmittedCall)
 from tests.support.library_fixtures import LibraryFixtures, png_bytes
 
@@ -88,6 +89,8 @@ def test_deferred_provider_has_no_single_call_entry():
 
 
 REPORTED = {"model": "fake-1", "outputs": 1, "charge": {"unit": "credits", "amount": "9", "usd": "0.009"}}
+NO_CHARGE = {"model": None, "outputs": 0, "charge": None}
+ZERO_CHARGE = {"model": "fake-1", "outputs": 0, "charge": {"unit": "credits", "amount": "0", "usd": "0"}}
 
 
 def test_wait_for_sleeps_through_pending_and_lookup_errors_until_finished():
@@ -442,3 +445,151 @@ class TestDeferredImageCall(LibraryFixtures):
         assert self.context.workspace_id in output and item_id in output and "openai" in output
         assert "ValueError" in output
         assert "test-secret" not in output
+
+    # -- The platform answered "failed" after accepting the job (Task 1.4) ---------------------------------
+
+    def _fresh_workspace(self):
+        self.context = self._make_context()
+        self.product = self._product_id(self.context)
+
+    def _last_event(self, item_id, event_type):
+        return [e for e in self._attempt_events(item_id) if e.event_type == event_type][-1]
+
+    def _ledger(self, item_id):
+        with tenant_session(self.context) as session:
+            rows = session.scalars(select(ProviderCostLedgerEntryRecord).where(
+                ProviderCostLedgerEntryRecord.workspace_id == self.context.workspace_id,
+                ProviderCostLedgerEntryRecord.run_item_id == item_id)).all()
+            for row in rows:
+                session.expunge(row)
+            return rows
+
+    def _provider_calls(self, item_id):
+        from app.entitlements.usage_models import UsageEventRecord
+        attempt_ids = set(self._attempts(item_id))
+        with tenant_session(self.context) as session:
+            rows = session.scalars(select(UsageEventRecord).where(
+                UsageEventRecord.workspace_id == self.context.workspace_id)).all()
+            return [row.execution_mode for row in rows if row.source_resource_id in attempt_ids]
+
+    def test_platform_failure_after_acceptance_is_terminal(self):
+        for charge, reported, reservation_state in (
+            ("none", NO_CHARGE, "released"),
+            ("reported", ZERO_CHARGE, "released"),
+            ("reported", REPORTED, "settled"),      # settled at the maximum, the reported charge kept as evidence (D5)
+            ("unknown", NO_CHARGE, "settled"),
+        ):
+            with self.subTest(charge=charge, reported=reported["charge"]):
+                self._fresh_workspace()
+                platform = FakePlatform(collect=[CollectFailed("fake_moderation", "blocked", charge, reported)])
+                job_id, item_id = self._queued_item()
+                self._run(platform, job_id, item_id)
+                assert platform.submits == 1 and platform.collects == 1
+                item = self._item(item_id)
+                assert item.state == "failed"
+                assert item.error_summary.startswith("provider_reported_failure: fake_moderation")
+                reservation = self._reservation(item_id)
+                assert reservation.state == reservation_state
+                [entry] = self._ledger(item_id)
+                if reservation_state == "settled":
+                    assert entry.entry_type == "estimated_settlement"
+                    assert entry.provider_amount == reservation.maximum_provider_amount
+                else:
+                    assert entry.entry_type == "release"
+                classified = self._last_event(item_id, "failure_classified")
+                assert classified.payload_json["classification"] == "terminal"
+                assert classified.payload_json["code"] == "provider_reported_failure"
+                assert classified.payload_json["provider"] == {"code": "fake_moderation", "said": "blocked"}
+                assert classified.payload_json["waited_seconds"] >= 0
+                assert classified.request_id == "req-1"
+                types = self._event_types(item_id)
+                assert types.count("usage_reported") == (1 if reported["charge"] else 0)
+                if reported["charge"]:
+                    assert self._last_event(item_id, "usage_reported").payload_json == {"usage": reported["charge"]}
+                assert "response_received" not in types
+                assert self._provider_calls(item_id) == ["byok"]   # the call happened
+                assert self._versions(item_id) == []
+                # A failed item is done: a later run of the Job neither submits nor looks it up again.
+                self._run(platform, job_id, item_id)
+                assert platform.submits == 1 and platform.collects == 1
+
+    def test_two_runs_that_both_see_the_platform_failure_record_it_once(self):
+        job_id, item_id = self._accepted_and_waiting()
+        failed = CollectFailed("fake_moderation", "blocked", "reported", REPORTED)
+        second = FakePlatform(collect=[failed])
+        states_seen_by_first = []
+
+        class FirstStillLooking(FakePlatform):
+            async def collect(inner, handle, credential):
+                await execute_run_item(self.context, job_id, item_id, self.blobs, adapter=second)
+                states_seen_by_first.append(self._item(item_id).state)
+                return await super().collect(handle, credential)
+
+        first = FirstStillLooking(collect=[failed])
+        self._run(first, job_id, item_id)
+        assert states_seen_by_first == ["failed"]          # the two runs really interleaved
+        assert first.submits == second.submits == 0
+        assert first.collects == second.collects == 1
+        assert self._item(item_id).state == "failed"
+        events = self._event_types(item_id)
+        assert events.count("failure_classified") == 1
+        assert events.count("usage_reported") == 1
+        assert len(self._settlements(item_id)) == 1
+        assert self._reservation(item_id).state == "settled"
+        assert self._provider_calls(item_id) == ["byok"]
+
+    def test_reported_charge_above_the_maximum_raises_an_alert(self):
+        above = {"model": "fake-1", "outputs": 1, "charge": {"unit": "credits", "amount": "450", "usd": "0.45"}}
+        for outcome, final_state in ((CollectFinished(PNG_4x5, above), "succeeded"),
+                                     (CollectFailed("fake_failed", "render error", "reported", above), "failed")):
+            with self.subTest(outcome=type(outcome).__name__):
+                self._fresh_workspace()
+                job_id, item_id = self._queued_item()
+                with patch("app.platform.ops_alerts.emit") as emit:
+                    self._run(FakePlatform(collect=[outcome]), job_id, item_id)
+                emit.assert_called_once()
+                (severity, category, summary), kwargs = emit.call_args
+                assert severity is Severity.WARNING
+                assert category is AlertCategory.BUDGET and summary == "generation charge above maximum"
+                assert kwargs["workspace_id"] == self.context.workspace_id
+                assert kwargs["job_id"] == job_id
+                assert kwargs["details"] == {"provider": "openai", "model": config.OPENAI_IMAGE_MODEL,
+                                             "run_item_id": item_id, "reported_usd": "0.45",
+                                             "maximum_usd": str(self._reservation(item_id).maximum_provider_amount)}
+                assert self._item(item_id).state == final_state      # the alert never changes the outcome
+                assert self._reservation(item_id).state == "settled"
+
+    def test_alert_failure_does_not_change_the_outcome_and_no_alert_within_the_maximum(self):
+        above = {"model": "fake-1", "outputs": 1, "charge": {"unit": "credits", "amount": "450", "usd": "0.45"}}
+        job_id, item_id = self._queued_item()
+        with patch("app.platform.ops_alerts.emit", side_effect=RuntimeError("log sink down")) as broken:
+            self._run(FakePlatform(collect=[CollectFinished(PNG_4x5, above)]), job_id, item_id)
+        broken.assert_called_once()
+        assert self._item(item_id).state == "succeeded"
+        assert self._reservation(item_id).state == "settled"
+        self._fresh_workspace()
+        job_id, item_id = self._queued_item()
+        with patch("app.platform.ops_alerts.emit") as emit:
+            self._run(FakePlatform(collect=[CollectFinished(PNG_4x5, REPORTED)]), job_id, item_id)
+        emit.assert_not_called()
+        assert self._item(item_id).state == "succeeded"
+
+    def test_cancelling_while_waiting_does_not_release_the_reservation(self):
+        # Review Focus 4: the platform may finish and charge for the picture whatever the user cancels.
+        job_id, item_id = self._accepted_and_waiting()
+        with tenant_session(self.context) as session:
+            run = session.get(GenerationRunRecord, session.get(RunItemRecord, item_id).generation_run_id)
+            run_id, revision = run.id, run.revision
+        cancelled = self.client.post(f"/api/v1/generation/runs/{run_id}/cancel", headers=self._headers(revision))
+        assert cancelled.status_code == 200, cancelled.text
+        with tenant_session(self.context) as session:
+            assert session.get(GenerationRunRecord, run_id).status == "cancelled"
+        assert self._item(item_id).state == "running"
+        assert self._reservation(item_id).state == "reserved"
+        assert self._settlements(item_id) == []
+        # The next run only looks the accepted job up, and settles what the platform did.
+        platform = FakePlatform(collect=[CollectFinished(PNG_4x5, REPORTED)])
+        self._run(platform, job_id, item_id)
+        assert platform.submits == 0 and platform.collects == 1
+        assert self._reservation(item_id).state == "settled"
+        assert [entry.entry_type for entry in self._ledger(item_id)] == ["estimated_settlement"]

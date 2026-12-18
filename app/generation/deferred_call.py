@@ -15,11 +15,12 @@ import time
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 from sqlalchemy import select
 
 from app.adapters.persistence.models import utcnow
-from app.entitlements.cost_models import ProviderCallAttemptRecord
+from app.entitlements.cost_models import ProviderCallAttemptRecord, SpendReservationRecord
 from app.providers.adapter import ProviderCallResult, ProviderDispatchError
 from app.providers.deferred import CollectFailed, CollectFinished, CollectPending, SubmittedCall
 
@@ -158,6 +159,76 @@ def record_reported_charge(session, ctx, *, attempt_id: str, reported: dict) -> 
     append_event(session, workspace_id=ctx.workspace_id, provider_call_attempt_id=attempt_id,
                  event_type="usage_reported", payload={"usage": reported["charge"]}, executor="worker")
     return True
+
+
+def alert_if_above_maximum(session, ctx, *, job_id: str, item_id: str, reservation_id: str,
+                           provider: str, model: str, reported: dict) -> None:
+    """Warn operations when a newly recorded charge is above what this call reserved (D4).
+
+    Only an alert: it never changes the item, and a failure to emit it is logged and swallowed."""
+    usd = (reported.get("charge") or {}).get("usd")
+    if usd is None:
+        return
+    try:
+        reservation = session.get(SpendReservationRecord, reservation_id)
+        maximum = reservation.maximum_provider_amount
+        if Decimal(str(usd)) <= maximum:
+            return
+        from app.platform.ops_alerts import AlertCategory, Severity, emit
+        emit(Severity.WARNING, AlertCategory.BUDGET, "generation charge above maximum",
+             workspace_id=ctx.workspace_id, job_id=job_id,
+             details={"provider": provider, "model": model, "run_item_id": item_id,
+                      "reported_usd": str(usd), "maximum_usd": str(maximum)})
+    except Exception as exc:  # noqa: BLE001 -- an alert never changes the picture's outcome
+        logger.warning("generation_charge_alert_failed: workspace=%s run_item=%s error=%s",
+                       ctx.workspace_id, item_id, type(exc).__name__)
+
+
+def _nothing_charged(failed: CollectFailed) -> bool:
+    """D5: only the platform saying it charged nothing releases the reservation."""
+    if failed.charge == "none":
+        return True
+    if failed.charge != "reported":
+        return False
+    try:
+        return Decimal(str((failed.reported.get("charge") or {})["amount"])) == 0
+    except (KeyError, TypeError, ArithmeticError):
+        return False
+
+
+def record_platform_failure(session, ctx, failed: CollectFailed, *, job_id: str, item_id: str,
+                            prepared: dict, accepted: AcceptedCall) -> None:
+    """The platform accepted the job and then answered that it failed: a terminal failure the user can redo.
+
+    Settled by what the platform said it charged (D5): released only when it charged nothing, otherwise
+    at the maximum, its reported charge kept as ``usage_reported``. A run that another run of the same Job
+    got ahead of writes nothing."""
+    from app.entitlements.usage import record_provider_call
+    from .paid_execution import _settle, _sync_operation
+    from .worker import _transition_item
+    item = still_current(session, ctx, item_id, prepared["item_revision"])
+    if item is None:
+        return
+    recipe = prepared["recipe"]
+    attempt_id = prepared["attempt_id"]
+    if record_reported_charge(session, ctx, attempt_id=attempt_id, reported=failed.reported):
+        alert_if_above_maximum(session, ctx, job_id=job_id, item_id=item_id,
+                               reservation_id=prepared["reservation_id"], provider=recipe["provider"],
+                               model=recipe["model"], reported=failed.reported)
+    append_event(session, workspace_id=ctx.workspace_id, provider_call_attempt_id=attempt_id,
+                 event_type="failure_classified",
+                 payload={"classification": "terminal", "code": "provider_reported_failure",
+                          "provider": {"code": failed.code, "said": failed.said[:300]},
+                          "waited_seconds": waited_seconds(accepted)},
+                 executor="worker", request_id=accepted.request_id)
+    _transition_item(session, ctx, item, state="failed",
+                     error_summary=f"provider_reported_failure: {failed.code}"[:1000])
+    if recipe["execution_mode"] == "byok":
+        reservation = session.get(SpendReservationRecord, prepared["reservation_id"])
+        _settle(session, reservation, attempt_id, called=not _nothing_charged(failed))
+    # The platform answered, so the call happened.
+    record_provider_call(session, ctx, session.get(ProviderCallAttemptRecord, attempt_id), occurred_at=utcnow())
+    _sync_operation(session, ctx, prepared["run_id"])
 
 
 async def collect(provider, accepted: AcceptedCall, credential) -> CollectFinished | CollectFailed:
