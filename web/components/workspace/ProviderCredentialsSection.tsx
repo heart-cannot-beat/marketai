@@ -1,4 +1,4 @@
-import { useTranslation } from 'next-i18next';
+import { Trans, useTranslation } from 'next-i18next';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Card } from '@/components/shared';
 import { newActionId } from '@/components/generation/shared/newActionId';
@@ -10,7 +10,7 @@ import {
 } from '@/lib/i18n/format';
 import { useWorkspace } from './WorkspaceProvider';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
-import { errorMessage } from '@/lib/i18n/domain-errors';
+import { errorMessage, type DomainProblem } from '@/lib/i18n/domain-errors';
 import { utf8ToBase64 } from '@/lib/credentials/plaintext';
 
 /**
@@ -68,6 +68,12 @@ const PROVIDERS = [
     provider: 'seedream',
     credentialKey: 'ark_api_key',
     copyKey: 'provider-seedream',
+    bindingScope: 'generation',
+  },
+  {
+    provider: 'mage',
+    credentialKey: 'mage_api_key',
+    copyKey: 'provider-mage',
     bindingScope: 'generation',
   },
   {
@@ -173,15 +179,47 @@ function formatDate(iso: string, locale: string): string {
   return Number.isNaN(parsed) ? iso : formatLocaleDate(locale, parsed);
 }
 
+const MAGE_TERMS_URL = 'https://www.mage.space/terms-and-conditions';
+
+/** Mage's key check answers by reason; the other suppliers keep the generic
+ * wording of `error-provider_key_rejected`. */
+const MAGE_REJECTION_COPY: Record<string, string> = {
+  payment_required: 'mage-key-payment-required',
+  key_invalid: 'mage-key-invalid',
+  access_denied: 'mage-key-access-denied',
+};
+
+/** The `settings:provider-credentials.<key>` that words a refused key for
+ * this supplier, or null to use the generic copy. */
+function keyRefusalCopy(
+  provider: string,
+  problem: DomainProblem
+): string | null {
+  if (provider !== 'mage') return null;
+  if (problem.code === 'provider_key_check_unavailable')
+    return 'mage-key-check-unavailable';
+  if (problem.code !== 'provider_key_rejected') return null;
+  const reason = String(problem.params?.reason ?? '');
+  return Object.hasOwn(MAGE_REJECTION_COPY, reason)
+    ? MAGE_REJECTION_COPY[reason]
+    : null;
+}
+
 // Code and trace id make a refused request traceable in the web/api logs.
 function CommandProblem({
   failure,
   testId,
+  provider,
 }: {
   failure: Failure;
   testId: string;
+  provider?: string;
 }) {
   const { t } = useTranslation('settings');
+  const refusalCopy =
+    failure.problem && provider
+      ? keyRefusalCopy(provider, failure.problem)
+      : null;
   const reference = failure.problem
     ? [
         failure.problem.code,
@@ -202,7 +240,11 @@ function CommandProblem({
           {t(`provider-credentials.${failure.message}`)}
         </div>
         {failure.problem && (
-          <div className="mt-1 text-xs">{errorMessage(t, failure.problem)}</div>
+          <div className="mt-1 text-xs">
+            {refusalCopy
+              ? t(`provider-credentials.${refusalCopy}`)
+              : errorMessage(t, failure.problem)}
+          </div>
         )}
         {reference && (
           <div className="mt-1 break-all text-xs opacity-75">{reference}</div>
@@ -411,7 +453,8 @@ function ProviderCredentialEditor({
             actionInstanceId: newActionId(),
             pathParams: { credential_key: credential.credential_key },
             // Settings saves without asking the provider first, as before;
-            // a market-data key is always checked by the server.
+            // a market-data key and a Mage key are always checked by the
+            // server.
             body: { new_plaintext_b64: utf8ToBase64(plaintext), verify: false },
           })
           .catch(() => null)
@@ -582,8 +625,30 @@ function ProviderCredentialEditor({
         <h3 className="text-sm font-semibold">
           {t(`provider-credentials.${definition.copyKey}`)}
         </h3>
+        {definition.provider === 'mage' && (
+          <p className="text-xs text-gray-500">
+            <Trans
+              t={t}
+              i18nKey="provider-credentials.provider-mage-terms"
+              components={{
+                terms: (
+                  <a
+                    className="link"
+                    href={MAGE_TERMS_URL}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  />
+                ),
+              }}
+            />
+          </p>
+        )}
         <p className="text-xs text-gray-500">
-          {t(`provider-credentials.${copy.hint}`)}
+          {t(
+            definition.provider === 'mage'
+              ? 'provider-credentials.provider-mage-hint'
+              : `provider-credentials.${copy.hint}`
+          )}
         </p>
         {/* Spec §10: said when the Workspace first configures the vendor. */}
         {isMarketData && !credential && (
@@ -800,6 +865,7 @@ function ProviderCredentialEditor({
         <CommandProblem
           failure={failure}
           testId={`${definition.provider}-credential-problem`}
+          provider={definition.provider}
         />
       )}
     </section>
