@@ -51,6 +51,7 @@
   - 有（营销和新开头，线上主要走这条）：`app/generation/paid_execution.py` 调 `app/providers/` 里的供应商（`router.get_provider`）。最高费用来自部署配置 `MARKETAI_GENERATION_MAX_COSTS_JSON[供应商][模型][尺寸]`，单位美元；没配置的组合不能出图（`selection.maximum_unit_cost`）。今天按这个上限以“估计”结算，供应商返回的实际用量没有被使用。
   - 没有：`app/generation/byok_dispatch.py` 调 `app/generation/*_adapter.py`（在 `worker_runtime._byok_adapters` 里登记），价格写在代码里的表（`app/generation/pricing.py`），不读上面那项部署配置。
   - **本文只接第一条。** 第二条要把价格写进公开仓库的代码，等有需要再单独定。
+  - 第一条路的预览也会查 `capabilities.PLATFORM_ADAPTER_REGISTRY`（`selected_preview.create_preview`：只取版本、能力和报价口径），没登记的供应商会被拒绝（#365 实现时发现）。新平台不进这份名单：进了就会出现在第二条路的可选项和测试计划的默认出图设置（`app/plans/defaults.py`）里，而那两处没有它的适配器。预览时由 `selection` 给出同样形状的描述，只对这一次预览有效。所以新平台暂时不能存成测试计划的默认出图设置。
 - **现有的三个供应商都是一次请求直接拿到图。** 适配器可以声明两件事：接受幂等键、能凭请求号查结果（`ProviderCapabilities`）。主路径今天不读这两项声明，只在调用返回以后才记请求号。
 - **今天没有任何东西会凭请求号去取一张图。** 任务被重新领取时，处在“进行中”的条目直接记为不确定（`paid_execution._prepare`）；`reconcile_run` 只记一条操作备注。不确定的图会让首批停下、不能继续（`first_batch`），预留一直挂着，停下时的提示让用户去查 OpenAI 的用量记录。
 - **平台已经回答、但回答是失败**（比如内容审核不通过）：适配器契约里有单独的一类（已发出、可能已扣费、终局失败），但主路径今天把它也记成不确定。

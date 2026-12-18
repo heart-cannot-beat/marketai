@@ -566,7 +566,7 @@ Mage 的接口（官方页面，2026-12-19）：
 ### Task 2.3：登记成可选的供应商
 
 **Files:**
-- Modify: `app/providers/router.py`、`app/generation/selection.py`（`PROVIDERS`）、`app/marketing/api.py`、`app/marketing/feedback.py`、`app/marketing/ideas_contracts.py`（两处）、`app/schemas.py`（注释）、`.env.example`（`MARKETAI_GENERATION_MAX_COSTS_JSON` 的例子加 `mage`，数字写明只是例子）
+- Modify: `app/providers/router.py`、`app/generation/selection.py`（`PROVIDERS`、`selection_only_adapter`）、`app/generation/selected_preview.py`、`app/marketing/api.py`、`app/marketing/feedback.py`、`app/marketing/ideas_contracts.py`（两处）、`app/schemas.py`（注释）、`.env.example`（`MARKETAI_GENERATION_MAX_COSTS_JSON` 的例子加 `mage`，数字写明只是例子）
 - Modify（生成的）：`web/lib/domain-client/generated/`（用 `scripts/generate_all.sh`，先读它）
 - Test: `tests/test_marketing_provider_choice.py`、`tests/test_generation_selection.py`、`tests/test_generation_capabilities.py`，新建 `tests/test_mage_image_path.py`（搭法照 `tests/test_deferred_image_call.py` 的 `TestDeferredImageCall`，Key 绑在 `provider="mage"` 上，价格配置里加 `mage`，平台用 `MageProvider(transport=假传输)` 从 `adapter=` 传进去）
 
@@ -575,6 +575,7 @@ Mage 的接口（官方页面，2026-12-19）：
   - `test_mage_cannot_use_another_workspaces_key`：工作区 A 绑了 Key，工作区 B 的目录里 `mage` 不可用，B 提交 `provider="mage"` 的草稿预览被拒绝。
   - `test_member_cannot_bind_a_mage_key`：照现有 Key 绑定的权限测试。
   - `test_mage_is_not_on_the_other_image_path`：`capabilities.PLATFORM_ADAPTER_REGISTRY` 里没有 `mage`；`GET /api/providers` 的返回里没有 `mage`，其余和登记前一样；`POST /api/runs` 带 `provider="mage"` 被拒绝（`400`）。
+  - `test_mage_preview_is_admitted_without_joining_the_registry`：绑了 Key、配了价格时，Mage 的草稿预览成功（不再是 `mode_unavailable`）；之后 `PLATFORM_ADAPTER_REGISTRY` 里仍没有 `mage`，`get_capabilities` 的 `providers`、`models`、`modes`（另一条路的清单）里没有它，把它存成测试计划的默认出图设置被拒绝（`provider_unavailable`）。OpenAI 的预览和以前逐字节一样（同一份草稿的 `preview_hash` 不变）。
   - `test_mage_draft_runs_through_the_deferred_path`：第一次运行提交并抛 `StillWaiting`（等 4 秒）；第二次运行取回图片，条目 `succeeded`；全程只有一次 `/generate`，它的 `Idempotency-Key` 是条目 id；证据里供应商是 `mage`、有平台的请求号，`usage_reported` 记了 Gem 数。
   - `test_a_refused_mage_submit_releases_the_reservation`：`402 insufficient_gems` → 条目 `failed`，`error_summary` 以 `provider_rejected: quota_exhausted` 开头，预留释放。
   - `test_a_failed_mage_generation_that_was_refunded_releases_the_reservation`：`failed` 且全额退回 → 条目 `failed`，`error_summary == "provider_reported_failure: mage_generation_failed"`，预留释放。
@@ -584,6 +585,7 @@ Mage 的接口（官方页面，2026-12-19）：
 - [ ] **Step 2：跑，预期失败。**
 - [ ] **Step 3：实现。**
   - `router._PROVIDERS` 加 `MageProvider()`；`providers_info()` 跳过 `deferred is True` 的供应商（那条旧路径用不了它）。
+  - 预览（实现时发现，见设计 §3.1）：`selected_preview.create_preview` 会拿 `PLATFORM_ADAPTER_REGISTRY` 去问 `execution_policy.resolve_preview`，没登记的 BYOK 供应商得到 `mode_unavailable`。名单不改。`selection.py` 加 `selection_only_adapter(provider) -> dict | None`：供应商在 `PROVIDERS` 里、是先受理后出图的、而且不在名单里时，返回和名单条目同样形状的描述（`version`、`capabilities`、`advertised`、`cost_policy`、`models`，从供应商对象生成），否则 `None`。`create_preview` 在名单里找不到草稿的供应商时，用 `{**registry, provider: 描述}` 做这一次预览。名单里已有的供应商走原来的代码，一个字节都不变。
   - 五处名单各加 `"mage"`。
   - 如果 `test_a_retried_mage_item_is_never_submitted_twice` 在不改代码时就通过，把它留作回归测试。如果它失败（出现了第二次 `/generate`）：在 `paid_execution._prepare` 新开调用之前，对先受理后出图的供应商检查这个条目有没有带 `provider_accepted` 事件的旧调用；有就把条目记为 `failed`（`error_summary="already_submitted"`）、释放这次新做的预留、不调用平台，并补两套文案 `error-already_submitted`。
 - [ ] **Step 4：跑，预期通过。重新生成前端的领域客户端，把生成结果一起提交。跑 `cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts` 和用到生成客户端的测试。提交。**
