@@ -114,7 +114,7 @@ class DeferredImageProvider(ImageProvider):
 
 **D7 新的错误码。** 条目的 `error_summary` 多一种开头：`provider_reported_failure`（平台受理后回答失败，可以重出）。`web/lib/i18n/domain-errors.ts` 和两套文案在 P1 里加。
 
-**D8 平台的计价单位只在前端显示。** `web/lib/ideas/provider-billing.ts` 里一张静态表（P2 加 `mage: { unit: 'gems', perUsd: 1000 }`），预览用它把美元上限换算成点数显示。接口不加字段。
+**D8 平台的计价单位只在前端显示。** `web/lib/ideas/platform-units.ts` 里一张静态表（文件名里不能有 billing：`web/__tests__/fork/disabled-capabilities.spec.ts` 不让源码路径带这个词）（P2 加 `mage: { unit: 'gems', perUsd: 1000 }`），预览用它把美元上限换算成点数显示。接口不加字段。
 
 ## 各块说明（P3 起开工时再写逐步计划）
 
@@ -407,7 +407,7 @@ def test_cancelling_while_waiting_does_not_release_the_reservation(self):       
 
 这一节在 #365 开工时（2026-12-19）按官方页面的核对结果和 #364 的交接重写过。原来的 Task 2.1 要做的真实调用现在做不了（账号要先付款，见下），改成上线前的门槛；其余任务据此调整并重新编号。
 
-**这一块合并以后线上行为不变**：生产环境不配 Mage 的价格，它就不可选（Task 2.8）。
+**这一块合并以后线上行为不变**：生产环境不配 Mage 的价格，它就不可选（Task 2.8）。总审查时补实的两条：没有任何模型配了价格的出图平台不进供应商名单（`selection.provider_catalog`，只对“先受理后出图”的平台，OpenAI、Gemini、Seedream 的名单不变）；设置页只在部署配了 Mage 的价格、或者工作区已经有 Mage Key（可以更换、移除）时才显示 Mage 区块。这样没配价格的部署上，客户的 Key 不会在三道门槛之前发到 Mage。
 
 ### 这一块的共同决定
 
@@ -662,8 +662,8 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
 
 **Files:**
 - Modify: `web/components/workspace/ProviderCredentialsSection.tsx`（`PROVIDERS` 加 `{ provider: 'mage', credentialKey: 'mage_api_key', copyKey: 'provider-mage', bindingScope: 'generation' }`）、`web/locales/zh-CN/settings.json`、`web/locales/en/settings.json`、`web/components/workspace/MarketingWorkspace.tsx`（供应商的类型）、显示出图最高费用的那几个组件（先 `grep -rl "maximum_costs\|unit_maximum" web/components web/hooks`）
-- Create: `web/lib/ideas/provider-billing.ts`
-- Test: 这几个组件现有的测试文件；`web/lib/ideas/provider-billing.test.ts`
+- Create: `web/lib/ideas/platform-units.ts`
+- Test: 这几个组件现有的测试文件；`web/__tests__/lib/ideas/platform-units.spec.ts`
 
 **Interfaces:**
 - Produces：`export function platformUnits(provider: string, usd: string): { unit: string; amount: number } | null`；`platformUnits('mage', '0.009')` 返回 `{ unit: 'gems', amount: 9 }`，`platformUnits('mage', '0.0645')` 返回 `{ unit: 'gems', amount: 65 }`（向上取整），`platformUnits('openai', '0.2')` 和读不出数字时返回 `null`。换算不能带进浮点误差（`0.009 × 1000` 不能变成 10）。
