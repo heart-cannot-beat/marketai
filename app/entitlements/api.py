@@ -346,6 +346,7 @@ async def create_credential(
     if not plaintext.strip():
         raise _coded(422, "invalid_plaintext", "the credential value is empty")
 
+    from app.entitlements import provider_key_check
     from app.market_data.credentials import is_market_data_provider
 
     protector = _get_protector()
@@ -353,7 +354,8 @@ async def create_credential(
     check = None
     key_check = None
     market_data = is_market_data_provider(body.provider)
-    if market_data or body.verify:
+    server_checked = provider_key_check.always_checked(body.provider)
+    if market_data or server_checked or body.verify:
         # Refuse a duplicate before spending a vendor round trip on it.
         with tenant_session(tenant) as session:
             if admin.active_version_id(session, tenant, body.credential_key) is not None:
@@ -365,7 +367,7 @@ async def create_credential(
         check = await _check_market_data_key(
             tenant, body.provider, body.credential_key, plaintext,
         )
-    elif body.verify:
+    elif body.verify or server_checked:
         key_check = await _check_provider_key(
             tenant, body.provider, body.credential_key, plaintext,
         )
@@ -408,6 +410,7 @@ async def rotate_credential(
     if not new_plaintext.strip():
         raise _coded(422, "invalid_plaintext", "the credential value is empty")
 
+    from app.entitlements import provider_key_check
     from app.market_data.credentials import is_market_data_provider
 
     protector = _get_protector()
@@ -422,7 +425,7 @@ async def rotate_credential(
     key_check = None
     if is_market_data_provider(provider):
         check = await _check_market_data_key(tenant, provider, credential_key, new_plaintext)
-    elif body.verify:
+    elif body.verify or provider_key_check.always_checked(provider):
         key_check = await _check_provider_key(tenant, provider, credential_key, new_plaintext)
     with tenant_session(tenant) as session:
         try:
