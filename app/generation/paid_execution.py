@@ -8,7 +8,6 @@ from app.marketing.blob_read import write_generated
 
 import io
 import asyncio
-import time
 from contextlib import nullcontext
 from decimal import Decimal
 
@@ -27,6 +26,8 @@ from app.generation.models import GenerationRecipeSnapshotRecord, ProviderAttemp
 from app.generation.provider_attempt import prepare_attempt, append_event
 from app.generation.selection import authorize_paid, credential_binding, SelectionError
 from app.generation.worker import _get_run_item, _transition_item, _persist_output, _sync_run_state_best_effort
+from app.generation import deferred_call
+from app.generation.deferred_call import StillWaiting
 from app.platform.operations import get_operation, transition_operation, OperationState
 from app.providers.adapter import ProviderCallRequest, ProviderDispatchError
 from app.providers.router import get_provider
@@ -132,11 +133,21 @@ def dispatch_prompt(frozen, variant_index, provider=None):
             + json.dumps(frozen["product"]["content"], ensure_ascii=False))
 
 
-def _prepare(session, ctx, job_id, item_id):
+def _prepare(session, ctx, job_id, item_id, *, provider=None):
     item = _get_run_item(session, ctx, item_id)
     run = session.get(GenerationRunRecord, item.generation_run_id)
     snapshot = session.get(GenerationRecipeSnapshotRecord, run.recipe_snapshot_id)
     if item.state == "running":
+        # The platform accepted this call and is still working on it (#364): look it up again, never resend.
+        accepted = deferred_call.accepted_call(session, ctx, item.id)
+        if accepted is not None:
+            recipe = snapshot.canonical_json
+            platform = provider or get_provider(recipe["provider"])
+            if getattr(platform, "deferred", False) is True and not deferred_call.past_total_wait(accepted, platform):
+                return {"resume": accepted, "attempt_id": accepted.attempt_id, "reservation_id": accepted.reservation_id,
+                        "run_id": run.id, "recipe": recipe, "item_revision": item.revision,
+                        "credential_scope": deferred_call.credential_scope(session, ctx, recipe["provider"], item.execution_mode),
+                        "prompt": dispatch_prompt(recipe["selection"], item.variant_index, recipe["provider"])}
         # An earlier process crossed the committed fence and disappeared.
         # A new lease must never cause a second paid dispatch.
         _transition_item(session, ctx, item, state="uncertain", error_summary="provider_outcome_unknown")
@@ -252,7 +263,7 @@ def _prepare(session, ctx, job_id, item_id):
                                                          **({"canvas_fit": canvas_fit.POLICY} if fitted else {})},
                  executor="worker")
     prompt = dispatch_prompt(frozen, item.variant_index, recipe["provider"])
-    return {"attempt_id": attempt.id, "run_id": run.id, "recipe": recipe,
+    return {"attempt_id": attempt.id, "run_id": run.id, "recipe": recipe, "item_revision": item.revision,
             "credential_scope": credential_scope, "prompt": prompt, "reservation_id": reservation.id}
 
 
@@ -341,12 +352,14 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
         record_execution_failure(ctx, job_id, item_id)
         raise
     with tenant_session(ctx) as session:
-        prepared = _prepare(session, ctx, job_id, item_id)
+        prepared = _prepare(session, ctx, job_id, item_id, provider=adapter)
     if prepared is None:
         return
     recipe = prepared["recipe"]
     fmt = recipe["selection"]["format"]
     provider = adapter or get_provider(recipe["provider"])
+    # ``is True``: a test double answers any attribute with a truthy mock.
+    deferred = getattr(provider, "deferred", False) is True
     result = None
     waited = {}
     try:
@@ -356,19 +369,18 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
                 image_size=fmt["image_size"], model=recipe["model"], idempotency_key=item_id, credential=credential,
                 edit_operation=tool_spec["kind"] if tool_spec else None, edit_mask=edit_mask,
             )
-            # ``is True``: a test double answers any attribute with a truthy mock.
-            if getattr(provider, "deferred", False) is True:
+            if deferred:
                 # Submitted once; the request id is committed before any wait, so it is only ever looked up again.
-                from . import deferred_call
-                submitted = await provider.submit(request)
-                with tenant_session(ctx) as session:
-                    deferred_call.record_acceptance(session, ctx, attempt_id=prepared["attempt_id"], submitted=submitted)
-                accepted_at = time.monotonic()
-                finished = await deferred_call.wait_for(provider, submitted.handle, credential,
-                                                        seconds=provider.single_wait_seconds)
-                waited = {"waited_seconds": round(time.monotonic() - accepted_at, 3)}
-                result = deferred_call.as_result(submitted.request_id, submitted.metadata,
-                                                 submitted.idempotency_key_accepted, finished)
+                accepted = prepared.get("resume")
+                if accepted is None:
+                    submitted = await provider.submit(request)
+                    with tenant_session(ctx) as session:
+                        deferred_call.record_acceptance(session, ctx, attempt_id=prepared["attempt_id"], submitted=submitted)
+                        accepted = deferred_call.accepted_call(session, ctx, item_id)
+                finished = await deferred_call.collect(provider, accepted, credential)
+                waited = {"waited_seconds": deferred_call.waited_seconds(accepted)}
+                result = deferred_call.as_result(accepted.request_id, accepted.metadata,
+                                                 accepted.idempotency_key_accepted, finished)
                 if finished.reported.get("charge"):
                     with tenant_session(ctx) as session:
                         append_event(session, workspace_id=ctx.workspace_id, provider_call_attempt_id=prepared["attempt_id"],
@@ -403,11 +415,16 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
         extension = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[mime]
         key = f"committed/{ctx.workspace_id}/generation/{prepared['attempt_id']}.{extension}"
         blob = await write_generated(blob_store, key, content, mime)
+    except StillWaiting:
+        # Accepted and not finished yet: the item stays running and its reservation reserved.
+        raise
     except Exception as exc:
         certain_no_call = isinstance(exc, ProviderDispatchError) and exc.dispatch_certainty == "not_dispatched"
         from .image_tools import ImageToolOutputError
         invalid_tool_output = isinstance(exc, ImageToolOutputError)
         with tenant_session(ctx) as session:
+            if deferred and deferred_call.still_current(session, ctx, item_id, prepared["item_revision"]) is None:
+                return  # another run of this Job already recorded the outcome; this one changes nothing
             item = _get_run_item(session, ctx, item_id)
             reservation = session.get(SpendReservationRecord, prepared["reservation_id"])
             # If output arrived but storage failed, charge is known; the
@@ -455,7 +472,13 @@ async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
     thumbnail = await commit_thumbnail_best_effort(blob_store, ctx.workspace_id, content,
         log_context={"run_item_id": item_id, "object_key": blob.committed_key})
     with tenant_session(ctx) as session:
-        item = _get_run_item(session, ctx, item_id)
+        if deferred:
+            # Another run of this Job stored the picture first: this copy is discarded and settles nothing.
+            item = deferred_call.still_current(session, ctx, item_id, prepared["item_revision"])
+            if item is None:
+                return
+        else:
+            item = _get_run_item(session, ctx, item_id)
         attempt = session.get(ProviderCallAttemptRecord, prepared["attempt_id"])
         import hashlib
         output = {"object_key": blob.committed_key, "storage_version": blob.storage_version_id,

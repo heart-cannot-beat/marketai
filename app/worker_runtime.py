@@ -974,10 +974,16 @@ class WorkerRuntime:
 
         if selected_recipe:
             heartbeat = asyncio.create_task(self._heartbeat(job.context, job.id))
+            from .generation.deferred_call import StillWaiting
             try:
                 from .generation.paid_execution import execute_run_item
                 await execute_run_item(job.context, job.id, run_item_id, self.blob_store)
                 jobs.succeed(job.context, job.id, self.owner)
+            except StillWaiting as waiting:
+                # The platform accepted the picture and is still making it: wait without spending an
+                # attempt; the next run looks it up by its request id (#364).
+                jobs.defer(job.context, job.id, self.owner, code="waiting_on_provider",
+                           detail="在等平台出图", delay_seconds=waiting.retry_after)
             except Exception:
                 from .generation.paid_execution import record_execution_failure
                 record_execution_failure(job.context, job.id, run_item_id)

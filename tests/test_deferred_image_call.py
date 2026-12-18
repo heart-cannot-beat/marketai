@@ -12,20 +12,23 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import NoResultFound
 
 from app import config
 from app.adapters.blob_store_local import LocalFileBlobStore
 from app.adapters.persistence.database import tenant_session
-from app.adapters.persistence.models import JobRecord, new_id, utcnow
-from app.entitlements.cost_models import ProviderCallAttemptRecord, SpendGuardrailRecord, SpendReservationRecord
+from app.adapters.persistence.models import AssetVersionRecord, JobRecord, new_id, utcnow
+from app.entitlements.cost_models import (ProviderCallAttemptRecord, ProviderCostLedgerEntryRecord,
+                                          SpendGuardrailRecord, SpendReservationRecord)
 from app.entitlements.credential_admin import CredentialAdmin
 from app.entitlements.credential_protector import CredentialProtector
 from app.entitlements.models import EntitlementProjectionRecord
 from app.generation.deferred_call import StillWaiting, wait_for
 from app.generation.models import ProviderAttemptEventRecord, RunItemRecord
-from app.generation.paid_execution import execute_run_item
+from app.generation.paid_execution import _prepare, execute_run_item
 from app.main import app
 from app.platform.http_identity import request_tenant_context
+from app.platform.jobs import ClaimedJob, _frozen_system_context
 from app.providers.adapter import ProviderCallRequest, ProviderDispatchError
 from app.providers.base import reference_delivery_metadata
 from app.providers.deferred import (CollectFinished, CollectPending, DeferredImageProvider,
@@ -44,11 +47,16 @@ class FakePlatform(DeferredImageProvider):
     single_wait_seconds = 30.0
     total_wait_seconds = 600.0
 
-    def __init__(self, collect=(), submit_error=None):
+    def __init__(self, collect=(), submit_error=None, single_wait_seconds=None, total_wait_seconds=None):
         self.answers = list(collect)
         self.submit_error = submit_error
         self.submits = 0
         self.collects = 0
+        self.collected_handles = []
+        if single_wait_seconds is not None:
+            self.single_wait_seconds = single_wait_seconds
+        if total_wait_seconds is not None:
+            self.total_wait_seconds = total_wait_seconds
 
     async def submit(self, request):
         self.submits += 1
@@ -59,6 +67,7 @@ class FakePlatform(DeferredImageProvider):
 
     async def collect(self, handle, credential):
         self.collects += 1
+        self.collected_handles.append(handle)
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -196,6 +205,34 @@ class TestDeferredImageCall(LibraryFixtures):
     def _event_types(self, item_id):
         return [event.event_type for event in self._attempt_events(item_id)]
 
+    def _attempts(self, item_id):
+        with tenant_session(self.context) as session:
+            return session.scalars(select(ProviderCallAttemptRecord.id).where(
+                ProviderCallAttemptRecord.workspace_id == self.context.workspace_id,
+                ProviderCallAttemptRecord.run_item_id == item_id)).all()
+
+    def _versions(self, item_id):
+        with tenant_session(self.context) as session:
+            return session.scalars(select(AssetVersionRecord.id).where(
+                AssetVersionRecord.workspace_id == self.context.workspace_id,
+                AssetVersionRecord.producing_run_item_id == item_id)).all()
+
+    def _settlements(self, item_id):
+        with tenant_session(self.context) as session:
+            return session.scalars(select(ProviderCostLedgerEntryRecord.id).where(
+                ProviderCostLedgerEntryRecord.workspace_id == self.context.workspace_id,
+                ProviderCostLedgerEntryRecord.run_item_id == item_id,
+                ProviderCostLedgerEntryRecord.entry_type.in_(("estimated_settlement", "release")))).all()
+
+    def _accepted_and_waiting(self):
+        """An item whose platform accepted the job and had no picture within the first run's wait."""
+        job_id, item_id = self._queued_item()
+        first = FakePlatform(single_wait_seconds=0, collect=[CollectPending(5)])
+        with pytest.raises(StillWaiting):
+            self._run(first, job_id, item_id)
+        assert first.submits == 1
+        return job_id, item_id
+
     def test_accepted_call_is_recorded_before_waiting_and_finishes_as_usual(self):
         platform = FakePlatform(collect=[CollectPending(0), CollectFinished(PNG_4x5, REPORTED)])
         job_id, item_id = self._queued_item()
@@ -247,3 +284,124 @@ class TestDeferredImageCall(LibraryFixtures):
         assert platform.submits == 1
         assert self._item(item_id).state == "uncertain"
         assert self._reservation(item_id).state == "uncertain"
+
+    def test_job_that_ran_out_of_time_resumes_by_request_id_without_a_second_submit(self):
+        platform = FakePlatform(single_wait_seconds=0, collect=[CollectPending(5), CollectFinished(PNG_4x5, REPORTED)])
+        job_id, item_id = self._queued_item()
+        with pytest.raises(StillWaiting) as waiting:
+            self._run(platform, job_id, item_id)
+        assert waiting.value.retry_after == 5
+        assert self._item(item_id).state == "running"
+        assert self._reservation(item_id).state == "reserved"
+        assert self._job(job_id).safe_to_retry_after_crash is True
+        self._run(platform, job_id, item_id)   # the job is leased again while the item is running
+        assert platform.submits == 1
+        assert platform.collected_handles == [{"status": "/requests/req-1"}] * 2
+        assert self._item(item_id).state == "succeeded"
+        assert len(self._attempts(item_id)) == 1          # no second call was opened
+        assert self._event_types(item_id) == ["dispatch_started", "provider_accepted", "usage_reported", "response_received"]
+        assert self._attempt_events(item_id)[-1].payload_json["provider_request_id"] == "req-1"
+        assert self._reservation(item_id).state == "settled"
+        assert len(self._versions(item_id)) == 1
+
+    def test_running_item_without_a_request_id_is_uncertain_as_before(self):
+        # The platform may have accepted the job, but the Worker vanished before storing its request id.
+        job_id, item_id = self._queued_item()
+        with tenant_session(self.context) as session:
+            _prepare(session, self.context, job_id, item_id)
+        assert self._event_types(item_id) == ["dispatch_started"]
+        platform = FakePlatform(collect=[CollectFinished(PNG_4x5, REPORTED)])
+        self._run(platform, job_id, item_id)
+        assert platform.submits == 0 and platform.collects == 0
+        assert self._item(item_id).state == "uncertain"
+        assert self._reservation(item_id).state == "uncertain"
+
+    def test_past_the_total_wait_the_item_is_uncertain(self):
+        job_id, item_id = self._accepted_and_waiting()
+        platform = FakePlatform(total_wait_seconds=0, collect=[CollectFinished(PNG_4x5, REPORTED)])
+        self._run(platform, job_id, item_id)
+        assert platform.submits == 0 and platform.collects == 0
+        assert self._item(item_id).state == "uncertain"
+        assert self._reservation(item_id).state == "uncertain"
+        assert self._versions(item_id) == []
+
+    def test_key_removed_while_waiting_keeps_waiting_and_never_releases(self):
+        job_id, item_id = self._accepted_and_waiting()
+        with tenant_session(self.context) as session:
+            CredentialAdmin(CredentialProtector.local_only()).revoke(
+                session, self.owner_ctx(self.context), credential_key="image-key", reason="rotated")
+        platform = FakePlatform(collect=[CollectFinished(PNG_4x5, REPORTED)])
+        with pytest.raises(StillWaiting) as waiting:
+            self._run(platform, job_id, item_id)
+        assert waiting.value.retry_after == 60
+        assert platform.submits == 0 and platform.collects == 0
+        assert self._item(item_id).state == "running"
+        assert self._reservation(item_id).state == "reserved"
+        assert self._settlements(item_id) == []
+        # Still without a key once the total wait is over: uncertain, never "not dispatched".
+        self._run(FakePlatform(total_wait_seconds=0), job_id, item_id)
+        assert self._item(item_id).state == "uncertain"
+        assert self._reservation(item_id).state == "uncertain"
+
+    def test_two_resumes_store_one_version_and_settle_once(self):
+        # The same picture both times (its stored copy is identical), and a different one (the store refuses it).
+        for later_picture in (PNG_4x5, png_bytes((80, 100), colour=(0, 90, 200))):
+            with self.subTest(same_picture=later_picture == PNG_4x5):
+                self.context = self._make_context()                # each case in its own workspace
+                self.product = self._product_id(self.context)
+                job_id, item_id = self._accepted_and_waiting()
+                second = FakePlatform(collect=[CollectFinished(PNG_4x5, REPORTED)])
+                states_seen_by_first = []
+
+                class FirstStillLooking(FakePlatform):
+                    async def collect(inner, handle, credential):
+                        # The lease expired and another Worker ran the same job to the end meanwhile.
+                        await execute_run_item(self.context, job_id, item_id, self.blobs, adapter=second)
+                        states_seen_by_first.append(self._item(item_id).state)
+                        return await super().collect(handle, credential)
+
+                first = FirstStillLooking(collect=[CollectFinished(later_picture, REPORTED)])
+                self._run(first, job_id, item_id)
+                assert states_seen_by_first == ["succeeded"]       # the two runs really interleaved
+                assert first.submits == second.submits == 0
+                assert first.collects == second.collects == 1
+                assert self._item(item_id).state == "succeeded"
+                assert len(self._versions(item_id)) == 1
+                assert len(self._settlements(item_id)) == 1
+                assert self._reservation(item_id).state == "settled"
+                events = self._event_types(item_id)
+                assert events.count("response_received") == 1
+                assert "failure_classified" not in events
+
+    def test_another_workspace_cannot_resume_the_item(self):
+        job_id, item_id = self._accepted_and_waiting()
+        other = self._make_context().for_system_execution()
+        platform = FakePlatform(collect=[CollectFinished(PNG_4x5, REPORTED)])
+        with pytest.raises(NoResultFound):
+            asyncio.run(execute_run_item(other, job_id, item_id, self.blobs, adapter=platform))
+        assert platform.submits == 0 and platform.collects == 0
+        assert self._item(item_id).state == "running"
+        assert self._reservation(item_id).state == "reserved"
+
+    def test_worker_defers_a_waiting_job(self):
+        from app.worker_runtime import WorkerRuntime
+        job_id, item_id = self._queued_item()
+        owner = "deferred-image-worker"
+        with tenant_session(self.context) as session:
+            job = session.get(JobRecord, job_id)
+            attempt_before = job.attempt
+            job.attempt, job.state, job.lease_owner = attempt_before + 1, "leased", owner
+            job.lease_expires_at = utcnow() + timedelta(minutes=5)
+            claimed = ClaimedJob(job.id, job.type, job.payload_json, job.attempt, job.max_attempts, owner,
+                                 _frozen_system_context(job))
+        platform = FakePlatform(single_wait_seconds=0, collect=[CollectPending(5)])
+        with patch("app.generation.paid_execution.get_provider", return_value=platform):
+            asyncio.run(WorkerRuntime(owner=owner)._generation_run_item(claimed))
+        assert platform.submits == 1
+        job = self._job(job_id)
+        assert job.state == "retry_wait"
+        assert job.error_code == "waiting_on_provider"
+        assert job.attempt == attempt_before
+        assert job.lease_owner is None
+        assert self._item(item_id).state == "running"
+        assert self._reservation(item_id).state == "reserved"
