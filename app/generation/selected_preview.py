@@ -89,7 +89,7 @@ def create_preview(
         try:
             selection = resolve_selection(session, ctx, draft)
         except SelectionError as exc:
-            raise PreviewError(exc.code, exc.detail) from exc
+            raise PreviewError(exc.code, exc.detail, params=exc.params) from exc
         resolution = resolve_preview(
             session, draft_mode=draft.execution_mode, provider=draft.provider,
             model=draft.model, adapter_registry=registry,
