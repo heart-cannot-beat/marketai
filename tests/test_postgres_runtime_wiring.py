@@ -1104,6 +1104,95 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn("database role mismatch", rejected.stderr)
 
+    def test_worker_records_a_provider_acceptance_and_locks_the_waiting_item(self) -> None:
+        """#364: as the Worker role, inside its tenant context, a ``provider_accepted`` event is appended
+        (migration ``zzzb364a1b2c3`` admits it) and ``deferred_call.still_current`` takes its row lock on
+        the waiting ``run_items`` row, so a second run of the same Job waits for the first to finish."""
+        from sqlalchemy.exc import OperationalError
+        from sqlalchemy.orm import sessionmaker
+
+        from app.adapters.persistence import database
+        from app.generation import deferred_call
+        from app.generation.provider_attempt import prepare_attempt
+        from app.platform.tenancy import TenantContext
+        from app.providers.deferred import SubmittedCall
+
+        suffix = uuid.uuid4().hex[:10]
+        product, plan, operation = f"p_acc_{suffix}", f"plan_acc_{suffix}", f"op_acc_{suffix}"
+        job, run, item = f"job_acc_{suffix}", f"run_acc_{suffix}", f"ri_acc_{suffix}"
+        workspace = f"ws_accepted_{suffix}"
+        row = {"w": workspace, "product": product, "plan": plan, "operation": operation, "job": job,
+               "run": run, "item": item, "key": f"acceptance:{job}", "reservation": f"sr_acc_{suffix}"}
+        # A Workspace of its own: its rows stay behind (attempt events are append-only), every id unique. The
+        # Job only anchors the attempt; it is finished so that no later claim in this database picks it up.
+        with self.owner.begin() as connection:
+            for statement in (
+                "INSERT INTO workspaces (id, name, default_currency, authorization_epoch, lifecycle, budget_currency,"
+                " created_at) VALUES (:w, :w, 'USD', 17, 'active', 'USD', now())",
+                "INSERT INTO products (id, workspace_id, name, description, selling_points, audience, brand_notes,"
+                " ref_images, economics, revision, created_at, updated_at) VALUES (:product, :w, 'Acme Charge',"
+                " '', '[]', '', '', '[]', '{}', 1, now(), now())",
+                "INSERT INTO plans (id, workspace_id, product_id, mode, cap, total_full, snapshot_hash, created_at)"
+                " VALUES (:plan, :w, :product, 'full', 0, 1, 'acc', now())",
+                "INSERT INTO operation_records (id, workspace_id, command_type, state, created_at, updated_at)"
+                " VALUES (:operation, :w, 'generation.submit', 'running', now(), now())",
+                "INSERT INTO jobs (id, workspace_id, initiator_id, initiator_role, request_id, trace_id,"
+                " authorization_epoch, type, resource_type, resource_id, operation_id, payload_version, payload_json,"
+                " idempotency_key, state, safe_to_retry_after_crash, attempt, max_attempts, error_code, error_detail,"
+                " created_at, finished_at) VALUES (:job, :w, 'runtime-test', 'owner', 'req_acc', 'trace_acc', 17,"
+                " 'generation.run_item', 'run_item', :item, :operation, 1, '{}', :key, 'succeeded', true, 1, 3,"
+                " '', '', now(), now())",
+                "INSERT INTO generation_runs (id, workspace_id, product_id, plan_id, provider, model, aspect_ratio,"
+                " image_size, variants, use_ref, status, total, done, failed, est_cost, currency, revision,"
+                " created_at, updated_at) VALUES (:run, :w, :product, :plan, 'openai', 'fake-1', '4:5', '1K', 1,"
+                " false, 'running', 1, 0, 0, 0, 'USD', 1, now(), now())",
+                "INSERT INTO run_items (id, workspace_id, generation_run_id, ordinal, combination_identity_json,"
+                " combination_fingerprint, semantic_fingerprint, execution_mode, state, revision, created_at,"
+                " updated_at) VALUES (:item, :w, :run, 0, '{}', 'fp_acc', 'fp_acc', 'byok', 'running', 3, now(), now())",
+                "INSERT INTO spend_reservations (id, workspace_id, operation_id, job_id, run_item_id, semantic_key_hash,"
+                " provider, execution_mode, provider_currency, maximum_provider_amount, budget_currency,"
+                " maximum_budget_amount, outstanding_budget_amount, entitlement_version, lease_sequence,"
+                " guardrail_revision, platform_policy_version, created_at, updated_at) VALUES (:reservation, :w,"
+                " :operation, :job, :item, :key, 'openai', 'byok', 'USD', 0.30, 'USD', 0.30, 0.30, 1, 1, 1, 1,"
+                " now(), now())",
+            ):
+                connection.execute(self.text(statement), row)
+
+        context = TenantContext(workspace_id=workspace, role="owner", initiator_id="runtime-test",
+                                request_id="req_acc", trace_id="trace_acc",
+                                authorization_epoch=17).for_system_execution()
+        sessions = sessionmaker(bind=self.worker, expire_on_commit=False, autoflush=False, future=True)
+        previous = database.SessionLocal
+        database.SessionLocal = sessions
+        self.addCleanup(setattr, database, "SessionLocal", previous)
+        with database.tenant_session(context) as session:
+            self.assertEqual(session.scalar(self.text("SELECT current_user")), "marketai_domain_worker")
+            attempt_id = prepare_attempt(
+                session, workspace_id=workspace, operation_id=operation, job_id=job,
+                spend_reservation_id=row["reservation"], run_item_id=item, step_kind="generation", call_semantic_key_hash=item,
+                attempt_no=0, execution_mode="byok", provider="openai", model="fake-1",
+                provider_idempotency_key=item, request_fingerprint_hash=item, chargeability="charged").id
+        with database.tenant_session(context) as session:
+            deferred_call.record_acceptance(session, context, attempt_id=attempt_id, submitted=SubmittedCall(
+                request_id="req-acc", handle={"status": "/requests/req-acc"}, metadata={}))
+        with database.tenant_session(context) as session:
+            accepted = deferred_call.accepted_call(session, context, item)
+            self.assertEqual((accepted.attempt_id, accepted.request_id), (attempt_id, "req-acc"))
+            locked = deferred_call.still_current(session, context, item, 3)
+            self.assertEqual(locked.id, item)
+            # While this run holds the item, another Worker connection cannot lock it.
+            with sessions() as other, other.begin():
+                database.apply_to_session(other, context)
+                with self.assertRaises(OperationalError) as refused:
+                    other.execute(self.text("SELECT id FROM run_items WHERE workspace_id = :w AND id = :item"
+                                            " FOR UPDATE NOWAIT"), row)
+                self.assertEqual(refused.exception.orig.sqlstate, "55P03")   # lock_not_available
+        with self.owner.connect() as connection:
+            stored = connection.execute(self.text(
+                "SELECT event_type, request_id FROM provider_attempt_events WHERE provider_call_attempt_id = :a"
+                " ORDER BY sequence"), {"a": attempt_id}).all()
+        self.assertEqual([tuple(event) for event in stored], [("provider_accepted", "req-acc")])
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

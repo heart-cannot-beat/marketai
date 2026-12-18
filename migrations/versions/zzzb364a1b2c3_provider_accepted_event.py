@@ -9,9 +9,11 @@ looks the result up and never sends the job again. ``provider_attempt_events.eve
 fixed list; this widens it by ``provider_accepted``.
 
 Widening only relaxes the CHECK, so the previous release keeps running while this migrates: it never writes
-the new value. On PostgreSQL the new CHECK is added ``NOT VALID`` and then validated, which holds the table's
-ACCESS EXCLUSIVE lock only for the catalog change, not for the scan. No grant changes: the Worker already
-inserts events.
+the new value. On PostgreSQL the old CHECK is dropped by its exact name (a wrong name fails the upgrade rather
+than leaving two checks), the new one is added ``NOT VALID`` and then validated. The whole upgrade runs in one
+transaction, so the ACCESS EXCLUSIVE lock that dropping and adding the constraint take on
+``provider_attempt_events`` is held until commit, through the validating scan: writers of provider events wait
+for that long. No grant changes: the Worker already inserts events.
 
 Downgrade refuses while any ``provider_accepted`` event exists (the request id of an accepted job would be
 lost); with none, it restores the previous CHECK.
@@ -36,7 +38,7 @@ _PREVIOUS = f"event_type IN ({_TYPES})"
 
 def _replace_event_type_check(predicate: str) -> None:
     if op.get_bind().dialect.name == "postgresql":
-        op.execute(f'ALTER TABLE {_EVENTS} DROP CONSTRAINT IF EXISTS "{_EVENT_TYPE_CHECK}"')
+        op.execute(f'ALTER TABLE {_EVENTS} DROP CONSTRAINT "{_EVENT_TYPE_CHECK}"')
         op.execute(f'ALTER TABLE {_EVENTS} ADD CONSTRAINT "{_EVENT_TYPE_CHECK}" CHECK ({predicate}) NOT VALID')
         op.execute(f'ALTER TABLE {_EVENTS} VALIDATE CONSTRAINT "{_EVENT_TYPE_CHECK}"')
         return
