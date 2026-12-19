@@ -63,6 +63,38 @@ describe('ideasView', () => {
     expect(view.adCount).toBe(2);
   });
 
+  it('an image with an unknown outcome is its own slot: not being made, nothing to wait for (#377)', () => {
+    const detail = ideasDetail({
+      pending: [
+        {
+          combination_id: 'c5',
+          state: 'uncertain',
+          run_id: 'gr_9',
+          provider: 'mage',
+        },
+        {
+          combination_id: 'c6',
+          state: 'failed',
+          reason: 'mage_handle_in_prompt',
+        },
+      ],
+    });
+    const view = ideasView(detail);
+    expect(view.claims[2].slots).toEqual([
+      expect.objectContaining({
+        kind: 'uncertain',
+        runId: 'gr_9',
+        provider: 'mage',
+      }),
+      expect.objectContaining({
+        kind: 'failed',
+        reason: 'mage_handle_in_prompt',
+      }),
+    ]);
+    expect(view.makingCount).toBe(0);
+    expect(stillWorking(detail)).toBe(false);
+  });
+
   it('says whether anything is still on its way', () => {
     expect(stillWorking(ideasDetail())).toBe(true);
     expect(

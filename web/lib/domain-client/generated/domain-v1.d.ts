@@ -12357,10 +12357,14 @@ export interface components {
       asset_version_id: string;
       awaiting_combination_ids: string[];
     };
+    /** @description An ad of the ideas with no image yet: one on its way, one whose outcome nobody knows, or one that failed. */
     PendingAd: {
       combination_id: string;
       /** @enum {string} */
-      state: 'queued' | 'running' | 'failed';
+      state: 'queued' | 'running' | 'uncertain' | 'failed';
+      run_id?: string | null;
+      provider?: string | null;
+      reason?: string | null;
     };
     /** @description Place an uploaded image of the product (``create_external_creatives``, rights declared) under one ad. */
     PlaceIdeasUpload: {

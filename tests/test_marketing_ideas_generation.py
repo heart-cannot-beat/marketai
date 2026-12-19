@@ -71,6 +71,11 @@ class IdeasGenerationFixtures(IdeasPlanningFixtures, MarketingWorkflowFixtures):
         for item_id, job_id in items:
             asyncio.run(execute_run_item(self.context, job_id, item_id, self.blobs, adapter=adapter))
 
+    @staticmethod
+    def pending(detail):
+        """Each pending ad of an ideas detail as ``(combination_id, state)``."""
+        return [(entry["combination_id"], entry["state"]) for entry in detail["pending"]]
+
     def item_states(self, items):
         with tenant_session(self.context) as session:
             return [(session.get(RunItemRecord, item_id).state, session.get(RunItemRecord, item_id).error_summary)
@@ -168,22 +173,71 @@ class IdeasGenerationTests(IdeasGenerationFixtures):
         items = self.submitted(first["draft_id"])
         current = self.read_ideas(project)
         self.assertEqual(current["ads"], [])
-        self.assertEqual(current["pending"], [{"combination_id": first["combination_id"], "state": "queued"}])
+        self.assertEqual(self.pending(current), [(first["combination_id"], "queued")])
         failing = self.submitted(second["draft_id"])
         with tenant_session(self.context) as session:
             session.get(RunItemRecord, failing[0][0]).state = "failed"
         self.execute_items(items)
         current = self.read_ideas(project)
         self.assertEqual([ad["combination_id"] for ad in current["ads"]], [first["combination_id"]])
-        self.assertEqual(current["pending"], [{"combination_id": second["combination_id"], "state": "failed"}])
+        self.assertEqual(self.pending(current), [(second["combination_id"], "failed")])
         # A later attempt at the same ad replaces the failed one.
         retry = self.submitted(second["draft_id"])
-        self.assertEqual(self.read_ideas(project)["pending"], [{"combination_id": second["combination_id"], "state": "queued"}])
+        self.assertEqual(self.pending(self.read_ideas(project)), [(second["combination_id"], "queued")])
         self.execute_items(retry)
         current = self.read_ideas(project)
         self.assertEqual(sorted(ad["combination_id"] for ad in current["ads"]),
                          sorted((first["combination_id"], second["combination_id"])))
         self.assertEqual(current["pending"], [])
+
+    def test_an_image_with_an_unknown_outcome_is_uncertain_and_names_its_run(self):
+        project = self.with_ideas()
+        first = self.prepared(project)["drafts"][0]
+        items = self.submitted(first["draft_id"])
+        with tenant_session(self.context) as session:
+            item = session.get(RunItemRecord, items[0][0])
+            item.state, run_id = "uncertain", item.generation_run_id
+        # Not "being made" (#377): it is never sent again on its own, so the page points at the run to reconcile.
+        self.assertEqual(self.read_ideas(project)["pending"], [
+            {"combination_id": first["combination_id"], "state": "uncertain", "run_id": run_id, "provider": "mock",
+             "reason": None}])
+        other = self._make_context()
+        with tenant_session(self.context) as session:
+            row = session.get(MarketingProjectRecord, project["id"])
+            session.expunge(row)
+        with tenant_session(other) as session:
+            self.assertEqual(ideas.pending_ads(session, other, row), [])
+
+    def test_an_uncertain_image_still_counts_as_on_the_way_for_the_ladder(self):
+        from app.marketing import ladder_generation
+        project = self.with_ideas()
+        items = self.submitted(self.prepared(project)["drafts"][0]["draft_id"])
+
+        def on_the_way():
+            with tenant_session(self.context) as session:
+                return ladder_generation.unchecked(
+                    session, self.context, session.get(MarketingProjectRecord, project["id"]), "mock")
+
+        self.assertEqual(on_the_way(), 1)
+        with tenant_session(self.context) as session:
+            session.get(RunItemRecord, items[0][0]).state = "uncertain"
+        self.assertEqual(on_the_way(), 1)
+
+    def test_a_failed_image_says_why_only_when_its_supplier_refused_its_text(self):
+        project = self.with_ideas()
+        first, second = self.prepared(project)["drafts"][:2]
+        refused, broken = self.submitted(first["draft_id"]), self.submitted(second["draft_id"])
+        with tenant_session(self.context) as session:
+            for (item_id, _), summary in ((refused[0], "provider_rejected: mage_handle_in_prompt"),
+                                          (broken[0], "provider_rejected: openai_400")):
+                item = session.get(RunItemRecord, item_id)
+                item.state, item.error_summary = "failed", summary
+        pending = {entry["combination_id"]: entry for entry in self.read_ideas(project)["pending"]}
+        # The page can say what to do about a supplier's text rule (another supplier makes it); nothing else is named.
+        self.assertEqual(pending[first["combination_id"]],
+                         {"combination_id": first["combination_id"], "state": "failed", "run_id": None,
+                          "provider": None, "reason": "mage_handle_in_prompt"})
+        self.assertIsNone(pending[second["combination_id"]]["reason"])
 
     def test_an_image_under_check_or_stopped_by_it_is_an_ad_not_pending(self):
         project = self.with_ideas()

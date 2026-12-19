@@ -118,7 +118,9 @@ function problemOf(code: string): ProblemDetails {
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const BUSY = new Set(['queued', 'running']);
+// An image with an unknown outcome waits here as it always has (#377 gave it a
+// state of its own; before, it was reported as running).
+const BUSY = new Set(['queued', 'running', 'uncertain']);
 const NO_MAKE: { done: number; total: number } = { done: 0, total: 0 };
 
 function missingOf(quote: GenerationQuote): number {

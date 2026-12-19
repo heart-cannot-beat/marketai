@@ -34,8 +34,22 @@ export type IdeaSlot =
   | (SlotBase & { kind: 'ad'; ad: IdeasAd })
   /** Queued or running. */
   | (SlotBase & { kind: 'making' })
-  /** The latest attempt at this ad failed. */
-  | (SlotBase & { kind: 'failed' })
+  /**
+   * Sent, and nobody knows whether it was made (#377). It is never sent
+   * again on its own: somebody says what happened in the run's record
+   * (`runId`), checking with the supplier it was sent to (`provider`).
+   */
+  | (SlotBase & {
+      kind: 'uncertain';
+      runId: string | null;
+      provider: string | null;
+    })
+  /**
+   * The latest attempt at this ad failed. `reason`: the code of the rule its
+   * supplier refused the picture's text for, when another supplier can make
+   * it (#377); null for every other failure.
+   */
+  | (SlotBase & { kind: 'failed'; reason: string | null })
   /** Nothing has been asked for this ad yet. */
   | (SlotBase & { kind: 'not_made' });
 
@@ -81,6 +95,14 @@ function competitorLine(angle: Angle, scanned: boolean): CompetitorLine {
   return (angle.competitor_overlap ?? []).length > 0 ? 'overlap' : 'unclaimed';
 }
 
+/**
+ * An image that will come out or fail by itself. One with an unknown outcome
+ * (`uncertain`, #377) is not: nothing changes until somebody reconciles it,
+ * so the page neither counts it as being made nor keeps asking for it.
+ */
+const onItsWay = (item: IdeasDetail['pending'][number]): boolean =>
+  item.state === 'queued' || item.state === 'running';
+
 export function ideasView(detail: IdeasDetail): IdeasView {
   const ideas = detail.ideas;
   const angles = ideas?.angles ?? [];
@@ -94,7 +116,7 @@ export function ideasView(detail: IdeasDetail): IdeasView {
       item,
     ]);
   const pendingByCombination = new Map(
-    detail.pending.map((item) => [item.combination_id, item.state])
+    detail.pending.map((item) => [item.combination_id, item])
   );
 
   const placed = new Set<string>();
@@ -123,11 +145,20 @@ export function ideasView(detail: IdeasDetail): IdeasView {
         });
       }
       const pending = pendingByCombination.get(combination.id);
-      if (pending === 'failed')
+      if (pending?.state === 'failed')
         slots.push({
           ...base,
           kind: 'failed',
           key: `${combination.id}:failed`,
+          reason: pending.reason ?? null,
+        });
+      else if (pending?.state === 'uncertain')
+        slots.push({
+          ...base,
+          kind: 'uncertain',
+          key: `${combination.id}:uncertain`,
+          runId: pending.run_id ?? null,
+          provider: pending.provider ?? null,
         });
       else if (pending)
         slots.push({
@@ -184,8 +215,7 @@ export function ideasView(detail: IdeasDetail): IdeasView {
     earlier,
     adCount: detail.ads.length,
     keptCount: detail.ads.filter((item) => item.kept).length,
-    makingCount: detail.pending.filter((item) => item.state !== 'failed')
-      .length,
+    makingCount: detail.pending.filter(onItsWay).length,
     withoutPhotoCount: detail.ads.filter((item) => !item.used_product_photo)
       .length,
   };
@@ -198,7 +228,7 @@ export function ideasView(detail: IdeasDetail): IdeasView {
  */
 export function stillWorking(detail: IdeasDetail | undefined): boolean {
   if (!detail) return false;
-  if (detail.pending.some((item) => item.state !== 'failed')) return true;
+  if (detail.pending.some(onItsWay)) return true;
   const call = detail.latest_call?.state;
   if (call === 'queued' || call === 'running') return true;
   if (detail.ads.some((item) => checkRunning(item.check))) return true;

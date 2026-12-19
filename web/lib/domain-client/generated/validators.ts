@@ -12982,11 +12982,19 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
   PendingAd: {
     properties: {
       combination_id: { type: 'string' },
-      state: { type: 'string', enum: ['queued', 'running', 'failed'] },
+      state: {
+        type: 'string',
+        enum: ['queued', 'running', 'uncertain', 'failed'],
+      },
+      run_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      provider: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
     },
     additionalProperties: false,
     type: 'object',
     required: ['combination_id', 'state'],
+    description:
+      'An ad of the ideas with no image yet: one on its way, one whose outcome nobody knows, or one that failed.',
   },
   PlaceIdeasUpload: {
     properties: {

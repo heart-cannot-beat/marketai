@@ -9,12 +9,13 @@ import { PLATFORM_UNITS } from '@/lib/ideas/platform-units';
 import en from '../../../locales/en/ideas.json';
 import zh from '../../../locales/zh-CN/ideas.json';
 
-function quoted(provider: string, amount: string): PaidImage {
+function quoted(provider: string, amount: string, model = ''): PaidImage {
   return {
     phase: {
       kind: 'quoted',
       preview: {
         provider,
+        model,
         maximum_cost: { amount, currency: 'USD' },
         selection_maximum_cost: amount,
       } as never,
@@ -76,6 +77,35 @@ describe('PaidImageAction platform units', () => {
     expect(
       screen.getByRole('button', { name: 'Redo this one · up to $0.07' })
     ).toBeInTheDocument();
+  });
+});
+
+describe('PaidImageAction: who makes the image (#377)', () => {
+  it('names the supplier and the model under the button, as part of what the button is described by', () => {
+    show(quoted('openai', '0.30', 'gpt-image-2'));
+    expect(screen.getByTestId('paid-maker')).toHaveTextContent(
+      'OpenAI · gpt-image-2 makes this image.'
+    );
+    expect(
+      screen.getByRole('button', { name: 'Redo this one · up to $0.30' })
+    ).toHaveAccessibleDescription(
+      "OpenAI · gpt-image-2 makes this image. Nothing is spent until you click. You're charged at most this amount."
+    );
+  });
+
+  it('names a platform it has no name for as the image platform, and leaves out a model it was not told', () => {
+    show(quoted('newplatform', '0.30'));
+    expect(screen.getByTestId('paid-maker')).toHaveTextContent(
+      'the image platform makes this image.'
+    );
+  });
+
+  it('says nothing for the Controlled Mock or when the preview names nobody', () => {
+    const { unmount } = show(quoted('mock', '0', 'mock-v1'));
+    expect(screen.queryByTestId('paid-maker')).toBeNull();
+    unmount();
+    show(quoted('', '0.30'));
+    expect(screen.queryByTestId('paid-maker')).toBeNull();
   });
 });
 

@@ -181,8 +181,20 @@ def _ad(version, recipe, keeps, checks=None, statuses=None):
 
 
 #: Run item states of an image not made yet, as ``PendingAd.state``; a succeeded, reused or cancelled item is not pending.
+#: ``uncertain`` is a state of its own (#377): the image was sent and nobody knows whether it was made. It is never
+#: sent again on its own, so it is not "being made": its run waits for a reconciliation.
 PENDING_STATES = {"pending": "queued", "queued": "queued", "paused": "queued",
-                  "running": "running", "qc_pending": "running", "uncertain": "running", "failed": "failed"}
+                  "running": "running", "qc_pending": "running", "uncertain": "uncertain", "failed": "failed"}
+#: The ``PendingAd`` states of an image that may still come out.
+ON_THE_WAY = ("queued", "running", "uncertain")
+
+
+def _refused_text(summary: str | None) -> str | None:
+    """Why a failed image was not made, when the page can say what to do about it: the code of a supplier's rule
+    about the picture's text (``first_batch.REDO_ELSEWHERE``), which another supplier does not have."""
+    from .first_batch import REDO_ELSEWHERE, provider_code
+    code = provider_code(summary)
+    return code if code in REDO_ELSEWHERE else None
 
 
 def source_of(recipe) -> str | None:
@@ -198,12 +210,17 @@ def pending_ads(session, ctx, row, *, with_source: bool = False) -> list[dict]:
     attempt at its ad: trying the ad again replaces it. Attempts at content the ideas no longer hold are
     left out: redrafted ideas reuse combination ids, and nothing was made for the new content yet.
 
-    ``with_source`` adds ``source_asset_version_id`` to each queued or running image: the picture its recipe edits
-    (``selection.source_image``), None for one made from scratch. The default output is the ``PendingAd`` one."""
+    An image with an unknown outcome (``uncertain``) names the run to reconcile and the supplier it was sent to; a
+    failed one says why when its supplier refused the picture's text (``_refused_text``).
+
+    ``with_source`` adds ``source_asset_version_id`` to each image that may still come out (``ON_THE_WAY``): the
+    picture its recipe edits (``selection.source_image``), None for one made from scratch. The default output is
+    the ``PendingAd`` one."""
     produced = (select(AssetVersionRecord.id).where(AssetVersionRecord.workspace_id == ctx.workspace_id,
                                                      AssetVersionRecord.producing_run_item_id == RunItemRecord.id)
                 .exists().label("produced"))
-    records = session.execute(select(RunItemRecord.state, produced, GenerationRecipeSnapshotRecord)
+    records = session.execute(select(RunItemRecord.state, RunItemRecord.error_summary, GenerationRunRecord.id,
+                                     GenerationRunRecord.provider, produced, GenerationRecipeSnapshotRecord)
         .join(GenerationRunRecord, (GenerationRunRecord.id == RunItemRecord.generation_run_id) & (GenerationRunRecord.workspace_id == ctx.workspace_id))
         .join(GenerationRecipeSnapshotRecord, (GenerationRecipeSnapshotRecord.id == GenerationRunRecord.recipe_snapshot_id) & (GenerationRecipeSnapshotRecord.workspace_id == ctx.workspace_id))
         .where(RunItemRecord.workspace_id == ctx.workspace_id)
@@ -220,19 +237,23 @@ def pending_ads(session, ctx, row, *, with_source: bool = False) -> list[dict]:
         return current[combination_id] is not None and current[combination_id] == _content(intent)
 
     pending, latest = [], {}
-    for state, made, recipe in records:
+    for state, summary, run_id, provider, made, recipe in records:
         intent = _intent(recipe)
         combination_id = (intent.get("combination") or {}).get("id", "")
         if intent.get("flow") != FLOW or not still_current(intent, combination_id):
             continue
         state = "succeeded" if made else state
-        latest[combination_id] = state
-        if PENDING_STATES.get(state) in ("queued", "running"):
-            entry = {"combination_id": combination_id, "state": PENDING_STATES[state]}
+        latest[combination_id] = (state, summary)
+        if PENDING_STATES.get(state) in ON_THE_WAY:
+            unknown = state == "uncertain"
+            entry = {"combination_id": combination_id, "state": PENDING_STATES[state],
+                     "run_id": run_id if unknown else None, "provider": provider if unknown else None, "reason": None}
             if with_source:
                 entry["source_asset_version_id"] = source_of(recipe)
             pending.append(entry)
-    return pending + [{"combination_id": cid, "state": "failed"} for cid, state in latest.items() if state == "failed"]
+    return pending + [{"combination_id": cid, "state": "failed", "run_id": None, "provider": None,
+                       "reason": _refused_text(summary)}
+                      for cid, (state, summary) in latest.items() if state == "failed"]
 
 
 def ideas_dict(session, ctx, row) -> dict:

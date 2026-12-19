@@ -317,11 +317,12 @@ describe('QcReject: reject and redo', () => {
     expect(
       mockGateway.recordMarketingAdQc.mock.invocationCallOrder[0]
     ).toBeLessThan(mockGateway.submitGenerationRun.mock.invocationCallOrder[0]);
-    // It stays here, says the redo started, and can go back.
-    expect(await screen.findByText(/Started/i)).toBeInTheDocument();
+    // Nothing is left to do here (#377): back on the ideas, where the new
+    // image shows as being made.
+    await screen.findByRole('heading', { level: 2, name: /claims/ });
     expect(
-      screen.getByRole('button', { name: '← Back to the ad ideas' })
-    ).toBeInTheDocument();
+      screen.queryByRole('heading', { level: 1, name: 'Reject this one' })
+    ).toBeNull();
   });
 
   it('submits nothing when the reject is not recorded, and keeps the button', async () => {

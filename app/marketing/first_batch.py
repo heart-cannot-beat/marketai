@@ -692,14 +692,14 @@ def _image_failure(session, ctx, batch, combination_ids) -> str | None:
     run_ids = [runs[c] for c in combination_ids if c in runs]
     if not run_ids:
         return None
-    codes = {_provider_code(item.error_summary) for item in session.scalars(select(RunItemRecord).where(
+    codes = {provider_code(item.error_summary) for item in session.scalars(select(RunItemRecord).where(
         RunItemRecord.workspace_id == ctx.workspace_id, RunItemRecord.generation_run_id.in_(run_ids),
         RunItemRecord.state == "failed")).all()}
     codes.discard(None)
     return codes.pop() if len(codes) == 1 else None
 
 
-def _provider_code(summary: str | None) -> str | None:
+def provider_code(summary: str | None) -> str | None:
     """A failed image's code: the provider's own classification when the run item recorded one after
     ``provider_rejected`` (``paid_execution``), otherwise the summary's leading code."""
     from app.generation.run_queries import error_code_of
@@ -710,7 +710,7 @@ def _provider_code(summary: str | None) -> str | None:
 
 
 def _failure_codes(session, ctx, batch, combination_ids) -> dict:
-    """Each failed ad's failure code (``_provider_code``); ``None`` where its images did not fail the same way."""
+    """Each failed ad's failure code (``provider_code``); ``None`` where its images did not fail the same way."""
     runs = _image_runs(batch)
     ad_of = {runs[c]: c for c in combination_ids if c in runs}
     found: dict = {}
@@ -718,7 +718,7 @@ def _failure_codes(session, ctx, batch, combination_ids) -> dict:
         for run_id, summary in session.execute(select(RunItemRecord.generation_run_id, RunItemRecord.error_summary).where(
                 RunItemRecord.workspace_id == ctx.workspace_id, RunItemRecord.generation_run_id.in_(list(ad_of)),
                 RunItemRecord.state == "failed")).all():
-            found.setdefault(ad_of[run_id], set()).add(_provider_code(summary))
+            found.setdefault(ad_of[run_id], set()).add(provider_code(summary))
     return {c: (next(iter(codes)) if len(codes) == 1 else None) for c, codes in found.items()}
 
 

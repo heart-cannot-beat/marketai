@@ -192,8 +192,16 @@ class AdSummary(Document):
 
 
 class PendingAd(Document):
+    """An ad of the ideas with no image yet: one on its way, one whose outcome nobody knows, or one that failed."""
     combination_id: str
-    state: Literal["queued", "running", "failed"]
+    # ``uncertain`` (#377): sent, and not known whether it was made. It is never sent again on its own.
+    state: Literal["queued", "running", "uncertain", "failed"]
+    # For an ``uncertain`` image: the generation run to reconcile, and the supplier it was sent to.
+    run_id: str | None = None
+    provider: str | None = None
+    # For a ``failed`` image, when another supplier can make it: the code of the rule about the picture's text
+    # its supplier refused it for (``mage_handle_in_prompt``).
+    reason: str | None = None
 
 
 class IdeasCallAddition(Document):

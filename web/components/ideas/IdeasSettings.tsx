@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'next-i18next';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import {
@@ -22,7 +22,18 @@ const INPUT =
  * make new ads, the aspect ratio, the size and how many per way of telling.
  * They apply to images made from now on; ads already made stay as they are.
  */
-export function ImageSettingsPanel({ image }: { image: UseImageSettings }) {
+export function ImageSettingsPanel({
+  image,
+  openRequest = 0,
+}: {
+  image: UseImageSettings;
+  /**
+   * Counts the times another control asked to change the settings (#377: a
+   * failed ad another supplier can make). Each one opens the form, brings
+   * the panel into view and moves to the supplier.
+   */
+  openRequest?: number;
+}) {
   const { t } = useTranslation('ideas');
   const title = useId();
   const field = {
@@ -35,8 +46,21 @@ export function ImageSettingsPanel({ image }: { image: UseImageSettings }) {
   const [open, setOpen] = useState(false);
   const { settings, options } = image;
   const provider = options.find((p) => p.id === settings?.provider);
+  const panel = useRef<HTMLElement>(null);
+  const answered = useRef(0);
+  useEffect(() => {
+    if (openRequest === answered.current) return;
+    if (!open) {
+      // Opening renders the form; this runs again once it is there.
+      setOpen(true);
+      return;
+    }
+    answered.current = openRequest;
+    panel.current?.scrollIntoView?.({ block: 'nearest' });
+    document.getElementById(field.provider)?.focus();
+  }, [openRequest, open, field.provider]);
   return (
-    <section className={PANEL} aria-labelledby={title}>
+    <section ref={panel} className={PANEL} aria-labelledby={title}>
       <h2 id={title} className="text-base font-semibold">
         {t('settings-title')}
       </h2>

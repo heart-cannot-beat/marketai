@@ -69,6 +69,17 @@ interface AdCardProps {
    * is all this ad needs: renewing brings it back with no redoing.
    */
   renewHref?: string;
+  /**
+   * The record of the run whose image has an unknown outcome (#377): where
+   * somebody says whether it was made. The same place the first batch's
+   * progress page points at (#204).
+   */
+  reconcileHref?: string;
+  /**
+   * Opens the image settings (#377): what a failed ad's card offers when
+   * another supplier can make it.
+   */
+  onChangeSettings?: () => void;
 }
 
 /**
@@ -91,6 +102,8 @@ export function AdCard({
   retryHint,
   makeAction,
   renewHref,
+  reconcileHref,
+  onChangeSettings,
   language,
 }: AdCardProps) {
   const { t } = useTranslation('ideas');
@@ -110,9 +123,48 @@ export function AdCard({
           retrying={retrying}
           retryHint={retryHint}
           makeAction={makeAction}
+          reconcileHref={reconcileHref}
         />
       )}
-      {slot.kind !== 'ad' && slot.kind !== 'making' && !onRetry && makeAction}
+      {slot.kind === 'uncertain' && (
+        <p
+          className="text-sm text-amber-900 dark:text-amber-200"
+          data-testid="ad-uncertain-why"
+        >
+          {t('ideas-ad-uncertain-body', {
+            provider: t([
+              `image-provider-name-${slot.provider}`,
+              'image-provider-name-fallback',
+            ]),
+          })}
+        </p>
+      )}
+      {slot.kind === 'failed' && slot.reason && (
+        // Said before the retry is clicked (#377): the same supplier would
+        // refuse it again, and the way out is in the image settings.
+        <div className="space-y-2" data-testid="ad-failed-why">
+          <p className="text-sm text-red-900 dark:text-red-200">
+            {t([
+              `ideas-ad-failed-reason-${slot.reason}`,
+              'ideas-ad-failed-reason-fallback',
+            ])}
+          </p>
+          {onChangeSettings && (
+            <button
+              type="button"
+              className="btn btn-sm min-h-11"
+              onClick={onChangeSettings}
+            >
+              {t('settings-change')}
+            </button>
+          )}
+        </div>
+      )}
+      {slot.kind !== 'ad' &&
+        slot.kind !== 'making' &&
+        slot.kind !== 'uncertain' &&
+        !onRetry &&
+        makeAction}
       <div className="min-w-0 space-y-1">
         <p className="text-sm font-semibold">
           {slot.kind === 'ad' && (
@@ -325,6 +377,7 @@ function EmptyFrame({
   retrying,
   retryHint,
   makeAction,
+  reconcileHref,
 }: {
   slot: Exclude<IdeaSlot, { kind: 'ad' }>;
   onRetry?: () => void;
@@ -332,9 +385,30 @@ function EmptyFrame({
   retrying?: boolean;
   retryHint?: string;
   makeAction?: ReactNode;
+  reconcileHref?: string;
 }) {
   const { t } = useTranslation('ideas');
   const hint = useId();
+  if (slot.kind === 'uncertain')
+    // Not a spinner (#377): nothing more happens to this image by itself.
+    return (
+      <div
+        className={classNames(
+          FRAME,
+          'flex-col gap-2 border-dashed border-amber-300 bg-amber-50 px-3 dark:border-amber-800 dark:bg-amber-950'
+        )}
+        data-testid="ad-uncertain"
+      >
+        <span className="text-center text-sm text-amber-900 dark:text-amber-200">
+          {t('ideas-ad-uncertain')}
+        </span>
+        {reconcileHref && (
+          <GuardedLink href={reconcileHref} className="btn btn-sm min-h-11">
+            {t('stop-uncertain-reconcile')}
+          </GuardedLink>
+        )}
+      </div>
+    );
   if (slot.kind === 'making')
     return (
       <div className={classNames(FRAME, 'flex-col gap-2')} role="status">
