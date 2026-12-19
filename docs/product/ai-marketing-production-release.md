@@ -18,6 +18,7 @@
   1. 开始页：没有第二个可选的供应商时没有“用谁出图”；点开始照常。
   2. 有了第二个可选的供应商以后（Mage 要等它的三道门槛过了、配了价格），开始页出现“用谁出图”；换一个，按钮上的最高费用跟着变；用它开始，读产品页和广告想法页上“谁出的图”是所选的那一家。真实出图要花钱，要维护者在聊天里同意。
   3. 广告想法页上一张“这张没出来”的广告：在出图设置里换一个供应商，点重出，出来的图是新选的那一家出的。
+- **页面长什么样**（本机演示环境、虚构的 Acme Charge、假的 Key、假的平台回答，没有调用任何真实平台，2026-12-19 截的；图上的价格是演示用的数）：开始页[只有一种可选时没有“用谁出图”](images/issue-366/start-one-supplier.png)、[有两种可选时的缺省](images/issue-366/start-choice-openai.png)、[换成 Mage 以后按钮上的最高费用跟着变](images/issue-366/start-choice-mage.png)、[刷新以后还是上次的选择](images/issue-366/start-choice-after-reload.png)、[所选的那一家没有 Key](images/issue-366/start-key-missing.png)、[所选的模型没有价格](images/issue-366/start-price-missing.png)；读产品页[一张图都没出来而停下时的原因](images/issue-366/reading-stopped-mage.png)；广告想法页[没出来的那张用 Mage 重试被拒绝](images/issue-366/ideas-retry-refused-by-mage.png)、[在出图设置里换成 OpenAI](images/issue-366/ideas-settings-openai.png)、[重试的最高费用按 OpenAI 算](images/issue-366/ideas-retry-quote-openai.png)、[出来了](images/issue-366/ideas-redone-by-openai.png)。
 - **要看的日志和记录。**
   - 任务（`jobs`）状态 `retry_wait`、原因码 `waiting_for_platform_slot`：这张图在等平台空出位置。它不消耗重试次数，每 10 秒再看一次；正常情况下几十秒内消失。一直不消失说明这个工作区在这个平台上有 16 张图一直没有结果：看 `deferred_lookup_failed`，它们到 30 分钟的总时限会记为不确定并让出位置。
   - 审计事件 `marketing.ideas_draft_settings_replaced`：一张没出来的广告的出图草稿换成了别的供应商或模型（记着原来和现在的）。
