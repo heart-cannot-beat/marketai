@@ -9150,10 +9150,12 @@ export interface components {
      *     that key is all that is missing, ``maximum_cost`` and the steps still say what starting will cost once
      *     it is saved (#216); with anything else in the way too, ``maximum_cost`` is ``"0"``.
      *
-     *     The images are priced for the supplier and model the request named (#366), otherwise for the deployment's
-     *     default; ``image_provider`` and ``image_model`` say which. A named choice that cannot start says what is
-     *     missing: ``provider_unavailable``, ``model_unavailable``, ``price_unavailable`` or ``image_key_required``
-     *     (this Workspace has not bound that supplier's key).
+     *     The images are priced for the supplier and model the request named in its ``image_provider`` and
+     *     ``image_model`` parameters (#366), otherwise for the deployment's default. Either way this answer's own
+     *     ``image_provider`` and ``image_model`` fields, which it has always had, say which supplier and model were
+     *     priced. A named choice that cannot start says what is missing in ``unavailable_reason``:
+     *     ``provider_unavailable``, ``model_unavailable``, ``price_unavailable`` or ``image_key_required`` (this
+     *     Workspace has not bound that supplier's key).
      */
     FirstBatchQuote: {
       available: boolean;
