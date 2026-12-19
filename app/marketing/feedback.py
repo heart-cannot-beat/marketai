@@ -26,7 +26,7 @@ UNMET = "Not met yet; satisfy every item listed under Checks."
 class PrepareFeedback(Document):
     asset_version_id: str = Field(min_length=1, max_length=64)
     note: str = Field(default="", max_length=1200)
-    provider: Literal["gemini", "openai", "seedream", "mock"]
+    provider: Literal["gemini", "openai", "seedream", "mage", "mock"]
     model: str = Field(min_length=1, max_length=200)
     image_tool: ImageToolSpec | None = None
 

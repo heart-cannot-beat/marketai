@@ -12438,14 +12438,14 @@ export interface components {
       /** @default  */
       note: string;
       /** @enum {string} */
-      provider: 'gemini' | 'openai' | 'seedream' | 'mock';
+      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'mock';
       model: string;
       image_tool?: components['schemas']['ImageToolSpec'] | null;
     };
     PrepareGeneration: {
       product_references?: components['schemas']['ProductReferenceSelection'];
       /** @enum {string} */
-      provider: 'gemini' | 'openai' | 'seedream' | 'mock';
+      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'mock';
       model: string;
       /**
        * @default 4:5
@@ -12470,7 +12470,7 @@ export interface components {
       /** @default  */
       note: string;
       /** @enum {string} */
-      provider: 'gemini' | 'openai' | 'seedream' | 'mock';
+      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'mock';
       model: string;
       image_tool?: components['schemas']['ImageToolSpec'] | null;
     };
@@ -12481,7 +12481,7 @@ export interface components {
      */
     PrepareIdeasGeneration: {
       /** @enum {string} */
-      provider: 'gemini' | 'openai' | 'seedream' | 'mock';
+      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'mock';
       model: string;
       /**
        * @default 4:5

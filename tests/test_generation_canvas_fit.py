@@ -64,6 +64,45 @@ class TestPlan(unittest.TestCase):
         # An image tool's output is resized to its source by ``image_tools.finish``.
         self.assertIsNone(canvas_fit.plan("openai", "4:5", image_tool={"kind": "upscale"}))
 
+    def test_an_output_within_one_percent_of_the_ratio_is_delivered_as_it_came(self):
+        self.assertIsNone(canvas_fit.plan_for_output("mage", "4:5", striped(size=(895, 1120), band=10)))
+
+    def test_an_output_off_the_ratio_is_fitted_without_cutting(self):
+        raw = striped(size=(896, 1152), band=10, fmt="JPEG")
+        planned = canvas_fit.plan_for_output("mage", "4:5", raw)
+        self.assertEqual((planned.canvas, planned.size), ((896, 1152), (896, 1120)))
+        content, evidence = canvas_fit.fit(raw, planned)
+        self.assertEqual(opened(content).size, (896, 1120))
+        self.assertEqual((evidence["provider_width"], evidence["provider_height"]), (896, 1152))
+        self.assertEqual(evidence["content_box"], [12, 0, 883, 1120])
+        self.assertEqual(evidence["provider_output_sha256"], hashlib.sha256(raw).hexdigest())
+
+    def test_the_one_percent_edge(self):
+        # 4:5 is 0.8: 807x1000 is 0.875% off (kept), 809x1000 is 1.125% off (fitted to its central 4:5 size).
+        self.assertIsNone(canvas_fit.plan_for_output("mage", "4:5", striped(size=(807, 1000), band=10)))
+        planned = canvas_fit.plan_for_output("mage", "4:5", striped(size=(809, 1000), band=10))
+        self.assertEqual((planned.canvas, planned.size), ((809, 1000), (800, 1000)))
+
+    def test_an_output_wider_than_the_ratio_is_fitted_with_margins_at_the_top_and_bottom(self):
+        raw = striped(size=(1000, 1000), band=0)
+        planned = canvas_fit.plan_for_output("mage", "4:5", raw)
+        # Delivered at the largest 4:5 area of its size; the whole picture is scaled into it, nothing is cut.
+        self.assertEqual((planned.canvas, planned.size), ((1000, 1000), (800, 1000)))
+        content, evidence = canvas_fit.fit(raw, planned)
+        self.assertEqual(opened(content).size, (800, 1000))
+        self.assertEqual(evidence["content_box"], [0, 100, 800, 900])
+
+    def test_only_listed_providers_are_measured(self):
+        raw = striped(size=(896, 1152))
+        for provider in ("openai", "gemini", "seedream", "mock", None):
+            self.assertIsNone(canvas_fit.plan_for_output(provider, "4:5", raw), provider)
+        self.assertIsNone(canvas_fit.plan_for_output("mage", "4:5", raw, image_tool={"kind": "upscale"}))
+        self.assertIsNone(canvas_fit.plan_for_output("mage", None, raw))
+        self.assertIsNone(canvas_fit.plan_for_output("mage", "4:5", b"not an image"))
+        # ``plan`` is what it was: Mage's pixels are not known beforehand.
+        self.assertIsNone(canvas_fit.plan("mage", "4:5"))
+        self.assertEqual(canvas_fit.plan("openai", "4:5").size, (1024, 1280))
+
     def test_the_frame_note_says_the_whole_canvas_is_kept_with_blurred_margins(self):
         note = canvas_fit.note(canvas_fit.plan("openai", "4:5"))
         for words in ("4:5", "1024x1536", "853x1280", "1024x1280", "whole canvas", "blurred", "left and right",

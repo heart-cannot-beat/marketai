@@ -74,15 +74,18 @@ function queryState(data: unknown, refresh: jest.Mock, problem?: unknown) {
   } as any;
 }
 
-/** Points `useDomainQuery` at the two reads the section makes. */
+/** Points `useDomainQuery` at the two reads the section makes. `offered`
+ * lists the suppliers in the capabilities' `provider_options`. */
 function arrangeReads({
   credentials = [] as CredentialMetadata[],
   readiness = {} as Record<string, unknown>,
   listProblem = undefined as unknown,
+  offered = ['gemini', 'openai', 'seedream', 'mock'] as string[],
 }: {
   credentials?: CredentialMetadata[];
   readiness?: Record<string, unknown>;
   listProblem?: unknown;
+  offered?: string[];
 } = {}) {
   mockUseDomainQuery.mockImplementation(((operationId: string) => {
     if (operationId === 'list_credentials') {
@@ -99,6 +102,7 @@ function arrangeReads({
           models: {},
           modes: ['mock'],
           credential_readiness: readiness,
+          provider_options: offered.map((id) => ({ id })),
         },
         mockRefreshCapabilities
       );
@@ -113,9 +117,14 @@ const success = (data: unknown) => ({
   meta: { etag: null, retryAt: null, location: null },
 });
 
-const problem = (code: string, status = 409) => ({
+const problem = (
+  code: string,
+  status = 409,
+  params?: Record<string, unknown>
+) => ({
   kind: 'problem',
   problem: {
+    ...(params ? { params } : {}),
     type: `urn:marketai:error:${code}`,
     title: 'Request failed',
     status,
@@ -1006,5 +1015,235 @@ describe('ProviderCredentialsSection — ScrapeCreators (market data)', () => {
     expect(
       screen.getByTestId('scrapecreators-credential-status')
     ).toHaveAttribute('data-connected', 'true');
+  });
+});
+
+describe('ProviderCredentialsSection — Mage', () => {
+  const section = () => screen.getByTestId('mage-credential-section');
+  const OFFERED = ['gemini', 'openai', 'seedream', 'mage', 'mock'];
+  const MAGE_KEY: CredentialMetadata = {
+    ...OPENAI_KEY,
+    provider: 'mage',
+    credential_key: 'mage_api_key',
+    credential_version_id: 'cv_mage_1',
+  };
+  const OTHERS = ['openai', 'gemini', 'seedream', 'scrapecreators'];
+
+  beforeEach(() => {
+    mockWorkspace = { workspaceId: 'ws_test', slug: 'test-ws' };
+    jest.clearAllMocks();
+    for (const mock of Object.values(executeByOperation)) mock.mockReset();
+    mockRefreshList.mockResolvedValue(undefined);
+    mockRefreshCapabilities.mockResolvedValue(undefined);
+  });
+
+  async function saveRefused(
+    code: string,
+    status: number,
+    params?: Record<string, unknown>
+  ) {
+    arrangeReads({ offered: OFFERED });
+    arrangeFetch();
+    executeByOperation.create_credential.mockResolvedValue(
+      problem(code, status, params)
+    );
+    render(<ProviderCredentialsSection />);
+    fireEvent.click(screen.getByTestId('add-mage-credential'));
+    fireEvent.change(screen.getByTestId('mage-credential-key'), {
+      target: { value: 'fixture-mage-key' },
+    });
+    fireEvent.click(screen.getByTestId('save-mage-credential'));
+    return waitFor(() => screen.getByTestId('mage-credential-problem'));
+  }
+
+  test('is not shown where the deployment does not offer it and no Mage key exists', () => {
+    arrangeReads();
+    render(<ProviderCredentialsSection />);
+    expect(
+      screen.queryByTestId('mage-credential-section')
+    ).not.toBeInTheDocument();
+    for (const provider of OTHERS)
+      expect(
+        screen.getByTestId(`add-${provider}-credential`)
+      ).toBeInTheDocument();
+  });
+
+  test('a revoked Mage key alone does not keep the block once Mage is not offered', () => {
+    arrangeReads({
+      credentials: [
+        {
+          ...MAGE_KEY,
+          state: 'revoked',
+          revoked_at: '2026-11-01T00:00:00Z',
+        },
+      ],
+    });
+    render(<ProviderCredentialsSection />);
+    expect(
+      screen.queryByTestId('mage-credential-section')
+    ).not.toBeInTheDocument();
+    for (const provider of OTHERS)
+      expect(
+        screen.getByTestId(`add-${provider}-credential`)
+      ).toBeInTheDocument();
+  });
+
+  test('a Mage key bound earlier can still be replaced or removed once Mage is no longer offered', () => {
+    arrangeReads({
+      credentials: [MAGE_KEY],
+      readiness: {
+        mage: {
+          has_active_credential: true,
+          credential_version_id: 'cv_mage_1',
+        },
+      },
+    });
+    render(<ProviderCredentialsSection />);
+    expect(screen.getByTestId('mage-credential-status')).toHaveAttribute(
+      'data-bound',
+      'true'
+    );
+    expect(screen.getByTestId('replace-mage-credential')).toBeEnabled();
+    expect(screen.getByTestId('remove-mage-credential')).toBeEnabled();
+  });
+
+  test.each([
+    ['loading', { isLoading: true }],
+    ['failed', { problem: { code: 'service_unavailable', status: 503 } }],
+  ])(
+    'while capabilities are %s, no Mage block and the others render as before',
+    (_state, capabilitiesState) => {
+      mockUseDomainQuery.mockImplementation(((operationId: string) =>
+        operationId === 'list_credentials'
+          ? queryState([], mockRefreshList)
+          : {
+              ...queryState(undefined, mockRefreshCapabilities),
+              ...capabilitiesState,
+            }) as any);
+      render(<ProviderCredentialsSection />);
+      expect(
+        screen.queryByTestId('mage-credential-section')
+      ).not.toBeInTheDocument();
+      for (const provider of OTHERS)
+        expect(
+          screen.getByTestId(`add-${provider}-credential`)
+        ).toBeInTheDocument();
+    }
+  );
+
+  test('stands beside the other suppliers with its terms link and its own hint', () => {
+    arrangeReads({ offered: OFFERED });
+    render(<ProviderCredentialsSection />);
+    expect(section()).toHaveTextContent(
+      'Make images with your own Mage account.'
+    );
+    const link = within(section()).getByRole('link', { name: 'terms' });
+    expect(link).toHaveAttribute(
+      'href',
+      'https://www.mage.space/terms-and-conditions'
+    );
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noreferrer noopener');
+    expect(section()).toHaveTextContent(
+      'Mage opens its API only after the account has made one successful payment. Saving asks Mage for the account once (free).'
+    );
+    expect(section()).not.toHaveTextContent('does not call the provider');
+    expect(screen.getByTestId('add-mage-credential')).toHaveTextContent(
+      'Add Mage key'
+    );
+  });
+
+  test('a key saved for Mage is bound to generation', async () => {
+    arrangeReads({ offered: OFFERED });
+    arrangeFetch();
+    executeByOperation.create_credential.mockResolvedValue(
+      success({
+        ...OPENAI_KEY,
+        provider: 'mage',
+        credential_key: 'mage_api_key',
+        credential_version_id: 'cv_mage_1',
+      })
+    );
+    executeByOperation.bind_credential.mockResolvedValue(
+      success({ binding_id: 'cb_mage' })
+    );
+    render(<ProviderCredentialsSection />);
+    fireEvent.click(screen.getByTestId('add-mage-credential'));
+    fireEvent.change(screen.getByTestId('mage-credential-key'), {
+      target: { value: 'fixture-mage-key' },
+    });
+    fireEvent.click(screen.getByTestId('save-mage-credential'));
+    await waitFor(() =>
+      expect(executeByOperation.bind_credential).toHaveBeenCalledTimes(1)
+    );
+    expect(
+      executeByOperation.create_credential.mock.calls[0][0].body
+    ).toMatchObject({ credential_key: 'mage_api_key', provider: 'mage' });
+    expect(executeByOperation.bind_credential.mock.calls[0][0]).toMatchObject({
+      pathParams: { credential_version_id: 'cv_mage_1', scope: 'generation' },
+      body: { provider: 'mage' },
+    });
+  });
+
+  test.each([
+    [
+      'payment_required',
+      "Mage accepted this key, but the Mage account has not made a successful payment yet, so its API is still closed (the Gems you get for signing up only work on Mage's website). Buy Gems on Mage once, then save the key again. Nothing was saved.",
+    ],
+    [
+      'key_invalid',
+      'Mage does not recognise this key, so it was not saved. Check that you pasted the whole key.',
+    ],
+    [
+      'access_denied',
+      'Mage refused access for this account, so the key was not saved.',
+    ],
+  ])('a refused key says why: %s', async (reason, sentence) => {
+    const note = await saveRefused('provider_key_rejected', 422, {
+      provider: 'mage',
+      reason,
+    });
+    expect(note).toHaveTextContent(sentence);
+    expect(note).not.toHaveTextContent('The provider did not accept this key');
+    expect(executeByOperation.bind_credential).not.toHaveBeenCalled();
+  });
+
+  test('a check that could not run says the key was not saved', async () => {
+    const note = await saveRefused('provider_key_check_unavailable', 503, {
+      provider: 'mage',
+    });
+    expect(note).toHaveTextContent(
+      'The key could not be checked right now, so it was not saved. Try again in a moment.'
+    );
+  });
+
+  test('an unknown reason keeps the generic wording', async () => {
+    const note = await saveRefused('provider_key_rejected', 422, {
+      provider: 'mage',
+      reason: 'something_new',
+    });
+    expect(note).toHaveTextContent('The provider did not accept this key');
+  });
+
+  test('the other suppliers keep the generic wording for a refused key', async () => {
+    arrangeReads();
+    arrangeFetch();
+    executeByOperation.create_credential.mockResolvedValue(
+      problem('provider_key_rejected', 422, {
+        provider: 'openai',
+        reason: 'payment_required',
+      })
+    );
+    render(<ProviderCredentialsSection />);
+    fireEvent.click(screen.getByTestId('add-openai-credential'));
+    fireEvent.change(screen.getByTestId('openai-credential-key'), {
+      target: { value: 'fixture-openai-key' },
+    });
+    fireEvent.click(screen.getByTestId('save-openai-credential'));
+    const note = await waitFor(() =>
+      screen.getByTestId('openai-credential-problem')
+    );
+    expect(note).toHaveTextContent('The provider did not accept this key');
+    expect(note).not.toHaveTextContent('Mage');
   });
 });

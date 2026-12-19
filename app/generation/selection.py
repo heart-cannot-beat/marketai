@@ -30,7 +30,7 @@ from app.entitlements.types import EntitlementRequirements
 from app.platform.tenancy import TenantContext
 from app.providers.router import get_provider
 
-PROVIDERS = ("gemini", "openai", "seedream", "mock")
+PROVIDERS = ("gemini", "openai", "seedream", "mage", "mock")
 ASPECT_RATIOS = ("1:1", "4:5", "9:16", "16:9")
 IMAGE_SIZES = ("1K", "2K")
 MAX_VARIANTS = 4
@@ -69,6 +69,27 @@ def credential_binding(session: Session, ctx: TenantContext, provider: str, *, i
             CredentialVersionRecord.state == "active",
         )
     ).first()
+
+
+def selection_only_adapter(provider: str) -> dict | None:
+    """A registry-shaped description of a supplier offered only on this path (#365, design §3.1), else None.
+
+    A supplier that delivers later (``deferred``) is run by ``paid_execution`` alone, so it stays out of
+    ``PLATFORM_ADAPTER_REGISTRY`` and the other path never offers it. The preview still needs a description to
+    admit it; its price ceiling comes from the selection, not from here."""
+    from .capabilities import PLATFORM_ADAPTER_REGISTRY
+    if provider not in PROVIDERS or provider in PLATFORM_ADAPTER_REGISTRY:
+        return None
+    adapter = get_provider(provider)
+    if getattr(adapter, "deferred", False) is not True:
+        return None
+    return {
+        "version": "v1",
+        "capabilities": {"image_generation": True},
+        "advertised": True,
+        "cost_policy": {"true_payable": "provider_quoted", "currency": "USD"},
+        "models": {model: {"supports_reference_images": bool(adapter.supports_ref)} for model in adapter.models},
+    }
 
 
 def maximum_unit_cost(provider: str, model: str, size: str) -> Decimal:
@@ -140,6 +161,12 @@ def check_budget(session: Session, ctx: TenantContext, amount: Decimal):
     return guardrail
 
 
+def listed_only_when_priced(adapter) -> bool:
+    """A "submit, collect later" platform is offered only where the deployment priced it (#365): until then the
+    catalog leaves it out entirely, so no page asks for its key. The other suppliers are listed priced or not."""
+    return getattr(adapter, "deferred", False) is True
+
+
 def provider_catalog(session: Session, ctx: TenantContext) -> list[dict]:
     from .image_tools import supported_tools
     options = []
@@ -173,6 +200,8 @@ def provider_catalog(session: Session, ctx: TenantContext) -> list[dict]:
                 "available": reason is None and bool(sizes),
                 "unavailable_reason": reason or (None if sizes else "price_unavailable"),
             })
+        if listed_only_when_priced(adapter) and not any(m["image_sizes"] for m in models):
+            continue
         options.append({
             "id": name, "label": adapter.label, "default_model": adapter.default_model,
             "execution_mode": "mock" if name == "mock" else "byok",
@@ -246,6 +275,19 @@ def product_input(session: Session, ctx: TenantContext, product_id: str, *, ensu
     return {"id": product.id, "revision": product.revision, "version_id": None,
             "content_hash": hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest(),
             "content": content}
+
+
+def has_prompt_rule(provider: str) -> bool:
+    """Whether ``unsupported_prompt_handle`` checks anything for this supplier; the others skip building the text."""
+    return provider == "mage"
+
+
+def unsupported_prompt_handle(provider: str, text: str) -> str | None:
+    """The part of ``text`` this supplier refuses outright, or None; each platform's own text rule goes here."""
+    if has_prompt_rule(provider):
+        from app.providers.mage import unsupported_handle
+        return unsupported_handle(text)
+    return None
 
 
 def resolve_selection(session: Session, ctx: TenantContext, draft) -> dict:
@@ -351,7 +393,7 @@ def resolve_selection(session: Session, ctx: TenantContext, draft) -> dict:
     brand_logo = (draft.selectors_json or {}).get("brand_logo")
     if brand_logo:
         _assert_brand_logo(session, ctx, brand_logo)
-    return {
+    frozen = {
         "product": product, "prompt": prompt.strip(),
         **({"source_image": edit_source} if edit_source else {}),
         **({"image_tool": image_tool} if image_tool else {}),
@@ -365,6 +407,16 @@ def resolve_selection(session: Session, ctx: TenantContext, draft) -> dict:
                        "quantity": variants},
         "credential_evidence": credential_evidence,
     }
+    # The whole text that would be sent, product facts included; variation lines differ only by number. Built only
+    # for a supplier with a text rule, so the others preview exactly as before.
+    handle = None
+    if has_prompt_rule(draft.provider):
+        from .paid_execution import dispatch_prompt
+        handle = unsupported_prompt_handle(draft.provider, dispatch_prompt(frozen, 0, draft.provider))
+    if handle:
+        raise SelectionError("prompt_handle_not_supported", "这张图的说明（包括产品资料）里有“@”开头的名字，该供应商会把它当成引用而拒绝。",
+                             params={"handle": handle})
+    return frozen
 
 
 def _assert_brand_logo(session: Session, ctx: TenantContext, logo: dict):

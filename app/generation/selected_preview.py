@@ -64,6 +64,12 @@ def create_preview(
 
     from .capabilities import PLATFORM_ADAPTER_REGISTRY
     registry = adapter_registry if adapter_registry is not None else PLATFORM_ADAPTER_REGISTRY
+    if draft.provider not in registry:
+        from .selection import selection_only_adapter
+        description = selection_only_adapter(draft.provider)
+        if description is not None:
+            # This one preview only; the shared registry is never changed (#365, design §3.1).
+            registry = {**registry, draft.provider: description}
 
     resolution = resolve_preview(
         session,
@@ -83,7 +89,7 @@ def create_preview(
         try:
             selection = resolve_selection(session, ctx, draft)
         except SelectionError as exc:
-            raise PreviewError(exc.code, exc.detail) from exc
+            raise PreviewError(exc.code, exc.detail, params=exc.params) from exc
         resolution = resolve_preview(
             session, draft_mode=draft.execution_mode, provider=draft.provider,
             model=draft.model, adapter_registry=registry,

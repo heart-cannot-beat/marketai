@@ -629,7 +629,12 @@ function MarketingWorkspaceContent() {
   function prepareBody() {
     if (!chosenProvider || !photosReady) return null;
     return {
-      provider: chosenProvider.id as 'gemini' | 'openai' | 'seedream' | 'mock',
+      provider: chosenProvider.id as
+        | 'gemini'
+        | 'openai'
+        | 'seedream'
+        | 'mage'
+        | 'mock',
       model: chosenProvider.default_model,
       aspect_ratio: '4:5' as const,
       image_size: '1K' as const,

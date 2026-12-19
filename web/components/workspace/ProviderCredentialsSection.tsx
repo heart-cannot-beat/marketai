@@ -1,4 +1,4 @@
-import { useTranslation } from 'next-i18next';
+import { Trans, useTranslation } from 'next-i18next';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Card } from '@/components/shared';
 import { newActionId } from '@/components/generation/shared/newActionId';
@@ -10,15 +10,17 @@ import {
 } from '@/lib/i18n/format';
 import { useWorkspace } from './WorkspaceProvider';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
-import { errorMessage } from '@/lib/i18n/domain-errors';
+import { errorMessage, type DomainProblem } from '@/lib/i18n/domain-errors';
 import { utf8ToBase64 } from '@/lib/credentials/plaintext';
 
 /**
  * Settings → Provider credentials: the Owner's BYOK keys.
  *
- * OpenAI, Gemini and Seedream pay for Generate (`binding_scope=generation`);
- * ScrapeCreators pays for competitor ad scans (`binding_scope=market_data`).
- * All four share the existing protected credential commands. The Workspace
+ * OpenAI, Gemini, Seedream and Mage pay for Generate
+ * (`binding_scope=generation`); ScrapeCreators pays for competitor ad scans
+ * (`binding_scope=market_data`). Mage is shown only where the deployment
+ * offers it (see `onlyWhenOffered`). Every supplier shares the existing
+ * protected credential commands. The Workspace
  * keeps one credential lineage per provider (`credential_key` below).
  * A generation key is "ready" when its active version is what the Domain's
  * `generation` binding points at, which is exactly when
@@ -51,7 +53,25 @@ const SCOPE_COPY = {
   },
 } as const satisfies Record<BindingScope, Record<string, string>>;
 
-const PROVIDERS = [
+/** A supplier's block in this section. */
+interface ProviderDefinition {
+  provider: string;
+  credentialKey: string;
+  copyKey: string;
+  bindingScope: BindingScope;
+  /** Shown only while `get_generation_capabilities` lists it in
+   * `provider_options` (the deployment priced it) or the Workspace holds an
+   * active key for it (bound or not), so that key can still be replaced or
+   * removed. A revoked key leaves nothing to manage and does not count. */
+  onlyWhenOffered?: boolean;
+  /** `settings:provider-credentials.<key>` in place of the scope's hint. */
+  hintKey?: string;
+  /** A line above the hint linking to the supplier's terms: the copy key
+   * (with a `<terms>` element) and the link. */
+  terms?: { copyKey: string; url: string };
+}
+
+const PROVIDERS: ReadonlyArray<ProviderDefinition> = [
   {
     provider: 'openai',
     credentialKey: 'openai_api_key',
@@ -71,18 +91,24 @@ const PROVIDERS = [
     bindingScope: 'generation',
   },
   {
+    provider: 'mage',
+    credentialKey: 'mage_api_key',
+    copyKey: 'provider-mage',
+    bindingScope: 'generation',
+    onlyWhenOffered: true,
+    hintKey: 'provider-mage-hint',
+    terms: {
+      copyKey: 'provider-mage-terms',
+      url: 'https://www.mage.space/terms-and-conditions',
+    },
+  },
+  {
     provider: 'scrapecreators',
     credentialKey: 'scrapecreators_api_key',
     copyKey: 'provider-scrapecreators',
     bindingScope: 'market_data',
   },
-] as const satisfies ReadonlyArray<{
-  provider: string;
-  credentialKey: string;
-  copyKey: string;
-  bindingScope: BindingScope;
-}>;
-type ProviderDefinition = (typeof PROVIDERS)[number];
+];
 
 const REVOKE_REASON = 'removed from workspace settings';
 
@@ -173,15 +199,45 @@ function formatDate(iso: string, locale: string): string {
   return Number.isNaN(parsed) ? iso : formatLocaleDate(locale, parsed);
 }
 
+/** Mage's key check answers by reason; the other suppliers keep the generic
+ * wording of `error-provider_key_rejected`. */
+const MAGE_REJECTION_COPY: Record<string, string> = {
+  payment_required: 'mage-key-payment-required',
+  key_invalid: 'mage-key-invalid',
+  access_denied: 'mage-key-access-denied',
+};
+
+/** The `settings:provider-credentials.<key>` that words a refused key for
+ * this supplier, or null to use the generic copy. */
+function keyRefusalCopy(
+  provider: string,
+  problem: DomainProblem
+): string | null {
+  if (provider !== 'mage') return null;
+  if (problem.code === 'provider_key_check_unavailable')
+    return 'mage-key-check-unavailable';
+  if (problem.code !== 'provider_key_rejected') return null;
+  const reason = String(problem.params?.reason ?? '');
+  return Object.hasOwn(MAGE_REJECTION_COPY, reason)
+    ? MAGE_REJECTION_COPY[reason]
+    : null;
+}
+
 // Code and trace id make a refused request traceable in the web/api logs.
 function CommandProblem({
   failure,
   testId,
+  provider,
 }: {
   failure: Failure;
   testId: string;
+  provider?: string;
 }) {
   const { t } = useTranslation('settings');
+  const refusalCopy =
+    failure.problem && provider
+      ? keyRefusalCopy(provider, failure.problem)
+      : null;
   const reference = failure.problem
     ? [
         failure.problem.code,
@@ -202,7 +258,11 @@ function CommandProblem({
           {t(`provider-credentials.${failure.message}`)}
         </div>
         {failure.problem && (
-          <div className="mt-1 text-xs">{errorMessage(t, failure.problem)}</div>
+          <div className="mt-1 text-xs">
+            {refusalCopy
+              ? t(`provider-credentials.${refusalCopy}`)
+              : errorMessage(t, failure.problem)}
+          </div>
         )}
         {reference && (
           <div className="mt-1 break-all text-xs opacity-75">{reference}</div>
@@ -240,6 +300,22 @@ export function ProviderCredentialsSection() {
       | { credential_readiness?: Record<string, CredentialReadiness> }
       | undefined
   )?.credential_readiness;
+  const offered = useMemo(() => {
+    const options = (
+      capabilities as { provider_options?: Array<{ id?: unknown }> } | undefined
+    )?.provider_options;
+    return new Set(
+      Array.isArray(options) ? options.map((option) => option?.id) : []
+    );
+  }, [capabilities]);
+  const shown = (definition: ProviderDefinition) =>
+    !definition.onlyWhenOffered ||
+    (offered.has(definition.provider) &&
+      !capabilitiesProblem &&
+      !capabilitiesLoading) ||
+    credentials.some(
+      (c) => c.provider === definition.provider && c.state === 'active'
+    );
   const refreshAll = useCallback(async () => {
     await Promise.all([refreshList(), refreshCapabilities()]);
   }, [refreshList, refreshCapabilities]);
@@ -278,7 +354,7 @@ export function ProviderCredentialsSection() {
           )}
           {!listLoading &&
             !listProblem &&
-            PROVIDERS.map((definition) => (
+            PROVIDERS.filter(shown).map((definition) => (
               <ProviderCredentialEditor
                 key={`${current.workspaceId ?? current.slug}:${definition.provider}`}
                 definition={definition}
@@ -411,7 +487,8 @@ function ProviderCredentialEditor({
             actionInstanceId: newActionId(),
             pathParams: { credential_key: credential.credential_key },
             // Settings saves without asking the provider first, as before;
-            // a market-data key is always checked by the server.
+            // a market-data key and a Mage key are always checked by the
+            // server.
             body: { new_plaintext_b64: utf8ToBase64(plaintext), verify: false },
           })
           .catch(() => null)
@@ -582,8 +659,26 @@ function ProviderCredentialEditor({
         <h3 className="text-sm font-semibold">
           {t(`provider-credentials.${definition.copyKey}`)}
         </h3>
+        {definition.terms && (
+          <p className="text-xs text-gray-500">
+            <Trans
+              t={t}
+              i18nKey={`provider-credentials.${definition.terms.copyKey}`}
+              components={{
+                terms: (
+                  <a
+                    className="link"
+                    href={definition.terms.url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  />
+                ),
+              }}
+            />
+          </p>
+        )}
         <p className="text-xs text-gray-500">
-          {t(`provider-credentials.${copy.hint}`)}
+          {t(`provider-credentials.${definition.hintKey ?? copy.hint}`)}
         </p>
         {/* Spec §10: said when the Workspace first configures the vendor. */}
         {isMarketData && !credential && (
@@ -800,6 +895,7 @@ function ProviderCredentialEditor({
         <CommandProblem
           failure={failure}
           testId={`${definition.provider}-credential-problem`}
+          provider={definition.provider}
         />
       )}
     </section>

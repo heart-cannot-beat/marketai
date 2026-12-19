@@ -3,6 +3,7 @@ import { useTranslation } from 'next-i18next';
 import classNames from 'classnames';
 import { costLabel } from '@/lib/ideas/first-batch-view';
 import { previewCost } from '@/hooks/ideas/useIdeasCommands';
+import { platformUnits } from '@/lib/ideas/platform-units';
 import type { PaidImage } from '@/hooks/ideas/usePaidImage';
 import { ProblemNote } from './ProblemNote';
 
@@ -56,7 +57,16 @@ export function PaidImageAction({
       </p>
     );
   if (phase.kind === 'quoted' || phase.kind === 'submitting') {
-    const cost = costLabel(i18n.language, previewCost(phase.preview));
+    const dollars = previewCost(phase.preview);
+    // A platform that bills in its own unit shows it beside the dollar ceiling.
+    const units = platformUnits(phase.preview.provider, dollars);
+    // The copy joins the two, so each language keeps its own punctuation.
+    const cost = units
+      ? t('paid-cost-with-units', {
+          cost: costLabel(i18n.language, dollars),
+          units: t(`paid-units-${units.unit}`, { count: units.amount }),
+        })
+      : costLabel(i18n.language, dollars);
     return (
       <div className={classNames('space-y-2', className)}>
         <div className="flex flex-wrap items-center gap-2">
