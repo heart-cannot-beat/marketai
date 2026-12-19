@@ -6,6 +6,10 @@ already enqueued requeue-safe (``app.platform.job_policy``), so nothing is writt
 
 A run that has no picture within its wait raises ``StillWaiting``; the Worker defers the Job, and the
 next run finds the ``AcceptedCall`` and only looks the result up again, never submitting a second time.
+
+A platform that takes only so many images at once (``max_in_flight``, #366) is not sent more than that:
+``wait_for_slot`` raises ``WaitingForSlot`` before anything of the image is started, the Worker defers the Job
+the same way, and the image is submitted, once, when a place is free.
 """
 from __future__ import annotations
 
@@ -18,9 +22,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 
-from app.adapters.persistence.models import utcnow
+from app.adapters.persistence.models import GenerationRunRecord, utcnow
 from app.entitlements.cost_models import ProviderCallAttemptRecord, SpendReservationRecord
 from app.providers.adapter import ProviderCallResult, ProviderDispatchError
 from app.providers.deferred import CollectFailed, CollectFinished, CollectPending, SubmittedCall
@@ -42,16 +46,62 @@ LOOKUP_ERROR_RETRY_SECONDS = 2.0
 MINIMUM_RETRY_SECONDS = 1.0
 
 
+#: How long an image past its platform's limit waits before it looks for a free place again.
+SLOT_RETRY_SECONDS = 10.0
+
+
 class StillWaiting(Exception):
-    """The platform accepted the job but had no result within this run's wait."""
+    """The platform accepted the job but had no result within this run's wait.
+
+    ``code`` and ``detail`` are what the deferred Job says it waits for (``jobs.defer``)."""
+    code = "waiting_on_provider"
+    detail = "在等平台出图"
 
     def __init__(self, retry_after: float):
         self.retry_after = retry_after
         super().__init__(f"still waiting on the provider; ask again in {retry_after} seconds")
 
 
+class WaitingForSlot(StillWaiting):
+    """The platform already has as many of this Workspace's images as it takes at once: this one was not started
+    and stays queued (#366). Nothing was sent, reserved anew or recorded for it."""
+    code = "waiting_for_platform_slot"
+    detail = "在等平台空出位置"
+
+
 class OutOfTime(Exception):
     """Past the total wait, the one last lookup brought no answer: the outcome is uncertain."""
+
+
+def in_flight(session, ctx, provider: str) -> int:
+    """This Workspace's images now with ``provider``: started, and neither answered nor given up as uncertain.
+
+    A run item is ``running`` from the moment its call is prepared (just before it is submitted) until the
+    platform's answer is recorded. Another Workspace's images never count, nor another supplier's."""
+    return session.scalar(select(func.count()).select_from(RunItemRecord).join(
+        GenerationRunRecord, (GenerationRunRecord.id == RunItemRecord.generation_run_id)
+        & (GenerationRunRecord.workspace_id == ctx.workspace_id)).where(
+        RunItemRecord.workspace_id == ctx.workspace_id, RunItemRecord.state == "running",
+        GenerationRunRecord.provider == provider)) or 0
+
+
+def wait_for_slot(session, ctx, provider: str, platform, *, lock: bool = False) -> None:
+    """Raise ``WaitingForSlot`` when ``platform`` already has as many of this Workspace's images as it takes.
+
+    With ``lock`` the count holds until this transaction ends: on PostgreSQL an advisory lock per Workspace and
+    platform makes the Worker's lanes take their places one at a time, so the caller can mark its image running
+    in the same transaction without two of them taking the last place. SQLite has a single writer."""
+    limit = getattr(platform, "max_in_flight", None)
+    # ``type(...) is int``: a test double answers any attribute with a truthy mock.
+    if type(limit) is not int:
+        return
+    if lock and session.get_bind().dialect.name == "postgresql":
+        import hashlib
+        digest = hashlib.sha256(f"image_platform_slot:{ctx.workspace_id}:{provider}".encode()).digest()
+        session.execute(text("SELECT pg_advisory_xact_lock(:key)"),
+                        {"key": int.from_bytes(digest[:8], "big", signed=True)})
+    if in_flight(session, ctx, provider) >= limit:
+        raise WaitingForSlot(SLOT_RETRY_SECONDS)
 
 
 @dataclass(frozen=True)

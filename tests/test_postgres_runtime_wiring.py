@@ -1200,5 +1200,108 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
                 "SELECT count(*) FROM provider_attempt_events WHERE workspace_id = :w"), row).scalar()
         self.assertEqual(left, 0, "a provider_accepted event left in this database blocks every later downgrade")
 
+    def test_worker_lanes_take_a_platforms_places_one_at_a_time(self) -> None:
+        """#366: a platform that takes only so many images at once (``max_in_flight``). As the Worker role, inside
+        its tenant context, ``deferred_call.wait_for_slot`` counts this Workspace's running images with that
+        platform and holds a lock for the rest of the transaction, so two lanes cannot both take the last place.
+        The lock is per Workspace and platform, and it needs no grant the Worker did not already have."""
+        from types import SimpleNamespace
+
+        from sqlalchemy.exc import OperationalError
+        from sqlalchemy.orm import sessionmaker
+
+        from app.adapters.persistence import database
+        from app.generation import deferred_call
+        from app.platform.tenancy import TenantContext
+
+        suffix = uuid.uuid4().hex[:10]
+        workspace, elsewhere = f"ws_slot_{suffix}", f"ws_slot_other_{suffix}"
+
+        def remove_seeded():
+            # Nothing of this test stays in the database the other PostgreSQL suites share.
+            with self.owner.begin() as connection:
+                for table in ("run_items", "generation_runs", "plans", "products"):
+                    connection.execute(self.text(f"DELETE FROM {table} WHERE workspace_id IN (:a, :b)"),
+                                       {"a": workspace, "b": elsewhere})
+                connection.execute(self.text("DELETE FROM workspaces WHERE id IN (:a, :b)"),
+                                   {"a": workspace, "b": elsewhere})
+
+        self.addCleanup(remove_seeded)
+
+        with self.owner.begin() as connection:
+            for w, running in ((workspace, 2), (elsewhere, 0)):
+                row = {"w": w, "product": f"p_{w}", "plan": f"plan_{w}", "run": f"run_{w}", "other_run": f"run_o_{w}"}
+                for statement in (
+                    "INSERT INTO workspaces (id, name, default_currency, authorization_epoch, lifecycle,"
+                    " budget_currency, created_at) VALUES (:w, :w, 'USD', 17, 'active', 'USD', now())",
+                    "INSERT INTO products (id, workspace_id, name, description, selling_points, audience, brand_notes,"
+                    " ref_images, economics, revision, created_at, updated_at) VALUES (:product, :w, 'Acme Charge',"
+                    " '', '[]', '', '', '[]', '{}', 1, now(), now())",
+                    "INSERT INTO plans (id, workspace_id, product_id, mode, cap, total_full, snapshot_hash, created_at)"
+                    " VALUES (:plan, :w, :product, 'full', 0, 1, 'slot', now())",
+                    "INSERT INTO generation_runs (id, workspace_id, product_id, plan_id, provider, model, aspect_ratio,"
+                    " image_size, variants, use_ref, status, total, done, failed, est_cost, currency, revision,"
+                    " created_at, updated_at) VALUES (:run, :w, :product, :plan, 'mage', 'mango-v4', '4:5', '1K', 1,"
+                    " false, 'running', 3, 0, 0, 0, 'USD', 1, now(), now())",
+                    # Another supplier's running image in the same Workspace takes none of Mage's places.
+                    "INSERT INTO generation_runs (id, workspace_id, product_id, plan_id, provider, model, aspect_ratio,"
+                    " image_size, variants, use_ref, status, total, done, failed, est_cost, currency, revision,"
+                    " created_at, updated_at) VALUES (:other_run, :w, :product, :plan, 'openai', 'fake-1', '4:5', '1K',"
+                    " 1, false, 'running', 1, 0, 0, 0, 'USD', 1, now(), now())",
+                ):
+                    connection.execute(self.text(statement), row)
+                items = [(f"ri_{w}_{n}", row["run"], n, "running" if n < running else "queued") for n in range(3)]
+                items.append((f"ri_{w}_o", row["other_run"], 0, "running"))
+                for item, run, ordinal, state in items:
+                    connection.execute(self.text(
+                        "INSERT INTO run_items (id, workspace_id, generation_run_id, ordinal, combination_identity_json,"
+                        " combination_fingerprint, semantic_fingerprint, execution_mode, state, revision, created_at,"
+                        " updated_at) VALUES (:item, :w, :run, :ordinal, '{}', :print, :semantic, 'byok', :state, 1,"
+                        " now(), now())"), {"item": item, "w": w, "run": run, "ordinal": ordinal, "state": state,
+                                            "print": f"fp_{item}", "semantic": f"fp_{item}"})
+
+        def worker(w):
+            return TenantContext(workspace_id=w, role="owner", initiator_id="runtime-test", request_id="req_slot",
+                                 trace_id="trace_slot", authorization_epoch=17).for_system_execution()
+
+        sessions = sessionmaker(bind=self.worker, expire_on_commit=False, autoflush=False, future=True)
+        previous = database.SessionLocal
+        database.SessionLocal = sessions
+        self.addCleanup(setattr, database, "SessionLocal", previous)
+        context, other_context = worker(workspace), worker(elsewhere)
+        with database.tenant_session(context) as session:
+            self.assertEqual(session.scalar(self.text("SELECT current_user")), "marketai_domain_worker")
+            # Two of this Workspace's images are with Mage; the other supplier's image is not counted.
+            self.assertEqual(deferred_call.in_flight(session, context, "mage"), 2)
+            self.assertEqual(deferred_call.in_flight(session, context, "openai"), 1)
+            deferred_call.wait_for_slot(session, context, "mage", SimpleNamespace(max_in_flight=3), lock=True)
+            with self.assertRaises(deferred_call.WaitingForSlot) as full:
+                deferred_call.wait_for_slot(session, context, "mage", SimpleNamespace(max_in_flight=2), lock=True)
+            self.assertEqual(full.exception.code, "waiting_for_platform_slot")
+            # While this lane decides, another lane of the same Workspace and platform waits its turn ...
+            with sessions() as second, second.begin():
+                database.apply_to_session(second, context)
+                second.execute(self.text("SET LOCAL lock_timeout = '200ms'"))
+                with self.assertRaises(OperationalError) as waiting:
+                    deferred_call.wait_for_slot(second, context, "mage", SimpleNamespace(max_in_flight=3), lock=True)
+                self.assertEqual(waiting.exception.orig.sqlstate, "55P03")   # lock_not_available
+            # ... while another platform's lane, and another Workspace's, do not.
+            with sessions() as second, second.begin():
+                database.apply_to_session(second, context)
+                second.execute(self.text("SET LOCAL lock_timeout = '200ms'"))
+                deferred_call.wait_for_slot(second, context, "openai", SimpleNamespace(max_in_flight=3), lock=True)
+            with sessions() as second, second.begin():
+                database.apply_to_session(second, other_context)
+                second.execute(self.text("SET LOCAL lock_timeout = '200ms'"))
+                # Its own images only: none of them is running, whatever the first Workspace has with Mage.
+                self.assertEqual(deferred_call.in_flight(second, other_context, "mage"), 0)
+                deferred_call.wait_for_slot(second, other_context, "mage", SimpleNamespace(max_in_flight=1), lock=True)
+            session.rollback()
+        # The lock ended with its transaction: the next lane gets its turn.
+        with database.tenant_session(context) as session:
+            session.execute(self.text("SET LOCAL lock_timeout = '200ms'"))
+            deferred_call.wait_for_slot(session, context, "mage", SimpleNamespace(max_in_flight=3), lock=True)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

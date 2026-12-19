@@ -1308,6 +1308,9 @@ export interface DomainGateway {
   getMarketingFirstBatchQuote(params: {
     workspaceSlug: string;
     executionMode?: 'byok' | 'mock';
+    /** Who makes the images and with which model (#366); left out, the default. */
+    imageProvider?: string;
+    imageModel?: string;
   }): Promise<DomainResultFor<'get_marketing_first_batch_quote'>>;
   /** Start reading a product, drafting and making the first ads under one confirmed maximum (#193). */
   startMarketingFirstBatch(params: {
@@ -5855,11 +5858,18 @@ export class DefaultDomainGateway implements DomainGateway {
   async getMarketingFirstBatchQuote(params: {
     workspaceSlug: string;
     executionMode?: 'byok' | 'mock';
+    imageProvider?: string;
+    imageModel?: string;
   }): Promise<DomainResultFor<'get_marketing_first_batch_quote'>> {
     return this.sendSafe<'get_marketing_first_batch_quote'>(
       buildBffPath('get_marketing_first_batch_quote', {
         slug: params.workspaceSlug,
-      }) + this.buildQuery({ execution_mode: params.executionMode })
+      }) +
+        this.buildQuery({
+          execution_mode: params.executionMode,
+          image_provider: params.imageProvider,
+          image_model: params.imageModel,
+        })
     );
   }
 

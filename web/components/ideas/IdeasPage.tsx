@@ -716,7 +716,7 @@ function MakeAd({
         void paid.quote(() =>
           commands.draftFor(
             combinationId,
-            image.candidates(revision),
+            image.candidates(revision, combinationId),
             image.prepared
           )
         )

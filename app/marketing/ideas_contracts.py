@@ -399,11 +399,17 @@ class PrepareIdeasGeneration(Document):
     # picture, the picture as the edit source. None or empty: one draft per ad of the ideas, as without it.
     base_asset_version_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(
         default=None, max_length=MAX_BASE_PICTURES)
+    # The one ad this request is for (#366): only its draft has to agree with these settings, and when its latest
+    # attempt failed the draft takes them, so another supplier can make an image the first one did not. Left out:
+    # every ad's draft has to agree, as before. Not with ``base_asset_version_ids``.
+    combination_id: str | None = Field(default=None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def _distinct_bases(self):
         if self.base_asset_version_ids and len(set(self.base_asset_version_ids)) != len(self.base_asset_version_ids):
             raise PydanticCustomError("ideas_bases_invalid", "同一张原样图只能列一次")
+        if self.base_asset_version_ids and self.combination_id:
+            raise PydanticCustomError("ideas_bases_invalid", "出版本时不能同时指定一张广告")
         return self
 
 
@@ -623,7 +629,14 @@ class FirstBatchQuote(Document):
 
     Step 1 runs on one OpenAI key; without one the quote is unavailable with ``openai_key_required``. When
     that key is all that is missing, ``maximum_cost`` and the steps still say what starting will cost once
-    it is saved (#216); with anything else in the way too, ``maximum_cost`` is ``"0"``."""
+    it is saved (#216); with anything else in the way too, ``maximum_cost`` is ``"0"``.
+
+    The images are priced for the supplier and model the request named in its ``image_provider`` and
+    ``image_model`` parameters (#366), otherwise for the deployment's default. Either way this answer's own
+    ``image_provider`` and ``image_model`` fields, which it has always had, say which supplier and model were
+    priced. A named choice that cannot start says what is missing in ``unavailable_reason``:
+    ``provider_unavailable``, ``model_unavailable``, ``price_unavailable`` or ``image_key_required`` (this
+    Workspace has not bound that supplier's key)."""
     available: bool
     unavailable_reason: str | None = None
     execution_mode: Literal["byok", "mock"]
@@ -644,6 +657,9 @@ class StartFirstBatch(Document):
     ad_language: AdLanguage
     strategy_language: Literal["zh-CN", "en-US"] = "en-US"
     execution_mode: Literal["byok", "mock"] = "byok"
+    # Who makes the batch's images (#366): left out, the deployment's default. Kept for the whole batch.
+    image_provider: Literal["gemini", "openai", "seedream", "mage", "mock"] | None = None
+    image_model: str | None = Field(default=None, min_length=1, max_length=100)
     # The quote the user confirmed by clicking the start button.
     quote_hash: str = Field(min_length=1, max_length=64)
 

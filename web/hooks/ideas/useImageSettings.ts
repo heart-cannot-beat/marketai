@@ -26,13 +26,19 @@ export interface UseImageSettings {
   options: ProviderOption[];
   change: (next: Partial<ImageSettings>) => void;
   /**
-   * The settings to prepare drafts with at `revision`, in order: the chosen
-   * ones, then those this revision's drafts were already prepared with here,
-   * then the first batch's. The server keeps one set of drafts per revision.
+   * The settings to prepare an ad's draft with at `revision`, in order: the
+   * chosen ones, then those this ad's draft was prepared with here (#366: an
+   * ad that did not come out may have been made again by another supplier),
+   * then those this revision's drafts were last prepared with here, then the
+   * first batch's. The server keeps one draft per ad and revision.
    */
-  candidates: (revision: number) => ImageSettings[];
-  /** Remembers the settings this revision's drafts were prepared with. */
-  prepared: (revision: number, settings: ImageSettings) => void;
+  candidates: (revision: number, combinationId?: string) => ImageSettings[];
+  /** Remembers the settings this revision's drafts, and this ad's, were prepared with. */
+  prepared: (
+    revision: number,
+    settings: ImageSettings,
+    combinationId?: string
+  ) => void;
   /** The capabilities could not be read. */
   failed: boolean;
   /** The providers, or the first batch's settings, are still being read. */
@@ -43,6 +49,11 @@ const storageKey = (workspaceId: string, projectId: string) =>
   `ideas-image-settings:${workspaceId}:${projectId}`;
 const preparedKey = (workspaceId: string, projectId: string) =>
   `ideas-image-prepared:${workspaceId}:${projectId}`;
+
+/** The remembered settings of one ad at a revision; a revision's own are under its number. */
+const adKey = (revision: number, combinationId: string) =>
+  `${revision}:${combinationId}`;
+const revisionOf = (key: string) => Number(key.split(':', 1)[0]);
 
 function readStored<T>(key: string): T | null {
   try {
@@ -209,22 +220,30 @@ export function useImageSettings(
     [batch.data, fromBatch, options]
   );
   const candidates = useCallback(
-    (revision: number) =>
-      [settings, byRevision[String(revision)] ?? null, batchSettings].filter(
-        (item): item is ImageSettings => item !== null
-      ),
+    (revision: number, combinationId?: string) =>
+      [
+        settings,
+        combinationId
+          ? (byRevision[adKey(revision, combinationId)] ?? null)
+          : null,
+        byRevision[String(revision)] ?? null,
+        batchSettings,
+      ].filter((item): item is ImageSettings => item !== null),
     [batchSettings, byRevision, settings]
   );
   const prepared = useCallback(
-    (revision: number, used: ImageSettings) => {
+    (revision: number, used: ImageSettings, combinationId?: string) => {
       setByRevision((current) => {
-        // The last few revisions are enough: an older one is never asked for again.
-        const kept = Object.entries(current)
-          .filter(
-            ([key]) => Number(key) > revision - 5 && Number(key) !== revision
-          )
-          .slice(-4);
-        const next = { ...Object.fromEntries(kept), [String(revision)]: used };
+        // The last few revisions are enough: an older one is never asked for
+        // again. This revision's ads stay; its own entry is written anew.
+        const kept = Object.entries(current).filter(
+          ([key]) => revisionOf(key) > revision - 5 && key !== String(revision)
+        );
+        const next = {
+          ...Object.fromEntries(kept),
+          [String(revision)]: used,
+          ...(combinationId ? { [adKey(revision, combinationId)]: used } : {}),
+        };
         writeStored(preparedName, next);
         return next;
       });

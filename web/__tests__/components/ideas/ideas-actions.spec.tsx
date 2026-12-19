@@ -399,6 +399,13 @@ describe('ideas page actions (#201)', () => {
     const confirm = await within(failed).findByRole('button', {
       name: 'Try again · up to $0.04',
     });
+    // The request names the ad that did not come out (#366): the server lets
+    // its draft take these settings, so another supplier can make it.
+    expect(mockGateway.prepareMarketingIdeasGeneration).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({ combination_id: 'c6' }),
+      })
+    );
     expect(mockGateway.createGenerationPreview).toHaveBeenCalledWith(
       expect.objectContaining({ draftId: 'gd_c6', ifMatch: 1 })
     );
@@ -525,6 +532,8 @@ describe('ideas page actions (#201)', () => {
           aspect_ratio: '1:1',
           image_size: '1K',
           variants: 2,
+          // The request names the ad it is for (#366).
+          combination_id: 'c2',
         },
       })
     );

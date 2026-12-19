@@ -58,12 +58,53 @@ export const STEP_FAILED_WHY: Record<string, string> = {
 /** Any other refusal OpenAI gave an image request, by its status (`openai_400`, #309). */
 const OPENAI_IMAGE_REFUSAL = /^openai_\d{3}$/;
 
-/** Why a step failed, said plainly, when the stop's code has a plain reason. */
+/**
+ * Why no image came out when another supplier makes the batch's images
+ * (#366): the same reasons, said with that supplier's name, and the refusals
+ * only it gives. Each of these was refused before anything was made.
+ */
+export const SUPPLIER_IMAGE_WHY: Record<string, string> = {
+  credential_rejected: 'stop-why-supplier-key-refused',
+  credential_required: 'stop-why-supplier-key',
+  quota_exhausted: 'stop-why-supplier-quota',
+  moderation_blocked: 'stop-why-supplier-safety',
+  // Mage opens its API only to an account that has paid once (#365).
+  mage_payment_required: 'stop-why-mage-payment',
+  // The product photos could not be handed to Mage, so nothing was asked of it.
+  mage_upload_failed: 'stop-why-supplier-upload',
+  // Mage takes 20 requests at once per account; past that it answers 429.
+  mage_429: 'stop-why-supplier-busy',
+};
+
+/** Any other refusal a supplier gave an image request, by its status (`mage_400`). */
+const SUPPLIER_IMAGE_REFUSAL = /^[a-z][a-z0-9]*_\d{3}$/;
+
+/**
+ * Why a step failed, said plainly, when the stop's code has a plain reason.
+ * `imageProvider` is who makes the batch's images; the sentences that name a
+ * supplier take its name as `{{provider}}`.
+ */
 export function stepFailedWhy(
   step: string,
-  code: string | null | undefined
+  code: string | null | undefined,
+  imageProvider: string = 'openai'
 ): string | undefined {
   if (!code) return undefined;
+  if (step === 'images') {
+    // The platform took the images and then said it made none: it may have
+    // charged for them, so this never says that nothing was spent (#364).
+    if (code === 'provider_reported_failure')
+      return 'stop-why-supplier-reported-failure';
+    if (imageProvider !== 'openai') {
+      if (Object.prototype.hasOwnProperty.call(SUPPLIER_IMAGE_WHY, code))
+        return SUPPLIER_IMAGE_WHY[code];
+      if (
+        SUPPLIER_IMAGE_REFUSAL.test(code) &&
+        code.startsWith(`${imageProvider}_`)
+      )
+        return 'stop-why-supplier-refused';
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(STEP_FAILED_WHY, code))
     return STEP_FAILED_WHY[code];
   return step === 'images' && OPENAI_IMAGE_REFUSAL.test(code)
@@ -71,11 +112,14 @@ export function stepFailedWhy(
     : undefined;
 }
 
-/** The reasons whose remedy is changing the workspace's OpenAI key (#291). */
+/** The reasons whose remedy is changing one of the workspace's keys (#291, #366). */
 const KEY_WHY: ReadonlySet<string> = new Set([
   'stop-why-key',
   'stop-why-key-refused',
   'stop-why-key-quota',
+  'stop-why-supplier-key',
+  'stop-why-supplier-key-refused',
+  'stop-why-supplier-quota',
 ]);
 
 const CARD =
@@ -534,6 +578,11 @@ function StopPanel({
   // A reading the AI service failed: what was pasted was not the problem (#348).
   const serviceFailed =
     view.kind === 'start_again' && readingServiceFailed(batch);
+  // The platform that makes this batch's images, as the page names it elsewhere.
+  const imageSupplier = t([
+    `image-provider-name-${batch.image_provider}`,
+    'image-provider-name-fallback',
+  ]);
   const title = keyProblem
     ? t(`stop-reading-key-${keyProblem}-title`)
     : serviceFailed
@@ -564,17 +613,11 @@ function StopPanel({
                 cost: costLabel(i18n.language, batch.confirmed_max_cost),
               })
             : view.reason === 'uncertain' && view.runIds.length > 0
-              ? t('stop-uncertain-images-body', {
-                  // The platform that makes this batch's images, as the page names it elsewhere.
-                  provider: t([
-                    `image-provider-name-${batch.image_provider}`,
-                    'image-provider-name-fallback',
-                  ]),
-                })
+              ? t('stop-uncertain-images-body', { provider: imageSupplier })
               : t(`stop-${view.reason}-body`);
   const why =
     view.reason === 'step_failed'
-      ? stepFailedWhy(view.step, batch.attention?.code)
+      ? stepFailedWhy(view.step, batch.attention?.code, batch.image_provider)
       : undefined;
 
   const button = (label: string, onClick: () => void, disabled = false) => (
@@ -606,7 +649,9 @@ function StopPanel({
           {title}
         </h2>
         <p className="text-sm">{body}</p>
-        {why && <p className="text-sm">{t(why)}</p>}
+        {why && (
+          <p className="text-sm">{t(why, { provider: imageSupplier })}</p>
+        )}
         {why === STEP_FAILED_WHY.budget_exceeded && <SpendLimitLink />}
         {(keyProblem || (why && KEY_WHY.has(why))) && <KeySettingsLink />}
         {view.kind !== 'start_again' && (

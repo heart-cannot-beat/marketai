@@ -539,6 +539,33 @@ describe('the quote cannot be used', () => {
     ).toBeInTheDocument();
   });
 
+  it('the key of the supplier that made the first batch is missing: the reason names it (#366)', () => {
+    const keyless = (provider: string) =>
+      generation({
+        available: false,
+        unavailable_reason: 'image_key_required',
+        maximum_cost: '0',
+        image_provider: provider,
+        image_model: 'mango-v4',
+      });
+    const { unmount } = renderMake(made({ quote: okQuote(keyless('mage')) }));
+    expect(screen.queryByRole('button', { name: /Think of/ })).toBeNull();
+    expect(
+      screen.getByText(
+        "The new ads of later rounds are made by whoever made this product's first batch: Mage. Add a key for Mage in settings before making ads."
+      )
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/image_key_required/);
+    unmount();
+    // A supplier the page has no name for is still spoken of.
+    renderMake(made({ quote: okQuote(keyless('unlisted')) }));
+    expect(
+      screen.getByText(
+        "The new ads of later rounds are made by whoever made this product's first batch: that image platform. Add a key for that image platform in settings before making ads."
+      )
+    ).toBeInTheDocument();
+  });
+
   it('no OpenAI key for the missing pictures either: the reason once, no paid button', () => {
     const keyless = (count: number, work: boolean) =>
       generation({

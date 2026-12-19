@@ -61,6 +61,11 @@ QUOTE_VERSION = "first-batch-v2"  # v2: the understanding's retry (#267)
 IMAGE_IN_FLIGHT = ("pending", "queued", "running", "qc_pending", "paused")
 #: Stops the user can continue from; the others end the batch or wait for a reconciliation.
 RESUMABLE = ("several_models", "too_few_claims", "over_budget", "ideas_refused", "step_failed", "fault")
+#: A failed image whose own text broke its supplier's rule about text: Mage reads "@name" as one of its accounts
+#: and refuses the image before anything is sent (#365). Made again the same way it is refused again, and a
+#: batch never changes supplier, so the batch neither stops for it nor makes it again: the user makes it again
+#: from the ideas page with another supplier (#366; design §5.9).
+REDO_ELSEWHERE = ("mage_handle_in_prompt",)
 
 
 def money(value: Decimal) -> str:
@@ -77,16 +82,48 @@ def _reading_maximum() -> Decimal:
                           input_tokens=extraction.input_token_budget(model_spec("openai", None))).amount
 
 
-def image_choice(mode: str) -> dict:
-    if mode == "mock":
-        return {"provider": "mock", "model": "mock-v1", "format": dict(IMAGE_FORMAT)}
-    # The deployment's default OpenAI image model; its 1K price must be in MARKETAI_GENERATION_MAX_COSTS_JSON.
-    return {"provider": "openai", "model": config.OPENAI_IMAGE_MODEL, "format": dict(IMAGE_FORMAT)}
+def image_choice(mode: str, provider: str | None = None, model: str | None = None) -> dict:
+    """Who makes a batch's images: the supplier and model the start named (#366), otherwise the default.
+
+    The default is the example supplier in the example mode and the deployment's OpenAI image model otherwise
+    (its 1K price must be in MARKETAI_GENERATION_MAX_COSTS_JSON). A supplier named without a model gets its own
+    default model. Nothing is checked here: ``_image_quote`` says whether the choice can start."""
+    from app.generation.selection import PROVIDERS
+    from app.providers.router import get_provider
+    provider = provider or ("mock" if mode == "mock" else "openai")
+    if model is None:
+        if provider == "openai":
+            model = config.OPENAI_IMAGE_MODEL
+        else:
+            model = get_provider(provider).default_model if provider in PROVIDERS else ""
+    return {"provider": provider, "model": model, "format": dict(IMAGE_FORMAT)}
 
 
 def _offered(image: dict) -> bool:
     from app.providers.router import get_provider
     return image["model"] in get_provider(image["provider"]).models
+
+
+def _image_quote(session, ctx, image: dict, mode: str) -> tuple[Decimal, str | None]:
+    """One image's maximum with this choice, and what keeps the choice from starting a batch (or ``None``) (#366).
+
+    A supplier that is not one of ours, or the example supplier outside the example mode (and the reverse):
+    ``provider_unavailable``. A model it does not have: ``model_unavailable``. No price on this deployment:
+    ``price_unavailable``. A supplier other than OpenAI whose key this Workspace has not bound:
+    ``image_key_required`` -- read in this Workspace only, so another Workspace's key never counts. OpenAI's own
+    key is the batch's first requirement (``openai_key_required``), asked before this."""
+    from app.generation.credential_binding import resolve_generation_credential
+    from app.generation.selection import PROVIDERS
+    provider = image["provider"]
+    if provider not in PROVIDERS or (provider == "mock") != (mode == "mock"):
+        return Decimal("0"), "provider_unavailable"
+    try:
+        unit = image_unit(image)
+    except SelectionError as exc:
+        return Decimal("0"), exc.code
+    if provider not in ("openai", "mock") and not resolve_generation_credential(session, ctx, provider).get("active"):
+        return unit, "image_key_required"
+    return unit, None
 
 
 def image_unit(image: dict) -> Decimal:
@@ -103,7 +140,40 @@ def _next_image(batch) -> dict:
     #311), so the rest are made with the deployment's current choice, at its own price, within what the user
     confirmed like any step."""
     image = (batch.progress_json or {})["image"]
-    return image if _offered(image) else image_choice(batch.execution_mode)
+    return image if _offered(image) else _in_place_of(batch.execution_mode, image)
+
+
+def _in_place_of(mode: str, image: dict) -> dict:
+    """The choice that takes the place of one whose model its supplier no longer offers (#311): the deployment's
+    current choice for OpenAI and the example supplier, as before; for another supplier its own default model
+    (#366), so a batch -- and a test's later rounds -- never moves to another supplier on its own."""
+    from app.generation.selection import PROVIDERS
+    provider = image.get("provider")
+    return image_choice(mode, provider if provider in PROVIDERS and provider not in ("openai", "mock") else None)
+
+
+def project_image(session, ctx, project_id: str | None, mode: str) -> dict:
+    """Who makes the images added to a project after its first batch, for a test's later rounds (#366): whoever
+    made the first batch, so the pictures a test compares come from one supplier and model.
+
+    The example mode has its own supplier, and a project without a first batch gets the default. A first batch
+    whose model its supplier no longer offers is followed the way the batch's own next images are
+    (``_next_image``): the deployment's default for OpenAI, the supplier's own default model otherwise. A
+    supplier whose key or price is gone since is still the answer: the quote says what is missing rather than
+    moving the test to another supplier."""
+    from app.generation.selection import PROVIDERS
+    default = image_choice(mode)
+    if mode == "mock" or not project_id:
+        return default
+    batch = session.scalar(select(MarketingFirstBatchRecord).where(
+        MarketingFirstBatchRecord.workspace_id == ctx.workspace_id, MarketingFirstBatchRecord.project_id == project_id)
+        .order_by(MarketingFirstBatchRecord.created_at.desc(), MarketingFirstBatchRecord.id.desc()).limit(1))
+    image = (batch.progress_json or {}).get("image") if batch is not None else None
+    if not image or image.get("provider") not in PROVIDERS or image["provider"] == "mock":
+        return default
+    if not _offered(image):
+        return _in_place_of(mode, image)
+    return {"provider": image["provider"], "model": image["model"], "format": dict(IMAGE_FORMAT)}
 
 
 def planning_maximum(session, ctx, mode: str, assuming: tuple[str, ...] = ()) -> tuple[Decimal, str, str | None]:
@@ -125,9 +195,13 @@ def check_unit(session, ctx, mode: str, assuming: tuple[str, ...] = ()) -> tuple
     return (Decimal("0") if cap["reason"] else Decimal(cap["unit_maximum"])), cap
 
 
-def quote(session, ctx, execution_mode: str = "byok") -> dict:
+def quote(session, ctx, execution_mode: str = "byok", image_provider: str | None = None,
+          image_model: str | None = None) -> dict:
     """The start button's maximum: reading, understanding, one more understanding, ideas, one more ideas draft,
     the images and their checks.
+
+    The images are priced for ``image_provider`` and ``image_model`` when the request names them (#366), and
+    the quote is unavailable while that choice cannot start (``_image_quote``); left out, they are the default.
 
     Step 1 runs on one OpenAI key (design D8): without an active OpenAI key -- for instance with a
     Gemini key only -- the quote says ``openai_key_required`` before anything is started.
@@ -137,16 +211,14 @@ def quote(session, ctx, execution_mode: str = "byok") -> dict:
     #216). With anything else in the way -- no price, no planner, a total over the spend limit -- there
     is no number yet (``"0"``). Either way nothing starts without the key."""
     from app.generation.credential_binding import resolve_generation_credential
-    image = image_choice(execution_mode)
+    image = image_choice(execution_mode, image_provider, image_model)
     missing_key = execution_mode == "byok" and not resolve_generation_credential(session, ctx, "openai").get("active")
     assuming = ("openai",) if missing_key else ()
     reading = Decimal("0") if execution_mode == "mock" else _reading_maximum()
     # ``obstacle``: what keeps the batch from starting besides the key.
     planning, planning_hash, obstacle = planning_maximum(session, ctx, execution_mode, assuming)
-    try:
-        unit = image_unit(image)
-    except SelectionError as exc:
-        unit, obstacle = Decimal("0"), obstacle or exc.code
+    unit, image_obstacle = _image_quote(session, ctx, image, execution_mode)
+    obstacle = obstacle or image_obstacle
     check, check_cap = check_unit(session, ctx, execution_mode, assuming)
     obstacle = obstacle or check_cap["reason"]
     planned = (("reading", 1, reading), ("understanding", 1, planning),
@@ -187,12 +259,22 @@ def _intake_problem(problem) -> service.MarketingError:
     return service.MarketingError(problem.code, problem.message, problem.status, params=problem.params)
 
 
+def _made_with(batch, image: dict) -> bool:
+    started_with = (batch.progress_json or {}).get("image") or {}
+    return (started_with.get("provider"), started_with.get("model")) == (image["provider"], image["model"])
+
+
 def start(session, ctx, *, url, upload_intent_ids, text, market, ad_language, strategy_language, execution_mode,
-          quote_hash) -> MarketingFirstBatchRecord:
+          quote_hash, image_provider: str | None = None, image_model: str | None = None) -> MarketingFirstBatchRecord:
     """Start reading a product under the confirmed maximum, or return the same start of the same input.
 
     The same input (link, uploads and text) for the same market, language and mode within 24 hours is
-    the same first batch -- a second click, or the same link pasted again -- unless that batch ended."""
+    the same first batch -- a second click, or the same link pasted again -- unless that batch ended.
+
+    ``image_provider`` and ``image_model`` choose who makes the batch's images (#366); the batch keeps the choice
+    until it ends. A start that names them is the same start only as a batch whose images are made with that
+    supplier and model: the same link with another supplier is another batch. A start that names neither is the
+    same start as the newest such batch, whoever makes its images, as before."""
     from app.products import intake_service
     service.ensure_active(session, ctx)
     try:
@@ -201,16 +283,19 @@ def start(session, ctx, *, url, upload_intent_ids, text, market, ad_language, st
     except intake_service.IntakeProblem as problem:
         raise _intake_problem(problem) from None
     batch_cls = MarketingFirstBatchRecord
-    same = session.scalar(select(batch_cls).join(ProductIntakeRecord, (ProductIntakeRecord.id == batch_cls.intake_id)
-                                                 & (ProductIntakeRecord.workspace_id == ctx.workspace_id))
+    image = image_choice(execution_mode, image_provider, image_model)
+    chosen = image_provider is not None or image_model is not None
+    earlier = session.scalars(select(batch_cls).join(ProductIntakeRecord, (ProductIntakeRecord.id == batch_cls.intake_id)
+                                                     & (ProductIntakeRecord.workspace_id == ctx.workspace_id))
         .where(batch_cls.workspace_id == ctx.workspace_id, ProductIntakeRecord.input_fingerprint == fingerprint,
                batch_cls.market == market.strip(), batch_cls.ad_language == ad_language,
                batch_cls.execution_mode == execution_mode, batch_cls.state != "failed",
                batch_cls.created_at >= utcnow() - intake_service.REPLAY_WINDOW)
-        .order_by(batch_cls.created_at.desc(), batch_cls.id.desc()).limit(1))
+        .order_by(batch_cls.created_at.desc(), batch_cls.id.desc()).limit(1 if not chosen else None)).all()
+    same = next((batch for batch in earlier if not chosen or _made_with(batch, image)), None)
     if same is not None:
         return same
-    quoted = quote(session, ctx, execution_mode)
+    quoted = quote(session, ctx, execution_mode, image_provider, image_model)
     if not quoted["available"]:
         raise service.MarketingError("first_batch_unavailable", "现在不能开始，请先处理提示的问题。", 409,
                                      params={"reason": quoted["unavailable_reason"]})
@@ -228,7 +313,7 @@ def start(session, ctx, *, url, upload_intent_ids, text, market, ad_language, st
     batch = MarketingFirstBatchRecord(
         id=batch_id, workspace_id=ctx.workspace_id, intake_id=intake.id, market=market.strip(), ad_language=ad_language,
         strategy_language=strategy_language, execution_mode=execution_mode, state="reading",
-        progress_json={"image": image_choice(execution_mode), "ideas_retry_used": False, "understanding_retry_used": False,
+        progress_json={"image": image, "ideas_retry_used": False, "understanding_retry_used": False,
                        "steps": [{"step": "reading", "resource_id": intake.id, "maximum": money(reading)}]},
         confirmed_max_cost=quoted["maximum_cost"], reserved_total=money(reading), quote_hash=quote_hash,
         operation_id=operation.id, initiator_id=ctx.initiator_id)
@@ -236,7 +321,8 @@ def start(session, ctx, *, url, upload_intent_ids, text, market, ad_language, st
     session.flush()
     append_event(session, event_type="marketing.first_batch_started", resource_type=RESOURCE_TYPE, resource_id=batch.id,
                  details={"intake_id": intake.id, "execution_mode": execution_mode, "quote_hash": quote_hash,
-                          "maximum_cost": quoted["maximum_cost"]})
+                          "maximum_cost": quoted["maximum_cost"], "image_provider": image["provider"],
+                          "image_model": image["model"]})
     return batch
 
 
@@ -357,10 +443,11 @@ def record_fault(ctx, batch_id: str) -> None:
             _stop(session, ctx, batch, "fault", STEP_OF_STATE[batch.state])
 
 
-def advance(session, ctx, batch, *, resumed: bool = False) -> None:
+def advance(session, ctx, batch, *, resumed: bool = False, redo_images: bool = False) -> None:
     """Admit the next step when the current one has finished; otherwise change nothing.
 
-    ``resumed`` is the user's go-ahead after a stop: a failed step is admitted again instead of stopping."""
+    ``resumed`` is the user's go-ahead after a stop: a failed step is admitted again instead of stopping.
+    ``redo_images`` is that go-ahead given at the images step: only then are failed images made again."""
     if batch.state in ENDED:
         return
     if batch.state == "needs_attention" and not resumed and (batch.attention_json or {}).get("reason") != "uncertain":
@@ -407,7 +494,7 @@ def advance(session, ctx, batch, *, resumed: bool = False) -> None:
             return
         _admit_planning(session, ctx, batch, row, "ideas")
         return
-    _generate(session, ctx, batch, row, resumed)
+    _generate(session, ctx, batch, row, resumed, redo_images)
 
 
 def _step_of(kind: str) -> str:
@@ -622,7 +709,27 @@ def _provider_code(summary: str | None) -> str | None:
     return code
 
 
-def _generate(session, ctx, batch, row, resumed: bool) -> None:
+def _failure_codes(session, ctx, batch, combination_ids) -> dict:
+    """Each failed ad's failure code (``_provider_code``); ``None`` where its images did not fail the same way."""
+    runs = _image_runs(batch)
+    ad_of = {runs[c]: c for c in combination_ids if c in runs}
+    found: dict = {}
+    if ad_of:
+        for run_id, summary in session.execute(select(RunItemRecord.generation_run_id, RunItemRecord.error_summary).where(
+                RunItemRecord.workspace_id == ctx.workspace_id, RunItemRecord.generation_run_id.in_(list(ad_of)),
+                RunItemRecord.state == "failed")).all():
+            found.setdefault(ad_of[run_id], set()).add(_provider_code(summary))
+    return {c: (next(iter(codes)) if len(codes) == 1 else None) for c, codes in found.items()}
+
+
+def _generate(session, ctx, batch, row, resumed: bool, redo_images: bool = False) -> None:
+    """Make every ad's image once; then check the ones that came out.
+
+    A failed image does not stop the batch while another image came out (#366): whether it was never sent or the
+    platform accepted it and then answered "failed", the batch checks what was made and ends, and the failed one
+    stays on the ideas page to be made again there. With no image at all the batch stops and says why, as before;
+    continuing from a stop at this step (``redo_images``) makes the failed ones again. An image its supplier
+    refuses for its own text (``REDO_ELSEWHERE``) is the exception both ways."""
     combinations = [c["id"] for c in (row.ideas_json or {}).get("combinations", [])]
     states = image_states(session, ctx, batch)
     if any(states.get(c) == "in_flight" for c in combinations):
@@ -633,11 +740,13 @@ def _generate(session, ctx, batch, row, resumed: bool) -> None:
         _stop(session, ctx, batch, "uncertain", "images", combination_ids=uncertain)
         return
     failed = [c for c in combinations if states.get(c) == "failed"]
-    if failed and not resumed:
-        _stop(session, ctx, batch, "step_failed", "images", code=_image_failure(session, ctx, batch, failed),
-              combination_ids=failed)
+    codes = _failure_codes(session, ctx, batch, failed) if failed else {}
+    again = [c for c in failed if codes.get(c) not in REDO_ELSEWHERE]
+    if again and not redo_images and not any(states.get(c) == "made" for c in combinations):
+        _stop(session, ctx, batch, "step_failed", "images", code=_image_failure(session, ctx, batch, again),
+              combination_ids=again)
         return
-    todo = [c for c in combinations if c not in states or c in failed]
+    todo = [c for c in combinations if c not in states or (redo_images and c in again)]
     if not todo:
         _check(session, ctx, batch, row, resumed)
         return
@@ -664,7 +773,10 @@ def _admit_images(session, ctx, batch, row, combination_ids) -> None:
             runs = {}
             for combination_id in combination_ids:
                 draft = get_draft(session, ctx, drafts[combination_id])
-                preview = preview_module.create_preview(session, ctx, draft.id, draft.revision)
+                # The supplier's rule about an image's own text is not applied here (#366): one ad that breaks it
+                # must not refuse the whole batch. That image is refused by its supplier's adapter before anything
+                # is sent, and fails alone ("not dispatched").
+                preview = preview_module.create_preview(session, ctx, draft.id, draft.revision, prompt_rule=False)
                 submitted = submission_module.submit_generation(
                     session, ctx, preview_id=preview.id, preview_hash=preview.preview_hash,
                     expected_draft_revision=draft.revision, idempotency_key=f"first-batch:{batch.id}:{preview.id}")
@@ -876,5 +988,5 @@ def resume(session, ctx, batch, *, quote_hash: str, selected_variant: str | None
                  details={"reason": attention["reason"], "step": attention["step"], "maximum_cost": offer["maximum_cost"],
                           "quote_hash": quote_hash})
     session.flush()
-    advance(session, ctx, batch, resumed=True)
+    advance(session, ctx, batch, resumed=True, redo_images=attention["step"] == "images")
     return batch

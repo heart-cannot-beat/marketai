@@ -38,7 +38,7 @@ export class DomainProblemError extends Error {
  * error number) cannot each have copy; they read as their family.
  */
 const CODE_FAMILIES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/^(?:openai|gemini|seedream)_\d{3}$/, 'provider_http_error'],
+  [/^(?:openai|gemini|seedream|mage)_\d{3}$/, 'provider_http_error'],
   [/^meta_\d+(?:_\d+)?$/, 'meta_api_error'],
   [/^[a-z][a-z0-9_]*_dispatch_failed$/, 'dispatch_failed'],
   [/^[a-z][a-z0-9_]*_dispatch_uncertain$/, 'dispatch_uncertain'],

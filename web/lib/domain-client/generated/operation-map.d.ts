@@ -936,7 +936,11 @@ export type DomainOperationMap = {
   };
   get_marketing_first_batch_quote: {
     pathParams: Record<string, never>;
-    queryParams: { execution_mode?: string };
+    queryParams: {
+      execution_mode?: string;
+      image_provider?: string;
+      image_model?: string;
+    };
     requestBody: never;
     successResponses: { 200: components['schemas']['FirstBatchQuote'] };
   };

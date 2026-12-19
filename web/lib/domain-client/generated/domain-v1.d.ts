@@ -2502,6 +2502,8 @@ export interface paths {
     /**
      * Get Quote
      * @description The start button's maximum: read, understand, draft the ideas (and once more if refused), six images.
+     *
+     *     ``image_provider`` and ``image_model`` price the images for that choice (#366); left out, the default.
      */
     get: operations['get_marketing_first_batch_quote'];
     put?: never;
@@ -2817,6 +2819,9 @@ export interface paths {
      *
      *     With ``base_asset_version_ids`` (pictures of one ad), one draft per version of that ad and per picture, the
      *     picture as the edit source, listed by version and then in the pictures' order (#321).
+     *
+     *     With ``combination_id`` the request is for that one ad (#366): only its draft has to agree with these settings,
+     *     and a draft whose ad's latest attempt failed takes them, so the image can be made again with another supplier.
      *
      *     Preview and submit each draft with ``create_generation_preview`` and ``submit_generation_run``; the
      *     images then appear under the ideas' ``ads`` (``pending`` while they are being made).
@@ -9144,6 +9149,13 @@ export interface components {
      *     Step 1 runs on one OpenAI key; without one the quote is unavailable with ``openai_key_required``. When
      *     that key is all that is missing, ``maximum_cost`` and the steps still say what starting will cost once
      *     it is saved (#216); with anything else in the way too, ``maximum_cost`` is ``"0"``.
+     *
+     *     The images are priced for the supplier and model the request named in its ``image_provider`` and
+     *     ``image_model`` parameters (#366), otherwise for the deployment's default. Either way this answer's own
+     *     ``image_provider`` and ``image_model`` fields, which it has always had, say which supplier and model were
+     *     priced. A named choice that cannot start says what is missing in ``unavailable_reason``:
+     *     ``provider_unavailable``, ``model_unavailable``, ``price_unavailable`` or ``image_key_required`` (this
+     *     Workspace has not bound that supplier's key).
      */
     FirstBatchQuote: {
       available: boolean;
@@ -12496,6 +12508,7 @@ export interface components {
       /** @default 1 */
       variants: number;
       base_asset_version_ids?: string[] | null;
+      combination_id?: string | null;
     };
     /**
      * @description Per-combination detail inside a resolved preview.
@@ -13631,6 +13644,10 @@ export interface components {
        * @enum {string}
        */
       execution_mode: 'byok' | 'mock';
+      image_provider?:
+        | ('gemini' | 'openai' | 'seedream' | 'mage' | 'mock')
+        | null;
+      image_model?: string | null;
       quote_hash: string;
     };
     /** @description Check the ads the quote counted, confirming its maximum. */
@@ -19652,6 +19669,10 @@ export interface operations {
     parameters: {
       query?: {
         execution_mode?: 'byok' | 'mock';
+        image_provider?:
+          | ('gemini' | 'openai' | 'seedream' | 'mage' | 'mock')
+          | null;
+        image_model?: string | null;
       };
       header?: never;
       path?: never;

@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-18-image-platform-suppliers-design.md`](../specs/2026-12-18-image-platform-suppliers-design.md)
 
-**这份计划怎么用：** 拆成 8 块。一块对应一个 GitHub Issue、一个分支、一个 PR，按顺序做，不并行（它们改同一批清单）。本文给出全部分块、块与块之间的接口，以及 P0–P2 的逐步计划（P2 一节在 #365 开工时按官方页面的核对结果重写过）；P3–P6 和 Z 在开工时再写逐步计划，写的时候以本文“各块说明”和 P1 定下的接口为准。设计 §7 的第 1 步在这里是 P1 加 P2 两块：共用办法单独一块，可以不依赖任何真实平台先合并。
+**这份计划怎么用：** 拆成 8 块。一块对应一个 GitHub Issue、一个分支、一个 PR，按顺序做，不并行（它们改同一批清单）。本文给出全部分块、块与块之间的接口，以及 P0–P3 的逐步计划（P2 一节在 #365 开工时按官方页面的核对结果重写过，P3 一节在 #366 开工时写）；P4–P6 和 Z 在开工时再写逐步计划，写的时候以本文“各块说明”和 P1 定下的接口为准。设计 §7 的第 1 步在这里是 P1 加 P2 两块：共用办法单独一块，可以不依赖任何真实平台先合并。
 
 ## Global Constraints
 
@@ -116,7 +116,7 @@ class DeferredImageProvider(ImageProvider):
 
 **D8 平台的计价单位只在前端显示。** `web/lib/ideas/platform-units.ts` 里一张静态表（文件名里不能有 billing：`web/__tests__/fork/disabled-capabilities.spec.ts` 不让源码路径带这个词）（P2 加 `mage: { unit: 'gems', perUsdDigits: 3 }`，即 1 美元 = 1000 点，按小数位换算、不做浮点乘法），预览用它把美元上限换算成点数显示。接口不加字段。
 
-## 各块说明（P3 起开工时再写逐步计划）
+## 各块说明（P4 起开工时再写逐步计划；P3 的逐步计划在文末）
 
 ### P3 首批用谁出图可以选；梯子测试的新图跟首批
 
@@ -697,3 +697,147 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
   - 已知的限制：Run 页的“重试失败条目”对 Mage 的条目以 `unpriced_call` 拒绝（见上面的交接表），Mage 的失败图用广告自己的“重出”来补；Mage 不能存成测试计划的默认出图设置；等图期间工作区的成员或权限变了，这张图会记为不确定；Mage 的账号如果开了自动充值，余额不足时 Mage 会扣客户的卡；无限套餐不适用于接口；买的 Gem 90 天过期。
   - 回滚：把 `mage` 从价格配置里拿掉，它就不可选；已经在等的图照常取回。
 - [ ] **Step 2：提交。**
+
+---
+
+## P3：首批用谁出图可以选；梯子测试的新图跟首批
+
+这一节在 #366 开工时（2026-12-19）写。两份交接（#364、#365 留在 #366 评论里的）都在这一块处理。**这一块合并以后线上行为不变的部分**：请求里不带供应商时，报价、开始、继续和今天逐字节一样；页面上只有一种可选的供应商和模型时，不出现“用谁出图”。**会变的**：首批里个别图失败不再让整批停下（对所有供应商都一样，见 F4）；批次结束后，没出来的那张图可以换一个供应商重出（F9，做的时候加的）。没有迁移。
+
+### 这一块的共同决定
+
+**F1 选择怎么表示。** `first_batch.image_choice(mode, provider=None, model=None)`：示例模式永远是示例供应商；真实模式缺省是 `openai` 加部署的 `OPENAI_IMAGE_MODEL`（今天的值）；只给供应商不给模型时用它的 `default_model`。选择照旧存在批次的 `progress_json["image"]`，继续时由 `_next_image` 读它。`_offered` 不改；`_next_image` 对 OpenAI 和示例供应商不变（模型下线后用部署当前的模型，#311），对别的供应商改成用它自己的缺省模型（`_in_place_of`），因为批次中途不换供应商。
+
+**F2 不能开始时说缺什么。** 报价的 `unavailable_reason`（开始被拒绝时是 `first_batch_unavailable` 的 `params.reason`）。缺 OpenAI 的 Key 仍然排第一（读产品、策划、检查都用它）；然后是策划的原因（原来就在出图价格之前）；出图这一项的原因放在原来查出图价格的位置，按这个顺序：
+
+| 情况 | 原因码 |
+| --- | --- |
+| 真实模式选了示例供应商（反过来也一样） | `provider_unavailable` |
+| 这个供应商没有这个模型 | `model_unavailable` |
+| 部署没有给这个模型的 1K 配价格 | `price_unavailable` |
+| 这个工作区没有绑定所选供应商的 Key（OpenAI 以外的） | `image_key_required` |
+
+之后是原有的原因（检查、权益、花费上限）。这样排是为了不带选择的报价和它的 `quote_hash` 与今天逐字节相同。请求里的供应商不是我们有的那几个时，请求本身不合格（`422`），不到报价这一步。`image_key_required` 是新的原因码，只出现在首批报价和梯子出图报价里，不是接口的错误码。
+
+**F3 同一个链接换一个供应商，是另一次开始。** 今天同一份输入 24 小时内再开始，返回原来那一批。请求里明确带了供应商或模型、而且和原来那一批用的不一样时，不算同一次，开新的一批。请求里不带时和今天一样（返回原来那一批，不管它是用谁出的）。
+
+**F4 失败的图什么时候让首批停下。** 对所有供应商一样：
+
+- 只要有一张图出来了，失败的图不让首批停下：出来的照常检查，批次照常结束；失败的图在广告想法页上是“这张没出来”，批次结束后用现有的重出来补。
+- 一张都没出来时，和今天一样停下（`step_failed`，步骤 `images`），说明原因；继续就是把这几张重出一遍。例外是“这张图自己的文字违反了供应商的文字规则”（今天只有 `mage_handle_in_prompt`）：原样再出一遍还是一样，而首批中途不换供应商，所以不停下，批次照常结束，由用户在出图设置里换一个供应商重出。继续时也不重出这一类。
+- 从别的步骤的停下继续（比如检查那一步），不重出失败的图。只有停在出图那一步的那次停下，继续时才重出（重出的是失败的图里除了文字规则那一类以外的全部）。
+
+**F5 Mage 首批里带 `@` 的图。** 首批自己受理出图时，预览不做 `@` 检查（`resolve_selection(..., prompt_rule=False)`，只有首批这样调）：否则一张带 `@` 的图会让整批的受理一起失败。这张图照常预留、入队，Worker 提交前被 Mage 适配器拒绝（`mage_handle_in_prompt`，没有任何请求发出），条目记为没有发出，预留释放。用户重出这张图时走平常的预览，在那里看到原因。
+
+**F6 Mage 同时最多 20 个请求（#365 的交接）。** 选第 1 种办法，不做第 2 种：
+
+- 同一个工作区、同一个平台，同时“已经发出、还没有结果”的图不超过 `max_in_flight`（`DeferredImageProvider` 的属性，缺省 `None` 即不限；Mage 是 16）。超过的条目留在排队状态，任务推迟 10 秒再看（`jobs.defer`，不消耗重试次数，原因码 `waiting_for_platform_slot`），轮到了才提交。首批和页面今天对排队中的图的处理（显示进行中、不停）直接适用。
+- 数的是这个工作区里状态是 `running`、供应商是这个平台的条目。数和“把这一条改成 `running`”在同一个事务里，PostgreSQL 上先拿一把按（工作区、平台）的事务级咨询锁，所以几个 Worker 通道同时来也不会超。读参考图之前先不加锁数一次，满了就不去读图。
+- 16 而不是 20：留 4 个给客户自己在 Mage 网页里的使用，和结果不确定、可能还在 Mage 那边跑的图。
+- `429` 仍然是“没有发出”（不扣费，预留释放），不自动再提交。理由：再提交要换幂等键、要让一个已经开过调用的条目重新排队，改的是“绝不再提交”那一段最要紧的代码；有了上限以后 `429` 只会在客户同时在别处用同一个 Mage 账号时出现，这时这张图是“这张没出来”，可以重出。幂等键仍然是条目 id。
+- 不处理的：两个工作区绑了同一个 Mage 账号的 Key（各数各的）。写进上线文档。
+
+**F7 梯子测试跟首批。** `first_batch.project_image(session, ctx, project_id, mode)`：示例模式是示例供应商；真实模式读这个项目首批的 `progress_json["image"]`，没有首批或首批是示例模式时，回到今天的缺省；那个模型已经不在供应商的清单里（`_offered`）时和批次自己继续时一样（`_in_place_of`）：OpenAI 用部署当前的模型，别的供应商用它自己的缺省模型，不换供应商。`ladder_generation.quote` 用它定供应商、模型和单价。缺这个供应商的 Key 时：OpenAI 仍是 `openai_key_required`，其余是 `image_key_required`。前端的准备本来就按报价里的 `image_provider`、`image_model` 做，不用改逻辑。
+
+**F8 页面。** “用谁出图”只在可选的（供应商、模型）不止一种时出现；选项来自 `get_generation_capabilities` 里可用的真实供应商和它们有 1K 价格的模型。用户选过的记在浏览器里（按工作区）；从没选过时请求里不带这两个字段，由服务端用缺省。总价跟着选择重新报价。
+
+**F9 没出来的图换一个供应商重出（做的时候加的，原计划没有）。** 写 Task 3.2 的测试时发现：同一版广告想法的出图草稿只有一套，用别的设置再准备会被拒绝（`ideas_drafts_already_prepared`），页面随后悄悄换回首批的设置。这样首批用 Mage、有一张带 `@` 的图时，这张图永远重出不了。改法：
+
+- 准备草稿的请求（`PrepareIdeasGeneration`）多一个可选字段 `combination_id`，说明这次是为哪一张广告准备的。带上它时，只要求这一张的草稿和请求里的设置一致，别的广告已有的草稿原样不动（缺的照旧补上）。
+- 这张广告最近一次没出来、首批已经结束、执行模式没变时，它的草稿改用请求里的设置，并记一条审计事件 `marketing.ideas_draft_settings_replaced`（原来和现在的供应商、模型）。出好了的广告仍然按原来的规则：设置不同就拒绝。
+- 不带 `combination_id` 时和今天完全一样。它不能和 `base_asset_version_ids`（出元素版本）一起用。
+- 页面上“出这一张”的请求都带上这个字段；页面另外按广告记住它的草稿是用哪套设置准备的（记在浏览器里），下次先试这一套，不行再试这一版的、首批的。
+
+### Task 3.1：开始和报价带上选择
+
+**Files:**
+- Modify: `app/marketing/first_batch.py`（`image_choice`、`quote`、`start`）、`app/marketing/first_batch_api.py`、`app/marketing/ideas_contracts.py`（`StartFirstBatch` 加 `image_provider`、`image_model`，都可以不给）
+- Modify（生成的）：`contracts/openapi/marketai-domain-v1.json`、`web/lib/domain-client/generated/`
+- Test: 新建 `tests/test_first_batch_supplier.py`（搭法照 `tests/test_marketing_first_batch.py` 的 `FirstBatchFixtures`，Mage 用 `tests/test_mage_image_path.py` 的 `FakeMage`）
+
+- [x] **Step 1：写失败的测试。** 都在 `tests/test_first_batch_supplier.py`：
+  - `FirstBatchChoiceQuoteTests`：报价带 `image_provider=mage` 时 `images` 一步的单价是 Mage 的，`image_provider`、`image_model` 是所选的，总价跟着变，`quote_hash` 和缺省的不同；不带时和今天一样。缺 Key（`image_key_required`）、缺价格（`price_unavailable`）、模型不存在（`model_unavailable`）、示例和真实混用（`provider_unavailable`）时报价 `available is False`，开始回 `409 first_batch_unavailable`，`params.reason` 相同，什么都没建；不认识的供应商是 `422`；缺 OpenAI 的 Key 仍然排第一。
+  - `FirstBatchChoiceTenantTests`：工作区 A 绑了 Mage 的 Key，工作区 B 选 Mage 的报价是 `image_key_required`，开始被拒绝；角色不是 Owner、Member 时 `403 first_batch_forbidden`；Member 不能绑 Key（`403`），Owner 绑好以后 Member 可以选。
+  - `FirstBatchChoiceStartTests`：用 Mage 从头到尾出完一批（假传输层），批次和每个 run 的供应商、模型都是所选的；缺省不变；拿别的选择的报价来开始是 `first_batch_quote_changed`；同一个链接换供应商或模型是另一批，各自再开始时找回各自的那一批（F3）。
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现。** 重新生成接口描述和前端的领域客户端。
+- [x] **Step 4：跑，预期通过；`tests/test_marketing_first_batch.py` 里只改 #364 留的那一条回归测试（Task 3.2）。提交。**
+
+### Task 3.2：个别图失败不让首批停下
+
+**Files:**
+- Modify: `app/marketing/first_batch.py`（`_generate`、`advance`、`resume`）、`app/generation/selection.py`（`resolve_selection` 加 `prompt_rule`）、`app/generation/selected_preview.py`、`app/generation/preview.py`（把这个参数带下去）
+- Modify（F9）：`app/marketing/ideas_contracts.py`（`PrepareIdeasGeneration.combination_id`）、`app/marketing/ideas_api.py`、`app/marketing/ideas.py`（`generation_drafts`、`_prepared_again`）
+- Test: `tests/test_marketing_first_batch.py`（改 #364 留的回归测试）、`tests/test_first_batch_supplier.py`
+
+- [x] **Step 1：写失败的测试。**
+  - `tests/test_marketing_first_batch.py`：#364 留的那一条改成 `test_a_platform_reported_failure_does_not_stop_the_batch`（批次 `done`，五张广告，失败的那张在 `pending` 里是 `failed`，五次检查；再推进一次什么都不变）；新增 `test_every_image_failed_by_the_platform_still_stops_and_says_why`（六张都被平台回答失败：停在出图那一步，原因码 `provider_reported_failure`，继续就是重出这六张）。现有的“一张都没出来就停下”三条（Key 被拒、内容审核、`openai_400`）不改，保持通过。
+  - `tests/test_first_batch_supplier.py` 的 `FirstBatchFailedImageTests`（Mage，假传输层）：
+    - 一条广告的文字里有 `@acmecharge`，其余照出：批次 `done`；这一条没有发出，预留释放；发给 Mage 的出图请求是五次。
+    - 用 Mage 重出这一条被预览拒绝（`422 prompt_handle_not_supported`，带上那个 `@` 名字）；换 OpenAI 重出，出来了（F9）。
+    - 只有没出来的广告能换设置：出好了的广告用别的设置准备，仍然是 `409 ideas_drafts_already_prepared`。
+    - 平台受理后回答失败的那一张不让批次停下，批次结束后重出：前后七个不同的幂等键，没有一张提交两次。
+    - 六张都因为文字规则没有发出：批次 `done`，没有任何请求发给 Mage。
+    - 一张都没出来（六张都被 `402` 拒绝）：停下，原因码 `mage_payment_required`；继续后新的 run 仍然是 Mage。
+    - 停下时只点名能重试的那几张；从检查那一步的停下继续，不再出图。
+    - 停下期间 Mage 不再提供开始时选的模型：继续后用 Mage 的缺省模型出，不换到 OpenAI。
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现**（F4、F5、F9）。
+- [x] **Step 4：跑，预期通过。提交。**
+
+### Task 3.3：同一个平台同时在等的图有上限
+
+**Files:**
+- Modify: `app/providers/deferred.py`（`max_in_flight`）、`app/providers/mage.py`、`app/generation/deferred_call.py`（`StillWaiting` 带原因码、`WaitingForSlot`、`wait_for_slot`）、`app/generation/paid_execution.py`（`execute_run_item`、`_prepare`）、`app/worker_runtime.py`（推迟时用异常带的原因码）
+- Test: `tests/test_deferred_image_call.py`、`tests/test_mage_image_path.py`
+
+- [x] **Step 1：写失败的测试。**
+  - `tests/test_deferred_image_call.py`：
+    - `test_an_item_past_the_platforms_limit_waits_in_the_queue_and_is_submitted_once_later`：平台上限是 2，已有两条在等；第三条执行时抛 `WaitingForSlot`，没有 `submit`，条目没有开始，预留仍是 `reserved`，没有开调用；前面的一条出完以后再执行，第三条提交。全程每条只提交一次；平台已经接下的图不受上限影响，只是去取。
+    - `test_the_place_is_decided_again_when_the_item_is_prepared`：两个通道都看到有位置时，后准备的那个在开调用的同一个事务里发现位置没了。
+    - `test_only_this_workspaces_images_with_this_supplier_take_a_place`：别的工作区、别的供应商的图不占位置。
+    - `test_a_platform_without_a_limit_is_never_held_back`、`test_a_supplier_that_answers_at_once_has_no_limit`。
+    - `test_worker_defers_a_job_waiting_for_a_place_without_spending_an_attempt`：任务 `retry_wait`，原因码 `waiting_for_platform_slot`，`attempt` 不变。
+    - `test_a_cancelled_run_is_closed_even_while_the_platform_is_full`。
+  - `tests/test_mage_image_path.py`：`test_mage_takes_sixteen_of_a_workspaces_images_at_once`。
+  - `tests/test_first_batch_supplier.py` 的 `FirstBatchPlatformLimitTests`：上限是 2 的首批，先发两张，其余四张排队，不停；位置空出来一张补一张，六张都出来，每张只提交一次。
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现**（F6）。
+- [x] **Step 4：跑，预期通过；`tests/test_postgres_runtime_wiring.py` 的清单不变（Worker 没有新的写权限）。提交。**
+- [x] **Step 5：PostgreSQL 下的证据。** `tests/test_postgres_runtime_wiring.py` 的 `test_worker_lanes_take_a_platforms_places_one_at_a_time`：用 Worker 的数据库身份，在它的租户上下文里数这个工作区在 Mage 那里的图（别的供应商、别的工作区的不算），占位置时拿的锁到事务结束才放，同一个工作区同一个平台的另一个通道要等，别的平台、别的工作区不用等。用到的只有 Worker 已有的读权限和一把不需要授权的咨询锁；测试结束把自己放进去的行删掉。
+
+### Task 3.4：梯子测试的新图跟首批
+
+**Files:**
+- Modify: `app/marketing/first_batch.py`（`project_image`）、`app/marketing/ladder_generation.py`
+- Test: 梯子出图报价现有的测试文件（先 `grep -rl ladder_generation tests`）
+
+- [x] **Step 1：写失败的测试。** `tests/test_marketing_ladder_generation.py` 的 `FirstBatchSupplierTests`。首批用 Mage 的项目：梯子报价的 `image_provider`、`image_model` 是首批的，`images` 一步的单价是 Mage 的（换一个模型也跟着换）；这个工作区没有 Mage 的 Key 时是 `image_key_required`（别的工作区的 Key 不算）；价格没了是 `price_unavailable`；首批的模型不在清单里时，Mage 换成 Mage 的缺省模型，OpenAI 换成部署当前的模型；示例模式和没有首批的项目和今天一样；另一个工作区读不到这个项目的首批。
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现**（F7）。
+- [x] **Step 4：跑，预期通过。提交。**
+
+### Task 3.5：页面
+
+**Files:**
+- Modify: `web/components/ideas/StartForm.tsx`、`web/hooks/ideas/useFirstBatch.ts`、`web/lib/domain-client/gateway.ts`（报价多两个查询参数）、`web/components/ideas/ReadingPage.tsx`、`web/components/tests/LadderMake.tsx`、`web/lib/i18n/domain-errors.ts`、两套 `ideas.json`、`tests.json`、`common.json`
+- Modify（F9）：`web/hooks/ideas/useIdeasCommands.ts`（`draftFor` 带上 `combination_id`）、`web/hooks/ideas/useImageSettings.ts`（按广告记住设置）、`web/components/ideas/IdeasPage.tsx`、`EditAd.tsx`、`EditCopy.tsx`
+- Modify: `app/providers/mage.py`（Mage 自己的三个拒绝码写成常量，页面的错误码检查才读得到）
+- Create: `web/hooks/ideas/useFirstBatchImageChoice.ts`
+- Test: `web/__tests__/components/ideas/start-page.spec.tsx`、`reading-page.spec.tsx`、`ideas-actions.spec.tsx`、`edit-ad.spec.tsx`、`web/__tests__/components/tests/ladder-make.spec.tsx`、`web/__tests__/hooks/ideas/use-image-settings.spec.tsx`（新）、`web/__tests__/lib/i18n/domain-errors.spec.ts`、`web/__tests__/domain-client/marketing-first-batch-contracts.spec.ts`
+
+- [x] **Step 1：写失败的测试。**
+  - 开始页：有两种可选时出现“用谁出图”，没选过时显示报价里的那一家；换一个，报价带着所选的再问一次，按钮上的总价变成新的；开始的请求带 `image_provider`、`image_model`；下次打开记得上次选的，而且不先问一次缺省的报价；只有一种可选时不出现，请求里不带这两个字段；记住的那一家后来不能选了就丢掉；没有 1K 价格的模型不列出来；读不到可选的供应商时照常用缺省开始。
+  - 不能开始的原因：`image_key_required`、`provider_unavailable`，以及选了以后的 `price_unavailable`、`model_unavailable` 有自己的话，都能换一家。
+  - 首批停下时按供应商说话：Mage 的 `credential_rejected`、`credential_required`、`quota_exhausted`、`moderation_blocked`、`mage_payment_required`、`mage_upload_failed`、`mage_429`、其余 `mage_<状态码>`；`provider_reported_failure` 的话不说“没有扣费”。OpenAI 的话不变。
+  - 梯子：`image_key_required` 的话里是那个平台的名字。（准备草稿本来就用报价里的供应商和模型，没有改。）
+  - `mage_429` 这样的码归到 `provider_http_error`。
+  - 出某一张广告的请求带上 `combination_id`；按广告记住的设置排在这一版的、首批的前面。
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现。** 两套文案，键一一对应。
+- [x] **Step 4：`npm run verify`、`npm run inventory:licenses:check`。提交。**
+
+### Task 3.6：文档
+
+- [x] 设计 §5.9、§9 和本文“各块说明”对齐实际做法；上线文档“出图平台：Mage”的“已知的限制”把 20 个请求那一条改成实际做法，另加“首批用谁出图（#366）”一节（现状、要看的日志、已知的限制、回滚）。
+- [x] `make verify`、`npm run verify`。提交，开 PR。

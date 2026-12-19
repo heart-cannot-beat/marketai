@@ -100,10 +100,19 @@ function useButtonText(
 /** Why a quote cannot be used, in the card's words. */
 function reasonText(
   t: ReturnType<typeof useTranslation>['t'],
-  reason: string | null | undefined
+  reason: string | null | undefined,
+  imageProvider: string
 ): string {
   if (reason === 'openai_key_required')
     return t('ladder-make-openai_key_required');
+  // The pictures follow whoever made the product's first batch (#366).
+  if (reason === 'image_key_required')
+    return t('ladder-make-image_key_required', {
+      provider: t([
+        `ladder-image-supplier-${imageProvider}`,
+        'ladder-image-supplier-fallback',
+      ]),
+    });
   // Only the elements quote gives it (#334): no service refuses with it.
   if (reason === 'original_pictures_too_many')
     return t('ladder-make-original_pictures_too_many');
@@ -309,12 +318,16 @@ function Idle({
   const more = quoteState.kind === 'ok' ? quoteState.data : null;
   // Each reason once: both quotes often give the same one.
   const reasons: string[] = [];
-  const because = (reason: string | null | undefined) => {
-    const sentence = reasonText(t, reason);
+  const because = (quote: GenerationQuote) => {
+    const sentence = reasonText(
+      t,
+      quote.unavailable_reason,
+      quote.image_provider
+    );
     if (!reasons.includes(sentence)) reasons.push(sentence);
   };
-  if (known && work && !known.available) because(known.unavailable_reason);
-  if (more && !more.available) because(more.unavailable_reason);
+  if (known && work && !known.available) because(known);
+  if (more && !more.available) because(more);
 
   return (
     <>

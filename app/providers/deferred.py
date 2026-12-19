@@ -55,6 +55,9 @@ class DeferredImageProvider(ImageProvider):
     deferred: bool = True
     single_wait_seconds: float      # how long one run of the Job waits at most
     total_wait_seconds: float       # how long after acceptance to wait in all; past it the outcome is uncertain
+    #: How many of one Workspace's images may be with the platform at once, sent and not yet answered (#366);
+    #: ``None`` for no limit. Past it an image stays queued and is submitted later, once: it is never refused.
+    max_in_flight: int | None = None
 
     async def execute(self, request: ProviderCallRequest) -> ProviderCallResult:
         raise NotImplementedError("a deferred platform is called through submit and collect")

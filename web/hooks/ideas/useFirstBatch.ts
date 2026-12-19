@@ -21,8 +21,10 @@ import {
   type FirstBatch,
   type FirstBatchQuote,
 } from '@/lib/ideas/first-batch-view';
+import type { FirstBatchImageChoice } from './useFirstBatchImageChoice';
 
 type IntakeDetail = components['schemas']['ProductIntakeDetail'];
+type StartBody = components['schemas']['StartFirstBatch'];
 
 /** How often the reading page asks again while a step is on its way. */
 export const FIRST_BATCH_POLL_MS = 2_000;
@@ -32,17 +34,32 @@ export const FIRST_BATCH_UNCERTAIN_POLL_MS = 15_000;
 /**
  * The start button's maximum (`get_marketing_first_batch_quote`, #193). It
  * says `openai_key_required` while the workspace has no OpenAI key, and is
- * asked again after the key row saves one.
+ * asked again after the key row saves one. With `image` the images are
+ * priced for that supplier and model (#366), and each choice has its own
+ * quote; `ready` false holds the question back until the choice is known.
  */
-export function useFirstBatchQuote() {
+export function useFirstBatchQuote(
+  image: FirstBatchImageChoice | null = null,
+  ready = true
+) {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
   const query = useSWR(
-    ['marketing-first-batch-quote', current.workspaceId],
+    ready
+      ? [
+          'marketing-first-batch-quote',
+          current.workspaceId,
+          image?.provider ?? '',
+          image?.model ?? '',
+        ]
+      : null,
     async () => {
       const result = await gateway.getMarketingFirstBatchQuote({
         workspaceSlug: current.slug,
         executionMode: 'byok',
+        ...(image
+          ? { imageProvider: image.provider, imageModel: image.model }
+          : {}),
       });
       if (result.kind === 'ok') return result.data as FirstBatchQuote;
       throw new DomainProblemError(result.problem);
@@ -78,6 +95,8 @@ export interface StartInput {
   strategyLanguage: 'zh-CN' | 'en-US';
   /** The quote whose maximum the button showed; clicking confirms it. */
   quoteHash: string;
+  /** Who makes the images, when the user chose (#366); the quote was for it. */
+  image?: FirstBatchImageChoice | null;
 }
 
 export type StartPhase = 'idle' | 'uploading' | 'starting';
@@ -165,6 +184,8 @@ export function useStartFirstBatch() {
         input.market,
         input.adLanguage,
         input.quoteHash,
+        input.image?.provider ?? '',
+        input.image?.model ?? '',
       ]);
       const intended = pending.current.get(identity) ?? {
         action: newActionId(),
@@ -204,6 +225,13 @@ export function useStartFirstBatch() {
             strategy_language: input.strategyLanguage,
             execution_mode: 'byok',
             quote_hash: input.quoteHash,
+            ...(input.image
+              ? {
+                  image_provider: input.image
+                    .provider as StartBody['image_provider'],
+                  image_model: input.image.model,
+                }
+              : {}),
           },
         })
         .catch(() => null);

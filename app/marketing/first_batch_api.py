@@ -29,11 +29,15 @@ def _member(ctx: TenantContext) -> None:
 
 @quote_router.get("/first-batch-quote", operation_id="get_marketing_first_batch_quote", response_model=FirstBatchQuote)
 def get_quote(ctx: TenantContext = Depends(request_tenant_context),
-              execution_mode: Literal["byok", "mock"] = Query(default="byok")):
-    """The start button's maximum: read, understand, draft the ideas (and once more if refused), six images."""
+              execution_mode: Literal["byok", "mock"] = Query(default="byok"),
+              image_provider: Literal["gemini", "openai", "seedream", "mage", "mock"] | None = Query(default=None),
+              image_model: str | None = Query(default=None, min_length=1, max_length=100)):
+    """The start button's maximum: read, understand, draft the ideas (and once more if refused), six images.
+
+    ``image_provider`` and ``image_model`` price the images for that choice (#366); left out, the default."""
     _member(ctx)
     with tenant_session(ctx) as session:
-        return first_batch.quote(session, ctx, execution_mode)
+        return first_batch.quote(session, ctx, execution_mode, image_provider, image_model)
 
 
 @router.post("", operation_id="start_marketing_first_batch", response_model=FirstBatchDetail, status_code=201,
@@ -47,7 +51,8 @@ def start(body: StartFirstBatch, request: Request,
             lambda s: first_batch.start(s, ctx, url=body.url, upload_intent_ids=body.upload_intent_ids, text=body.text,
                                         market=body.market, ad_language=body.ad_language,
                                         strategy_language=body.strategy_language, execution_mode=body.execution_mode,
-                                        quote_hash=body.quote_hash),
+                                        quote_hash=body.quote_hash, image_provider=body.image_provider,
+                                        image_model=body.image_model),
             lambda s, resource: first_batch.get(s, ctx, resource))
         # No Location header: the web proxy answers 502 to one its contract policy does not declare, and
         # the body already carries the batch id (#216).

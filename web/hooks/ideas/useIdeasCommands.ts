@@ -83,15 +83,21 @@ export interface IdeasCommands {
   ) => Promise<CommandOutcome<FeedbackDraft>>;
   /**
    * The generation draft of one ad of the ideas at the current revision
-   * (#191). The server keeps one set of drafts per revision, made with one set
+   * (#191). The server keeps one draft per ad and revision, made with one set
    * of image settings: `settings` are tried in order while it answers that the
-   * drafts were prepared with other settings, and `onPrepared` hears which
-   * ones it took.
+   * ad's draft was prepared with other settings, and `onPrepared` hears which
+   * ones it took. The request names the ad (#366), so an ad whose latest
+   * attempt failed takes the first settings: it can be made again by another
+   * supplier.
    */
   draftFor: (
     combinationId: string,
     settings: ImageSettings[],
-    onPrepared?: (revision: number, settings: ImageSettings) => void
+    onPrepared?: (
+      revision: number,
+      settings: ImageSettings,
+      combinationId: string
+    ) => void
   ) => Promise<CommandOutcome<string>>;
   /** Freezes a draft into a preview: the maximum cost to confirm. */
   quoteDraft: (draftId: string) => Promise<CommandOutcome<GenerationPreview>>;
@@ -276,7 +282,11 @@ export function useIdeasCommands(
     async (
       combinationId: string,
       candidates: ImageSettings[],
-      onPrepared?: (revision: number, settings: ImageSettings) => void
+      onPrepared?: (
+        revision: number,
+        settings: ImageSettings,
+        combinationId: string
+      ) => void
     ): Promise<CommandOutcome<string>> => {
       const tried = new Set<string>();
       let outcome: CommandOutcome<Drafts> = { kind: 'uncertain' };
@@ -284,17 +294,20 @@ export function useIdeasCommands(
         const key = JSON.stringify(settings);
         if (tried.has(key)) continue;
         tried.add(key);
-        outcome = await run<Drafts>(`drafts:${revision}:${key}`, (action) =>
-          gateway.prepareMarketingIdeasGeneration({
-            workspaceSlug: slug,
-            actionInstanceId: action,
-            expectedRevision: revision,
-            projectId,
-            body: settings,
-          })
+        outcome = await run<Drafts>(
+          `drafts:${revision}:${combinationId}:${key}`,
+          (action) =>
+            gateway.prepareMarketingIdeasGeneration({
+              workspaceSlug: slug,
+              actionInstanceId: action,
+              expectedRevision: revision,
+              projectId,
+              body: { ...settings, combination_id: combinationId },
+            })
         );
         if (outcome.kind === 'done') {
-          if (revision !== undefined) onPrepared?.(revision, settings);
+          if (revision !== undefined)
+            onPrepared?.(revision, settings, combinationId);
           break;
         }
         if (

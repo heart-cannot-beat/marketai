@@ -3924,7 +3924,7 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
       method: 'GET',
       pathTemplate: '/api/v1/marketing/first-batch-quote',
       pathParams: [],
-      queryParams: ['execution_mode'],
+      queryParams: ['execution_mode', 'image_provider', 'image_model'],
       requestMediaTypes: [],
       requiresIdempotency: false,
       maxRequestBytes: 0,
