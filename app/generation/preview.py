@@ -99,8 +99,12 @@ def create_preview(
     credential_evidence: dict | None = None,
     experiment_context: str | None = None,
     skip_losers: bool | None = None,
+    prompt_rule: bool = True,
 ) -> ResolutionPreviewRecord:
     """Resolve ``draft_id`` at ``draft_revision`` and freeze it into a Preview.
+
+    ``prompt_rule=False`` leaves the supplier's rule about the image's own text to its adapter at submit
+    (``selection.resolve_selection``); only the first batch asks for that (#366).
 
     Raises :class:`PreviewError` with code ``stale_draft_revision`` if the
     Draft has moved on, or with the rejection code returned by
@@ -126,7 +130,8 @@ def create_preview(
     draft = get_draft(session, ctx, draft_id)
     if "prompt" in (draft.selectors_json or {}) and "variants" in (draft.format_json or {}):
         from .selected_preview import create_preview as create_selected_preview
-        return create_selected_preview(session, ctx, draft_id, draft_revision, adapter_registry=adapter_registry)
+        return create_selected_preview(session, ctx, draft_id, draft_revision, adapter_registry=adapter_registry,
+                                       prompt_rule=prompt_rule)
     if draft.revision != draft_revision:
         raise PreviewError(
             "stale_draft_revision",

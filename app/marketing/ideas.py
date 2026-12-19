@@ -481,7 +481,8 @@ def check_intent(session, ctx, intent, references=()):
     return project
 
 
-def generation_drafts(session, ctx, row, revision, provider, model, format_config, base_asset_version_ids=()):
+def generation_drafts(session, ctx, row, revision, provider, model, format_config, base_asset_version_ids=(),
+                      combination_id=None):
     """One generation draft per combination of the ideas, with nothing confirmed first (ADR 0018 §1, #191).
 
     Each draft carries its ad's ``ideas_intent`` and is linked to the project and combination, so its
@@ -495,7 +496,13 @@ def generation_drafts(session, ctx, row, revision, provider, model, format_confi
     the recipe they froze.
 
     With ``base_asset_version_ids`` (pictures of one ad, the original), one draft per version of that ad and per
-    picture instead, each an edit of its picture (``_element_drafts``, #321); without them, nothing changes."""
+    picture instead, each an edit of its picture (``_element_drafts``, #321); without them, nothing changes.
+
+    With ``combination_id`` the request is for that one ad (#366, design §5.9): only its draft has to agree with
+    these settings, the other ads' drafts stay as they are, and when the ad's latest attempt failed (it shows as
+    "not made" on the ideas page) its draft takes these settings instead of refusing them -- so an image one
+    supplier did not make can be made by another. Not while the product's first batch is still on its way: until it
+    ends, the batch makes its own images with the supplier it started with. Without it, nothing changes."""
     service.ensure_active(session, ctx)
     call = service.latest_call(session, ctx, row.id)
     if call and call.state in ("queued", "running", "uncertain"):
@@ -519,14 +526,21 @@ def generation_drafts(session, ctx, row, revision, provider, model, format_confi
         return _element_drafts(session, ctx, row, revision, (provider, model, format_config), doc, kit, references,
                                base_asset_version_ids)
     logo = brand_kits.logo_input(session, ctx, kit.content_json["logo"]) if kit and kit.content_json.get("logo") else None
+    not_made = False
+    if combination_id is not None:
+        if all(combo.id != combination_id for combo in doc.combinations):
+            raise service.MarketingError("combination_not_found", "这些广告想法里没有这张广告的位置。", 404)
+        not_made = not first_batch_running(session, ctx, row) and any(
+            ad["combination_id"] == combination_id and ad["state"] == "failed" for ad in pending_ads(session, ctx, row))
     drafts = []
     for combo in doc.combinations:
         link = session.scalar(select(MarketingGenerationLinkRecord).where(
             MarketingGenerationLinkRecord.workspace_id == ctx.workspace_id, MarketingGenerationLinkRecord.project_id == row.id,
             MarketingGenerationLinkRecord.plan_revision == revision, MarketingGenerationLinkRecord.combination_id == combo.id))
         if link:
-            _prepared_again(session, ctx, row, revision, link.draft_id, (provider, model, format_config),
-                            {"combination_id": combo.id})
+            if combination_id in (None, combo.id):
+                _prepared_again(session, ctx, row, revision, link.draft_id, (provider, model, format_config),
+                                {"combination_id": combo.id}, not_made=not_made)
             drafts.append({"combination_id": combo.id, "draft_id": link.draft_id})
             continue
         if combo.image_brief is None:  # drafted ideas always have one (``checked_ideas``)
@@ -547,13 +561,15 @@ def generation_drafts(session, ctx, row, revision, provider, model, format_confi
     return drafts
 
 
-def _prepared_again(session, ctx, row, revision, draft_id, settings, details) -> None:
+def _prepared_again(session, ctx, row, revision, draft_id, settings, details, *, not_made: bool = False) -> None:
     """A draft these ideas already have at ``revision``, prepared again with ``settings`` (provider, model, format).
 
     Only the settings the client chose can conflict. The photos and logo are the application's choice: one
     checked or replaced since keeps the existing drafts, whose frozen references the preview checks again, rather
     than blocking this revision for good. A draft on a model its provider no longer offers takes the new settings
-    (#311); ``details`` name the ad in the audit event."""
+    (#311); ``details`` name the ad in the audit event. So does the draft of an ad whose latest attempt failed
+    (``not_made``, #366), within the same execution mode: Controlled Mock and real suppliers never take each
+    other's place."""
     from app.generation.draft import update_draft
     from app.generation.models import GenerationDraftRecord
     from app.providers.router import get_provider
@@ -561,14 +577,21 @@ def _prepared_again(session, ctx, row, revision, draft_id, settings, details) ->
     existing = session.get(GenerationDraftRecord, draft_id)
     if (existing.provider, existing.model, existing.format_json) == (provider, model, format_config):
         return
-    if existing.model in get_provider(existing.provider).models:
+    mode = "mock" if provider == "mock" else "byok"
+    if existing.model not in get_provider(existing.provider).models:
+        append_event(session, event_type="marketing.ideas_draft_model_replaced", resource_type="marketing_project",
+                     resource_id=row.id, details={"plan_revision": revision, **details, "draft_id": existing.id,
+                                                  "from_model": existing.model, "to_model": model})
+    elif not_made and existing.execution_mode == mode:
+        append_event(session, event_type="marketing.ideas_draft_settings_replaced", resource_type="marketing_project",
+                     resource_id=row.id, details={"plan_revision": revision, **details, "draft_id": existing.id,
+                                                  "from_provider": existing.provider, "from_model": existing.model,
+                                                  "to_provider": provider, "to_model": model})
+    else:
         raise service.MarketingError("ideas_drafts_already_prepared",
                                      "这些广告已按其他出图设置准备过；请用相同的设置，或重新起草主张后再准备。", 409)
-    append_event(session, event_type="marketing.ideas_draft_model_replaced", resource_type="marketing_project",
-                 resource_id=row.id, details={"plan_revision": revision, **details, "draft_id": existing.id,
-                                              "from_model": existing.model, "to_model": model})
     update_draft(session, ctx, existing.id, expected_revision=existing.revision, provider=provider, model=model,
-                 execution_mode="mock" if provider == "mock" else "byok", format_config=format_config)
+                 execution_mode=mode, format_config=format_config)
 
 
 def _element_drafts(session, ctx, row, revision, settings, doc, kit, references, base_ids) -> list[dict]:

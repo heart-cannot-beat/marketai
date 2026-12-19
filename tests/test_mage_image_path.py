@@ -215,6 +215,21 @@ class TestMageImagePath(LibraryFixtures):
         assert response.status_code == 200, response.text
         return {option["id"]: option for option in response.json()["provider_options"]}
 
+    def test_mage_takes_sixteen_of_a_workspaces_images_at_once(self):
+        # Mage answers 429 past 20 requests at once per account (#365); 16 leaves room for the customer's own use.
+        assert MageProvider.max_in_flight == 16
+        self._ready()
+        job_id, item_id, _ = self._queued_item()
+        from app.generation.deferred_call import WaitingForSlot
+        fake = FakeMage()
+        with patch.object(MageProvider, "max_in_flight", 0), pytest.raises(WaitingForSlot):
+            self._run(fake, job_id, item_id)
+        # Held back before anything: no request reached Mage, nothing was started or released.
+        assert fake.calls == []
+        assert self._item(item_id).state == "pending"
+        assert self._reservations(item_id) == ["reserved"]
+        assert self._events(item_id) == []
+
     # -- offered, and to whom ---------------------------------------------------------------------
 
     def test_mage_is_offered_only_with_a_bound_key_and_a_price(self):

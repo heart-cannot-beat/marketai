@@ -237,6 +237,9 @@ class MageProvider(DeferredImageProvider):
     default_model = "mango-v4"
     single_wait_seconds = 0.0
     total_wait_seconds = 1800.0
+    # Mage takes 20 requests at once per account and answers 429 to the next (#365). 16 leaves room for the
+    # customer's own use of Mage and for images whose outcome is uncertain and may still be running there (#366).
+    max_in_flight = 16
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None):
         self._transport = transport

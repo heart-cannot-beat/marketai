@@ -8396,7 +8396,7 @@
       "get": {
         "operationId": "get_marketing_first_batch_quote",
         "summary": "Get Quote",
-        "description": "The start button's maximum: read, understand, draft the ideas (and once more if refused), six images.",
+        "description": "The start button's maximum: read, understand, draft the ideas (and once more if refused), six images.\n\n``image_provider`` and ``image_model`` price the images for that choice (#366); left out, the default.",
         "parameters": [
           {
             "name": "execution_mode",
@@ -8409,6 +8409,45 @@
               ],
               "type": "string",
               "default": "byok"
+            }
+          },
+          {
+            "name": "image_provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "gemini",
+                    "openai",
+                    "seedream",
+                    "mage",
+                    "mock"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "image_model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         ],
@@ -9328,7 +9367,7 @@
       "post": {
         "operationId": "prepare_marketing_ideas_generation",
         "summary": "Prepare Ideas Generation",
-        "description": "One generation draft per ad of these ideas; no fact or plan needs confirming first (ADR 0018, #191).\n\nWith ``base_asset_version_ids`` (pictures of one ad), one draft per version of that ad and per picture, the\npicture as the edit source, listed by version and then in the pictures' order (#321).\n\nPreview and submit each draft with ``create_generation_preview`` and ``submit_generation_run``; the\nimages then appear under the ideas' ``ads`` (``pending`` while they are being made).",
+        "description": "One generation draft per ad of these ideas; no fact or plan needs confirming first (ADR 0018, #191).\n\nWith ``base_asset_version_ids`` (pictures of one ad), one draft per version of that ad and per picture, the\npicture as the edit source, listed by version and then in the pictures' order (#321).\n\nWith ``combination_id`` the request is for that one ad (#366): only its draft has to agree with these settings,\nand a draft whose ad's latest attempt failed takes them, so the image can be made again with another supplier.\n\nPreview and submit each draft with ``create_generation_preview`` and ``submit_generation_run``; the\nimages then appear under the ideas' ``ads`` (``pending`` while they are being made).",
         "parameters": [
           {
             "name": "project_id",
@@ -34339,7 +34378,7 @@
           "image_model",
           "steps"
         ],
-        "description": "The start button's maximum (#193): every step's maximum, the images' checks (#197) included, plus one\nmore drafting of the ideas.\n\nStep 1 runs on one OpenAI key; without one the quote is unavailable with ``openai_key_required``. When\nthat key is all that is missing, ``maximum_cost`` and the steps still say what starting will cost once\nit is saved (#216); with anything else in the way too, ``maximum_cost`` is ``\"0\"``."
+        "description": "The start button's maximum (#193): every step's maximum, the images' checks (#197) included, plus one\nmore drafting of the ideas.\n\nStep 1 runs on one OpenAI key; without one the quote is unavailable with ``openai_key_required``. When\nthat key is all that is missing, ``maximum_cost`` and the steps still say what starting will cost once\nit is saved (#216); with anything else in the way too, ``maximum_cost`` is ``\"0\"``.\n\nThe images are priced for the supplier and model the request named (#366), otherwise for the deployment's\ndefault; ``image_provider`` and ``image_model`` say which. A named choice that cannot start says what is\nmissing: ``provider_unavailable``, ``model_unavailable``, ``price_unavailable`` or ``image_key_required``\n(this Workspace has not bound that supplier's key)."
       },
       "FirstBatchQuoteStep": {
         "properties": {
@@ -47126,6 +47165,18 @@
                 "type": "null"
               }
             ]
+          },
+          "combination_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -51245,6 +51296,35 @@
               "mock"
             ],
             "default": "byok"
+          },
+          "image_provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "gemini",
+                  "openai",
+                  "seedream",
+                  "mage",
+                  "mock"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "image_model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "quote_hash": {
             "type": "string",

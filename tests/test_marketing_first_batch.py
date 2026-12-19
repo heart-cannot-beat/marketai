@@ -892,26 +892,45 @@ class FirstBatchDeferredImageTests(FirstBatchFixtures):
         self.assertEqual(self.images.calls, 6, "the waiting image was collected, not submitted again")
         self.assertEqual(sorted(item.state for item in self.items()), ["succeeded"] * 6)
 
-    def test_platform_reported_failure_stops_the_batch_resumably_with_the_other_images_made(self):
-        """A platform's "failed" answer stops the batch resumably at the images step, the other images made.
-
-        Unchanged in P1 (ruling R20): whether the batch goes on past it belongs to a later block."""
+    def test_a_platform_reported_failure_does_not_stop_the_batch(self):
+        """A platform's "failed" answer for one image leaves the batch going: the others are checked and the batch
+        ends; the failed one is made again from the ideas page afterwards (#366; it stopped the batch until then)."""
         self.images = DeferredImages(failing={1})
         batch = self.start("byok")
         self.drain()
-        stopped = self.batch(batch["id"])
-        # Like a refused image: the batch stops for the failed one only, names the platform's failure code
-        # and does not treat it as uncertain; the other five were made and checked as usual.
-        self.assertEqual((stopped["state"], stopped["attention"]["reason"], stopped["attention"]["step"]),
-                         ("needs_attention", "step_failed", "images"))
-        self.assertEqual(stopped["attention"]["code"], "provider_reported_failure")
-        self.assertEqual(len(stopped["attention"]["combination_ids"]), 1)
-        self.assertIsNotNone(stopped["resume"])
+        done = self.batch(batch["id"])
+        self.assertEqual((done["state"], done["attention"], done["resume"]), ("done", None, None))
         items = self.items()
         self.assertEqual(sorted(item.state for item in items), ["failed"] + ["succeeded"] * 5)
         failed = next(item for item in items if item.state == "failed")
         self.assertTrue(failed.error_summary.startswith("provider_reported_failure: "), failed.error_summary)
         self.assertEqual(self.images.calls, 6)
+        # The five made were checked; the failed one shows on the ideas page as not made.
+        project = self.read_ideas({"id": done["project_id"]})
+        self.assertEqual((len(project["ads"]), [p["state"] for p in project["pending"]]), (5, ["failed"]))
+        self.assertEqual(self.qc_complete.await_count, 5)
+        self.assertLessEqual(Decimal(done["reserved_total"]), Decimal(done["confirmed_max_cost"]))
+        # Asking again changes nothing: the failed image is never sent again by the batch.
+        self.advance_again(batch["id"])
+        self.assertEqual((self.batch(batch["id"])["state"], self.images.calls, self.runs()), ("done", 6, 6))
+
+    def test_every_image_failed_by_the_platform_still_stops_and_says_why(self):
+        self.images = DeferredImages(failing={1, 2, 3, 4, 5, 6})
+        batch = self.start("byok")
+        self.drain()
+        stopped = self.batch(batch["id"])
+        self.assertEqual((stopped["state"], stopped["attention"]["reason"], stopped["attention"]["step"]),
+                         ("needs_attention", "step_failed", "images"))
+        self.assertEqual(stopped["attention"]["code"], "provider_reported_failure")
+        self.assertEqual(len(stopped["attention"]["combination_ids"]), 6)
+        self.assertIsNotNone(stopped["resume"])
+        # Continuing makes them again: six new images, each with a request of its own.
+        self.images.failing = set()
+        self.resume(stopped)
+        self.drain()
+        done = self.batch(batch["id"])
+        self.assertEqual(done["state"], "done", done["attention"])
+        self.assertEqual((self.images.calls, self.runs()), (12, 12))
 
 
 class FirstBatchRetiredModelTests(FirstBatchFixtures):

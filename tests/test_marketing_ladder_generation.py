@@ -6,6 +6,7 @@ most each separate paid call of the page may cost: one drafting call for the new
 and their checks. The quote itself is read-only and pays for nothing; the BYOK tests that follow the page's way
 through the calls make them with the fake model and the Controlled Mock's pictures, never a real provider.
 """
+import json
 from copy import deepcopy
 from datetime import date
 from decimal import Decimal
@@ -17,11 +18,13 @@ from app import config
 from app.adapters.persistence.database import tenant_session
 from app.adapters.persistence.models import new_id
 from app.entitlements.cost_models import SpendGuardrailRecord, SpendReservationRecord
+from app.entitlements.credential_admin import CredentialAdmin
+from app.entitlements.credential_protector import CredentialProtector
 from app.generation import selection
 from app.generation.selection import SelectionError
 from app.marketing import ad_test_plans, ai_qc, first_batch, ideas, ideas_contracts, ladder, ladder_rounds
 from app.marketing.ad_tests_contracts import MarketingLadderGenerationAnswers, MarketingLadderGenerationQuote
-from app.marketing.models import MarketingProjectRecord
+from app.marketing.models import MarketingFirstBatchRecord, MarketingProjectRecord
 from tests.test_marketing_ladder_rounds import NextRoundFixtures
 from tests.test_marketing_ideas_checks import IMAGE_JOBS, IdeasChecksFixtures
 from tests.test_marketing_planning import MarketingPlanningFixtures
@@ -344,6 +347,107 @@ class GenerationQuoteTests(ExpressionsImages):
         for count in (0, 1, 3):
             self.generation_quote(test["id"], count=count)
         self.assertEqual(self.written(test["id"], project["id"]), before)
+
+
+class FirstBatchSupplierTests(ExpressionsImages):
+    """The pictures a ladder adds are made by whoever made the product's first batch (#366, design §5.9)."""
+
+    def setUp(self):
+        super().setUp()
+        self.test, self.project = self.claims_won({"a1": "20"}, mode="byok")
+        prices = json.loads(config.GENERATION_MAX_COSTS_JSON)
+        self.prices({**prices, "mage": {"mango-v4": {"1K": "0.12"}, "seedream-5.5": {"1K": "0.2"}}})
+
+    def prices(self, table):
+        patcher = patch.object(config, "GENERATION_MAX_COSTS_JSON", json.dumps(table))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def first_batch_made_with(self, provider, model):
+        """As if the product's first batch had started with this supplier and model (``first_batch.start``)."""
+        with tenant_session(self.context) as session:
+            batch = session.scalar(select(MarketingFirstBatchRecord).where(
+                MarketingFirstBatchRecord.workspace_id == self.context.workspace_id,
+                MarketingFirstBatchRecord.project_id == self.project["id"]))
+            batch.progress_json = {**batch.progress_json, "image": first_batch.image_choice("byok", provider, model)}
+
+    def bind(self, provider, ctx=None):
+        ctx = ctx or self.context
+        with tenant_session(ctx) as session:
+            admin = CredentialAdmin(CredentialProtector.local_only())
+            credential = admin.create(session, self.owner_ctx(ctx), credential_key=f"{provider}-key", provider=provider,
+                                      plaintext=b"fixture-mage-key")
+            admin.bind(session, self.owner_ctx(ctx), binding_scope="generation", provider=provider,
+                       credential_version_id=credential.credential_version_id)
+
+    def image_step(self, quote):
+        return next(step for step in quote["steps"] if step["step"] == "images")
+
+    def test_the_new_pictures_follow_the_first_batch_s_supplier_model_and_price(self):
+        default = self.generation_quote(self.test["id"], count=2)
+        self.assertEqual((default["image_provider"], default["image_model"]), ("openai", config.OPENAI_IMAGE_MODEL))
+        self.bind("mage")
+        self.first_batch_made_with("mage", "mango-v4")
+        quote = self.generation_quote(self.test["id"], count=2)
+        self.assertEqual((quote["available"], quote["unavailable_reason"]), (True, None))
+        self.assertEqual((quote["image_provider"], quote["image_model"]), ("mage", "mango-v4"))
+        images = self.image_step(quote)
+        self.assertEqual((images["quantity"], images["unit_maximum"], Decimal(images["maximum_cost"])),
+                         (6, "0.12", Decimal("0.72")))
+        # Only the pictures are priced differently from the default supplier's quote.
+        self.assertEqual(Decimal(quote["maximum_cost"]) - Decimal(default["maximum_cost"]),
+                         Decimal(images["maximum_cost"]) - Decimal(self.image_step(default)["maximum_cost"]))
+        # Another model of that supplier is followed too, at its own price.
+        self.first_batch_made_with("mage", "seedream-5.5")
+        quote = self.generation_quote(self.test["id"], count=2)
+        self.assertEqual((quote["image_model"], self.image_step(quote)["unit_maximum"]), ("seedream-5.5", "0.2"))
+        self.first_batch_made_with("mage", "mango-v4")
+        with tenant_session(self.context) as session:
+            image = first_batch.project_image(session, self.context, self.project["id"], "byok")
+        self.assertEqual((image["provider"], image["model"], image["format"]), ("mage", "mango-v4", first_batch.IMAGE_FORMAT))
+
+    def test_a_model_its_supplier_no_longer_offers_falls_back_to_the_default_as_before(self):
+        self.bind("mage")
+        self.first_batch_made_with("mage", "mango-v3-retired")
+        quote = self.generation_quote(self.test["id"], count=2)
+        self.assertEqual((quote["available"], quote["image_provider"], quote["image_model"]),
+                         (True, "openai", config.OPENAI_IMAGE_MODEL))
+
+    def test_the_supplier_s_key_gone_since_is_asked_for_by_name(self):
+        self.first_batch_made_with("mage", "mango-v4")  # and no Mage key in this Workspace
+        quote = self.generation_quote(self.test["id"], count=2)
+        self.unavailable(quote, "image_key_required")
+        self.assertEqual((quote["image_provider"], quote["image_model"]), ("mage", "mango-v4"))
+        # Another Workspace's key is never this Workspace's.
+        other = self._make_context()
+        self.bind("mage", ctx=other)
+        self.unavailable(self.generation_quote(self.test["id"], count=2), "image_key_required")
+        # Nothing to make needs no key.
+        self.bind("mage")
+        self.assertTrue(self.generation_quote(self.test["id"], count=2)["available"])
+
+    def test_the_supplier_s_price_gone_since_is_the_reason(self):
+        self.bind("mage")
+        self.first_batch_made_with("mage", "mango-v4")
+        self.prices({"openai": json.loads(config.GENERATION_MAX_COSTS_JSON)["openai"]})
+        quote = self.generation_quote(self.test["id"], count=2)
+        self.unavailable(quote, "price_unavailable")
+        self.assertEqual(quote["image_provider"], "mage")
+
+    def test_the_example_mode_and_a_project_without_a_first_batch_keep_the_default(self):
+        with tenant_session(self.context) as session:
+            self.assertEqual(first_batch.project_image(session, self.context, self.project["id"], "mock")["provider"], "mock")
+            self.assertEqual(first_batch.project_image(session, self.context, None, "byok"),
+                             first_batch.image_choice("byok"))
+            self.assertEqual(first_batch.project_image(session, self.context, "mp_missing", "byok"),
+                             first_batch.image_choice("byok"))
+        # Another Workspace does not read this project's first batch.
+        self.bind("mage")
+        self.first_batch_made_with("mage", "mango-v4")
+        other = self._make_context()
+        with tenant_session(other) as session:
+            self.assertEqual(first_batch.project_image(session, other, self.project["id"], "byok"),
+                             first_batch.image_choice("byok"))
 
 
 class ExpressionsRoundTests(ExpressionsImages):

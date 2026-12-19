@@ -6943,7 +6943,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'steps',
     ],
     description:
-      "The start button's maximum (#193): every step's maximum, the images' checks (#197) included, plus one\nmore drafting of the ideas.\n\nStep 1 runs on one OpenAI key; without one the quote is unavailable with ``openai_key_required``. When\nthat key is all that is missing, ``maximum_cost`` and the steps still say what starting will cost once\nit is saved (#216); with anything else in the way too, ``maximum_cost`` is ``\"0\"``.",
+      "The start button's maximum (#193): every step's maximum, the images' checks (#197) included, plus one\nmore drafting of the ideas.\n\nStep 1 runs on one OpenAI key; without one the quote is unavailable with ``openai_key_required``. When\nthat key is all that is missing, ``maximum_cost`` and the steps still say what starting will cost once\nit is saved (#216); with anything else in the way too, ``maximum_cost`` is ``\"0\"``.\n\nThe images are priced for the supplier and model the request named (#366), otherwise for the deployment's\ndefault; ``image_provider`` and ``image_model`` say which. A named choice that cannot start says what is\nmissing: ``provider_unavailable``, ``model_unavailable``, ``price_unavailable`` or ``image_key_required``\n(this Workspace has not bound that supplier's key).",
   },
   FirstBatchQuoteStep: {
     properties: {
@@ -13199,6 +13199,12 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
           { type: 'null' },
         ],
       },
+      combination_id: {
+        anyOf: [
+          { type: 'string', maxLength: 64, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',
@@ -15078,6 +15084,21 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
         type: 'string',
         enum: ['byok', 'mock'],
         default: 'byok',
+      },
+      image_provider: {
+        anyOf: [
+          {
+            type: 'string',
+            enum: ['gemini', 'openai', 'seedream', 'mage', 'mock'],
+          },
+          { type: 'null' },
+        ],
+      },
+      image_model: {
+        anyOf: [
+          { type: 'string', maxLength: 100, minLength: 1 },
+          { type: 'null' },
+        ],
       },
       quote_hash: { type: 'string', maxLength: 64, minLength: 1 },
     },
@@ -22915,7 +22936,7 @@ const SCHEMAS: Record<string, object> = {
       'steps',
     ],
     description:
-      "The start button's maximum (#193): every step's maximum, the images' checks (#197) included, plus one\nmore drafting of the ideas.\n\nStep 1 runs on one OpenAI key; without one the quote is unavailable with ``openai_key_required``. When\nthat key is all that is missing, ``maximum_cost`` and the steps still say what starting will cost once\nit is saved (#216); with anything else in the way too, ``maximum_cost`` is ``\"0\"``.",
+      "The start button's maximum (#193): every step's maximum, the images' checks (#197) included, plus one\nmore drafting of the ideas.\n\nStep 1 runs on one OpenAI key; without one the quote is unavailable with ``openai_key_required``. When\nthat key is all that is missing, ``maximum_cost`` and the steps still say what starting will cost once\nit is saved (#216); with anything else in the way too, ``maximum_cost`` is ``\"0\"``.\n\nThe images are priced for the supplier and model the request named (#366), otherwise for the deployment's\ndefault; ``image_provider`` and ``image_model`` say which. A named choice that cannot start says what is\nmissing: ``provider_unavailable``, ``model_unavailable``, ``price_unavailable`` or ``image_key_required``\n(this Workspace has not bound that supplier's key).",
   },
   get_marketing_ideas_200: {
     properties: {
@@ -25542,6 +25563,12 @@ const SCHEMAS: Record<string, object> = {
           { type: 'null' },
         ],
       },
+      combination_id: {
+        anyOf: [
+          { type: 'string', maxLength: 64, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',
@@ -27659,6 +27686,21 @@ const SCHEMAS: Record<string, object> = {
         type: 'string',
         enum: ['byok', 'mock'],
         default: 'byok',
+      },
+      image_provider: {
+        anyOf: [
+          {
+            type: 'string',
+            enum: ['gemini', 'openai', 'seedream', 'mage', 'mock'],
+          },
+          { type: 'null' },
+        ],
+      },
+      image_model: {
+        anyOf: [
+          { type: 'string', maxLength: 100, minLength: 1 },
+          { type: 'null' },
+        ],
       },
       quote_hash: { type: 'string', maxLength: 64, minLength: 1 },
     },

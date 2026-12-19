@@ -2273,6 +2273,8 @@ export const DOMAIN_ALLOWLIST = [
     querySchema: z
       .object({
         execution_mode: z.enum(['byok', 'mock']).optional().default('byok'),
+        image_provider: z.string().optional(),
+        image_model: z.string().optional(),
       })
       .strict(),
     requestBodyValidator: null,

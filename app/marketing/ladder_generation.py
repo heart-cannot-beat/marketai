@@ -12,7 +12,7 @@ from decimal import Decimal
 from app.generation.selection import SelectionError, authorize_paid, check_budget, check_guardrail
 
 from . import ad_tests, ideas, ideas_checks, ideas_export, ideas_qc, ladder, ladder_rounds, service
-from .first_batch import check_unit, image_choice, image_unit, money, planning_maximum
+from .first_batch import check_unit, image_unit, money, planning_maximum, project_image
 from .ideas_contracts import MAX_BASE_PICTURES
 
 
@@ -31,7 +31,9 @@ def quote(session, ctx, test, answers) -> dict:
     (``ads_not_passed``, as starting the elements round would answer), the original has more pictures than versions
     are made from (``original_pictures_too_many``, over ``MAX_BASE_PICTURES``), an original picture is an upload
     (``external_creative_not_regenerable``) or shows what the ideas no longer hold under its ad (``ideas_changed``,
-    as preparing its versions' pictures would answer); a price, a drafting or a check is not available (their codes); or, in
+    as preparing its versions' pictures would answer); the key of the supplier that makes the pictures is not bound
+    (``openai_key_required``, or ``image_key_required`` for another supplier); a price, a drafting or a check is not
+    available (their codes); or, in
     BYOK, the paid calls are refused (``authorize_paid``, the dearest call over the per-call cap or the total over
     the Workspace's budget: ``check_budget`` and ``check_guardrail`` codes). The first four leave the claim (the
     fourth: the winner) and the lists empty; later ones still say what each step would cost, with a maximum of
@@ -42,7 +44,6 @@ def quote(session, ctx, test, answers) -> dict:
     now = ladder.latest(session, ctx, test)
     mode, count, element = now.row.execution_mode, answers.count, answers.element
     elements = answers.kind == "elements"
-    image = image_choice(mode)
     reason, claim_id, expression_id, held, won = None, None, None, None, None
     if now.row.state == "closed":
         reason = "ladder_ended"
@@ -60,6 +61,8 @@ def quote(session, ctx, test, answers) -> dict:
     else:
         claim_id = ladder_rounds.winning_claim(now)
     ideas_row, doc = ladder_rounds.source(session, ctx, test)
+    # The new pictures are made by whoever made the product's first batch (#366), at that supplier's price.
+    image = project_image(session, ctx, ideas_row.id if ideas_row is not None else None, mode)
     angle = next((a for a in doc.angles if a.id == claim_id), None) if doc is not None and claim_id else None
     original = ladder_rounds.original_pictures(session, ctx, ideas_row, doc, held, won) if elements and angle is not None else None
     bases = [version.id for version, _ in original.ads] if original is not None else []
@@ -109,7 +112,8 @@ def quote(session, ctx, test, answers) -> dict:
     if reason is None:
         missing_key = mode == "byok" and pictures > 0 and not resolve_generation_credential(
             session, ctx, image["provider"]).get("active")
-        reason = ("openai_key_required" if missing_key else None) or (planning_reason if mode == "byok" and count > 0 else None) or price_reason or check_cap["reason"]
+        key_reason = "openai_key_required" if image["provider"] == "openai" else "image_key_required"
+        reason = (key_reason if missing_key else None) or (planning_reason if mode == "byok" and count > 0 else None) or price_reason or check_cap["reason"]
     if reason is None and mode == "byok":
         try:
             authorize_paid(session, ctx)

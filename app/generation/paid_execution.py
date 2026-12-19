@@ -173,6 +173,11 @@ def _prepare(session, ctx, job_id, item_id, *, provider=None):
         return None
     recipe = snapshot.canonical_json
     frozen = recipe["selection"]
+    if run.status != "cancelled":
+        # A platform that takes only so many images at once (#366): past that this image stays queued, with nothing
+        # started for it. The count and, below, this image turning ``running`` share one transaction and one lock.
+        deferred_call.wait_for_slot(session, ctx, recipe["provider"], provider or get_provider(recipe["provider"]),
+                                    lock=True)
     reservation = session.scalar(select(SpendReservationRecord).where(
         SpendReservationRecord.workspace_id == ctx.workspace_id,
         SpendReservationRecord.run_item_id == item.id,
@@ -321,8 +326,28 @@ def _check_reference_delivery(references, recipe, metadata):
             raise ValueError("provider_reference_delivery_unverified")
 
 
+def _wait_for_slot(ctx, item_id, adapter) -> None:
+    """Leave an image that has not started in the queue while its platform is full (``WaitingForSlot``, #366).
+
+    Looked at before any photo is read; ``_prepare`` decides again under the lock."""
+    with tenant_session(ctx) as session:
+        item = _get_run_item(session, ctx, item_id)
+        if item.state not in ("pending", "queued"):
+            return
+        run = session.get(GenerationRunRecord, item.generation_run_id)
+        if run.status == "cancelled":
+            return
+        provider = session.get(GenerationRecipeSnapshotRecord, run.recipe_snapshot_id).canonical_json.get("provider")
+        try:
+            platform = adapter or get_provider(provider)
+        except KeyError:
+            return
+        deferred_call.wait_for_slot(session, ctx, provider, platform)
+
+
 @runs_as(WORKER_ROLE)
 async def execute_run_item(ctx, job_id, item_id, blob_store, *, adapter=None):
+    _wait_for_slot(ctx, item_id, adapter)
     # Read and hash-check product photos before committing the paid-call fence.
     references = []
     edit_mask = None

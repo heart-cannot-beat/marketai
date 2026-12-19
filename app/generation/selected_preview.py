@@ -46,6 +46,7 @@ def create_preview(
     *,
     adapter_registry: dict | None = None,
     credential_evidence: dict | None = None,
+    prompt_rule: bool = True,
 ) -> ResolutionPreviewRecord:
     """Resolve ``draft_id`` at ``draft_revision`` and freeze it into a Preview.
 
@@ -87,7 +88,7 @@ def create_preview(
     if draft.execution_mode == "byok" or "prompt" in (draft.selectors_json or {}):
         from .selection import resolve_selection, SelectionError
         try:
-            selection = resolve_selection(session, ctx, draft)
+            selection = resolve_selection(session, ctx, draft, prompt_rule=prompt_rule)
         except SelectionError as exc:
             raise PreviewError(exc.code, exc.detail, params=exc.params) from exc
         resolution = resolve_preview(

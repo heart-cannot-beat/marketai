@@ -290,7 +290,12 @@ def unsupported_prompt_handle(provider: str, text: str) -> str | None:
     return None
 
 
-def resolve_selection(session: Session, ctx: TenantContext, draft) -> dict:
+def resolve_selection(session: Session, ctx: TenantContext, draft, *, prompt_rule: bool = True) -> dict:
+    """Freeze what one image of ``draft`` is made from, or say why it cannot be made (``SelectionError``).
+
+    ``prompt_rule=False`` skips the supplier's rule about the image's own text (``unsupported_prompt_handle``),
+    for the first batch only (#366): there one ad breaking it must not refuse the whole batch, and the supplier's
+    adapter refuses that one image before anything is sent."""
     if draft.state == "archived":
         raise SelectionError("draft_archived", "该草稿已归档。")
     if draft.provider not in PROVIDERS:
@@ -410,7 +415,7 @@ def resolve_selection(session: Session, ctx: TenantContext, draft) -> dict:
     # The whole text that would be sent, product facts included; variation lines differ only by number. Built only
     # for a supplier with a text rule, so the others preview exactly as before.
     handle = None
-    if has_prompt_rule(draft.provider):
+    if prompt_rule and has_prompt_rule(draft.provider):
         from .paid_execution import dispatch_prompt
         handle = unsupported_prompt_handle(draft.provider, dispatch_prompt(frozen, 0, draft.provider))
     if handle:

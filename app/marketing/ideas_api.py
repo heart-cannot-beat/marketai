@@ -158,6 +158,9 @@ def prepare_ideas_generation(project_id: str, body: PrepareIdeasGeneration, requ
     With ``base_asset_version_ids`` (pictures of one ad), one draft per version of that ad and per picture, the
     picture as the edit source, listed by version and then in the pictures' order (#321).
 
+    With ``combination_id`` the request is for that one ad (#366): only its draft has to agree with these settings,
+    and a draft whose ad's latest attempt failed takes them, so the image can be made again with another supplier.
+
     Preview and submit each draft with ``create_generation_preview`` and ``submit_generation_run``; the
     images then appear under the ideas' ``ads`` (``pending`` while they are being made)."""
     revision = extract_if_match(request)
@@ -167,7 +170,7 @@ def prepare_ideas_generation(project_id: str, body: PrepareIdeasGeneration, requ
             row = ideas.get_ideas_project(s, ctx, project_id)
             ideas.generation_drafts(s, ctx, row, revision, body.provider, body.model,
                                     {"aspect_ratio": body.aspect_ratio, "image_size": body.image_size, "variants": body.variants},
-                                    base_asset_version_ids=bases)
+                                    base_asset_version_ids=bases, combination_id=body.combination_id)
             return row
         # Without pictures the request's fingerprint stays what it was before they could be sent.
         row = _resource_command(session, ctx, request, key, "marketing.ideas.prepare_generation",

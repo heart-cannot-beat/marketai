@@ -259,6 +259,10 @@ class TestDeferredImageCall(LibraryFixtures):
         """A ``byok`` item with a spend reservation, through the real HTTP and enqueue path.
 
         The recipe names an existing provider; the fake platform comes in through ``adapter=``."""
+        self._eligible()
+        return self._another_item()
+
+    def _eligible(self):
         with tenant_session(self.context) as session:
             owner = self.owner_ctx(self.context)
             admin = CredentialAdmin(CredentialProtector.local_only())
@@ -271,10 +275,13 @@ class TestDeferredImageCall(LibraryFixtures):
             session.add(SpendGuardrailRecord(workspace_id=self.context.workspace_id, budget_currency="USD",
                         per_operation_limit=Decimal("5"), rolling_24h_limit=Decimal("5"), period_limit=Decimal("5"),
                         outstanding_exposure_limit=Decimal("5"), created_at=utcnow(), updated_at=utcnow(), updated_by="owner"))
+
+    def _another_item(self, prompt="Acme Charge power bank on a desk"):
+        """One more queued item of the Workspace ``_eligible`` prepared, each a run of its own."""
         draft = self.client.post("/api/v1/generation/drafts", headers=self._headers(), json={
             "product_id": self.product, "provider": "openai", "model": config.OPENAI_IMAGE_MODEL,
             "execution_mode": "byok", "combination_strategy": {"mode": "single"},
-            "selectors": {"prompt": "Acme Charge power bank on a desk"},
+            "selectors": {"prompt": prompt},
             "format_config": {"aspect_ratio": "4:5", "image_size": "1K", "variants": 1}}).json()
         preview = self.client.post(f"/api/v1/generation/drafts/{draft['id']}/previews",
                                    headers=self._headers(draft["revision"])).json()
@@ -532,6 +539,151 @@ class TestDeferredImageCall(LibraryFixtures):
         assert job.lease_owner is None
         assert self._item(item_id).state == "running"
         assert self._reservation(item_id).state == "reserved"
+
+    # -- a platform that takes only so many images at once (#366) ---------------------------------
+
+    def _limited(self, limit, **kwargs):
+        platform = FakePlatform(single_wait_seconds=0, **kwargs)
+        platform.max_in_flight = limit
+        return platform
+
+    def test_an_item_past_the_platforms_limit_waits_in_the_queue_and_is_submitted_once_later(self):
+        from app.generation.deferred_call import WaitingForSlot, in_flight
+        job_a, item_a = self._queued_item()
+        job_b, item_b = self._another_item("Acme Charge power bank in a bag")
+        job_c, item_c = self._another_item("Acme Charge power bank on a train")
+        platform = self._limited(2, collect=[CollectPending(5), CollectPending(5)])
+        for job_id, item_id in ((job_a, item_a), (job_b, item_b)):
+            with pytest.raises(StillWaiting) as waiting:
+                self._run(platform, job_id, item_id)
+            assert not isinstance(waiting.value, WaitingForSlot)
+        assert platform.submits == 2
+        with tenant_session(self.context) as session:
+            assert in_flight(session, self.context, "openai") == 2
+        # The third finds the platform full: nothing of it is started.
+        with pytest.raises(WaitingForSlot) as full:
+            self._run(platform, job_c, item_c)
+        assert (full.value.code, full.value.retry_after) == ("waiting_for_platform_slot", 10.0)
+        assert platform.submits == 2
+        assert self._item(item_c).state == "pending"
+        assert self._reservation(item_c).state == "reserved"
+        assert self._attempts(item_c) == [] and self._attempt_events(item_c) == []
+        # Asking again while it is still full changes nothing.
+        with pytest.raises(WaitingForSlot):
+            self._run(platform, job_c, item_c)
+        assert platform.submits == 2 and self._attempts(item_c) == []
+        # The first is delivered: a place is free, and the third is submitted -- once.
+        platform.answers = [CollectFinished(PNG_4x5, REPORTED), CollectPending(5)]
+        self._run(platform, job_a, item_a)
+        assert self._item(item_a).state == "succeeded"
+        with pytest.raises(StillWaiting) as waiting:
+            self._run(platform, job_c, item_c)
+        assert not isinstance(waiting.value, WaitingForSlot)
+        assert platform.submits == 3
+        assert self._item(item_c).state == "running"
+        assert len(self._attempts(item_c)) == 1
+        # An image the platform already has is never held back by the limit: it is only looked up.
+        platform.answers = [CollectFinished(PNG_4x5, REPORTED), CollectFinished(PNG_4x5, REPORTED)]
+        self._run(platform, job_b, item_b)
+        self._run(platform, job_c, item_c)
+        assert platform.submits == 3
+        assert [self._item(i).state for i in (item_a, item_b, item_c)] == ["succeeded"] * 3
+
+    def test_the_place_is_decided_again_when_the_item_is_prepared(self):
+        """Two Worker lanes may both see a free place before either takes it: the one that prepares second
+        finds it taken, inside the transaction that would have started its call."""
+        from app.generation.deferred_call import WaitingForSlot
+        job_a, item_a = self._queued_item()
+        job_b, item_b = self._another_item("Acme Charge power bank in a bag")
+        platform = self._limited(1, collect=[CollectPending(5)])
+        with pytest.raises(StillWaiting):
+            self._run(platform, job_a, item_a)
+        with pytest.raises(WaitingForSlot), tenant_session(self.context.for_system_execution()) as session:
+            _prepare(session, self.context.for_system_execution(), job_b, item_b, provider=platform)
+        assert self._item(item_b).state == "pending"
+        assert self._reservation(item_b).state == "reserved"
+        assert self._attempts(item_b) == []
+
+    def test_a_platform_without_a_limit_is_never_held_back(self):
+        job_a, item_a = self._queued_item()
+        job_b, item_b = self._another_item("Acme Charge power bank in a bag")
+        platform = FakePlatform(single_wait_seconds=0, collect=[CollectPending(5), CollectPending(5)])
+        assert platform.max_in_flight is None
+        for job_id, item_id in ((job_a, item_a), (job_b, item_b)):
+            with pytest.raises(StillWaiting):
+                self._run(platform, job_id, item_id)
+        assert platform.submits == 2
+
+    def test_a_supplier_that_answers_at_once_has_no_limit(self):
+        from unittest.mock import AsyncMock
+        from app.providers.adapter import ProviderCallResult
+        job_a, item_a = self._queued_item()
+        job_b, item_b = self._another_item("Acme Charge power bank in a bag")
+        waiting = self._limited(1, collect=[CollectPending(5)])
+        with pytest.raises(StillWaiting):
+            self._run(waiting, job_a, item_a)
+        # A test double that answers any attribute, as the suppliers that answer in one call are doubled.
+        at_once = AsyncMock()
+        at_once.execute.return_value = ProviderCallResult(PNG_4x5, "external-request", False)
+        asyncio.run(execute_run_item(self.context, job_b, item_b, self.blobs, adapter=at_once))
+        assert self._item(item_b).state == "succeeded"
+
+    def test_only_this_workspaces_images_with_this_supplier_take_a_place(self):
+        from app.generation.deferred_call import in_flight
+        job_id, item_id = self._accepted_and_waiting()
+        other = self._make_context()
+        with tenant_session(self.context) as session:
+            assert in_flight(session, self.context, "openai") == 1
+            assert in_flight(session, self.context, "mage") == 0
+        with tenant_session(other) as session:
+            assert in_flight(session, other, "openai") == 0
+        # So another Workspace on the same platform starts its own image while this one's is waiting.
+        mine, product = self.context, self.product
+        self.context, self.product = other, self._product_id(other)
+        theirs_job, theirs_item = self._queued_item()
+        platform = self._limited(1, collect=[CollectPending(5)])
+        with pytest.raises(StillWaiting):
+            self._run(platform, theirs_job, theirs_item)
+        assert platform.submits == 1
+        self.context, self.product = mine, product
+        assert self._item(item_id).state == "running"
+
+    def test_worker_defers_a_job_waiting_for_a_place_without_spending_an_attempt(self):
+        from app.worker_runtime import WorkerRuntime
+        job_a, item_a = self._queued_item()
+        job_b, item_b = self._another_item("Acme Charge power bank in a bag")
+        platform = self._limited(1, collect=[CollectPending(5)])
+        with pytest.raises(StillWaiting):
+            self._run(platform, job_a, item_a)
+        owner = "platform-limit-worker"
+        with tenant_session(self.context) as session:
+            job = session.get(JobRecord, job_b)
+            attempt_before = job.attempt
+            job.attempt, job.state, job.lease_owner = attempt_before + 1, "leased", owner
+            job.lease_expires_at = utcnow() + timedelta(minutes=5)
+            claimed = ClaimedJob(job.id, job.type, job.payload_json, job.attempt, job.max_attempts, owner,
+                                 _frozen_system_context(job))
+        with patch("app.generation.paid_execution.get_provider", return_value=platform):
+            asyncio.run(WorkerRuntime(owner=owner)._generation_run_item(claimed))
+        assert platform.submits == 1
+        job = self._job(job_b)
+        assert (job.state, job.error_code, job.attempt, job.lease_owner) == (
+            "retry_wait", "waiting_for_platform_slot", attempt_before, None)
+        assert self._item(item_b).state == "pending"
+        assert self._reservation(item_b).state == "reserved"
+
+    def test_a_cancelled_run_is_closed_even_while_the_platform_is_full(self):
+        job_a, item_a = self._queued_item()
+        job_b, item_b = self._another_item("Acme Charge power bank in a bag")
+        platform = self._limited(1, collect=[CollectPending(5)])
+        with pytest.raises(StillWaiting):
+            self._run(platform, job_a, item_a)
+        with tenant_session(self.context) as session:
+            item = session.get(RunItemRecord, item_b)
+            session.get(GenerationRunRecord, item.generation_run_id).status = "cancelled"
+        self._run(platform, job_b, item_b)
+        assert self._item(item_b).state == "cancelled"
+        assert platform.submits == 1
 
     def test_reported_charge_is_recorded_once_per_attempt(self):
         from app.generation.deferred_call import record_reported_charge
