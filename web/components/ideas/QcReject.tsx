@@ -94,7 +94,9 @@ export function QcReject({
       return false;
     }
   };
-  const paid = usePaidImage(commands, undefined, reject);
+  // Once the redo has started there is nothing left to do here (#377): back
+  // to where the user came from, where the new image shows as being made.
+  const paid = usePaidImage(commands, onClose, reject);
 
   const change = (apply: () => void) => {
     apply();

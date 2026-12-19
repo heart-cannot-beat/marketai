@@ -142,6 +142,9 @@ function IdeasProject({
   const image = useImageSettings(projectId, detail);
   const view = useMemo(() => (detail ? ideasView(detail) : null), [detail]);
   const [busyAd, setBusyAd] = useState<string | null>(null);
+  // A failed ad's card asks for the image settings (#377): each ask opens them.
+  const [settingsAsked, setSettingsAsked] = useState(0);
+  const changeSettings = () => setSettingsAsked((asked) => asked + 1);
   const [screen, setScreen] = useState<Screen>({
     kind: startWithCheck ? 'check' : 'ideas',
   });
@@ -465,6 +468,12 @@ function IdeasProject({
           : undefined
       }
       findings={slot.kind === 'ad' ? openFindings(slot.ad) : undefined}
+      reconcileHref={
+        slot.kind === 'uncertain' && slot.runId
+          ? `/w/${current.slug}/generate/runs/${encodeURIComponent(slot.runId)}`
+          : undefined
+      }
+      onChangeSettings={changeSettings}
       onRetry={retryOffer ? () => void retryImages() : undefined}
       retrying={retrying}
       retryHint={retryHint}
@@ -485,6 +494,10 @@ function IdeasProject({
             commands={commands}
             image={image}
             revision={detail.revision}
+            // The card already offers it when it knows the reason.
+            onChangeSettings={
+              slot.kind === 'failed' && slot.reason ? undefined : changeSettings
+            }
           />
         )
       }
@@ -644,7 +657,7 @@ function IdeasProject({
         </div>
         <div className="min-w-0 space-y-4">
           <ProductPanel understanding={detail.understanding} passed={ladder} />
-          <ImageSettingsPanel image={image} />
+          <ImageSettingsPanel image={image} openRequest={settingsAsked} />
           <GuidingQuestions
             questions={detail.ideas.guiding_questions ?? []}
             picked={picked}
@@ -693,35 +706,55 @@ function MakeAd({
   commands,
   image,
   revision,
+  onChangeSettings,
 }: {
   combinationId: string;
   failed: boolean;
   commands: IdeasCommands;
   image: UseImageSettings;
   revision: number;
+  /** Opens the image settings, offered when the chosen supplier refuses this picture's text (#377). */
+  onChangeSettings?: () => void;
 }) {
   const settings = image.settings;
   const { t } = useTranslation('ideas');
   const paid = usePaidImage(commands);
+  const refusedText =
+    paid.phase.kind === 'problem' &&
+    paid.phase.problem?.code === 'prompt_handle_not_supported';
   return (
-    <PaidImageAction
-      paid={paid}
-      startLabel={failed ? t('make-retry') : t('make-start')}
-      confirmLabel={(cost) =>
-        failed ? t('make-retry-confirm', { cost }) : t('make-confirm', { cost })
-      }
-      disabled={!settings}
-      onStart={() =>
-        settings &&
-        void paid.quote(() =>
-          commands.draftFor(
-            combinationId,
-            image.candidates(revision, combinationId),
-            image.prepared
+    <>
+      <PaidImageAction
+        paid={paid}
+        startLabel={failed ? t('make-retry') : t('make-start')}
+        confirmLabel={(cost) =>
+          failed
+            ? t('make-retry-confirm', { cost })
+            : t('make-confirm', { cost })
+        }
+        disabled={!settings}
+        onStart={() =>
+          settings &&
+          void paid.quote(() =>
+            commands.draftFor(
+              combinationId,
+              image.candidates(revision, combinationId),
+              image.prepared
+            )
           )
-        )
-      }
-    />
+        }
+      />
+      {refusedText && onChangeSettings && (
+        // The refusal says "pick another supplier": this is where.
+        <button
+          type="button"
+          className="btn btn-sm min-h-11"
+          onClick={onChangeSettings}
+        >
+          {t('settings-change')}
+        </button>
+      )}
+    </>
   );
 }
 

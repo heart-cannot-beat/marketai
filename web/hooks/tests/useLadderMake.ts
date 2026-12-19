@@ -119,6 +119,9 @@ const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const BUSY = new Set(['queued', 'running']);
+// A picture that may still come out. One with an unknown outcome waits here as
+// it always has: #377 gave it a state of its own; before, it read as running.
+const PICTURE_ON_ITS_WAY = new Set(['queued', 'running', 'uncertain']);
 const NO_MAKE: { done: number; total: number } = { done: 0, total: 0 };
 
 function missingOf(quote: GenerationQuote): number {
@@ -568,7 +571,8 @@ export function useLadderMake(
             (read) =>
               !read.pending.some(
                 (item) =>
-                  combinations.has(item.combination_id) && BUSY.has(item.state)
+                  combinations.has(item.combination_id) &&
+                  PICTURE_ON_ITS_WAY.has(item.state)
               )
           );
         }

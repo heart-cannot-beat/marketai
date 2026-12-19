@@ -161,14 +161,14 @@ def unchecked(session, ctx, ideas_row, mode: str) -> int:
     """The pictures the page's checks call would check besides the ones this button makes, which are checked once
     they are made: every picture of the ideas made in ``mode`` with no check or no finished one (the rule of
     ``ideas_checks.quote_and_inputs``, counted without building each check's input, so it may count a picture
-    that call would skip for a lost product photo) and every picture on the way (queued or running), which is
+    that call would skip for a lost product photo) and every picture on the way (``ideas.ON_THE_WAY``), which is
     unchecked once it is made."""
     latest = ideas_checks.latest_by_asset(session, ctx, ideas_row.id)
     made = sum(1 for version, _ in ideas.project_ads(session, ctx, ideas_row)
                if ideas_checks.mode_of(version) == mode
                and ((previous := latest.get(version.id)) is None
                     or previous.state not in (*ideas_checks.IN_FLIGHT, "succeeded")))
-    return made + sum(1 for pending in ideas.pending_ads(session, ctx, ideas_row) if pending["state"] in ("queued", "running"))
+    return made + sum(1 for pending in ideas.pending_ads(session, ctx, ideas_row) if pending["state"] in ideas.ON_THE_WAY)
 
 
 def edited_from(recipe) -> str | None:
@@ -180,7 +180,7 @@ def edited_from(recipe) -> str | None:
 def counted_pictures(session, ctx, ideas_row, wanted, mode: str) -> list[tuple[str, str | None]]:
     """(combination id, the picture it was first made from or None) of each picture that counts for the combinations
     ``wanted``: an ad made in this execution mode that does not need to be made again and is not rejected, and each
-    picture on the way (queued or running).
+    picture on the way (``ideas.ON_THE_WAY``).
 
     The picture it was made from is followed back through the ideas' ads while that is a picture of the same
     combination: a correction, image tool, crop or rotation of a version's picture is made from that picture, so it
@@ -208,7 +208,7 @@ def counted_pictures(session, ctx, ideas_row, wanted, mode: str) -> list[tuple[s
             counted.append((combination_id, first_source(combination_id, edited_from(recipe))))
     return counted + [(pending["combination_id"], first_source(pending["combination_id"], pending["source_asset_version_id"]))
                       for pending in ideas.pending_ads(session, ctx, ideas_row, with_source=True)
-                      if pending["state"] in ("queued", "running") and pending["combination_id"] in wanted]
+                      if pending["state"] in ideas.ON_THE_WAY and pending["combination_id"] in wanted]
 
 
 def way_images(session, ctx, ideas_row, doc, angle, mode: str, in_round=frozenset()) -> list[dict]:

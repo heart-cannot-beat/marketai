@@ -423,6 +423,71 @@ describe('ideas page actions (#201)', () => {
     );
   });
 
+  it('says why a supplier refused a failed image before any click, and opens the image settings from the card (#377)', async () => {
+    await renderPage(
+      ideasDetail({
+        pending: [
+          { combination_id: 'c5', state: 'running' },
+          {
+            combination_id: 'c6',
+            state: 'failed',
+            reason: 'mage_handle_in_prompt',
+          },
+        ],
+      })
+    );
+    const [, failed] = within(claim(3)).getAllByTestId('ad-card');
+    expect(within(failed).getByTestId('ad-failed-why')).toHaveTextContent(
+      'Mage reads the letters after “@” as a reference, and this image’s description contains one, so it was never sent and nothing was charged. Pick another supplier in the image settings, then try again.'
+    );
+    const settings = screen.getByRole('region', { name: 'Image settings' });
+    expect(
+      within(settings).queryByRole('combobox', { name: 'Made by' })
+    ).toBeNull();
+    fireEvent.click(
+      within(failed).getByRole('button', { name: 'Change image settings' })
+    );
+    expect(
+      await within(settings).findByRole('combobox', { name: 'Made by' })
+    ).toHaveFocus();
+    // Asked again after closing the form, it opens again.
+    fireEvent.click(within(settings).getByRole('button', { name: 'Done' }));
+    expect(
+      within(settings).queryByRole('combobox', { name: 'Made by' })
+    ).toBeNull();
+    fireEvent.click(
+      within(failed).getByRole('button', { name: 'Change image settings' })
+    );
+    expect(
+      await within(settings).findByRole('combobox', { name: 'Made by' })
+    ).toHaveFocus();
+  });
+
+  it('offers the image settings when the chosen supplier refuses the text of a retried image (#377)', async () => {
+    mockGateway.prepareMarketingIdeasGeneration.mockResolvedValue({
+      kind: 'problem',
+      status: 422,
+      problem: { code: 'prompt_handle_not_supported', field_errors: [] },
+      meta: {},
+    });
+    await renderPage();
+    const [, failed] = within(claim(3)).getAllByTestId('ad-card');
+    // No reason is known for this failure: the card offers nothing yet.
+    expect(within(failed).queryByTestId('ad-failed-why')).toBeNull();
+    expect(
+      within(failed).queryByRole('button', { name: 'Change image settings' })
+    ).toBeNull();
+    fireEvent.click(within(failed).getByRole('button', { name: 'Try again' }));
+    await within(failed).findByRole('alert');
+    fireEvent.click(
+      within(failed).getByRole('button', { name: 'Change image settings' })
+    );
+    const settings = screen.getByRole('region', { name: 'Image settings' });
+    expect(
+      await within(settings).findByRole('combobox', { name: 'Made by' })
+    ).toHaveFocus();
+  });
+
   it('a paid image refused by the spending limit gives the Owner the way to the limits (#204)', async () => {
     mockRole = 'OWNER';
     mockGateway.prepareMarketingIdeasGeneration.mockResolvedValue(

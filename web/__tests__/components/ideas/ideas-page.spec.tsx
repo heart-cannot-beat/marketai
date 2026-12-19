@@ -623,6 +623,57 @@ describe('IdeasPage (#196)', () => {
     }
   });
 
+  it('says an image with an unknown outcome needs checking and links to its record, never that it is being made (#377)', async () => {
+    jest.useFakeTimers();
+    try {
+      mockGateway.getMarketingIdeas.mockResolvedValue(
+        ok(
+          ideasDetail({
+            pending: [
+              {
+                combination_id: 'c5',
+                state: 'uncertain',
+                run_id: 'gr 9',
+                provider: 'mage',
+              },
+            ],
+          })
+        )
+      );
+      render(
+        <Fresh>
+          <IdeasPage product={product()} />
+        </Fresh>
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await screen.findByRole('heading', { level: 2, name: /claims/ });
+      const [card] = within(claim(3)).getAllByTestId('ad-card');
+      expect(within(card).queryByRole('status')).toBeNull();
+      expect(
+        within(card).getByText('Not known whether this one was made.')
+      ).toBeInTheDocument();
+      // The supplier it was sent to is named, as on the first batch's page.
+      expect(within(card).getByTestId('ad-uncertain-why')).toHaveTextContent(
+        'the usage records of Mage can tell'
+      );
+      expect(
+        within(card).getByRole('link', { name: 'Check it' })
+      ).toHaveAttribute('href', '/w/acme/generate/runs/gr%209');
+      expect(within(card).queryByRole('button')).toBeNull();
+      expect(screen.queryByText(/being made/)).toBeNull();
+      // Nothing changes by itself: the page does not keep asking.
+      const calls = mockGateway.getMarketingIdeas.mock.calls.length;
+      await act(async () => {
+        jest.advanceTimersByTime(10_000);
+      });
+      expect(mockGateway.getMarketingIdeas.mock.calls.length).toBe(calls);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps the bottom-bar button unusable while nothing is kept', async () => {
     const none = ideasDetail({
       ads: ideasDetail().ads.map((item) => ({ ...item, kept: false })),
@@ -937,7 +988,13 @@ describe('AdCard (#196)', () => {
     const onRetry = jest.fn();
     render(
       <AdCard
-        slot={{ kind: 'failed', key: 'c6', headline: null, telling: null }}
+        slot={{
+          kind: 'failed',
+          key: 'c6',
+          headline: null,
+          telling: null,
+          reason: null,
+        }}
         onRetry={onRetry}
       />
     );

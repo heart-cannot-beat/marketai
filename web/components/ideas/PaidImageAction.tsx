@@ -67,6 +67,23 @@ export function PaidImageAction({
           units: t(`paid-units-${units.unit}`, { count: units.amount }),
         })
       : costLabel(i18n.language, dollars);
+    // Who makes it (#377): the image settings may have changed since the ad
+    // was made, and another supplier costs a different amount.
+    const { provider, model } = phase.preview;
+    const maker =
+      provider && provider !== 'mock'
+        ? t('paid-maker', {
+            supplier: [
+              t([
+                `image-provider-name-${provider}`,
+                'image-provider-name-fallback',
+              ]),
+              model,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          })
+        : null;
     return (
       <div className={classNames('space-y-2', className)}>
         <div className="flex flex-wrap items-center gap-2">
@@ -88,11 +105,17 @@ export function PaidImageAction({
             {t('paid-cancel')}
           </button>
         </div>
-        <p id={note} className="text-xs text-gray-600 dark:text-gray-400">
-          {phase.kind === 'quoted' && phase.uncertain
-            ? t('paid-uncertain')
-            : t('paid-note')}
-        </p>
+        <div
+          id={note}
+          className="space-y-1 text-xs text-gray-600 dark:text-gray-400"
+        >
+          {maker && <p data-testid="paid-maker">{maker}</p>}
+          <p>
+            {phase.kind === 'quoted' && phase.uncertain
+              ? t('paid-uncertain')
+              : t('paid-note')}
+          </p>
+        </div>
       </div>
     );
   }
