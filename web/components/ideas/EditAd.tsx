@@ -541,7 +541,7 @@ function Redo({
               void again.quote(() =>
                 commands.draftFor(
                   ad.combination_id,
-                  image.candidates(revision),
+                  image.candidates(revision, ad.combination_id),
                   image.prepared
                 )
               )

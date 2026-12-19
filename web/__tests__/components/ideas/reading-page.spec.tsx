@@ -36,6 +36,13 @@ jest.mock('@/components/workspace/WorkspaceProvider', () => ({
   }),
 }));
 const mockGateway = {
+  // The start form on an ended batch asks who can make the images (#366).
+  getGenerationCapabilities: jest.fn().mockResolvedValue({
+    kind: 'ok',
+    status: 200,
+    data: { provider_options: [] },
+    meta: {},
+  }),
   getMarketingFirstBatch: jest.fn(),
   resumeMarketingFirstBatch: jest.fn(),
   getMarketingIdeas: jest.fn(),
@@ -828,6 +835,124 @@ describe('ReadingPage (#195)', () => {
       const stop = screen.getByTestId('reading-stop');
       expect(within(stop).queryByText(REFUSED)).toBeNull();
       expect(within(stop).queryByText(SAFETY)).toBeNull();
+    });
+  });
+
+  describe('images another supplier did not make say so in its name (#366)', () => {
+    const refused = (
+      code: string,
+      provider = 'mage',
+      step: 'images' | 'checks' = 'images'
+    ) =>
+      batch({
+        ...READ,
+        image_provider: provider,
+        image_model: 'mango-v4',
+        state: 'needs_attention',
+        needs_attention: true,
+        attention: {
+          reason: 'step_failed',
+          step,
+          code,
+          combination_ids: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'],
+          resumable: true,
+        },
+        resume: RESUME,
+      });
+
+    it.each([
+      [
+        'credential_rejected',
+        "Mage refused the workspace's key: it may be mistyped, expired or revoked. The Owner can save a new Mage key in Settings.",
+        true,
+      ],
+      [
+        'credential_required',
+        "The workspace's Mage key can't be used. The Owner can check it in Settings.",
+        true,
+      ],
+      [
+        'quota_exhausted',
+        "The Mage account behind the workspace's key has run out of balance or quota. Top it up at Mage, or the Owner can save another key in Settings.",
+        true,
+      ],
+      [
+        'moderation_blocked',
+        "Mage's safety check refused to make these images. Something in the product photos or the ad wording set it off, so trying again as it is will most likely be refused again.",
+        false,
+      ],
+      [
+        'mage_payment_required',
+        "Mage opens image making through its API only to accounts that have paid once, and the account behind the workspace's key has not. No image was accepted and nothing was charged. Pay once at Mage, then try again.",
+        false,
+      ],
+      [
+        'mage_upload_failed',
+        'The product photos could not be handed to Mage, so no image was requested and nothing was charged. Try again; if it fails the same way, tell the administrator.',
+        false,
+      ],
+      [
+        'mage_429',
+        'Mage said this account already has as many images in the making as it allows, so these were not accepted and nothing was charged. Try again once its other images are done.',
+        false,
+      ],
+      [
+        'mage_400',
+        'Mage turned the image request down, so nothing was made and nothing was charged. If trying again fails the same way, tell the administrator.',
+        false,
+      ],
+    ])('%s says why, in words', async (code, why, keyLink) => {
+      await renderPage(refused(code));
+      const stop = screen.getByTestId('reading-stop');
+      expect(within(stop).getByText(why)).toBeInTheDocument();
+      expect(
+        within(stop).queryAllByRole('link', { name: 'Change the key' })
+      ).toHaveLength(keyLink ? 1 : 0);
+      expect(stop.textContent).not.toMatch(/OpenAI/);
+      expect(document.body.textContent).not.toMatch(new RegExp(code));
+    });
+
+    it('images the platform took and then failed never say that nothing was charged (#364)', async () => {
+      await renderPage(refused('provider_reported_failure'));
+      const stop = screen.getByTestId('reading-stop');
+      expect(
+        within(stop).getByText(
+          "Mage accepted these images and then said it could not make them. Whether it charged for them is in Mage's own records. Trying again submits these images once more."
+        )
+      ).toBeInTheDocument();
+      expect(stop.textContent).not.toMatch(/nothing was charged/i);
+      expect(document.body.textContent).not.toMatch(
+        /provider_reported_failure/
+      );
+      // The way on is still there: the six are made again.
+      expect(
+        within(stop).getByRole('heading', {
+          name: "6 ads didn't come out",
+        })
+      ).toBeInTheDocument();
+    });
+
+    it("another supplier's status says nothing in this one's name, and a supplier without its own name is still named", async () => {
+      await renderPage(refused('mage_400', 'gemini'));
+      expect(screen.getByTestId('reading-stop').textContent).not.toMatch(
+        /turned the image request down/
+      );
+    });
+
+    it('OpenAI batches keep their own words', async () => {
+      await renderPage(refused('credential_rejected', 'openai'));
+      expect(
+        within(screen.getByTestId('reading-stop')).getByText(
+          /^OpenAI refused to make images with this key\./
+        )
+      ).toBeInTheDocument();
+    });
+
+    it('a stop at the checks says nothing about the image supplier', async () => {
+      await renderPage(refused('mage_429', 'mage', 'checks'));
+      expect(screen.getByTestId('reading-stop').textContent).not.toMatch(
+        /Mage/
+      );
     });
   });
 

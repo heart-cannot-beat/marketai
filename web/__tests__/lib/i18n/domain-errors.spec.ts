@@ -115,6 +115,10 @@ describe('errorMessage', () => {
     expect(errorCodeMessage(tIn('zh-CN'), 'meta_190_463')).toBe(
       zhCN['error-meta_api_error']
     );
+    // Mage's refusals by status (#366), such as the 429 past its limit.
+    expect(errorCodeMessage(tIn('en'), 'mage_429')).toBe(
+      en['error-provider_http_error']
+    );
     expect(missing).toEqual([]);
   });
 

@@ -84,6 +84,11 @@ def install_log_filter() -> None:
 install_log_filter()
 
 POLL_SECONDS = 4.0
+
+#: The refusals only Mage gives, each before anything is made: as codes the interface has words for (#366).
+FAILURE_PAYMENT_REQUIRED = "mage_payment_required"
+FAILURE_UPLOAD = "mage_upload_failed"
+FAILURE_HANDLE_IN_PROMPT = "mage_handle_in_prompt"
 API_TIMEOUT = 30.0
 TRANSFER_TIMEOUT = 60.0
 MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
@@ -267,7 +272,7 @@ class MageProvider(DeferredImageProvider):
         if model is None or params is None:
             raise _refuse("not_dispatched", "model or size is not offered by this platform", "unsupported_model")
         if unsupported_handle(request.prompt) is not None:
-            raise _refuse("not_dispatched", "the prompt names an account with @", "mage_handle_in_prompt")
+            raise _refuse("not_dispatched", "the prompt names an account with @", FAILURE_HANDLE_IN_PROMPT)
         try:
             references = validated_reference_inputs(request.reference_inputs)
         except InvalidReferenceError:
@@ -375,7 +380,7 @@ async def _download(client: httpx.AsyncClient, url: str) -> bytes:
 
 async def _upload(client: httpx.AsyncClient, headers: dict, mime: str, content: bytes) -> str:
     """Put one reference (already JPEG or PNG) on Mage's storage and return the address to name it by."""
-    failed = _refuse("not_dispatched", "a reference image could not be uploaded", "mage_upload_failed")
+    failed = _refuse("not_dispatched", "a reference image could not be uploaded", FAILURE_UPLOAD)
     try:
         response = await client.post(f"{config.MAGE_BASE_URL}/uploads", json={"content_type": mime},
                                      headers=headers)
@@ -418,7 +423,7 @@ def _refusal_code(status: int, said: Any) -> str:
     if status == 401:
         return "credential_rejected"
     if status == 402:
-        return "mage_payment_required" if said == "payment_required" else "quota_exhausted"
+        return FAILURE_PAYMENT_REQUIRED if said == "payment_required" else "quota_exhausted"
     if status in (403, 451) and said == "content_blocked":
         return "moderation_blocked"
     return f"mage_{status}"

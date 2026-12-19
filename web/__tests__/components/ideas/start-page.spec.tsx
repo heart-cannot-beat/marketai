@@ -35,6 +35,7 @@ jest.mock('@/components/workspace/WorkspaceProvider', () => ({
   }),
 }));
 const mockGateway = {
+  getGenerationCapabilities: jest.fn(),
   getMarketingFirstBatchQuote: jest.fn(),
   startMarketingFirstBatch: jest.fn(),
   createCredential: jest.fn(),
@@ -91,6 +92,61 @@ function quote(extra: Partial<FirstBatchQuote> = {}): FirstBatchQuote {
   };
 }
 
+/** A supplier as the capabilities list it: its key is bound and its models are priced. */
+function supplier(
+  id: string,
+  label: string,
+  models: string[],
+  extra: object = {}
+) {
+  return {
+    id,
+    label,
+    default_model: models[0],
+    execution_mode: 'byok',
+    credential_ready: true,
+    available: true,
+    unavailable_reason: null,
+    aspect_ratios: ['4:5', '1:1'],
+    models: models.map((model) => ({
+      id: model,
+      image_sizes: ['1K'],
+      image_tools: [],
+      maximum_costs: { '1K': '0.05' },
+      available: true,
+      unavailable_reason: null,
+    })),
+    ...extra,
+  };
+}
+
+const OPENAI = supplier('openai', 'OpenAI', ['image-model']);
+const MAGE = supplier('mage', 'Mage', ['mango-v4', 'seedream-5.5']);
+const CHOICE_KEY = 'first-batch-image-choice:ws_1';
+
+function offered(...providers: object[]) {
+  mockGateway.getGenerationCapabilities.mockResolvedValue(
+    ok({ provider_options: providers })
+  );
+}
+
+/** A quote per choice: the default, or the supplier and model the page asked for. */
+function quotesByChoice() {
+  mockGateway.getMarketingFirstBatchQuote.mockImplementation(
+    async ({ imageProvider, imageModel }) =>
+      ok(
+        imageProvider === 'mage'
+          ? quote({
+              maximum_cost: '1.2825',
+              quote_hash: `qh_mage_${imageModel}`,
+              image_provider: 'mage',
+              image_model: imageModel,
+            })
+          : quote()
+      )
+  );
+}
+
 const NO_KEY = quote({
   available: false,
   unavailable_reason: 'openai_key_required',
@@ -119,7 +175,9 @@ const paste = () =>
 
 beforeEach(() => {
   jest.clearAllMocks();
+  window.localStorage.clear();
   mockRole = 'OWNER';
+  offered(OPENAI);
   mockGateway.startMarketingFirstBatch.mockResolvedValue(
     ok({ id: 'mfb_1', state: 'reading' }, 201, 'created')
   );
@@ -562,6 +620,251 @@ describe('StartPage (#195)', () => {
     expect(
       mockGateway.startMarketingFirstBatch.mock.calls[0][0].body
     ).toMatchObject({ url: null, text: null, upload_intent_ids: ['ui_1'] });
+  });
+
+  describe('who makes the images (#366)', () => {
+    const choice = () => screen.getByLabelText(/^Images made by/);
+
+    it('offers no choice while only one supplier can make the batch, and sends none', async () => {
+      mockGateway.getMarketingFirstBatchQuote.mockResolvedValue(ok(quote()));
+      renderPage();
+
+      const start = await screen.findByRole('button', {
+        name: 'Start · up to $0.87',
+      });
+      await waitFor(() =>
+        expect(mockGateway.getGenerationCapabilities).toHaveBeenCalled()
+      );
+      expect(screen.queryByTestId('start-image-choice')).toBeNull();
+      expect(mockGateway.getMarketingFirstBatchQuote).toHaveBeenCalledWith({
+        workspaceSlug: 'acme',
+        executionMode: 'byok',
+      });
+      fireEvent.change(paste(), { target: { value: LINK } });
+      fireEvent.click(start);
+      await waitFor(() =>
+        expect(mockGateway.startMarketingFirstBatch).toHaveBeenCalledTimes(1)
+      );
+      const body = mockGateway.startMarketingFirstBatch.mock.calls[0][0].body;
+      expect(body).not.toHaveProperty('image_provider');
+      expect(body).not.toHaveProperty('image_model');
+    });
+
+    it('starts from the default, prices the total for the one chosen, starts with it and remembers it', async () => {
+      offered(OPENAI, MAGE);
+      quotesByChoice();
+      renderPage();
+
+      await screen.findByRole('button', { name: 'Start · up to $0.87' });
+      const list = await screen.findByLabelText(/^Images made by/);
+      // Until someone chooses, the list shows who the quote says makes the images.
+      expect(list).toHaveValue('openai:image-model');
+      expect(
+        within(list)
+          .getAllByRole('option')
+          .map((option) => option.textContent)
+      ).toEqual([
+        'OpenAI · image-model',
+        'Mage · mango-v4',
+        'Mage · seedream-5.5',
+      ]);
+      expect(mockGateway.getMarketingFirstBatchQuote).toHaveBeenLastCalledWith({
+        workspaceSlug: 'acme',
+        executionMode: 'byok',
+      });
+
+      fireEvent.change(list, { target: { value: 'mage:mango-v4' } });
+      const start = await screen.findByRole('button', {
+        name: 'Start · up to $1.29',
+      });
+      expect(mockGateway.getMarketingFirstBatchQuote).toHaveBeenLastCalledWith({
+        workspaceSlug: 'acme',
+        executionMode: 'byok',
+        imageProvider: 'mage',
+        imageModel: 'mango-v4',
+      });
+      expect(choice()).toHaveValue('mage:mango-v4');
+      expect(JSON.parse(window.localStorage.getItem(CHOICE_KEY)!)).toEqual({
+        provider: 'mage',
+        model: 'mango-v4',
+      });
+
+      fireEvent.change(paste(), { target: { value: LINK } });
+      fireEvent.click(start);
+      await waitFor(() =>
+        expect(mockPush).toHaveBeenCalledWith('/w/acme/start/mfb_1')
+      );
+      expect(
+        mockGateway.startMarketingFirstBatch.mock.calls[0][0].body
+      ).toEqual({
+        url: LINK,
+        text: null,
+        upload_intent_ids: [],
+        market: 'US',
+        ad_language: 'en-US',
+        strategy_language: 'en-US',
+        execution_mode: 'byok',
+        quote_hash: 'qh_mage_mango-v4',
+        image_provider: 'mage',
+        image_model: 'mango-v4',
+      });
+    });
+
+    it('comes back with the choice this workspace made last, and asks for no other quote first', async () => {
+      window.localStorage.setItem(
+        CHOICE_KEY,
+        JSON.stringify({ provider: 'mage', model: 'seedream-5.5' })
+      );
+      offered(OPENAI, MAGE);
+      quotesByChoice();
+      renderPage();
+
+      await screen.findByRole('button', { name: 'Start · up to $1.29' });
+      expect(choice()).toHaveValue('mage:seedream-5.5');
+      expect(
+        mockGateway.getMarketingFirstBatchQuote.mock.calls.map(
+          ([call]) => call.imageModel
+        )
+      ).toEqual(['seedream-5.5']);
+    });
+
+    it('drops a remembered choice that is no longer offered: the default is quoted and nothing is sent', async () => {
+      window.localStorage.setItem(
+        CHOICE_KEY,
+        JSON.stringify({ provider: 'mage', model: 'mango-v4' })
+      );
+      // Mage's key was removed since: the capabilities no longer offer it.
+      offered(OPENAI, {
+        ...MAGE,
+        available: false,
+        unavailable_reason: 'credential_required',
+      });
+      quotesByChoice();
+      renderPage();
+
+      const start = await screen.findByRole('button', {
+        name: 'Start · up to $0.87',
+      });
+      expect(screen.queryByTestId('start-image-choice')).toBeNull();
+      expect(
+        mockGateway.getMarketingFirstBatchQuote.mock.calls.every(
+          ([call]) => call.imageProvider === undefined
+        )
+      ).toBe(true);
+      fireEvent.change(paste(), { target: { value: LINK } });
+      fireEvent.click(start);
+      await waitFor(() =>
+        expect(mockGateway.startMarketingFirstBatch).toHaveBeenCalledTimes(1)
+      );
+      expect(
+        mockGateway.startMarketingFirstBatch.mock.calls[0][0].body
+      ).not.toHaveProperty('image_provider');
+    });
+
+    it('leaves out a model the first batch cannot be made with (no 1K price)', async () => {
+      offered(OPENAI, {
+        ...MAGE,
+        models: MAGE.models.map((model) =>
+          model.id === 'seedream-5.5'
+            ? { ...model, image_sizes: ['2K'] }
+            : model
+        ),
+      });
+      quotesByChoice();
+      renderPage();
+
+      const list = await screen.findByLabelText(/^Images made by/);
+      expect(
+        within(list)
+          .getAllByRole('option')
+          .map((option) => option.textContent)
+      ).toEqual(['OpenAI · image-model', 'Mage · mango-v4']);
+    });
+
+    it('says what the chosen one is missing, keeps the button off and lets another be chosen', async () => {
+      window.localStorage.setItem(
+        CHOICE_KEY,
+        JSON.stringify({ provider: 'mage', model: 'mango-v4' })
+      );
+      offered(OPENAI, MAGE);
+      const refused = (reason: string) =>
+        quote({
+          available: false,
+          unavailable_reason: reason,
+          maximum_cost: '0',
+          quote_hash: 'qh_none',
+          image_provider: 'mage',
+          image_model: 'mango-v4',
+        });
+      mockGateway.getMarketingFirstBatchQuote.mockImplementation(
+        async ({ imageProvider }) =>
+          ok(imageProvider === 'mage' ? refused('image_key_required') : quote())
+      );
+      renderPage();
+
+      const blocked = await screen.findByTestId('start-blocked');
+      expect(blocked).toHaveTextContent(
+        "This workspace has no Mage API key yet, so it can't make the images. The Owner can add one in Settings, or choose another one to make them."
+      );
+      expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled();
+
+      fireEvent.change(choice(), { target: { value: 'openai:image-model' } });
+      expect(
+        await screen.findByRole('button', { name: 'Start · up to $0.87' })
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('start-blocked')).toBeNull();
+    });
+
+    it.each([
+      [
+        'price_unavailable',
+        'This site has no price for this Mage model yet. Choose another, or contact the administrator.',
+      ],
+      [
+        'model_unavailable',
+        'Mage no longer offers the model you chose. Choose another.',
+      ],
+      [
+        'provider_unavailable',
+        "The one you chose can't make the images right now. Choose another.",
+      ],
+    ])('a chosen supplier refused with %s says so', async (reason, text) => {
+      window.localStorage.setItem(
+        CHOICE_KEY,
+        JSON.stringify({ provider: 'mage', model: 'mango-v4' })
+      );
+      offered(OPENAI, MAGE);
+      mockGateway.getMarketingFirstBatchQuote.mockResolvedValue(
+        ok(
+          quote({
+            available: false,
+            unavailable_reason: reason,
+            maximum_cost: '0',
+            quote_hash: 'qh_none',
+            image_provider: 'mage',
+            image_model: 'mango-v4',
+          })
+        )
+      );
+      renderPage();
+
+      expect(await screen.findByTestId('start-blocked')).toHaveTextContent(
+        text
+      );
+    });
+
+    it('still starts when the suppliers cannot be read: the default, with no choice', async () => {
+      mockGateway.getGenerationCapabilities.mockRejectedValue(
+        new Error('network')
+      );
+      mockGateway.getMarketingFirstBatchQuote.mockResolvedValue(ok(quote()));
+      renderPage();
+
+      expect(
+        await screen.findByRole('button', { name: 'Start · up to $0.87' })
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('start-image-choice')).toBeNull();
+    });
   });
 
   it('shows six made-up Acme Charge ads below, each marked as an example', async () => {

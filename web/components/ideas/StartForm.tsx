@@ -12,6 +12,7 @@ import {
   type KeySaveOutcome,
   type StartProblem,
 } from '@/hooks/ideas/useFirstBatch';
+import { useFirstBatchImageChoice } from '@/hooks/ideas/useFirstBatchImageChoice';
 import { errorMessage, type DomainProblem } from '@/lib/i18n/domain-errors';
 import { costLabel, costsMore, quoteState } from '@/lib/ideas/first-batch-view';
 import { firstBatchHref } from '@/lib/workspace-navigator';
@@ -29,6 +30,15 @@ const UNAVAILABLE_COPY: Record<string, string> = {
   planner_not_configured: 'start-unavailable-not-set-up',
   model_unavailable: 'start-unavailable-not-set-up',
   qc_not_configured: 'start-unavailable-not-set-up',
+  // The supplier chosen to make the images (#366).
+  image_key_required: 'start-unavailable-image-key',
+  provider_unavailable: 'start-unavailable-image-supplier',
+};
+
+/** The same reasons when the user chose who makes the images here: another choice is a way on. */
+const CHOICE_COPY: Record<string, string> = {
+  price_unavailable: 'start-unavailable-image-price',
+  model_unavailable: 'start-unavailable-image-model',
 };
 
 /** A refused key, by the reason OpenAI gave (#192). */
@@ -37,6 +47,11 @@ const KEY_REJECTED_COPY: Record<string, string> = {
   access_denied: 'start-key-rejected-access',
   quota_exhausted: 'start-key-rejected-quota',
 };
+
+const IMAGE_CHOICE_UNSET = '';
+/** A supplier and one of its models as one value of the list. */
+const optionValue = (option: { provider: string; model: string }) =>
+  `${option.provider}:${option.model}`;
 
 interface Notice {
   tone: 'error' | 'success';
@@ -79,11 +94,12 @@ export function StartForm({
   const reasonId = `${ids}-reason`;
   const isOwner = current.role === 'OWNER';
 
+  const imageChoice = useFirstBatchImageChoice();
   const {
     quote,
     failed: quoteFailed,
     refresh: refreshQuote,
-  } = useFirstBatchQuote();
+  } = useFirstBatchQuote(imageChoice.choice, imageChoice.ready);
   const { start, phase, uploadProgress, settle } = useStartFirstBatch();
   const saveKey = useSaveOpenAIKey();
 
@@ -138,6 +154,7 @@ export function StartForm({
       adLanguage,
       strategyLanguage,
       quoteHash,
+      image: imageChoice.choice,
     });
     if (outcome.kind === 'started') {
       // The button stays busy until the reading page is open (#204).
@@ -243,11 +260,38 @@ export function StartForm({
       await begin(next.quote_hash);
   }
 
+  // The choice is offered once there is one to make. Until the user chooses,
+  // the list shows whoever the quote says makes the images (the default).
+  const shownChoice =
+    imageChoice.choice ??
+    (quote
+      ? { provider: quote.image_provider, model: quote.image_model }
+      : null);
+  const shownOption = shownChoice
+    ? imageChoice.options.find(
+        (o) =>
+          o.provider === shownChoice.provider && o.model === shownChoice.model
+      )
+    : undefined;
+  const choiceRow = imageChoice.options.length > 1;
+  const supplierName = (provider: string) =>
+    t([`image-provider-name-${provider}`, 'image-provider-name-fallback']);
+
   const reason =
     state.kind === 'key_required' && !isOwner
       ? t('start-key-ask-owner')
       : state.kind === 'unavailable'
-        ? t(UNAVAILABLE_COPY[state.reason] ?? 'start-unavailable')
+        ? t(
+            // A price or model reason names the supplier only when one was chosen here.
+            (imageChoice.choice ? CHOICE_COPY[state.reason] : undefined) ??
+              UNAVAILABLE_COPY[state.reason] ??
+              'start-unavailable',
+            {
+              provider: supplierName(
+                imageChoice.choice?.provider ?? quote?.image_provider ?? ''
+              ),
+            }
+          )
         : state.kind === 'failed'
           ? t('start-quote-failed')
           : null;
@@ -308,6 +352,46 @@ export function StartForm({
             </select>
           </label>
         </fieldset>
+      )}
+
+      {choiceRow && (
+        <label className="form-control mt-4" data-testid="start-image-choice">
+          <span className="mb-1 text-sm font-medium">
+            {t('start-image-choice')}
+          </span>
+          <select
+            className="select select-bordered min-h-11 w-full"
+            value={shownOption ? optionValue(shownOption) : IMAGE_CHOICE_UNSET}
+            disabled={busy}
+            onChange={(event) => {
+              const next = imageChoice.options.find(
+                (o) => optionValue(o) === event.target.value
+              );
+              if (!next) return;
+              setNotice(null);
+              imageChoice.choose(next);
+            }}
+          >
+            {!shownOption && (
+              <option value={IMAGE_CHOICE_UNSET} disabled>
+                {t('start-image-choice-unset')}
+              </option>
+            )}
+            {imageChoice.options.map((option) => (
+              <option key={optionValue(option)} value={optionValue(option)}>
+                {t('start-image-choice-option', {
+                  provider: t(`image-provider-name-${option.provider}`, {
+                    defaultValue: option.label,
+                  }),
+                  model: option.model,
+                })}
+              </option>
+            ))}
+          </select>
+          <span className="mt-1 text-xs text-base-content/70">
+            {t('start-image-choice-note')}
+          </span>
+        </label>
       )}
 
       {keyRow && (

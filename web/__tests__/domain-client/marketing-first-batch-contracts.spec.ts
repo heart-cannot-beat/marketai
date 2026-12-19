@@ -219,6 +219,30 @@ describe('first batch gateway', () => {
       query: { execution_mode: 'byok' },
       body: undefined,
     });
+
+    // The quote for a chosen supplier and model (#366).
+    const chosen = jest.fn().mockResolvedValue(
+      reply(200, {
+        ...answer,
+        image_provider: 'mage',
+        image_model: 'mango-v4',
+      })
+    );
+    const priced = await makeGateway(chosen).getMarketingFirstBatchQuote({
+      workspaceSlug: 'acme',
+      executionMode: 'byok',
+      imageProvider: 'mage',
+      imageModel: 'mango-v4',
+    });
+    expect(priced).toMatchObject({
+      kind: 'ok',
+      data: { image_provider: 'mage', image_model: 'mango-v4' },
+    });
+    expect(call(chosen).query).toEqual({
+      execution_mode: 'byok',
+      image_provider: 'mage',
+      image_model: 'mango-v4',
+    });
   });
 
   test('starts and continues a batch', async () => {

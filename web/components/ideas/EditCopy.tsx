@@ -207,7 +207,7 @@ function CopyForm({
     void quote(() =>
       commands.draftFor(
         combinationId,
-        image.candidates(revision),
+        image.candidates(revision, combinationId),
         image.prepared
       )
     );
@@ -377,7 +377,7 @@ function CopyForm({
               void quote(() =>
                 commands.draftFor(
                   combinationId,
-                  image.candidates(revision),
+                  image.candidates(revision, combinationId),
                   image.prepared
                 )
               )

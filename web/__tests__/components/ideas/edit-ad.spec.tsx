@@ -362,6 +362,8 @@ describe('EditAd (#201)', () => {
         aspect_ratio: '4:5',
         image_size: '1K',
         variants: 1,
+        // The request names the ad it is for (#366).
+        combination_id: 'c1',
       },
     });
     expect(mockGateway.createGenerationPreview).toHaveBeenCalledWith(
