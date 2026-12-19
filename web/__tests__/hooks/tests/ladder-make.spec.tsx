@@ -935,6 +935,19 @@ describe('useLadderMake', () => {
     expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(reads);
   });
 
+  it('keeps waiting for a picture with an unknown outcome, as it did when that read as running (#377)', async () => {
+    world.pending = [{ combination_id: 'c_1', state: 'uncertain' }];
+    world.drafted = true;
+    const { result, unmount } = setup('expressions', null, 2);
+    await settle(result);
+    await act(async () => {
+      void result.current.run(0);
+      await jest.advanceTimersByTimeAsync(IDEAS_POLL_MS * 4);
+    });
+    expect(result.current.stage).toBe('waiting');
+    unmount();
+  });
+
   it('keeps the clicked quote and reads no quote of its own while a pass runs; after, it follows the ideas again (I1)', async () => {
     world.callStuck = true;
     const { result } = setup('expressions', null, 2);
