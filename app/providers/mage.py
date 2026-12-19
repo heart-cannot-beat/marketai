@@ -8,9 +8,10 @@ is not how a lost answer is recovered.
 How a submit answer is classified (M5). ``not_dispatched`` only when Mage clearly refused, so nothing was made
 and nothing is charged: 401 (``credential_rejected``), 402 (``mage_payment_required`` when the account has never
 paid, else ``quota_exhausted``), 403/451 with ``content_blocked`` (``moderation_blocked``), any other 4xx
-(``mage_<status>``). A 200 or 202 with a usable request id is acceptance (200 is an idempotent replay). A 5xx that
-still names a request id in ``error.request_id`` is acceptance too: the job exists, so it is looked up, not lost.
-Everything else (timeout, connection error, a 5xx without an id, an unreadable body, a redirect) is
+(``mage_<status>``) except 408, 409 and 425. A 200 or 202 with a usable request id is acceptance (200 is an
+idempotent replay). A 5xx that still names a request id in ``error.request_id`` is acceptance too: the job exists,
+so it is looked up, not lost. Everything else (timeout, connection error, a 5xx without an id, an unreadable body,
+a redirect, and 408, 409 or 425, which Mage does not document and which do not say that nothing was made) is
 ``may_have_dispatched``. Upload problems are always ``not_dispatched``: the generate call was never sent. A
 reference that cannot be re-encoded is refused as ``invalid_reference`` before any request.
 
@@ -403,6 +404,12 @@ async def _upload(client: httpx.AsyncClient, headers: dict, mime: str, content: 
     return url
 
 
+# Not among the refusals Mage documents, and each leaves room for a job that exists: a timeout while the job was
+# being taken, a conflict with one in flight, a replay guard. Read as "may have been made", so the reservation is
+# kept and nothing is submitted again; the wrong guess the other way would release it while Mage charges.
+_UNCLEAR_REFUSALS = frozenset({408, 409, 425})
+
+
 def _refusal_code(status: int, said: Any) -> str:
     """The refusal said as a code the interface knows; only meaningful when nothing was made."""
     if status == 401:
@@ -434,6 +441,9 @@ def _accepted(response: httpx.Response, metadata: dict) -> SubmittedCall:
             return SubmittedCall(request_id=request_id, handle={"status_url": _status_address(request_id)},
                                  metadata=metadata)
         raise _refuse("may_have_dispatched", "the platform failed while taking the job", diagnostics=diagnostics)
+    if status in _UNCLEAR_REFUSALS:
+        raise _refuse("may_have_dispatched", "the platform's refusal does not say whether a job exists",
+                      diagnostics=diagnostics)
     if 400 <= status < 500:
         raise _refuse("not_dispatched", "the platform refused the job", _refusal_code(status, error.get("code")),
                       diagnostics)

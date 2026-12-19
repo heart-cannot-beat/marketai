@@ -437,6 +437,7 @@ def test_cancelling_while_waiting_does_not_release_the_reservation(self):       
 | `402`，`error.code` 是 `payment_required` | `not_dispatched` | `mage_payment_required` |
 | `402` 其余（`insufficient_gems`） | `not_dispatched` | `quota_exhausted` |
 | `403` 或 `451`，`error.code` 是 `content_blocked` | `not_dispatched` | `moderation_blocked` |
+| `408`、`409`、`425`（Mage 的文档没有列出；都不能说明“什么都没做”） | `may_have_dispatched` | |
 | 其余 `4xx`（`400`、`403`、`404`、`410`、`429`…） | `not_dispatched` | `mage_<状态码>` |
 | `5xx`，回答里有可用的 `error.request_id` | 受理：存下请求号去查 | |
 | `5xx` 其余、超时、连接错误、其他状态码 | `may_have_dispatched` | |

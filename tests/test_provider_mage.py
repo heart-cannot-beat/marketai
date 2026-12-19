@@ -390,6 +390,22 @@ def test_a_lost_or_broken_submit_may_have_dispatched(route):
     assert len(fake.calls) == 1
 
 
+@pytest.mark.parametrize("status", [408, 409, 425])
+@pytest.mark.parametrize("request_id", [None, RID])
+def test_a_refusal_that_does_not_say_nothing_was_made_may_have_dispatched(status, request_id):
+    # Mage does not list these three among its refusals: a timeout while the job was being taken, a conflict with
+    # a job in flight, a replay guard. None of them proves that nothing was made, with or without a request id.
+    said = {"code": "conflict", "message": "Platform prose 7731"}
+    if request_id:
+        said["request_id"] = request_id
+    fake = Fake(**{f"POST {BASE}/mango/generate": answer(status, {"error": said})})
+    error = refusal(fake)
+    assert (error.dispatch_certainty, error.error_code) == ("may_have_dispatched", None)
+    assert error.diagnostics["http_status"] == status
+    assert "Platform prose 7731" not in str(error.diagnostics) + str(error)
+    assert len(fake.calls) == 1
+
+
 def test_a_5xx_that_carries_a_request_id_is_accepted():
     body = {"error": {"code": "internal", "message": "oops", "request_id": RID}}
     fake = Fake(**{f"POST {BASE}/mango/generate": answer(503, body)})
