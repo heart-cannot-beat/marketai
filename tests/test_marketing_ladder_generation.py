@@ -406,9 +406,16 @@ class FirstBatchSupplierTests(ExpressionsImages):
             image = first_batch.project_image(session, self.context, self.project["id"], "byok")
         self.assertEqual((image["provider"], image["model"], image["format"]), ("mage", "mango-v4", first_batch.IMAGE_FORMAT))
 
-    def test_a_model_its_supplier_no_longer_offers_falls_back_to_the_default_as_before(self):
+    def test_a_model_its_supplier_no_longer_offers_is_replaced_within_that_supplier(self):
+        from app.providers.router import get_provider
         self.bind("mage")
         self.first_batch_made_with("mage", "mango-v3-retired")
+        quote = self.generation_quote(self.test["id"], count=2)
+        # The pictures stay with the supplier that made the first batch, on its current default model.
+        self.assertEqual((quote["available"], quote["image_provider"], quote["image_model"]),
+                         (True, "mage", get_provider("mage").default_model))
+        # An OpenAI first batch on a model OpenAI shut down gets the deployment's model, as before (#311).
+        self.first_batch_made_with("openai", "gpt-image-retired")
         quote = self.generation_quote(self.test["id"], count=2)
         self.assertEqual((quote["available"], quote["image_provider"], quote["image_model"]),
                          (True, "openai", config.OPENAI_IMAGE_MODEL))

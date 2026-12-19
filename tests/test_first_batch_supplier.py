@@ -318,10 +318,10 @@ class ManyMage(FakeMage):
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
-        if request.method == "POST" and path.endswith("/generate") and ("POST", f"{BASE}/mango/generate") in self.routes \
-                and self.routes[("POST", f"{BASE}/mango/generate")] is self._accept:
+        if request.method == "POST" and path.endswith("/generate"):
+            # Every model's address answers the way this double is set, accepting or refusing.
             self.calls.append(request)
-            return self._accept(request)
+            return self.routes[("POST", f"{BASE}/mango/generate")](request)
         if request.method == "GET" and path.endswith("/status"):
             self.calls.append(request)
             rid = path.split("/")[-2]
@@ -519,6 +519,25 @@ class FirstBatchFailedImageTests(SupplierFixtures):
         self.assertEqual(self.run_suppliers(), [("mage", "mango-v4")] * 12)
         project = self.ideas_of(done)
         self.assertEqual((len(project["ads"]), project["pending"]), (6, []))
+
+    def test_a_model_withdrawn_while_stopped_is_replaced_within_the_same_supplier(self):
+        """A batch never moves to another supplier on its own: when Mage stops offering the model the batch
+        started with, the rest is made with Mage's default model, not with the deployment's OpenAI default."""
+        from app.providers.mage import MageProvider
+        self.mage.refusing(402, {"code": "payment_required", "message": "pay first"})
+        batch = self.start_with(image_provider="mage", image_model="seedream-5.5")
+        self.settle()
+        stopped = self.batch(batch["id"])
+        self.assertEqual((stopped["attention"]["step"], stopped["image_model"]), ("images", "seedream-5.5"))
+        self.mage.accepting()
+        with patch.object(MageProvider, "models", [m for m in MageProvider.models if m != "seedream-5.5"]):
+            self.resume(self.batch(batch["id"]))
+            self.settle()
+            done = self.batch(batch["id"])
+        self.assertEqual(done["state"], "done", done["attention"])
+        self.assertEqual((done["image_provider"], done["image_model"]), ("mage", MageProvider.default_model))
+        # Every run is Mage's: six refused on the withdrawn model, six made on its default one.
+        self.assertEqual(self.run_suppliers(), sorted([("mage", "seedream-5.5")] * 6 + [("mage", "mango-v4")] * 6))
 
     def test_a_stop_for_no_image_names_only_the_images_trying_again_can_make(self):
         # Five refused by the platform, one never sent for its own text: the stop is about the five.

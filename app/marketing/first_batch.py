@@ -140,26 +140,39 @@ def _next_image(batch) -> dict:
     #311), so the rest are made with the deployment's current choice, at its own price, within what the user
     confirmed like any step."""
     image = (batch.progress_json or {})["image"]
-    return image if _offered(image) else image_choice(batch.execution_mode)
+    return image if _offered(image) else _in_place_of(batch.execution_mode, image)
+
+
+def _in_place_of(mode: str, image: dict) -> dict:
+    """The choice that takes the place of one whose model its supplier no longer offers (#311): the deployment's
+    current choice for OpenAI and the example supplier, as before; for another supplier its own default model
+    (#366), so a batch -- and a test's later rounds -- never moves to another supplier on its own."""
+    from app.generation.selection import PROVIDERS
+    provider = image.get("provider")
+    return image_choice(mode, provider if provider in PROVIDERS and provider not in ("openai", "mock") else None)
 
 
 def project_image(session, ctx, project_id: str | None, mode: str) -> dict:
     """Who makes the images added to a project after its first batch, for a test's later rounds (#366): whoever
     made the first batch, so the pictures a test compares come from one supplier and model.
 
-    The example mode has its own supplier. A project without a first batch, or whose first batch's model its
-    supplier no longer offers, gets the default -- the same fallback as the batch's own next images
-    (``_next_image``). A supplier whose key or price is gone since is still the answer: the quote says what is
-    missing rather than moving the test to another supplier."""
+    The example mode has its own supplier, and a project without a first batch gets the default. A first batch
+    whose model its supplier no longer offers is followed the way the batch's own next images are
+    (``_next_image``): the deployment's default for OpenAI, the supplier's own default model otherwise. A
+    supplier whose key or price is gone since is still the answer: the quote says what is missing rather than
+    moving the test to another supplier."""
     from app.generation.selection import PROVIDERS
     default = image_choice(mode)
     if mode == "mock" or not project_id:
         return default
     batch = session.scalar(select(MarketingFirstBatchRecord).where(
-        MarketingFirstBatchRecord.workspace_id == ctx.workspace_id, MarketingFirstBatchRecord.project_id == project_id))
+        MarketingFirstBatchRecord.workspace_id == ctx.workspace_id, MarketingFirstBatchRecord.project_id == project_id)
+        .order_by(MarketingFirstBatchRecord.created_at.desc(), MarketingFirstBatchRecord.id.desc()).limit(1))
     image = (batch.progress_json or {}).get("image") if batch is not None else None
-    if not image or image.get("provider") not in PROVIDERS or image["provider"] == "mock" or not _offered(image):
+    if not image or image.get("provider") not in PROVIDERS or image["provider"] == "mock":
         return default
+    if not _offered(image):
+        return _in_place_of(mode, image)
     return {"provider": image["provider"], "model": image["model"], "format": dict(IMAGE_FORMAT)}
 
 

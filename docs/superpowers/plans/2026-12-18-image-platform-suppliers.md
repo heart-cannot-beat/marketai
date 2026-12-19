@@ -706,7 +706,7 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
 
 ### 这一块的共同决定
 
-**F1 选择怎么表示。** `first_batch.image_choice(mode, provider=None, model=None)`：示例模式永远是示例供应商；真实模式缺省是 `openai` 加部署的 `OPENAI_IMAGE_MODEL`（今天的值）；只给供应商不给模型时用它的 `default_model`。选择照旧存在批次的 `progress_json["image"]`，继续时由 `_next_image` 读它，`_next_image` 和 `_offered` 不改。
+**F1 选择怎么表示。** `first_batch.image_choice(mode, provider=None, model=None)`：示例模式永远是示例供应商；真实模式缺省是 `openai` 加部署的 `OPENAI_IMAGE_MODEL`（今天的值）；只给供应商不给模型时用它的 `default_model`。选择照旧存在批次的 `progress_json["image"]`，继续时由 `_next_image` 读它。`_offered` 不改；`_next_image` 对 OpenAI 和示例供应商不变（模型下线后用部署当前的模型，#311），对别的供应商改成用它自己的缺省模型（`_in_place_of`），因为批次中途不换供应商。
 
 **F2 不能开始时说缺什么。** 报价的 `unavailable_reason`（开始被拒绝时是 `first_batch_unavailable` 的 `params.reason`）。缺 OpenAI 的 Key 仍然排第一（读产品、策划、检查都用它）；然后是策划的原因（原来就在出图价格之前）；出图这一项的原因放在原来查出图价格的位置，按这个顺序：
 
@@ -737,7 +737,7 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
 - `429` 仍然是“没有发出”（不扣费，预留释放），不自动再提交。理由：再提交要换幂等键、要让一个已经开过调用的条目重新排队，改的是“绝不再提交”那一段最要紧的代码；有了上限以后 `429` 只会在客户同时在别处用同一个 Mage 账号时出现，这时这张图是“这张没出来”，可以重出。幂等键仍然是条目 id。
 - 不处理的：两个工作区绑了同一个 Mage 账号的 Key（各数各的）。写进上线文档。
 
-**F7 梯子测试跟首批。** `first_batch.project_image(session, ctx, project_id, mode)`：示例模式是示例供应商；真实模式读这个项目首批的 `progress_json["image"]`，没有首批、首批是示例模式、或者那个模型已经不在供应商的清单里（`_offered`）时，回到今天的缺省。`ladder_generation.quote` 用它定供应商、模型和单价。缺这个供应商的 Key 时：OpenAI 仍是 `openai_key_required`，其余是 `image_key_required`。前端的准备本来就按报价里的 `image_provider`、`image_model` 做，不用改逻辑。
+**F7 梯子测试跟首批。** `first_batch.project_image(session, ctx, project_id, mode)`：示例模式是示例供应商；真实模式读这个项目首批的 `progress_json["image"]`，没有首批或首批是示例模式时，回到今天的缺省；那个模型已经不在供应商的清单里（`_offered`）时和批次自己继续时一样（`_in_place_of`）：OpenAI 用部署当前的模型，别的供应商用它自己的缺省模型，不换供应商。`ladder_generation.quote` 用它定供应商、模型和单价。缺这个供应商的 Key 时：OpenAI 仍是 `openai_key_required`，其余是 `image_key_required`。前端的准备本来就按报价里的 `image_provider`、`image_model` 做，不用改逻辑。
 
 **F8 页面。** “用谁出图”只在可选的（供应商、模型）不止一种时出现；选项来自 `get_generation_capabilities` 里可用的真实供应商和它们有 1K 价格的模型。用户选过的记在浏览器里（按工作区）；从没选过时请求里不带这两个字段，由服务端用缺省。总价跟着选择重新报价。
 
@@ -780,6 +780,7 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
     - 六张都因为文字规则没有发出：批次 `done`，没有任何请求发给 Mage。
     - 一张都没出来（六张都被 `402` 拒绝）：停下，原因码 `mage_payment_required`；继续后新的 run 仍然是 Mage。
     - 停下时只点名能重试的那几张；从检查那一步的停下继续，不再出图。
+    - 停下期间 Mage 不再提供开始时选的模型：继续后用 Mage 的缺省模型出，不换到 OpenAI。
 - [x] **Step 2：跑，预期失败。**
 - [x] **Step 3：实现**（F4、F5、F9）。
 - [x] **Step 4：跑，预期通过。提交。**
@@ -803,6 +804,7 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
 - [x] **Step 2：跑，预期失败。**
 - [x] **Step 3：实现**（F6）。
 - [x] **Step 4：跑，预期通过；`tests/test_postgres_runtime_wiring.py` 的清单不变（Worker 没有新的写权限）。提交。**
+- [x] **Step 5：PostgreSQL 下的证据。** `tests/test_postgres_runtime_wiring.py` 的 `test_worker_lanes_take_a_platforms_places_one_at_a_time`：用 Worker 的数据库身份，在它的租户上下文里数这个工作区在 Mage 那里的图（别的供应商、别的工作区的不算），占位置时拿的锁到事务结束才放，同一个工作区同一个平台的另一个通道要等，别的平台、别的工作区不用等。用到的只有 Worker 已有的读权限和一把不需要授权的咨询锁；测试结束把自己放进去的行删掉。
 
 ### Task 3.4：梯子测试的新图跟首批
 
@@ -810,7 +812,7 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
 - Modify: `app/marketing/first_batch.py`（`project_image`）、`app/marketing/ladder_generation.py`
 - Test: 梯子出图报价现有的测试文件（先 `grep -rl ladder_generation tests`）
 
-- [x] **Step 1：写失败的测试。** `tests/test_marketing_ladder_generation.py` 的 `FirstBatchSupplierTests`。首批用 Mage 的项目：梯子报价的 `image_provider`、`image_model` 是首批的，`images` 一步的单价是 Mage 的（换一个模型也跟着换）；这个工作区没有 Mage 的 Key 时是 `image_key_required`（别的工作区的 Key 不算）；价格没了是 `price_unavailable`；首批的模型不在清单里时回到缺省；示例模式和没有首批的项目和今天一样；另一个工作区读不到这个项目的首批。
+- [x] **Step 1：写失败的测试。** `tests/test_marketing_ladder_generation.py` 的 `FirstBatchSupplierTests`。首批用 Mage 的项目：梯子报价的 `image_provider`、`image_model` 是首批的，`images` 一步的单价是 Mage 的（换一个模型也跟着换）；这个工作区没有 Mage 的 Key 时是 `image_key_required`（别的工作区的 Key 不算）；价格没了是 `price_unavailable`；首批的模型不在清单里时，Mage 换成 Mage 的缺省模型，OpenAI 换成部署当前的模型；示例模式和没有首批的项目和今天一样；另一个工作区读不到这个项目的首批。
 - [x] **Step 2：跑，预期失败。**
 - [x] **Step 3：实现**（F7）。
 - [x] **Step 4：跑，预期通过。提交。**
