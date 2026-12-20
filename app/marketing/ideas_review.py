@@ -20,10 +20,8 @@ from typing import Literal
 from app import config
 from app.adapters.persistence.models import new_id
 from . import ideas, ideas_checks, ideas_export, ideas_qc, service
+from .ideas_export import SETTLED_BY_PASS
 from .models import MarketingAdQcMarkRecord
-
-#: The reasons a pass settles. A passed ad with one of them open is confirmed by passing it again (§5.7).
-SETTLED_BY_PASS = frozenset({"facts_unverified", "appearance_unconfirmed", "findings_open", "pass_outdated"})
 
 #: What a pass cannot settle, under the name the page explains it by; the first that holds is the one shown.
 _BLOCKED_BY = (("needs_redo", ideas_export.REDO_REASONS),
@@ -33,9 +31,10 @@ _BLOCKED_BY = (("needs_redo", ideas_export.REDO_REASONS),
 
 #: The longest sentence of a check a card shows; a longer one is not the one line it has room for.
 LINE_MAX = 120
-#: The first sentence of a text with its end mark: 。！？ anywhere, or . ! ? before white space or the end ("2.4 GHz" goes
-#: on). A text without one is a single sentence.
-_FIRST_SENTENCE = re.compile(r".*?(?:[。！？]|[.!?](?=\s|\Z))|.+", re.DOTALL)
+#: What may end a sentence: 。！？ anywhere, or . ! ? before white space or the end ("2.4 GHz" goes on).
+_END_MARK = re.compile(r"[。！？]|[.!?](?=\s|\Z)")
+#: A common abbreviation at the end of a text: the full stop after it is its own.
+_ABBREVIATION = re.compile(r"(?<![A-Za-z0-9])(?:vs|e\.g|i\.e|etc|approx|no|fig|inc|ltd|co|mr|mrs|ms|dr|st)\Z", re.IGNORECASE)
 #: Names only the system uses, whatever the facts are: a snake_case word (``product_fidelity``), a number like #3.
 _INTERNAL_NAME = re.compile(r"[A-Za-z0-9]_+[A-Za-z0-9]|#[0-9]")
 
@@ -53,7 +52,7 @@ def pass_state(mark, reasons: list[dict]) -> Literal["none", "counts", "confirm_
     """What an ad's latest QC record is worth now, given the ad's status reasons.
 
     ``confirm_again``: a pass, and something a pass settles is open -- it was given before passes were checks, or the
-    copy or the facts changed since. A pass whose conditions another verification met counts as it is."""
+    copy or the facts changed since. One given before counts as it is when the ad has its own check before download."""
     if mark is None:
         return "none"
     if mark.decision == "rejected":
@@ -71,19 +70,32 @@ def _checks_new(facts) -> bool:
     return any(fact.get("confirmation") != "confirmed" for fact in facts)
 
 
+def _first_sentence(text: str) -> str:
+    """The first sentence of ``text`` with its end mark; all of it when nothing ends one.
+
+    A full stop before a word in lower case or a number ("vs. two", "approx. 40 A") or after a common abbreviation is
+    inside a sentence: ending there would show half of it."""
+    for mark in _END_MARK.finditer(text):
+        following = text[mark.end():].lstrip()[:1]
+        if mark.group() == "." and (following.islower() or following.isdigit() or _ABBREVIATION.search(text[:mark.start()])):
+            continue
+        return text[:mark.end()]
+    return text
+
+
 def plain_line(finding: dict, understanding: dict) -> str | None:
     """The first sentence of the check's reason for a finding, or ``None`` when a card cannot show it (plan D5).
 
     The model writes its reason for MarketAI, not for the user: it may name a check or cite a fact by its id, which
     mean nothing on the page. ``understanding`` is the one the check was given, so its ids are the ones it can name
     (a claim without a source keeps the id it had as a fact). Chinese runs on without spaces, so only a letter or a
-    digit beside an id makes it another word."""
+    digit beside an id makes it another word. A line of marks alone says nothing."""
     rationale = (finding.get("rationale") or "").strip()
     if not rationale:
         return None
-    line = _FIRST_SENTENCE.match(rationale).group()
+    line = _first_sentence(rationale)
     ids = [item["id"] for part in ("facts", "inferences", "unsupported_claims") for item in understanding.get(part) or []]
-    if (len(line) > LINE_MAX or _INTERNAL_NAME.search(line)
+    if (len(line) > LINE_MAX or not any(char.isalnum() for char in line) or _INTERNAL_NAME.search(line)
             or any(re.search(f"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", line) for name in ids)):
         return None
     return line
@@ -131,7 +143,11 @@ def pass_ad(session, ctx, row, asset_version_id: str, *, copy_hash: str, check_i
     everything the pass stood on: each fact the ad cites, also one checked before; the product's look, unless the ad
     was made with a product photo, which answers for it; every finding of its check. A pass that already counts is
     returned as it is. The project moves on one revision only when a fact is newly checked: passing several ads on the
-    same facts needs no refresh in between, and passing while AI drafts does not disturb the draft."""
+    same facts needs no refresh in between, and passing while AI drafts does not disturb the draft.
+
+    Only a member may pass: it says a person looked, so a system identity is refused before anything is read."""
+    if ctx.role not in ("owner", "member"):
+        raise service.MarketingError("pass_forbidden", "只有工作区成员可以通过广告。", 403)
     service.ensure_active(session, ctx)
     if not config.PASS_IS_CHECK_ENABLED:
         raise service.MarketingError("pass_is_check_off", "现在不能这样通过广告。请刷新页面后再试。", 409)

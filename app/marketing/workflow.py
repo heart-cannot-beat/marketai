@@ -371,7 +371,7 @@ def assert_ads_exportable(session, ctx, asset_version_ids, message):
     The API's own question: the Worker that builds the ZIP cannot read the verification records.
 
     The user's QC record is left out (``qc=False``, #380): a round frozen before the user rejected one of its ads, or
-    changed its copy, keeps its package. Every other gate counts the record."""
+    changed its copy, or before passing was checking, keeps its package. Every other gate counts the record."""
     from .ideas_export import library_refusals, refusal_params
     refused = library_refusals(session, ctx, list(asset_version_ids), qc=False)
     if refused:

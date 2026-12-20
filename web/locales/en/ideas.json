@@ -369,6 +369,7 @@
   "ideas-reason-check_outdated": "It was checked against facts that have changed since.",
   "ideas-reason-rejected": "You rejected this ad.",
   "ideas-reason-pass_outdated": "Its copy changed after you passed it, so confirm it again.",
+  "ideas-reason-not_passed": "You haven't passed this ad yet.",
   "list-separator": ", ",
   "back-to-ideas": "← Back to the ad ideas",
   "paid-quoting": "Working out the cost…",

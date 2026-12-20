@@ -1229,6 +1229,7 @@
   "error-ideas_addition_count_mismatch": "The draft did not have the number of ways of telling you asked for, one ad each. Try adding them again.",
   "error-ad_needs_redo": "This ad needs remaking. Editing the image won't make it downloadable, so remake it with your notes instead.",
   "error-ad_not_passable": "This ad can't pass yet. See what it still needs, then pass it.",
+  "error-pass_forbidden": "Only Workspace members can pass ads.",
   "error-ad_changed": "This ad just changed. Look at the latest version, then pass it.",
   "error-pass_is_check_off": "Ads can't be passed this way right now. Refresh the page and try again.",
   "error-ad_not_reusable": "This ad hasn't been checked yet, so it can't go into a test. First check the facts, the product's look and the check results it relies on in your ad ideas; remake it if it needs it.",

@@ -2,8 +2,9 @@
 an ad's current state is its latest record, and an ad without one is unchecked.
 
 With the pass-is-check switch on (#380) the latest record also decides whether an ad may leave: a rejected ad may
-not (``rejected``), and nor may an uploaded ad whose copy changed after it was passed (``pass_outdated``). Both
-are status reasons of ``ideas_export.statuses``, so every gate that asks it follows."""
+not (``rejected``), nor may an uploaded ad whose copy changed after it was passed (``pass_outdated``), nor one nobody
+passed since passing is checking, unless it has a check before download of its own (``not_passed``). All are status
+reasons of ``ideas_export.statuses``, so every gate that asks it follows."""
 from __future__ import annotations
 
 from typing import Literal
@@ -135,27 +136,34 @@ def copy_hash(copy: dict) -> str:
     return service.digest({key: copy.get(key, "") for key in ideas.COPY_KEYS})
 
 
-def export_reasons(session, ctx, row, ads) -> dict[str, str]:
+def _copy_changed(row, recipe, mark) -> bool:
+    """Whether an ad's copy is not the one the user passed. Only an uploaded ad's can be: a system-made image whose copy
+    changed is redone instead (``ideas_changed``). A pass that covered no copy (the old command wrote none) is
+    compared with the copy the image was placed with."""
+    intent = ideas.intent_of(recipe)
+    if "upload" not in intent:
+        return False
+    covered = (mark.covers_json or {}).get("copy_hash") or copy_hash(_copy_of_combination(intent.get("combination")))
+    return copy_hash(copy_of(row, recipe)) != covered
+
+
+def export_reasons(session, ctx, row, ads, verifications) -> dict[str, str]:
     """Why each of these ads may not leave because of its latest QC record: asset version id -> ``rejected`` (the
-    latest record rejects it) or ``pass_outdated`` (passed, but the copy is not the one the user passed). Only an
-    uploaded ad can be outdated: a system-made image whose copy changed is redone instead (``ideas_changed``).
-    A pass that covered no copy (the old command wrote none) is compared with the copy the image was placed with.
-    ``{}`` without a query while the switch is off, as today."""
+    latest record rejects it), ``pass_outdated`` (passed, but its copy changed since) or ``not_passed``: nobody passed
+    it, or only with the old command, whose pass checks nothing, and none of these ideas' ``verifications`` is a check
+    before download of its own. Without that last one an ad could leave because the user passed another on the same
+    facts (design §2, §5.5). ``{}`` without a query while the switch is off, as today."""
     if not config.PASS_IS_CHECK_ENABLED:
         return {}
-    marks = current(session, ctx, row)
+    marks, checks = current(session, ctx, row), ideas_export.before_download(verifications)
     reasons = {}
     for version, recipe in ads:
         mark = marks.get(version.id)
-        if mark is None:
-            continue
-        if mark.decision == "rejected":
+        if mark is not None and mark.decision == "rejected":
             reasons[version.id] = "rejected"
-            continue
-        intent = ideas.intent_of(recipe)
-        if "upload" not in intent:
-            continue
-        covered = (mark.covers_json or {}).get("copy_hash") or copy_hash(_copy_of_combination(intent.get("combination")))
-        if copy_hash(copy_of(row, recipe)) != covered:
+        elif mark is not None and _copy_changed(row, recipe, mark):
             reasons[version.id] = "pass_outdated"
+        elif (mark is None or not mark.covers_json) and not ideas_export.checked_itself(
+                checks, version, ideas.intent_of(recipe).get("cited_fact_ids") or []):
+            reasons[version.id] = "not_passed"
     return reasons

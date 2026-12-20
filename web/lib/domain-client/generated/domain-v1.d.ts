@@ -2626,6 +2626,7 @@ export interface paths {
      * @description Pass an ad, which also checks it (#380): its facts, its look and its check's findings become what the user
      *     confirmed, so it can leave without a separate check before download.
      *
+     *     403 ``pass_forbidden`` for anyone but a member of the Workspace.
      *     409 ``pass_is_check_off`` while the switch is off, ``ad_not_passable`` (``params.blocked_by``) when passing would
      *     not help, ``ad_changed`` when the copy or the check is not the one sent, ``planning_in_progress`` when a fact would
      *     be checked while AI drafts. Passing needs no ``If-Match``: several ads on the same facts pass in a row.
@@ -5241,7 +5242,8 @@ export interface components {
         | 'findings_open'
         | 'check_outdated'
         | 'rejected'
-        | 'pass_outdated';
+        | 'pass_outdated'
+        | 'not_passed';
       fact_ids?: string[];
       finding_ids?: string[];
     };

@@ -134,6 +134,23 @@ class PhotoFixtures(RevisionFixtures):
         return versions[-1] if versions else None, draft
 
 
+class PaidPhotoFixtures(PhotoFixtures):
+    """The same ads made and checked as a paying user's are (BYOK, fake models): a check that finds nothing leaves no
+    finding to accept, so such an ad needs only its facts and its photos checked."""
+
+    def byok(self, planning=None):
+        super().byok(planning)
+        # The fake OpenAI reading ranks the page's four pictures the way ``photo_card`` does.
+        reading = photo_card()(SimpleNamespace(images=[None] * len(PICTURES), schema_name=extraction.SCHEMA_NAME,
+                                               json_schema={}))
+        self.llm_client._adapters["openai"] = OpenAIChatAdapter(
+            base_url="https://openai.test/v1", timeout=5, transport=httpx.MockTransport(lambda request: httpx.Response(
+                200, json={"id": "chatcmpl-photos", "model": "gpt-6-luna",
+                           "choices": [{"index": 0, "message": {"role": "assistant", "content": json.dumps(reading)},
+                                        "finish_reason": "stop"}],
+                           "usage": {"prompt_tokens": 900, "completion_tokens": 300}})))
+
+
 class UncheckedPhotoDraftTests(PhotoFixtures):
     def test_the_first_batch_sends_the_unchecked_photos_and_its_ads_are_drafts(self):
         project = self.made()

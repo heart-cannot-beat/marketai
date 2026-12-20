@@ -200,6 +200,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
           'check_outdated',
           'rejected',
           'pass_outdated',
+          'not_passed',
         ],
       },
       fact_ids: { items: { type: 'string' }, type: 'array' },

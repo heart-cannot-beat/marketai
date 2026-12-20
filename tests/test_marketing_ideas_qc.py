@@ -1,4 +1,5 @@
 """Ad QC marks (#315, ADR 0020): the user's pass / reject decisions on ads-first ads, append-only."""
+import importlib.util
 from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
@@ -407,6 +408,18 @@ class LadderDownloadTests(export_tests.IdeasExportFixtures):
                                       ("'true'", "'true'", True)):
             with mock.patch.dict("os.environ", {"MARKETAI_TEST_LADDER": ladder, "MARKETAI_PASS_IS_CHECK": own}):
                 self.assertIs(config.ladder_switch_on() and config.pass_is_check_switch_on(), expected)
+
+    def test_the_switch_the_app_reads_is_on_only_with_both(self):
+        # The value itself, as an API process starting with this environment has it: the module is loaded under another
+        # name, so ``app.config`` of this process stays as it is.
+        spec = importlib.util.spec_from_file_location("config_of_a_new_process", config.__file__)
+        for ladder, own, expected in (("true", "true", True), ("'true'", "'true'", True), ("true", "", False),
+                                      ("", "true", False), ("false", "true", False), ("true", "false", False), ("", "", False)):
+            with mock.patch.dict("os.environ", {"MARKETAI_TEST_LADDER": ladder, "MARKETAI_PASS_IS_CHECK": own}):
+                started = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(started)
+            self.assertIs(started.PASS_IS_CHECK_ENABLED, expected, (ladder, own))
+            self.assertIs(started.TEST_LADDER_ENABLED, ladder.strip("'") == "true", (ladder, own))
 
     def test_the_switch_reads_the_api_environment(self):
         # build.env writes the web's value quoted ('true'); the API is given the same value.

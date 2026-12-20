@@ -6,6 +6,7 @@ import threading
 import zipfile
 from datetime import date, timedelta
 from decimal import Decimal
+from functools import partial
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -25,6 +26,7 @@ from app.generation.review import create_review
 from tests.test_marketing_adds_to_cart import AddsToCartRoundFixtures
 from tests.test_marketing_ladder import CLAIMS, ROUNDS
 from tests.test_marketing_first_batch import check_report
+from tests.test_marketing_ideas_photos import PaidPhotoFixtures
 from tests.test_marketing_ideas_revisions import RevisionFixtures
 from tests.test_marketing_test_package import PackageCommands
 from tests.test_marketing_test_schedule import days
@@ -533,6 +535,75 @@ class LadderPassIsCheckTests(LadderFixtures, RevisionFixtures):
         refused = self.client.post(f"/api/v1/generation/asset-versions/{asset_id}/download-intent", headers=self.headers())
         self.assertEqual((refused.status_code, refused.json()["code"]), (409, "ads_not_exportable"))
         self.assertIn("rejected", [r["code"] for r in refused.json()["params"]["ads"][0]["reasons"]])
+
+    def test_the_review_of_a_passed_ad_names_the_pass_and_any_other_the_check_before_download(self):
+        passed = {"en-US": "Recorded from the ad's automatic check, the look-together check and the user's pass.",
+                  "zh-CN": "按这张广告的自动检查、“一起看”的检查和用户的通过记录。"}
+        checked = {"en-US": "Recorded from the ad's automatic check, the look-together check and the check before download.",
+                   "zh-CN": "按这张广告的自动检查、“一起看”的检查和下载前核对记录。"}
+        start = self.start
+        for language in ("en-US", "zh-CN"):
+            self.context = self._make_context()
+            with self.subTest(language), patch.object(self, "start", partial(start, strategy_language=language)):
+                project = self.finished_and_verified()
+                ids = {cid: self.ads(project)[cid]["asset_version_id"] for cid in ("c1_1", "c1_2", "c2_1", "c2_2")}
+                # c1_1 by the new command, the others by the old one; c2_2's pass is taken back once the round is frozen.
+                self.pass_ads(project, "c1_2", "c2_1")
+                for combination_id in ("c1_1", "c2_2"):
+                    self.pass_as_the_page_does(project, ids[combination_id])
+                test = self.start_ladder(project)
+                self.answer_checks(test)
+                self.pass_ads(project, "c2_2", decision="rejected")
+                self.package_test(test)
+                records = self.review_records(test["current_round_id"])
+                self.assertEqual({asset_id: record.findings_json["note"] for asset_id, record in records.items()},
+                                 {ids["c1_1"]: passed[language], **{ids[cid]: checked[language] for cid in ("c1_2", "c2_1", "c2_2")}})
+
+    def pass_as_the_page_does(self, project, asset_version_id):
+        ad = next(ad for ad in self.client.get(f"/api/v1/marketing/ideas/{project['id']}/review").json()["ads"]
+                  if ad["asset_version_id"] == asset_version_id)
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ads/{asset_version_id}/pass", headers=self.headers(),
+                                    json={"notice": "pass_is_check", "copy_hash": ad["copy_hash"], "check_id": ad["check_id"]})
+        self.assertEqual(response.status_code, 200, response.text)
+
+
+class LadderFrozenBeforeTheSwitchTests(LadderFixtures, PaidPhotoFixtures):
+    def test_a_round_keeps_its_package_with_an_ad_nobody_passed_since(self):
+        """A round frozen before passing was checking: one of its ads left on the check of an earlier version of it, as it
+        could then. Turning the switch on takes that ad out of every other way out, not out of the round (#380)."""
+        project = self.finished("byok")
+        self.decide(project, photo_ids=[photo["photo_id"] for photo in project["photos"]], fact_ids=["f1", "f2"])
+        self.crop(project, "c1_1")
+        self.drain(job_types=("marketing.image_edit",))
+        self.start_checks(project, "byok")
+        self.run_checks(project, AsyncMock(side_effect=lambda provider, model, credential, inputs, images:
+                                           check_report(inputs)))
+        edited, = self.by_origin(project, "image_edit")
+        asset_id = edited["asset_version_id"]
+        self.assertEqual((self.ads(project)["c1_1"]["asset_version_id"], edited["status"]), (asset_id, "exportable"))
+        self.pass_ads(project, "c1_1", "c2_1")
+        test = self.start_ladder(project)
+        self.answer_checks(test)
+        round_id = test["current_round_id"]
+
+        patcher = patch.object(config, "PASS_IS_CHECK_ENABLED", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        ads = self.ads(project)
+        self.assertEqual([(ads[cid]["status"], [r["code"] for r in ads[cid]["reasons"]]) for cid in ("c1_1", "c2_1")],
+                         [("draft", ["not_passed"]), ("exportable", [])])
+        refused = self.client.post(f"/api/v1/generation/asset-versions/{asset_id}/download-intent", headers=self.headers())
+        self.assertEqual((refused.status_code, refused.json()["code"]), (409, "ads_not_exportable"))
+        quote = self.ladder_quote(project)
+        self.assertEqual((quote["available"], [(ad["asset_version_id"], [r["code"] for r in ad["reasons"]]) for ad in quote["not_exportable"]]),
+                         (False, [(asset_id, ["not_passed"])]))
+
+        self.assertEqual(self.package_test(test)["handoff_state"], "queued")
+        [handoff_id] = self.handoff_ids(round_id)
+        self.assertIn(asset_id, [e["asset_version_id"] for e in self.round_read(round_id)["handoff"]["entries"]])
+        self.exported(handoff_id)
+        link = self.client.post(f"/api/v1/marketing/rounds/{round_id}/download-intent", headers=self.headers())
+        self.assertEqual(link.status_code, 201, link.text)
 
 
 class LadderAttributionSettingTests(LadderRoundFixtures):

@@ -492,6 +492,11 @@ REVIEW_NOTE = {
     "en-US": "Recorded from the ad's automatic check, the look-together check and the check before download.",
     "zh-CN": "按这张广告的自动检查、“一起看”的检查和下载前核对记录。",
 }
+#: The note of an ad whose latest QC record is a pass that was also its check (#380): no check before download was made.
+PASS_REVIEW_NOTE = {
+    "en-US": "Recorded from the ad's automatic check, the look-together check and the user's pass.",
+    "zh-CN": "按这张广告的自动检查、“一起看”的检查和用户的通过记录。",
+}
 #: The close note of a round cancelled without one of the user's own.
 CANCEL_NOTE = {
     "en-US": "Cancelled before the ad package was made.",
@@ -520,7 +525,8 @@ def complete_start(session, ctx, test, revision: int, body) -> Round:
     kept ad gets the round's own review record (``MarketingQCRecord``), each passed check in it pointing at the
     evidence it stands on (``CHECK_SOURCES``): a passed finding of the ad's own check or of the "look together"
     check, a finding the user accepted -- on the ideas page or here, with a reason --, and what the check before
-    download confirmed (facts, photos, the look of an ad made without a photo). Nothing is written on the
+    download, or the pass that was also the check (#380), confirmed (facts, photos, the look of an ad made without a
+    photo); the record's note says which of the two the ad had. Nothing is written on the
     Workspace's shared review chain, so the same image's review in an earlier test does not change. Then the
     package is requested as for any round (``workflow.create_handoff``); the Worker builds the ZIP. No check is
     admitted again, and the Worker writes none of this (plan E7).
@@ -554,13 +560,11 @@ def complete_start(session, ctx, test, revision: int, body) -> Round:
         raise service.MarketingError("ad_review_rejected", "有留下的广告在别处已被判为不通过，不能拿去测试：换一张或去掉它。",
                                      409, params={"asset_version_ids": rejected})
     reviews = _reviews(session, ctx, test, row, assets, body.accepted_findings)
-    language = row.snapshot_json["plan"].get("strategy_language")
     actor = ctx.initiator_id or ctx.executor
     for asset_id in ids:
         review = reviews[asset_id]
         record = workflow.QC(id=new_id("mqc"), workspace_id=ctx.workspace_id, round_id=row.id, asset_version_id=asset_id,
-                             quality_review_id=None, actor_id=actor,
-                             findings_json={**review, "note": REVIEW_NOTE.get(language, REVIEW_NOTE["en-US"])})
+                             quality_review_id=None, actor_id=actor, findings_json=review)
         session.add(record)
         session.flush()
         workflow.audit(session, row, "creative_reviewed", {
@@ -583,14 +587,14 @@ def _ideas_source(recipe):
 def _reviews(session, ctx, test, row, assets, accepted_findings) -> dict:
     """Each kept ad's review record, by image: every check it is asked, passed, with its evidence -- or the refusal
     naming what is still running, without evidence or open (see ``complete_start``)."""
-    from . import ai_qc, ideas, ideas_checks, workflow
+    from . import ai_qc, ideas, ideas_checks, ideas_qc, workflow
     from .ideas_export import fact_hash, _references
     ideas_row = session.scalar(select(MarketingProjectRecord).where(
         MarketingProjectRecord.workspace_id == ctx.workspace_id, MarketingProjectRecord.id == test.source_project_id))
     recipes = {version.id: recipe for version, recipe in ideas.project_ads(session, ctx, ideas_row)}
     facts = {fact["id"]: fact for fact in (ideas_row.understanding_json or {}).get("facts", [])}
     ideas_calls = ideas_checks.latest_by_asset(session, ctx, ideas_row.id)
-    verified = _verifications(session, ctx, ideas_row)
+    verified, marks = _verifications(session, ctx, ideas_row), ideas_qc.current(session, ctx, ideas_row)
     plan = row.snapshot_json["plan"]
     paired = {version.id: ai_qc.latest(session, ctx, row, version.id, "paired") for version, _, _ in assets}
 
@@ -705,7 +709,8 @@ def _reviews(session, ctx, test, row, assets, accepted_findings) -> dict:
             "paired_ai_input_hash": call.input_hash if call is not None else None,
             "paired_ai_policy_version": call.policy_version if call is not None else None,
             "qc_kinds": {"single": "ai", "paired": "ai"},
-            "evidence": evidence, "accepted_findings": taken}
+            "evidence": evidence, "accepted_findings": taken,
+            "note": _review_note(marks.get(version.id), plan.get("strategy_language"))}
     if missing:
         raise service.MarketingError("check_evidence_missing", "有检查项找不到依据，不能记为通过：重新做这张广告的检查，或者换一张、去掉它。",
                                      409, params={"ads": missing})
@@ -713,6 +718,12 @@ def _reviews(session, ctx, test, row, assets, accepted_findings) -> dict:
         raise service.MarketingError("check_findings_open", "有检查项没有通过：看一眼，确认“这样可以”并写明理由，或者换一张、去掉它。",
                                      409, params={"findings": open_findings})
     return reviews
+
+
+def _review_note(mark, language) -> str:
+    """What an ad's review record was made from, by its latest QC record as it is now (``PASS_REVIEW_NOTE``)."""
+    notes = PASS_REVIEW_NOTE if mark is not None and mark.decision == "passed" and mark.covers_json else REVIEW_NOTE
+    return notes.get(language, notes["en-US"])
 
 
 def _verifications(session, ctx, ideas_row) -> dict:
