@@ -1442,6 +1442,7 @@
   "error-first_batch_not_stopped": "Nothing has stopped here, so there is nothing to continue.",
   "error-first_batch_not_resumable": "This can't continue yet. Deal with what the page points out first.",
   "error-first_batch_forbidden": "Only members of this workspace can start.",
+  "error-marketing_auto_check_failed": "The automatic check of the new images did not start. Start the check yourself.",
   "error-marketing_first_batch_failed": "A step of the first ads did not finish. Check its status.",
   "error-source_required": "Add more about the product before continuing.",
   "error-reading_failed": "What was read could not be saved as a product. Start again with pasted text or screenshots.",

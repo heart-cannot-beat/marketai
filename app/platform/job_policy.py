@@ -119,6 +119,10 @@ JOB_POLICIES: dict[str, JobPolicy] = {
         _NONE_REQUEUE,
         "首批的一次推进：在首批行锁下单事务，当前一步完成才受理下一步（下一步各自预留、各自是付费任务）；"
         "重跑先看当前一步的状态，不多受理、不多预留（#193）"),
+    "marketing.auto_check": _policy(
+        _NONE_REQUEUE,
+        "受理一次出图订下的检查：在广告想法行锁下单事务，每次检查各自预留、各自是付费任务；"
+        "重跑先看哪些图已经查过，不多受理、不多预留（#381）"),
     "scale_evaluate": _policy(
         _NONE_REQUEUE,
         "Phase A/B/C 检查点可续跑（tests/test_scale_recovery.py）；收集器写 complete manifest 时"

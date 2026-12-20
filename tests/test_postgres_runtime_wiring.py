@@ -1169,6 +1169,144 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
                     connection.execute(self.text(self._CHECK_ORDER_INSERT),
                                        {**parameters, "id": f"mico_{uuid.uuid4().hex[:8]}", "ws": other})
 
+    @contextmanager
+    def _as_role(self, engine):
+        """The application's own sessions and Jobs, connected as the runtime role of ``engine``."""
+        from unittest.mock import patch
+
+        from sqlalchemy.orm import sessionmaker
+
+        from app.adapters.persistence import database
+        from app.platform import jobs
+
+        sessions = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False, future=True)
+        with patch.object(database, "engine", engine), patch.object(database, "SessionLocal", sessions), \
+                patch.object(jobs, "engine", engine):
+            yield
+
+    def _seed_made_image(self, workspace: str) -> tuple[str, str, str]:
+        """An ads-first project of a Workspace of its own, with one Controlled Mock image just made: ``(project,
+        run, image)``. The owner writes them and removes every row the Workspace has got by the end: the shared
+        database is downgraded past some of these tables later, and those migrations refuse while a row exists."""
+        from sqlalchemy.orm import Session
+
+        from app.adapters.persistence.models import (AssetRecord, AssetVersionRecord, GenerationRunRecord, PlanRecord,
+                                                     ProductRecord, WorkspaceRecord, utcnow)
+        from app.generation.models import (GenerationRecipeSnapshotRecord, RunItemAssetVersionBindingRecord,
+                                           RunItemRecord)
+        from app.marketing.models import MarketingProjectRecord
+
+        tag, now = uuid.uuid4().hex[:8], utcnow()
+        project, run, image = f"mp_{tag}", f"gr_{tag}", f"av_{tag}"
+        intent = {"schema_version": 2, "flow": "ads_first", "project_id": project, "strategy_language": "en-US",
+                  "ad_language": "en-US", "understanding": {"product_name": "Acme Charge Home", "facts": []},
+                  "proposition": "Charge on your schedule", "expression": "A calm evening driveway",
+                  "combination": {"id": "c1_1", "angle_id": "a1", "expression_id": "e1", "checks": []}}
+
+        def remove() -> None:
+            append_only = ("audit_events", "operation_state_events", "run_item_asset_version_bindings",
+                           "generation_recipe_snapshots")
+            with self.owner.begin() as connection:
+                for table in append_only:
+                    connection.execute(self.text(f"ALTER TABLE {table} DISABLE TRIGGER USER"))
+                for table in ("marketing_ai_qc_calls", "marketing_image_check_orders", "jobs", "audit_events",
+                              "operation_state_events", "operation_records", "run_item_asset_version_bindings",
+                              "asset_versions", "assets", "run_items", "generation_runs", "generation_recipe_snapshots",
+                              "marketing_projects", "plans", "products"):
+                    connection.execute(self.text(f"DELETE FROM {table} WHERE workspace_id = :ws"), {"ws": workspace})
+                connection.execute(self.text("DELETE FROM workspaces WHERE id = :ws"), {"ws": workspace})
+                for table in append_only:
+                    connection.execute(self.text(f"ALTER TABLE {table} ENABLE TRIGGER USER"))
+
+        self.addCleanup(remove)
+        with Session(self.owner) as session, session.begin():
+            for rows in (
+                [WorkspaceRecord(id=workspace, name=workspace, default_currency="USD", budget_currency="USD",
+                                 authorization_epoch=17, lifecycle="active", created_at=now)],
+                [ProductRecord(id=f"prod_{tag}", workspace_id=workspace, name="Acme Charge Home")],
+                [PlanRecord(id=f"plan_{tag}", workspace_id=workspace, product_id=f"prod_{tag}", mode="full", cap=0,
+                            total_full=1, snapshot_hash="a" * 64),
+                 MarketingProjectRecord(id=project, workspace_id=workspace, product_id=f"prod_{tag}", revision=1,
+                                        state="ideas_ready", source_text="Acme Charge Home", flow="ads_first"),
+                 GenerationRecipeSnapshotRecord(id=f"rs_{tag}", workspace_id=workspace, canonicalization_version="v1",
+                                                recipe_hash=tag * 8, execution_mode="mock", created_at=now,
+                                                canonical_json={"selection": {"marketing_intent": intent}})],
+                [GenerationRunRecord(id=run, workspace_id=workspace, product_id=f"prod_{tag}", plan_id=f"plan_{tag}",
+                                     provider="mock", model="mock-v1", aspect_ratio="4:5", image_size="1K", variants=1,
+                                     use_ref=False, status="succeeded", total=1, done=1, failed=0, currency="USD",
+                                     revision=1, recipe_snapshot_id=f"rs_{tag}", execution_mode="mock")],
+                [RunItemRecord(id=f"ri_{tag}", workspace_id=workspace, generation_run_id=run, ordinal=0,
+                               combination_fingerprint="fp", semantic_fingerprint="sf", execution_mode="mock",
+                               state="succeeded", revision=1, created_at=now, updated_at=now),
+                 AssetRecord(id=f"asset_{tag}", workspace_id=workspace, product_id=f"prod_{tag}", run_id=run,
+                             combo_id="fp", combo_code="fp", tags_json={}, filename="ad.png", provider="mock",
+                             model="mock-v1", prompt="Acme Charge ad", fingerprint=tag * 8, status="succeeded")],
+                [AssetVersionRecord(id=image, workspace_id=workspace, asset_id=f"asset_{tag}", kind="image",
+                                    aspect_ratio="4:5", object_key=f"ads/{tag}.png", committed_object_key=f"ads/{tag}.png",
+                                    committed_storage_version_id="v1", content_sha256=tag * 8, byte_size=10,
+                                    mime_type="image/png", producing_run_item_id=f"ri_{tag}",
+                                    origin_kind="generation", execution_mode="mock")],
+                [RunItemAssetVersionBindingRecord(id=f"bind_{tag}", workspace_id=workspace, run_item_id=f"ri_{tag}",
+                                                  asset_version_id=image, kind="produced", created_at=now)],
+            ):
+                session.add_all(rows)
+                session.flush()
+        return project, run, image
+
+    def test_worker_admits_an_ordered_check_under_its_own_role(self) -> None:
+        """#381: the API writes what the user agreed to; the Worker, which can write no order, admits the check on
+        it and the API sees it on its way. The order of one Workspace is nothing to another."""
+        from sqlalchemy import select
+
+        from app.adapters.persistence.database import tenant_session
+        from app.adapters.persistence.models import GenerationRunRecord, JobRecord
+        from app.marketing import auto_checks, ideas, ideas_checks
+        from app.marketing.ai_qc_models import MarketingAIQCRecord
+        from app.marketing.models import MarketingImageCheckOrderRecord
+        from app.platform import jobs
+        from app.platform.tenancy import TenantContext
+        from app.worker_runtime import WorkerRuntime
+
+        workspace = f"ws_auto_check_{uuid.uuid4().hex[:8]}"
+        project, run, image = self._seed_made_image(workspace)
+        context = TenantContext(workspace_id=workspace, role="member", initiator_id="user_runtime",
+                                request_id="req_auto_check", trace_id="trace_auto_check", authorization_epoch=17)
+        other = TenantContext(workspace_id=self.workspace, role="member", initiator_id="user_runtime",
+                              authorization_epoch=17)
+        order = f"mico_{uuid.uuid4().hex[:8]}"
+
+        def seen_by_the_page():
+            """``(images expected to be checked, why the user cannot start a check, the checks there are)``."""
+            with self._as_role(self.api), tenant_session(context) as session:
+                row = ideas.get_ideas_project(session, context, project)
+                quoted = ideas_checks.quote_and_inputs(session, context, row, "mock")[0]
+                calls = session.scalars(select(MarketingAIQCRecord).where(MarketingAIQCRecord.project_id == project))
+                return (auto_checks.expected(session, context, project), quoted["unavailable_reason"],
+                        [(call.asset_version_id, call.state) for call in calls])
+
+        with self._as_role(self.api), tenant_session(context) as session:
+            session.add(MarketingImageCheckOrderRecord(
+                id=order, workspace_id=workspace, project_id=project, generation_run_id=run, execution_mode="mock",
+                quantity=1, provider="mock", model="marketing-qc-example-v1", unit_maximum="0", maximum_cost="0",
+                quote_hash="q" * 64, actor_id="user_runtime"))
+        self.assertEqual(seen_by_the_page(), (set(), None, []))
+
+        with self._as_role(self.worker):
+            with tenant_session(context) as session:
+                auto_checks.notify(session, context, session.get(GenerationRunRecord, run))
+            auto_checks.run_admit(other, order)
+        self.assertEqual(seen_by_the_page(), ({image}, "checks_in_progress", []))
+
+        with self._as_role(self.worker):
+            owner = f"auto-check-{uuid.uuid4().hex[:6]}"
+            claimed = jobs.claim_next(owner, job_types=(auto_checks.JOB_TYPE,))
+            self.assertEqual((claimed.context.workspace_id, claimed.payload), (workspace, {"order_id": order}))
+            WorkerRuntime(owner=owner)._marketing_auto_check(claimed)
+            with tenant_session(context) as session:
+                self.assertEqual(session.get(JobRecord, claimed.id).state, "succeeded")
+            auto_checks.run_admit(context, order)  # run once more: still one check
+        self.assertEqual(seen_by_the_page(), (set(), "checks_in_progress", [(image, "queued")]))
+
     def test_process_startup_checks_the_role_it_really_connected_as(self) -> None:
         import subprocess
         import sys

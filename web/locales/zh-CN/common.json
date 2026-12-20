@@ -1442,6 +1442,7 @@
   "error-first_batch_not_stopped": "这次开始没有停下来，不需要继续。",
   "error-first_batch_not_resumable": "现在还不能继续，请先处理页面上提示的问题。",
   "error-first_batch_forbidden": "只有工作区成员可以开始。",
+  "error-marketing_auto_check_failed": "新图的自动检查没能开始，请自己点检查。",
   "error-marketing_first_batch_failed": "第一批广告有一步没有完成，请查看状态。",
   "error-source_required": "请先补充产品资料再继续。",
   "error-reading_failed": "读到的内容存不成产品，请贴文字或截图重新开始。",

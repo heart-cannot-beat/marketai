@@ -4,8 +4,13 @@ First the check order: the append-only row that records what the user agreed to 
 Worker can admit the check on that authority. Then the quote whose number includes the check, and the confirmation
 that makes the image and leaves the order, over HTTP the way the page uses them. The ideas come from the Controlled Mock
 planner on the fictional Acme Charge Home; paid images are admitted on a fake key and never sent.
+
+Then the Worker's half: the real Worker loop makes the ordered images with a fake provider, admits each one's check on
+its order alone and runs it with a fake vision model.
 """
+import contextlib
 import json
+import logging
 import os
 import sqlite3
 import subprocess
@@ -15,27 +20,36 @@ import unittest
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app import config
+from app.adapters.persistence import database
 from app.adapters.persistence.database import platform_session, tenant_session
 from app.adapters.persistence.models import (AssetVersionRecord, AuditEventRecord, GenerationRunRecord, JobRecord,
-                                            OperationRecord, ResolutionPreviewRecord, WorkspaceRecord, new_id, utcnow)
+                                            OperationRecord, ReferenceObjectRecord, ResolutionPreviewRecord,
+                                            WorkspaceRecord, new_id, utcnow)
 from app.entitlements.cost_models import SpendGuardrailRecord, SpendReservationRecord
 from app.entitlements.credential_admin import CredentialAdmin
 from app.entitlements.credential_protector import CredentialProtector
-from app.generation.models import ResolutionPreviewConfirmationRecord, RunItemRecord
-from app.marketing import auto_checks, ideas
+from app.entitlements.models import EntitlementProjectionRecord
+from app.generation.models import (ResolutionPreviewConfirmationRecord, RunItemAssetVersionBindingRecord,
+                                   RunItemRecord)
+from app.generation.qc import run_qc_with_blocking_failure
+from app.marketing import ai_qc, auto_checks, ideas, ideas_checks
 from app.marketing.ai_qc_models import MarketingAIQCRecord
 from app.marketing.ideas_contracts import IdeasImageQuote, IdeasImageStarted
 from app.marketing.models import MarketingImageCheckOrderRecord
 from app.platform.tenancy import system_context
+from app.providers.adapter import ProviderCallResult, ProviderDispatchError
 from app.providers.router import get_provider
+from tests.test_marketing_first_batch import FakeImages, RefusedImages, check_report
 from tests.test_marketing_ideas import MarketingIdeasFixtures
+from tests.test_marketing_ideas_checks import IMAGE_JOBS
 from tests.test_marketing_ideas_generation import IdeasGenerationFixtures
+from tests.test_marketing_ideas_photos import PhotoFixtures
 from tests.test_marketing_ideas_revisions import RevisionFixtures
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -562,3 +576,604 @@ class ImageRunAccessTests(ImageRunFixtures):
             response = self.confirm(project, draft, preview, quote["quote_hash"], headers=headers)
             self.assertEqual(response.status_code, status, response.text)
         self.assertEqual(self.written(), before)
+
+
+# --------------------------------------------------------------------------- the Worker admits the ordered checks
+
+
+class UnansweredImages(FakeImages):
+    """An image provider whose answer is lost: the call may have been charged, so the image is ``uncertain``."""
+
+    async def execute(self, request):
+        self.calls += 1
+        raise TimeoutError("provider response missing")
+
+
+class SecondImageRefused(FakeImages):
+    async def execute(self, request):
+        if self.calls == 1:
+            self.calls += 1
+            raise ProviderDispatchError("not_dispatched", "The fixture refuses.", error_code="credential_rejected")
+        return await super().execute(request)
+
+
+class AutoCheckFixtures(RevisionFixtures, ImageRunFixtures):
+    def setUp(self):
+        super().setUp()
+        self.qc_complete = AsyncMock(side_effect=lambda provider, model, credential, inputs, images: check_report(inputs))
+
+    def paid_project(self):
+        self.paid_setup()
+        return self.with_ideas()
+
+    # -- the Worker --------------------------------------------------------------------------------
+
+    def ordered(self, project, provider="openai", index=0, **extra):
+        """Confirm one ad's images with their checks: the run it started, not made yet."""
+        draft, preview = self.ad_preview(project, provider, index, **extra)
+        started = self.confirmed_image(project, draft, preview)
+        self.assertTrue(started["checked"])
+        return started["generation_run_id"]
+
+    def make_images(self, rounds=80):
+        self.drain(rounds, job_types=IMAGE_JOBS)
+
+    def admit(self):
+        self.drain(job_types=(auto_checks.JOB_TYPE,))
+
+    def again(self):
+        """Run the admission Jobs once more, as after a Worker that died before it closed them."""
+        with platform_session() as session:
+            session.execute(update(JobRecord).where(
+                JobRecord.workspace_id == self.context.workspace_id, JobRecord.type == auto_checks.JOB_TYPE)
+                .values(state="queued", next_attempt_at=None))
+        self.admit()
+
+    # -- records -----------------------------------------------------------------------------------
+
+    def admissions(self):
+        """The state of each admission Job, oldest first."""
+        with tenant_session(self.context) as session:
+            return session.scalars(select(JobRecord.state).where(
+                JobRecord.workspace_id == self.context.workspace_id, JobRecord.type == auto_checks.JOB_TYPE)
+                .order_by(JobRecord.created_at)).all()
+
+    def out(self, run_id):
+        """The images of a run, in the order it made them."""
+        with tenant_session(self.context) as session:
+            return session.scalars(select(RunItemAssetVersionBindingRecord.asset_version_id)
+                .join(RunItemRecord, RunItemRecord.id == RunItemAssetVersionBindingRecord.run_item_id)
+                .where(RunItemRecord.generation_run_id == run_id).order_by(RunItemRecord.ordinal)).all()
+
+    def items(self, run_id):
+        with tenant_session(self.context) as session:
+            return session.scalars(select(RunItemRecord.state).where(RunItemRecord.generation_run_id == run_id)
+                                   .order_by(RunItemRecord.ordinal)).all()
+
+    def events(self, project, event_type):
+        with tenant_session(self.context) as session:
+            return session.scalars(select(AuditEventRecord.details_json).where(
+                AuditEventRecord.workspace_id == self.context.workspace_id, AuditEventRecord.resource_id == project["id"],
+                AuditEventRecord.event_type == event_type).order_by(AuditEventRecord.created_at)).all()
+
+    def skips(self, project):
+        return self.events(project, "marketing.ideas_auto_check_skipped")
+
+    def checked(self, project):
+        """The image of every check of these ideas, as often as it was checked."""
+        return sorted(call.asset_version_id for call in self.check_calls(project["id"]))
+
+    def reservations(self):
+        with tenant_session(self.context) as session:
+            return [(str(row.maximum_budget_amount.normalize()), row.state) for row in session.scalars(
+                select(SpendReservationRecord).where(SpendReservationRecord.workspace_id == self.context.workspace_id)
+                .order_by(SpendReservationRecord.created_at)).all()]
+
+    @contextlib.contextmanager
+    def logged(self, name):
+        """The errors a module of ours logs while the block runs; Alembic's ``fileConfig`` disables its logger."""
+        logger = logging.getLogger(name)
+        with patch.object(logger, "disabled", False), self.assertLogs(logger, "ERROR") as records:
+            yield records
+
+    def expected(self, project):
+        with tenant_session(self.context) as session:
+            return auto_checks.expected(session, self.context, project["id"])
+
+    def left_unchecked(self, project, run_id, code):
+        """The image came out and was settled as ever; it has no check, nothing is held for one, and why is recorded."""
+        [image], [order] = self.out(run_id), [o for o in self.orders() if o.generation_run_id == run_id]
+        self.assertEqual(self.items(run_id), ["succeeded"])
+        self.assertNotIn(image, self.checked(project))
+        self.assertIn({"order_id": order.id, "code": code, "asset_version_id": image}, self.skips(project))
+        self.assertEqual(self.admissions()[-1], "succeeded")
+        with tenant_session(self.context) as session:
+            self.assertEqual(session.scalars(select(SpendReservationRecord.state).join(
+                RunItemRecord, RunItemRecord.id == SpendReservationRecord.run_item_id)
+                .where(RunItemRecord.generation_run_id == run_id)).all(), ["settled"])
+
+
+class AutoCheckTests(AutoCheckFixtures):
+    def test_an_ordered_image_is_checked_once_when_made(self):
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        self.make_images()
+        self.assertEqual((self.admissions(), self.checked(project)), (["queued"], []))
+        self.admit()
+        [image], [order], [call] = self.out(run_id), self.orders(), self.check_calls(project["id"])
+        self.assertEqual((call.asset_version_id, call.state, call.execution_mode, call.sequence, call.retry_of_id),
+                         (image, "queued", "byok", 1, None))
+        self.assertEqual(Decimal(call.maximum_cost), Decimal(order.unit_maximum))
+        with tenant_session(self.context) as session:
+            job, operation = session.get(JobRecord, call.job_id), session.get(OperationRecord, call.operation_id)
+            self.assertEqual((job.type, job.state, job.max_attempts, job.initiator_id),
+                             ("marketing.ai_qc", "queued", 1, self.context.initiator_id))
+            self.assertEqual((operation.command_type, operation.state), ("marketing.ai_qc", "queued"))
+            [reservation] = session.scalars(select(SpendReservationRecord).where(SpendReservationRecord.job_id == job.id)).all()
+            self.assertEqual((reservation.operation_id, reservation.state, reservation.maximum_budget_amount),
+                             (operation.id, "reserved", Decimal(order.unit_maximum)))
+            [admission] = session.scalars(select(JobRecord).where(JobRecord.workspace_id == self.context.workspace_id,
+                                                                  JobRecord.type == auto_checks.JOB_TYPE)).all()
+            self.assertEqual((admission.state, admission.resource_type, admission.resource_id, admission.payload_json),
+                             ("succeeded", "generation_run", run_id, {"order_id": order.id}))
+        self.assertEqual(self.events(project, "marketing.ideas_checks_requested"),
+                         [{"call_ids": [call.id], "execution_mode": "byok", "order_id": order.id, "maximum_cost": "0.10"}])
+        reserved = self.reservations()
+        self.again()
+        self.assertEqual((self.admissions(), self.checked(project), self.reservations()), (["succeeded"], [image], reserved))
+        self.assertEqual(self.skips(project), [])
+        self.assert_stored_widths(self.context)
+
+    def test_the_admission_runs_without_the_user(self):
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        with patch.object(self, "client", None):  # the page is closed: nothing but the Worker runs
+            self.drain()
+        [call] = self.check_calls(project["id"])
+        self.assertEqual((call.asset_version_id, call.state), (self.out(run_id)[0], "succeeded"))
+        self.assertEqual(self.qc_complete.await_count, 1)
+
+    def test_the_image_and_its_check_cost_no_more_than_the_button_said(self):
+        project = self.paid_project()
+        draft, preview = self.ad_preview(project)
+        quote = self.quoted(project, preview)
+        self.confirmed_image(project, draft, preview, quote)
+        self.drain()
+        self.assertEqual(self.reservations(), [("0.3", "settled"), ("0.1", "settled")])
+        self.assertEqual(sum(Decimal(amount) for amount, _ in self.reservations()), Decimal(quote["maximum_cost"]))
+        [ad] = self.read_ideas(project)["ads"]
+        self.assertEqual((ad["check"]["state"], ad["check"]["source"]), ("succeeded", "ai_visual_suggestion"))
+
+    def test_an_example_image_is_checked_for_free(self):
+        project = self.with_ideas()
+        run_id = self.ordered(project, "mock")
+        self.drain()
+        [call] = self.check_calls(project["id"])
+        self.assertEqual((call.asset_version_id, call.execution_mode, call.state, call.maximum_cost),
+                         (self.out(run_id)[0], "mock", "succeeded", "0"))
+        self.qc_complete.assert_not_awaited()
+
+    def test_an_order_already_made_is_honoured_with_the_switch_off(self):
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        with patch.object(config, "PASS_IS_CHECK_ENABLED", False):
+            self.drain()
+        self.assertEqual(self.checked(project), self.out(run_id))
+
+    def test_no_image_no_check(self):
+        project = self.paid_project()
+        for index, (name, images, state) in enumerate((("failed", RefusedImages(), "failed"),
+                                                       ("uncertain", UnansweredImages(), "uncertain"),
+                                                       ("cancelled", FakeImages(), "cancelled"))):
+            with self.subTest(name):
+                run_id, self.images = self.ordered(project, index=index), images
+                if name == "cancelled":
+                    with tenant_session(self.context) as session:
+                        session.get(GenerationRunRecord, run_id).status = "cancelled"
+                self.drain()
+                self.assertEqual((self.items(run_id), self.out(run_id)), ([state], []))
+        self.assertEqual((self.admissions(), self.check_calls(project["id"]), self.skips(project)), ([], [], []))
+        self.assertEqual(self.reservations(), [("0.3", "released"), ("0.3", "uncertain"), ("0.3", "released")])
+
+    def test_a_blocked_image_is_not_checked(self):
+        """An image the checks made with it stopped is made again anyway: checking it would be money for nothing."""
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        with patch("app.generation.qc.run_qc", run_qc_with_blocking_failure):
+            self.drain()
+        self.assertEqual((self.items(run_id), len(self.out(run_id))), (["failed"], 1))
+        self.assertEqual((self.admissions(), self.checked(project)), ([], []))
+        self.assertEqual(self.reservations(), [("0.3", "settled")])
+
+    def test_a_failed_check_is_not_sent_again(self):
+        self.qc_complete = AsyncMock(return_value={"summary": "Everything passes", "findings": []})
+        project = self.paid_project()
+        self.ordered(project)
+        self.drain()
+        [failed] = self.check_calls(project["id"])
+        self.assertEqual(failed.state, "failed")
+        self.again()
+        self.drain()
+        self.assertEqual([call.id for call in self.check_calls(project["id"])], [failed.id])
+        self.assertEqual(self.qc_complete.await_count, 1)
+        self.assertEqual(self.skips(project), [], "the failed check is its own evidence")
+
+    def test_images_come_out_one_by_one(self):
+        project = self.paid_project()
+        run_id = self.ordered(project, variants=2)
+        self.make_images(rounds=1)
+        [first] = self.out(run_id)
+        self.admit()
+        self.assertEqual((self.admissions(), self.checked(project)), (["succeeded"], [first]))
+        self.make_images()
+        self.assertEqual(self.admissions(), ["succeeded", "queued"])
+        self.drain()
+        self.assertEqual((self.admissions(), self.checked(project)), (["succeeded"] * 2, sorted(self.out(run_id))))
+        self.assertEqual(len(self.out(run_id)), 2)
+
+    def test_two_images_out_before_the_first_admission_are_checked_once_each(self):
+        project = self.paid_project()
+        run_id = self.ordered(project, variants=2)
+        self.drain(job_types=IMAGE_JOBS)
+        self.assertEqual(self.admissions(), ["queued", "queued"])
+        self.drain()
+        self.assertEqual(self.checked(project), sorted(self.out(run_id)))
+        self.assertEqual((self.qc_complete.await_count, self.skips(project)), (2, []))
+
+    def test_the_image_that_came_out_is_checked_when_another_did_not(self):
+        self.images = SecondImageRefused()
+        project = self.paid_project()
+        run_id = self.ordered(project, variants=2)
+        self.drain()
+        self.assertEqual(sorted(self.items(run_id)), ["failed", "succeeded"])
+        self.assertEqual((len(self.out(run_id)), self.checked(project)), (1, self.out(run_id)))
+        self.assertEqual(self.admissions(), ["succeeded"], "the same image queues no second admission")
+
+    def test_the_first_batch_s_own_images_are_checked_once_as_before(self):
+        done = self.started_and_drained()
+        self.assertEqual(done["state"], "done", done["attention"])
+        self.assertEqual(len(set(self.checked({"id": done["project_id"]}))), 6)
+        self.assertEqual((len(self.check_calls(done["project_id"])), self.admissions()), (6, []))
+
+
+class AutoCheckRefusalTests(AutoCheckFixtures):
+    def test_key_gone_before_the_image_arrives(self):
+        self.paid_setup()
+        self.bind(OTHER_SUPPLIER)
+        project = self.with_ideas()
+        run_id = self.ordered(project, OTHER_SUPPLIER)
+        self.revoke()
+        self.drain()
+        self.left_unchecked(project, run_id, "credential_required")
+        self.assertEqual(len(self.reservations()), 1)
+
+    def test_spend_limit_used_up_before_the_image_arrives(self):
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        self.limits(rolling_24h_limit=Decimal("0.35"))  # the image (0.30) fits, its check (0.10) no longer does
+        self.drain()
+        self.left_unchecked(project, run_id, "budget_exceeded")
+
+    def test_a_limit_only_the_reservation_sees_leaves_nothing_behind(self):
+        """The limits are read again under their lock when the check is reserved: somebody else may have used the room."""
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        self.make_images()
+        self.limits(rolling_24h_limit=Decimal("0.35"))
+        before = self.written()
+        with patch.object(ideas_checks, "check_budget"):
+            self.admit()
+        self.left_unchecked(project, run_id, "budget_exceeded")
+        after = self.written()
+        for table in ("jobs", "operation_records", "spend_reservations", "marketing_ai_qc_calls"):
+            self.assertEqual(after[table], before[table], table)
+
+    def test_a_workspace_that_may_not_pay_or_is_not_active_is_refused(self):
+        project = self.paid_project()
+        first, second = self.ordered(project), self.ordered(project, index=1)
+        self.make_images(rounds=1)
+        with tenant_session(self.context) as session:
+            entitlement = session.get(EntitlementProjectionRecord, self.context.workspace_id)
+            window = entitlement.issued_at, entitlement.valid_until
+            entitlement.issued_at, entitlement.valid_until = [utcnow() - timedelta(minutes=m) for m in (2, 1)]
+        self.admit()
+        self.left_unchecked(project, first, "generation_not_entitled")
+        with tenant_session(self.context) as session:
+            entitlement = session.get(EntitlementProjectionRecord, self.context.workspace_id)
+            entitlement.issued_at, entitlement.valid_until = window
+        self.make_images()
+        with platform_session() as session:
+            session.get(WorkspaceRecord, self.context.workspace_id).lifecycle = "suspended"
+        self.admit()
+        self.left_unchecked(project, second, "workspace_inactive")
+
+    def test_a_dearer_check_is_not_admitted(self):
+        project = self.paid_project()
+        dearer, cheaper = self.ordered(project), self.ordered(project, index=1)
+        self.make_images(rounds=1)
+        with patch.dict("os.environ", {"MARKETAI_MARKETING_QC_MAX_COST_USD": "0.11"}):
+            self.admit()
+        self.left_unchecked(project, dearer, "check_price_raised")
+        self.make_images()
+        with patch.dict("os.environ", {"MARKETAI_MARKETING_QC_MAX_COST_USD": "0.09"}):
+            self.admit()
+        [call] = self.check_calls(project["id"])
+        self.assertEqual((call.asset_version_id, call.maximum_cost), (self.out(cheaper)[0], "0.09"))
+
+    def test_never_more_checks_than_ordered(self):
+        project = self.paid_project()
+        run_id = self.ordered(project, variants=3)
+        with tenant_session(self.context) as session:
+            session.execute(update(MarketingImageCheckOrderRecord).values(quantity=2).where(
+                MarketingImageCheckOrderRecord.generation_run_id == run_id))
+        self.make_images(rounds=1)
+        self.admit()
+        self.make_images()
+        self.admit()
+        self.again()
+        checked = self.checked(project)
+        self.assertEqual((len(checked), len(set(checked))), (2, 2))
+        [left] = set(self.out(run_id)) - set(checked)
+        self.assertEqual({(skip["asset_version_id"], skip["code"]) for skip in self.skips(project)},
+                         {(left, "check_order_used_up")})
+
+    def test_an_image_that_cannot_be_sent_does_not_hold_back_the_other(self):
+        project = self.paid_project()
+        run_id = self.ordered(project, variants=3)
+        self.make_images()
+        lost = sorted(self.out(run_id))[1]  # decided between the two that can be sent
+        with tenant_session(self.context) as session:
+            session.execute(update(AssetVersionRecord).where(AssetVersionRecord.id == lost)
+                            .values(committed_object_key=None, provider_attempt_id=None))  # its file is gone
+        self.admit()
+        self.assertEqual(self.checked(project), sorted(set(self.out(run_id)) - {lost}))
+        self.assertEqual({(skip["asset_version_id"], skip["code"]) for skip in self.skips(project)},
+                         {(lost, "output_unavailable")})
+
+    def test_another_workspace_cannot_use_the_order(self):
+        project = self.paid_project()
+        self.ordered(project)
+        self.make_images()
+        [order], mine, before = self.orders(), self.context, self.written()
+        self.context = self._make_context()
+        self.paid_setup()
+        nothing = self.written()
+        auto_checks.run_admit(self.context, order.id)
+        with tenant_session(self.context) as session:
+            self.assertEqual(auto_checks.expected(session, self.context, project["id"]), set())
+            self.assertIsNone(auto_checks.order_of(session, self.context, order.generation_run_id))
+        self.assertEqual(self.written(), nothing)
+        self.context = mine
+        self.assertEqual(self.written(), before)
+
+    def test_an_order_checks_only_ads_of_its_own_ideas(self):
+        project, other = self.paid_project(), self.with_ideas()
+        run_id = self.ordered(project)
+        with tenant_session(self.context) as session:
+            session.execute(update(MarketingImageCheckOrderRecord).values(project_id=other["id"]).where(
+                MarketingImageCheckOrderRecord.generation_run_id == run_id))
+        self.drain()
+        self.assertEqual((self.checked(project), self.checked(other)), ([], []))
+        self.assertEqual([skip["code"] for skip in self.skips(other)], ["nothing_to_check"])
+
+
+class LostPhotoTests(PhotoFixtures, AutoCheckFixtures):
+    def test_an_image_whose_product_photo_lost_its_rights_is_not_checked(self):
+        project = self.checked_ads()
+        before = self.checked(project)
+        draft, preview = self.previewed(self.feedback(project, "c1_1")["draft_id"])
+        run_id = self.confirmed_image(project, draft, preview)["generation_run_id"]
+        self.make_images()
+        [image] = self.out(run_id)
+        photo = self.recipe_references(image)[0]["reference_object_id"]
+        with tenant_session(self.context) as session:
+            session.get(ReferenceObjectRecord, photo).state = "quarantined"
+        self.admit()
+        self.assertEqual((self.items(run_id), self.checked(project)), (["succeeded"], before))
+        self.assertEqual([(skip["asset_version_id"], skip["code"]) for skip in self.skips(project)],
+                         [(image, "product_reference_unavailable")])
+
+
+class AutoCheckFaultTests(AutoCheckFixtures):
+    """An error of ours is tried again and never touches the image."""
+
+    def due(self):
+        with platform_session() as session:  # the Worker's own retry comes due
+            session.execute(update(JobRecord).where(JobRecord.workspace_id == self.context.workspace_id,
+                                                    JobRecord.state == "retry_wait")
+                            .values(next_attempt_at=utcnow() - timedelta(seconds=1)))
+
+    def image(self, run_id):
+        """Everything kept about the one image of a run."""
+        with tenant_session(self.context) as session:
+            version, run = session.get(AssetVersionRecord, self.out(run_id)[0]), session.get(GenerationRunRecord, run_id)
+            return {column.key: getattr(record, column.key) for record in (version, run)
+                    for column in record.__table__.columns}
+
+    def test_a_fault_is_tried_again_and_changes_nothing_about_the_image(self):
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        self.make_images()
+        before = self.image(run_id)
+        with patch.object(ideas_checks, "admit_for_order", side_effect=RuntimeError("database went away")), \
+                self.logged("app.worker_runtime"):
+            self.admit()
+        self.assertEqual((self.admissions(), self.checked(project), self.skips(project)), (["retry_wait"], [], []))
+        self.assertEqual((self.items(run_id), self.reservations()), (["succeeded"], [("0.3", "settled")]))
+        self.assertEqual(self.image(run_id), before)
+        self.assertEqual(self.expected(project), set(self.out(run_id)), "the check is still on its way")
+        self.due()
+        self.admit()
+        self.assertEqual((self.admissions(), self.checked(project)), (["succeeded"], self.out(run_id)))
+
+    def test_after_the_last_attempt_the_image_stays_without_a_check(self):
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        self.make_images()
+        before = self.image(run_id)
+        with patch.object(ideas_checks, "admit_for_order", side_effect=RuntimeError("database went away")), \
+                self.logged("app.worker_runtime") as logged:
+            for _ in range(4):
+                self.admit()
+                self.due()
+        self.assertEqual((len(logged.records), self.admissions()), (3, ["failed"]))
+        self.assertEqual((self.checked(project), self.image(run_id), self.reservations()), ([], before, [("0.3", "settled")]))
+        # Nothing is on its way any more, so the user is offered the check.
+        self.assertEqual(self.expected(project), set())
+        self.assertEqual(self.checks_quote(project, "byok")["asset_version_ids"], self.out(run_id))
+
+    def test_a_fault_with_one_image_keeps_the_check_of_the_other(self):
+        project = self.paid_project()
+        run_id = self.ordered(project, variants=2)
+        self.make_images()
+        broken, fine = sorted(self.out(run_id))
+        built = ai_qc.ideas_input
+
+        def breaks(session, ctx, row, version, recipe, **kwargs):
+            if version.id == broken:
+                raise RuntimeError("unexpected")
+            return built(session, ctx, row, version, recipe, **kwargs)
+        with patch.object(ai_qc, "ideas_input", breaks), self.logged("app.worker_runtime"):
+            self.admit()
+        self.assertEqual(self.checked(project), [fine])
+        self.due()
+        self.admit()
+        self.assertEqual((self.checked(project), set(self.admissions())), ([broken, fine], {"succeeded"}))
+
+    def test_an_admission_that_cannot_be_queued_never_undoes_the_image(self):
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        with patch.object(auto_checks, "enqueue_in_session", side_effect=RuntimeError("queue refused")), \
+                self.logged("app.marketing.auto_checks"):
+            self.drain()
+        self.assertEqual((self.items(run_id), self.admissions()), (["succeeded"], []))
+        self.assertEqual(self.reservations(), [("0.3", "settled")])
+        with tenant_session(self.context) as session:
+            run = session.get(GenerationRunRecord, run_id)
+            self.assertEqual((run.status, session.get(OperationRecord, run.creation_operation_id).state),
+                             ("succeeded", "succeeded"))
+
+
+class OneCheckPerImageTests(AutoCheckFixtures):
+    """The automatic check and the one the user starts: never two of one image (#381)."""
+
+    def test_manual_and_automatic_do_not_check_twice(self):
+        project = self.paid_project()
+        waiting, plain = self.ordered(project), self.prepared(
+            project, provider="openai", model=config.OPENAI_IMAGE_MODEL)["drafts"][1]["draft_id"]
+        self.make_images()
+        with self.subTest("the automatic one is on its way and nothing else is left"):
+            quote = self.checks_quote(project, "byok")
+            self.assertEqual((quote["available"], quote["unavailable_reason"], quote["quantity"], quote["maximum_cost"]),
+                             (False, "checks_in_progress", 0, "0.00"))
+            refused = self.start_checks(project, "byok", expect=409)
+            self.assertEqual((refused["code"], refused["params"]["reason"]), ("checks_unavailable", "checks_in_progress"))
+        with self.subTest("the automatic one is on its way: the user's covers the other image only"):
+            self.make(plain)
+            [unordered] = {ad["asset_version_id"] for ad in self.read_ideas(project)["ads"]} - set(self.out(waiting))
+            quote = self.checks_quote(project, "byok")
+            self.assertEqual((quote["available"], quote["asset_version_ids"]), (True, [unordered]))
+            self.start_checks(project, "byok", quote_hash=quote["quote_hash"])
+            self.assertEqual(self.checked(project), [unordered])
+            self.admit()
+            self.assertEqual(self.checked(project), sorted([unordered, *self.out(waiting)]))
+        with self.subTest("the user's came first"):
+            late = self.ordered(project, index=2)
+            self.make_images()
+            with patch.object(auto_checks, "expected", return_value=set()):  # as if asked before the image was stored
+                self.start_checks(project, "byok")
+            before = self.checked(project)
+            self.assertIn(self.out(late)[0], before)
+            self.admit()
+            self.assertEqual((self.checked(project), self.skips(project)), (before, []))
+        self.drain()
+        self.assertEqual(self.qc_complete.await_count, 3)
+
+    def test_a_check_refused_before_can_still_be_started_by_the_user(self):
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        self.make_images()
+        with patch.dict("os.environ", {"MARKETAI_MARKETING_QC_MAX_COST_USD": "0.11"}):
+            self.admit()
+            self.assertEqual(self.checked(project), [])
+            self.start_checks(project, "byok")
+        self.again()
+        self.assertEqual(self.checked(project), self.out(run_id))
+
+    def test_expected_only_while_the_admission_has_not_ended(self):
+        project, other = self.paid_project(), self.with_ideas()
+        run_id = self.ordered(project)
+        self.assertEqual(self.expected(project), set(), "no image yet")
+        self.make_images()
+        out = set(self.out(run_id))
+        for state, waiting in (("queued", out), ("leased", out), ("running", out), ("retry_wait", out),
+                               ("failed", set()), ("cancelled", set()), ("succeeded", set())):
+            with self.subTest(state), platform_session() as session:
+                session.execute(update(JobRecord).where(JobRecord.workspace_id == self.context.workspace_id,
+                                                        JobRecord.type == auto_checks.JOB_TYPE).values(state=state))
+                session.flush()
+                self.assertEqual(auto_checks.expected(session, self.context, project["id"]), waiting)
+                self.assertEqual(auto_checks.expected(session, self.context, other["id"]), set())
+        self.again()
+        with platform_session() as session:  # a check it has is not expected, even while its admission still runs
+            session.execute(update(JobRecord).where(JobRecord.workspace_id == self.context.workspace_id,
+                                                    JobRecord.type == auto_checks.JOB_TYPE).values(state="running"))
+        self.assertEqual((self.checked(project), self.expected(project)), (list(out), set()))
+
+    @contextlib.contextmanager
+    def statements(self):
+        """The queries sent while the block runs, without the savepoints around them."""
+        sent = []
+
+        def note(connection, cursor, statement, *rest):
+            if "SAVEPOINT" not in statement:
+                sent.append(statement)
+        event.listen(database.engine, "before_cursor_execute", note)
+        try:
+            yield sent
+        finally:
+            event.remove(database.engine, "before_cursor_execute", note)
+
+    def test_without_an_order_both_questions_are_one_lookup(self):
+        project = self.with_ideas()
+        draft, preview = self.ad_preview(project, "mock")
+        run_id = self.submit(draft, preview).json()["generation_run_id"]
+        self.make_images()
+        with tenant_session(self.context) as session:
+            run = session.get(GenerationRunRecord, run_id)
+            with self.statements() as sent:
+                auto_checks.notify(session, self.context, run)
+            self.assertEqual(len(sent), 1, sent)
+            with self.statements() as sent:
+                self.assertEqual(auto_checks.expected(session, self.context, project["id"]), set())
+            self.assertEqual(len(sent), 1, sent)
+        self.assertEqual(self.admissions(), [])
+
+    def test_images_without_an_order_are_left_alone(self):
+        project = self.checked_ads()
+        before = self.checked(project)
+        self.crop(project, "c1_1")
+        self.place(project, self.uploaded(project)[0], "c2_1")
+        self.make(self.prepared(project)["drafts"][2]["draft_id"])  # the confirmation that never included a check
+        self.drain()
+        self.assertEqual(len(self.read_ideas(project)["ads"]), 9)
+        self.assertEqual((self.checked(project), self.admissions(), self.skips(project)), (before, [], []))
+        # They keep the check the user starts.
+        self.assertEqual(self.checks_quote(project)["quantity"], 2)
+
+    def test_an_edit_that_changes_nothing_keeps_the_check_it_has(self):
+        """Its output is an image the ideas already have: the run succeeds with that one, which was checked before."""
+        project = self.checked_ads()
+        source, before = self.ads(project)["c1_1"]["asset_version_id"], self.checked(project)
+        with tenant_session(self.context) as session:
+            same = (self.blobs._root / session.get(AssetVersionRecord, source).committed_object_key).read_bytes()
+        self.images.execute = AsyncMock(return_value=ProviderCallResult(same, "req-same", False))
+        draft, preview = self.previewed(self.feedback(project, "c1_1")["draft_id"])
+        run_id = self.confirmed_image(project, draft, preview)["generation_run_id"]
+        self.drain()
+        with tenant_session(self.context) as session:
+            self.assertEqual(session.scalars(select(RunItemAssetVersionBindingRecord.kind)
+                .join(RunItemRecord, RunItemRecord.id == RunItemAssetVersionBindingRecord.run_item_id)
+                .where(RunItemRecord.generation_run_id == run_id)).all(), ["reused"])
+        self.assertEqual((self.out(run_id), self.admissions()), ([source], ["succeeded"]))
+        self.assertEqual((self.checked(project), self.skips(project)), (before, []))

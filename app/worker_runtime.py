@@ -326,6 +326,9 @@ class WorkerRuntime:
         if job.type == "marketing.first_batch":
             self._marketing_first_batch(job)
             return True
+        if job.type == "marketing.auto_check":
+            self._marketing_auto_check(job)
+            return True
         if job.type == "generation.qc_asset_version":
             await self._generation_qc_asset_version(job)
             return True
@@ -911,6 +914,24 @@ class WorkerRuntime:
                     logger.exception("marketing_first_batch_fault_not_recorded",
                                      extra={"workspace_id": job.context.workspace_id, "job_id": job.id})
             jobs.fail(job.context, job.id, self.owner, code="marketing_first_batch_failed",
+                      detail=type(exc).__name__, retryable=True)
+
+    @runs_as(WORKER_ROLE)
+    def _marketing_auto_check(self, job: jobs.ClaimedJob) -> None:
+        """Admit the checks ordered with an image run (#381); each is its own paid Job.
+
+        It writes only this database. A rerun finds the images it already admitted and adds nothing, so an
+        error of ours is retried; after the last attempt the images simply have no check."""
+        from .marketing.auto_checks import run_admit
+
+        jobs.mark_running(job.context, job.id, self.owner)
+        try:
+            run_admit(job.context, str(job.payload.get("order_id") or ""))
+            jobs.succeed(job.context, job.id, self.owner)
+        except Exception as exc:
+            logger.exception("marketing_auto_check_failed",
+                             extra={"workspace_id": job.context.workspace_id, "job_id": job.id})
+            jobs.fail(job.context, job.id, self.owner, code="marketing_auto_check_failed",
                       detail=type(exc).__name__, retryable=True)
 
     @runs_as(WORKER_ROLE)

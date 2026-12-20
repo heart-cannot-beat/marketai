@@ -9,8 +9,10 @@ whether it still answers the facts the user later checks can be told from the re
 
 A check is an ordinary paid call in ``marketing_ai_qc_calls`` with ``project_id`` set: the API admits it
 under a quote the user saw, with its own Operation, single-attempt Job and reservation; the Worker
-executes and settles it (``ai_qc_worker``). A call whose outcome is uncertain is never sent again, and an
-image made in Mock is checked only in Mock: the explicit example never stands in for a real check.
+executes and settles it (``ai_qc_worker``). The Worker admits one itself only under a number the user
+confirmed before: a first batch's total, or a check order (``auto_checks``). A call whose outcome is
+uncertain is never sent again, and an image made in Mock is checked only in Mock: the explicit example
+never stands in for a real check.
 """
 from __future__ import annotations
 
@@ -54,25 +56,32 @@ def _ad(session, ctx, row, asset_version_id):
     raise MarketingError("ad_not_found", "这张广告不属于这些广告想法。", 404)
 
 
-def quote_and_inputs(session, ctx, row, execution_mode, *, only=None):
+def quote_and_inputs(session, ctx, row, execution_mode, *, only=None, include_expected=False):
     """The quote for checking these ideas' unchecked images made in ``execution_mode``, and the frozen inputs.
 
     An image counts when it has no check yet or its newest check failed with a known outcome. One with a
     check in flight or uncertain, or a finished one, is left alone: the image and the intent it is checked
     against never change, so a finished check stays its answer. An image that cannot be sent as it was
     made (for instance its product photo lost its rights) is listed in ``skipped`` with the reason.
+    An image whose ordered check the Worker is about to admit (``auto_checks.expected``) is in progress
+    too, or the user would pay for a second one; ``include_expected`` is for the Worker's own admissions.
     ``only`` limits the quote to those images (a first batch checks the images it made)."""
+    from .auto_checks import expected
     ensure_active(session, ctx)
     cap = ai_qc.mode_capability(session, ctx, execution_mode)
     reason = cap["reason"]
     latest = latest_by_asset(session, ctx, row.id)
+    on_their_way = set() if include_expected else expected(session, ctx, row.id)
     candidates, pending, skipped = [], [], []
     for version, recipe in ideas.project_ads(session, ctx, row):
         if mode_of(version) != execution_mode or (only is not None and version.id not in only):
             continue
         previous = latest.get(version.id)
         if previous is not None and previous.state in IN_FLIGHT:
-            pending.append(previous.id)
+            pending.append(version.id)
+            continue
+        if version.id in on_their_way:
+            pending.append(version.id)
             continue
         if previous is not None and previous.state == "succeeded":
             continue
@@ -143,14 +152,36 @@ def admit_for_first_batch(session, ctx, row, execution_mode: str, asset_version_
     whose check is already in flight are left to it. ``MarketingError`` when an image cannot be checked
     as it was made, or no check can be admitted now (the reason is the error's code)."""
     _lock(session, ctx, row)
-    quoted, candidates, cap = quote_and_inputs(session, ctx, row, execution_mode, only=set(asset_version_ids))
+    quoted, candidates, cap = _confirmed_before(session, ctx, row, execution_mode, asset_version_ids,
+                                                may_be_empty=("checks_in_progress", "nothing_to_check"))
+    return _admit(session, ctx, row, execution_mode, candidates, cap,
+                  {"first_batch_id": first_batch_id, "maximum_cost": quoted["maximum_cost"]})
+
+
+def admit_for_order(session, ctx, row, order, asset_version_ids) -> list:
+    """The checks of images a check order covers (#381), admitted by the Worker under the number the user
+    confirmed with the images. The caller holds ``_lock`` and passes only images that were never checked.
+
+    ``MarketingError`` when one of them cannot be checked: as for a first batch, and when it is no ad of the
+    order's ideas and mode (``nothing_to_check``) or a check now costs more than was agreed to."""
+    quoted, candidates, cap = _confirmed_before(session, ctx, row, order.execution_mode, asset_version_ids)
+    if Decimal(cap["unit_maximum"]) > Decimal(order.unit_maximum):
+        raise MarketingError("check_price_raised", "检查的价格比出图时同意的高。", 409)
+    return _admit(session, ctx, row, order.execution_mode, candidates, cap,
+                  {"order_id": order.id, "maximum_cost": quoted["maximum_cost"]})
+
+
+def _confirmed_before(session, ctx, row, execution_mode, asset_version_ids, *, may_be_empty=()):
+    """``quote_and_inputs`` for exactly these images, when the user confirmed the cost before they were made:
+    there is nobody to show a reason to, so what cannot be checked is an error with the reason as its code."""
+    quoted, candidates, cap = quote_and_inputs(session, ctx, row, execution_mode, only=set(asset_version_ids),
+                                               include_expected=True)
     if quoted["skipped"]:
         raise MarketingError(quoted["skipped"][0]["code"], "这张广告不能按出图时的样子检查。", 409,
                              params={"asset_version_id": quoted["skipped"][0]["asset_version_id"]})
-    if quoted["unavailable_reason"] not in (None, "checks_in_progress", "nothing_to_check"):
+    if quoted["unavailable_reason"] not in (None, *may_be_empty):
         raise MarketingError(quoted["unavailable_reason"], "现在不能检查这些广告。", 409)
-    return _admit(session, ctx, row, execution_mode, candidates, cap,
-                  {"first_batch_id": first_batch_id, "maximum_cost": quoted["maximum_cost"]})
+    return quoted, candidates, cap
 
 
 def input_is_current(session, ctx, call) -> bool:
