@@ -163,6 +163,7 @@ class MarketingIdeasExportRecord(Base):
 
     ``verification``: the facts one "check before download" confirmed, the ads whose appearance the user
     confirmed, the check findings the user accepted, and the product version it published.
+    One that came from passing an ad (#380) also names that pass: ``qc_mark_id`` in ``content_json``.
     ``download``: the ads one download handed out and the download intents it created. Never updated: an
     ad's status is derived from these rows, the project's facts and the image's check.
     """

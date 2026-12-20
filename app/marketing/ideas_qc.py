@@ -26,11 +26,7 @@ def record(session, ctx, row, asset_version_id: str, decision: Literal["passed",
     service.ensure_active(session, ctx)
     if asset_version_id not in {version.id for version, _ in ideas.project_ads(session, ctx, row)}:
         raise service.MarketingError("ad_not_found", "这张广告不属于这些广告想法。", 404)
-    # Serialize marks on one project, as ``ideas.set_kept`` does.
-    session.execute(select(MarketingProjectRecord.id).where(MarketingProjectRecord.workspace_id == ctx.workspace_id,
-        MarketingProjectRecord.id == row.id).with_for_update())
-    # Read the facts and ideas as they are now, not as they were before a concurrent edit held the lock.
-    session.refresh(row)
+    hold(session, ctx, row)
     if decision == "passed":
         if ideas_export.ad_status(session, ctx, row, asset_version_id)["status"] == "needs_redo":
             raise service.MarketingError("ad_needs_redo", "这张广告需要重出，不能通过。", 409)
@@ -46,12 +42,32 @@ def record(session, ctx, row, asset_version_id: str, decision: Literal["passed",
             raise service.MarketingError("qc_note_too_long", f"说明最多 {NOTE_MAX} 个字。", 422)
         if "other" in reasons and not note:
             raise service.MarketingError("qc_note_required", "选了“其他”要写一句说明。", 422)
-    mark = MarketingAdQcMarkRecord(id=new_id("mqc"), workspace_id=ctx.workspace_id, project_id=row.id,
-        asset_version_id=asset_version_id, decision=decision, reasons_json=reasons, note=note,
-        actor_id=ctx.initiator_id or ctx.executor, created_at=utcnow())
+    return append_mark(session, ctx, row, asset_version_id, decision, reasons, note)
+
+
+def hold(session, ctx, row) -> None:
+    """Serialize marks on one project, as ``ideas.set_kept`` does, and read its facts and ideas as they are now, not
+    as they were before a concurrent edit held the lock."""
+    session.execute(select(MarketingProjectRecord.id).where(MarketingProjectRecord.workspace_id == ctx.workspace_id,
+        MarketingProjectRecord.id == row.id).with_for_update())
+    session.refresh(row)
+
+
+def append_mark(session, ctx, row, asset_version_id: str, decision: Literal["passed", "rejected"], reasons=(), note="", *,
+                mark_id: str | None = None, covers: dict | None = None,
+                verification_id: str | None = None) -> MarketingAdQcMarkRecord:
+    """Append one decision the caller has already judged, with its audit event.
+
+    The last three are a pass that is also the check (#380, ``ideas_review.pass_ad``): its id, which its verification
+    already names, what it saw (``covers_json``), and that verification, which the event then names. The old command
+    gives none of them: its pass covers nothing."""
+    mark = MarketingAdQcMarkRecord(id=mark_id or new_id("mqc"), workspace_id=ctx.workspace_id, project_id=row.id,
+        asset_version_id=asset_version_id, decision=decision, reasons_json=list(reasons), note=note,
+        actor_id=ctx.initiator_id or ctx.executor, covers_json=covers, created_at=utcnow())
     session.add(mark)
     append_event(session, event_type="marketing.ad_qc_recorded", resource_type="marketing_project", resource_id=row.id,
-                 details={"asset_version_id": asset_version_id, "decision": decision, "reasons": reasons})
+                 details={"asset_version_id": asset_version_id, "decision": decision, "reasons": list(reasons),
+                          **({"verification_id": verification_id} if verification_id else {})})
     session.flush()
     return mark
 

@@ -782,6 +782,24 @@ class CommandTests(IdeasExportFixtures):
                 MarketingRevisionRecord.project_id == project["id"], MarketingRevisionRecord.revision == first["revision"]))
             self.assertEqual(revision.reason, "verified")
 
+    def test_a_verification_record_holds_only_what_was_confirmed(self):
+        # With no photo and no audience the record and its event say nothing of them, and name no pass (#380).
+        project = self.checked_ads()
+        ads = self.ads(project)
+        looks = [ads["c2_1"]["asset_version_id"], ads["c1_1"]["asset_version_id"]]
+        self.verify(project, fact_ids=["f1"], ads=["c2_1", "c1_1"])
+        record, = self.records(project, "verification")
+        self.assertEqual(set(record.content_json), {"facts", "appearance", "findings"})
+        self.assertEqual(record.content_json["facts"], [{"id": "f1", "hash": ideas_export.fact_hash(FACTS[0])}])
+        self.assertEqual(record.content_json["appearance"], sorted(looks))
+        self.assertEqual([item["asset_version_id"] for item in record.content_json["findings"]], sorted(looks))
+        with tenant_session(self.context) as session:
+            event = session.scalars(select(AuditEventRecord).where(AuditEventRecord.resource_id == project["id"],
+                AuditEventRecord.event_type == "marketing.ideas_verified")).one()
+            self.assertEqual(event.details_json, {"record_id": record.id, "revision": project["revision"] + 1, "fact_ids": ["f1"],
+                "appearance": sorted(looks), "findings": record.content_json["findings"], "photo_ids": [], "rejected_photo_ids": [],
+                "audience_confirmed": False, "library_version_id": record.library_version_id})
+
     def test_verification_refuses_what_it_cannot_record(self):
         project = self.checked_ads()
         self.assertEqual(self.verify(project, expect=422)["code"], "verification_empty")

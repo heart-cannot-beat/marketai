@@ -917,30 +917,59 @@ def verify(session, ctx, row, revision, *, fact_ids=(), appearance=(), findings=
             raise MarketingError("finding_not_found", "检查结果里没有这条需要处理的发现，请刷新后重试。",
                                  params={"asset_version_id": item["asset_version_id"], "finding_ids": unknown})
         accepted.setdefault((item["asset_version_id"], call.id), set()).update(item["finding_ids"])
-    document = {**understanding, "facts": [{**fact, "confirmation": "confirmed"} if fact["id"] in fact_ids else fact
-                                           for fact in understanding.get("facts", [])]}
-    # A checked fact still needs its quote in the source material.
-    service.validate_understanding(row, IdeasUnderstanding.model_validate(document))
+    document = checked_understanding(row, fact_ids)
     photos = _photo_decisions_to_record(session, ctx, row, photo_ids, rejected_photo_ids)
     service.advance(session, ctx, row, revision, "verified", understanding_json=document)
-    # The audience's words as the user confirmed them: a later edit of the words undoes the confirmation.
-    audience_line = {"text": understanding["audience"], "hash": digest(understanding["audience"])} if audience else None
-    content = {"facts": [{"id": fid, "hash": fact_hash(facts[fid])} for fid in fact_ids], "appearance": appearance,
-               "findings": [{"asset_version_id": asset_id, "check_id": call_id, "finding_ids": sorted(ids)}
-                            for (asset_id, call_id), ids in sorted(accepted.items())],
-               **({"photos": photos} if photos else {}), **({"audience": audience_line} if audience_line else {})}
+    return record_verification(session, ctx, row, facts=[facts[fid] for fid in fact_ids], appearance=appearance,
+        findings=[{"asset_version_id": asset_id, "check_id": call_id, "finding_ids": sorted(ids)}
+                  for (asset_id, call_id), ids in sorted(accepted.items())],
+        photos=photos, audience=understanding["audience"] if audience else None)
+
+
+def checked_understanding(row, fact_ids) -> dict:
+    """The understanding with these facts checked; refused when a fact's quote is not in the source material."""
+    understanding = row.understanding_json
+    document = {**understanding, "facts": [{**fact, "confirmation": "confirmed"} if fact["id"] in fact_ids else fact
+                                           for fact in understanding.get("facts", [])]}
+    service.validate_understanding(row, IdeasUnderstanding.model_validate(document))
+    return document
+
+
+def _understanding_redrafting(session, ctx, row) -> bool:
+    """Whether this project's understanding was asked for again and has not come back, or nobody knows yet."""
+    call = service.latest_call(session, ctx, row.id)
+    return call is not None and call.kind == "understanding" and call.state in ("queued", "running", "uncertain")
+
+
+def record_verification(session, ctx, row, *, facts=(), appearance=(), findings=(), photos=(), audience: str | None = None,
+                        qc_mark_id: str | None = None) -> Record:
+    """Append what the user confirmed, publish the checked content as the product's version and audit it.
+
+    The caller has validated everything, and has stored the facts as checked when any is new (``service.advance``):
+    the record names the project's current revision. ``facts``: the understanding's facts the user confirmed;
+    ``findings``: ``{asset_version_id, check_id, finding_ids}`` lines; ``photos``: the lines of
+    ``_photo_decisions_to_record``; ``audience``: the words confirmed, which a later edit of them undoes.
+    ``qc_mark_id`` (#380): the pass this came from, when one click on an ad was both (``ideas_review.pass_ad``)."""
+    content = {"facts": [{"id": fact["id"], "hash": fact_hash(fact)} for fact in facts], "appearance": list(appearance),
+               "findings": list(findings), **({"photos": photos} if photos else {}),
+               **({"audience": {"text": audience, "hash": digest(audience)}} if audience is not None else {}),
+               **({"qc_mark_id": qc_mark_id} if qc_mark_id else {})}
     now, actor = utcnow(), _actor(ctx)
     pending = [{**line, "actor_id": actor, "decided_at": _stamp(now)} for line in photos]
+    # ``verify`` is refused while AI drafts, but a pass that checks nothing new is not (#380). Facts about to come back
+    # unchecked then stay out of the product's version, as when their drafting was asked for (#198).
+    excluding = row.id if _understanding_redrafting(session, ctx, row) else None
     record = Record(id=new_id("mie"), workspace_id=ctx.workspace_id, project_id=row.id, kind="verification",
                     project_revision=row.revision, actor_id=actor, content_json=content, content_hash=digest(content),
-                    library_version_id=publish_verified(session, ctx, row, pending=pending,
-                                                        pending_audience=audience_line["text"] if audience_line else None),
-                    created_at=now)
+                    library_version_id=publish_verified(session, ctx, row, excluding=excluding, pending=pending,
+                                                        pending_audience=audience), created_at=now)
     session.add(record)
+    decided = {decision: [line["photo_id"] for line in photos if line["decision"] == decision] for decision in ("verified", "rejected")}
     append_event(session, event_type="marketing.ideas_verified", resource_type="marketing_project", resource_id=row.id,
-                 details={"record_id": record.id, "revision": row.revision, "fact_ids": fact_ids, "appearance": appearance,
-                          "findings": content["findings"], "photo_ids": photo_ids, "rejected_photo_ids": rejected_photo_ids,
-                          "audience_confirmed": bool(audience_line), "library_version_id": record.library_version_id})
+                 details={"record_id": record.id, "revision": row.revision, "fact_ids": [fact["id"] for fact in facts],
+                          "appearance": content["appearance"], "findings": content["findings"], "photo_ids": decided["verified"],
+                          "rejected_photo_ids": decided["rejected"], "audience_confirmed": audience is not None,
+                          "library_version_id": record.library_version_id})
     session.flush()
     return record
 
