@@ -937,8 +937,8 @@ def checked_understanding(row, fact_ids) -> dict:
 
 def _understanding_redrafting(session, ctx, row) -> bool:
     """Whether this project's understanding was asked for again and has not come back, or nobody knows yet."""
-    call = service.latest_call(session, ctx, row.id)
-    return call is not None and call.kind == "understanding" and call.state in ("queued", "running", "uncertain")
+    call = service.open_call(session, ctx, row.id)
+    return call is not None and call.kind == "understanding"
 
 
 def record_verification(session, ctx, row, *, facts=(), appearance=(), findings=(), photos=(), audience: str | None = None,

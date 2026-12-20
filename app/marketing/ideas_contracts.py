@@ -389,6 +389,65 @@ class IdeasQc(Document):
     passed_claim_count: int
 
 
+class PassAd(Document):
+    """A pass that is the check (#380): the user saw what a pass means on the page, and passes this copy and this check."""
+    notice: Literal["pass_is_check"]
+    # ``IdeasReviewAd.copy_hash`` and ``check_id`` as the page showed them: anything newer has to be looked at again.
+    copy_hash: str = Field(min_length=64, max_length=64)
+    check_id: str = Field(min_length=1, max_length=64)
+
+
+class IdeasReviewFinding(Document):
+    """One finding of an ad's check, as the QC card words it (#380)."""
+    # ``IdeasCheckFinding.check_id`` and ``gate_reason``: the page has its own words for both.
+    check_id: str
+    gate_reason: str | None = None
+    # The check's own words for it, one sentence; absent when they name something internal or are too long for the card.
+    text: str | None = None
+    # The language ``text`` is in.
+    language: str
+
+
+class IdeasReviewFact(Document):
+    """A fact the ad cites, as it reads now, and whether the user checked it."""
+    id: str
+    statement: str
+    source_quote: str
+    checked: bool
+
+
+class IdeasReviewAd(Document):
+    """What the QC card of one ad shows, and what a pass of it has to send back (#380)."""
+    asset_version_id: str
+    # What the latest QC record is worth now: ``confirm_again`` is a pass given before passes were checks, or one after
+    # which the copy or a fact changed.
+    pass_state: Literal["none", "counts", "confirm_again", "rejected"]
+    # Why passing is refused now, the first thing to deal with. ``planning_in_progress``: the pass would check a fact
+    # while AI drafts; an ad whose facts are all checked is not held up.
+    blocked_by: Literal["needs_redo", "check_in_progress", "check_uncertain", "check_failed", "check_missing",
+                        "check_outdated", "planning_in_progress"] | None = None
+    # The ad's copy as it is now, and its hash.
+    headline: str
+    body_copy: str
+    copy_hash: str
+    # The newest check, once it has a result; the findings below are its own.
+    check_id: str | None = None
+    # The findings that failed, and the ones the check could not settle.
+    problems: list[IdeasReviewFinding]
+    unsure: list[IdeasReviewFinding]
+    facts: list[IdeasReviewFact]
+    # ``AdSummary.status`` is ``exportable``, and its ``reasons`` when it is not.
+    exportable: bool
+    reasons: list[AdReason]
+
+
+class IdeasReview(Document):
+    """Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380)."""
+    project_id: str
+    revision: int
+    ads: list[IdeasReviewAd]
+
+
 #: The most pictures of one ad (the original) versions are made from at once (#321): a ladder's elements quote
 #: refuses an original with more before any paid call (#334).
 MAX_BASE_PICTURES = 4

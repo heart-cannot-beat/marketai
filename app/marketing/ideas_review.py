@@ -8,14 +8,18 @@ conditions of an exportable ad stay as they are (ADR 0018 §3); a pass is anothe
 A pass counts for what the user saw: the copy and the check it was given on, kept in the mark (``covers_json``).
 What passing cannot settle -- an image to make again, an ad without a usable check -- refuses the pass; a product
 photo nobody checked does not, but keeps the ad a draft until the photo is checked, once for every ad that used it.
+
+``review_dict`` is what the QC card shows before the user passes (§5.1): the copy, what the check found in plain words,
+the facts the ad cites, and why it cannot be passed when it cannot.
 """
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from app import config
 from app.adapters.persistence.models import new_id
-from . import ideas_checks, ideas_export, ideas_qc, service
+from . import ideas, ideas_checks, ideas_export, ideas_qc, service
 from .models import MarketingAdQcMarkRecord
 
 #: The reasons a pass settles. A passed ad with one of them open is confirmed by passing it again (§5.7).
@@ -26,6 +30,14 @@ _BLOCKED_BY = (("needs_redo", ideas_export.REDO_REASONS),
                ("check_in_progress", {"check_in_progress", "image_check_in_progress"}),
                ("check_uncertain", {"check_uncertain"}), ("check_failed", {"check_failed"}),
                ("check_missing", {"check_missing"}), ("check_outdated", {"check_outdated"}))
+
+#: The longest sentence of a check a card shows; a longer one is not the one line it has room for.
+LINE_MAX = 120
+#: The first sentence of a text with its end mark: 。！？ anywhere, or . ! ? before white space or the end ("2.4 GHz" goes
+#: on). A text without one is a single sentence.
+_FIRST_SENTENCE = re.compile(r".*?(?:[。！？]|[.!?](?=\s|\Z))|.+", re.DOTALL)
+#: Names only the system uses, whatever the facts are: a snake_case word (``product_fidelity``), a number like #3.
+_INTERNAL_NAME = re.compile(r"[A-Za-z0-9]_+[A-Za-z0-9]|#[0-9]")
 
 
 def blocks_pass(reasons: list[dict]) -> str | None:
@@ -49,6 +61,69 @@ def pass_state(mark, reasons: list[dict]) -> Literal["none", "counts", "confirm_
     return "confirm_again" if any(reason["code"] in SETTLED_BY_PASS for reason in reasons) else "counts"
 
 
+def _cited_facts(row, status) -> list[dict]:
+    """The facts the ad cites that the understanding still has, in its order, as they read now."""
+    return [fact for fact in (row.understanding_json or {}).get("facts", []) if fact["id"] in status["cited_fact_ids"]]
+
+
+def _checks_new(facts) -> bool:
+    """Whether passing an ad on these facts checks one for the first time, and so moves the project on."""
+    return any(fact.get("confirmation") != "confirmed" for fact in facts)
+
+
+def plain_line(finding: dict, understanding: dict) -> str | None:
+    """The first sentence of the check's reason for a finding, or ``None`` when a card cannot show it (plan D5).
+
+    The model writes its reason for MarketAI, not for the user: it may name a check or cite a fact by its id, which
+    mean nothing on the page. ``understanding`` is the one the check was given, so its ids are the ones it can name
+    (a claim without a source keeps the id it had as a fact). Chinese runs on without spaces, so only a letter or a
+    digit beside an id makes it another word."""
+    rationale = (finding.get("rationale") or "").strip()
+    if not rationale:
+        return None
+    line = _FIRST_SENTENCE.match(rationale).group()
+    ids = [item["id"] for part in ("facts", "inferences", "unsupported_claims") for item in understanding.get(part) or []]
+    if (len(line) > LINE_MAX or _INTERNAL_NAME.search(line)
+            or any(re.search(f"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", line) for name in ids)):
+        return None
+    return line
+
+
+def review_dict(session, ctx, row) -> dict:
+    """The ``IdeasReview`` of these ideas. Only a reading, also with the switch off.
+
+    ``blocked_by`` says what ``pass_ad`` would refuse the ad for. ``check_id`` and the findings are the newest check's,
+    and empty until it has a result: a pass is compared with that check, so an older one could not be passed on."""
+    ads = ideas.project_ads(session, ctx, row)
+    calls = ideas_checks.latest_by_asset(session, ctx, row.id)
+    statuses = ideas_export.statuses(session, ctx, row, ads=ads, calls=calls)
+    marks = ideas_qc.current(session, ctx, row)
+    drafting = service.open_call(session, ctx, row.id) is not None
+    return {"project_id": row.id, "revision": row.revision, "ads": [
+        _review_ad(row, version, recipe, statuses[version.id], marks.get(version.id), calls.get(version.id), drafting)
+        for version, recipe in ads]}
+
+
+def _review_ad(row, version, recipe, status, mark, call, drafting: bool) -> dict:
+    """One ``IdeasReviewAd``, from the ad's status, latest QC record and newest check; ``drafting``: AI is at work."""
+    copy, facts, reasons = ideas_qc.copy_of(row, recipe), _cited_facts(row, status), status["reasons"]
+    blocked_by = blocks_pass(reasons)
+    if blocked_by is None and drafting and _checks_new(facts):
+        blocked_by = "planning_in_progress"
+    check = ideas_checks.projection(call) if call is not None and call.state == "succeeded" else None
+    findings = {"fail": [], "unknown": []}
+    for finding in check["findings"] if check else []:
+        findings[finding["status"]].append({
+            "check_id": finding["check_id"], "gate_reason": finding["gate_reason"],
+            "text": plain_line(finding, call.input_json.get("understanding") or {}), "language": check["language"]})
+    return {"asset_version_id": version.id, "pass_state": pass_state(mark, reasons), "blocked_by": blocked_by,
+            "headline": copy["headline"], "body_copy": copy["body_copy"], "copy_hash": ideas_qc.copy_hash(copy),
+            "check_id": check["id"] if check else None, "problems": findings["fail"], "unsure": findings["unknown"],
+            "facts": [{"id": fact["id"], "statement": fact["statement"], "source_quote": fact["source_quote"],
+                       "checked": fact.get("confirmation") == "confirmed"} for fact in facts],
+            "exportable": status["status"] == "exportable", "reasons": reasons}
+
+
 def pass_ad(session, ctx, row, asset_version_id: str, *, copy_hash: str, check_id: str) -> MarketingAdQcMarkRecord:
     """Record that the user passed this ad, and with it the check that makes it exportable; the pass.
 
@@ -66,8 +141,8 @@ def pass_ad(session, ctx, row, asset_version_id: str, *, copy_hash: str, check_i
     status = ideas_export.statuses(session, ctx, row, ads=[ads[asset_version_id]], calls=calls)[asset_version_id]
     blocked_by = blocks_pass(status["reasons"])
     if blocked_by:
-        raise service.MarketingError("ad_not_passable", "这张广告现在还不能通过。请看它还差什么，处理好再点通过。", 409,
-                                     params={"asset_version_id": asset_version_id, "blocked_by": blocked_by})
+        raise service.MarketingError("ad_not_passable", "这张广告现在还不能通过。请看它还差什么，处理好再点通过。",
+                                     409, params={"asset_version_id": asset_version_id, "blocked_by": blocked_by})
     _, recipe = ads[asset_version_id]
     call = calls[asset_version_id]
     if copy_hash != ideas_qc.copy_hash(ideas_qc.copy_of(row, recipe)) or check_id != call.id:
@@ -76,8 +151,8 @@ def pass_ad(session, ctx, row, asset_version_id: str, *, copy_hash: str, check_i
     latest = ideas_qc.current(session, ctx, row).get(asset_version_id)
     if pass_state(latest, status["reasons"]) == "counts":
         return latest
-    cited = [fact for fact in row.understanding_json["facts"] if fact["id"] in status["cited_fact_ids"]]
-    newly_checked = any(fact.get("confirmation") != "confirmed" for fact in cited)
+    cited = _cited_facts(row, status)
+    newly_checked = _checks_new(cited)
     document = ideas_export.checked_understanding(row, status["cited_fact_ids"]) if newly_checked else None
     findings = sorted(finding["check_id"] for finding in ideas_checks.projection(call)["findings"])
     mark_id = new_id("mqc")  # made first: the verification names the pass

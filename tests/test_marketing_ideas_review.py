@@ -6,8 +6,12 @@ cites f1 (ads c1_1, c1_2), claim 2 cites f2, claim 3 cites f3 through an inferen
 model, drafting from the Controlled Mock planner. No paid call is made.
 
 Every refusal is caught inside its own session, which is then committed: what a refused pass left behind would stay.
+
+The reading the QC card shows (``ideas_review.review_dict``) and the pass are also tested over HTTP, the way the page
+uses them: a pass sends back the copy hash and the check the reading gave.
 """
 import unittest
+from copy import deepcopy
 from types import SimpleNamespace
 from typing import get_args
 from unittest.mock import AsyncMock, patch
@@ -16,18 +20,20 @@ from uuid import uuid4
 from sqlalchemy import func, select
 
 from app import config
-from app.adapters.persistence.database import tenant_session
-from app.adapters.persistence.models import AssetVersionRecord, AuditEventRecord
+from app.adapters.persistence.database import platform_session, tenant_session
+from app.adapters.persistence.models import AssetVersionRecord, AuditEventRecord, WorkspaceRecord
 from app.generation.models import RunItemRecord
 from app.library import service as library
+from app.main import app
 from app.marketing import ideas, ideas_checks, ideas_export, ideas_qc, ideas_review, service
 from app.marketing.ai_qc_models import MarketingAIQCRecord
-from app.marketing.ideas_contracts import AdReasonCode
+from app.marketing.ideas_contracts import AdReasonCode, IdeasReview
 from app.marketing.models import (MarketingAdQcMarkRecord, MarketingIdeasExportRecord, MarketingProjectRecord,
-                                  MarketingRevisionRecord)
+                                  MarketingRevisionRecord, PlanningCallRecord)
+from app.platform.http_identity import request_tenant_context
 from tests.test_marketing_first_batch import check_report
 from tests.test_marketing_ideas_copy import PLAIN, CopyCommands
-from tests.test_marketing_ideas_export import FACTS
+from tests.test_marketing_ideas_export import FACTS, claims
 from tests.test_marketing_ideas_photos import PhotoFixtures
 from tests.test_marketing_ideas_revisions import RevisionFixtures
 
@@ -82,12 +88,41 @@ class ReviewFixtures(CopyCommands, RevisionFixtures):
             session.expunge(mark)
             return mark
 
+    def review(self, project):
+        """The reading over HTTP: each ad by its image, in the order given."""
+        response = self.client.get(f"/api/v1/marketing/ideas/{project['id']}/review")
+        return self.read_review(project, response)
+
+    def read_review(self, project, response):
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        IdeasReview.model_validate(body)
+        self.assertEqual((body["project_id"], response.headers["etag"]), (project["id"], f'"{body["revision"]}"'))
+        self.assertEqual(body["revision"], self.read_ideas(project)["revision"])
+        self.assertNotIn("location", response.headers)
+        return {ad["asset_version_id"]: ad for ad in body["ads"]}
+
+    def card(self, project, combination_id):
+        return self.review(project)[self.version_of(project, combination_id)]
+
+    def post_pass(self, project, ad, key=None, **changes):
+        """Pass the ad of a reading as the page does; ``changes`` alters the body (``None`` leaves a field out)."""
+        body = {"notice": "pass_is_check", "copy_hash": ad["copy_hash"], "check_id": ad["check_id"] or "none", **changes}
+        return self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ads/{ad['asset_version_id']}/pass",
+                                json={k: v for k, v in body.items() if v is not None},
+                                headers={"Idempotency-Key": key or uuid4().hex})
+
     def old_command(self, project, asset_version_id, decision="passed"):
         """The QC command of before #380, over HTTP: today's page sends it, and a rejection still goes through it."""
         response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ads/{asset_version_id}/qc",
                                     json={"decision": decision, "reasons": ["unusable"] if decision == "rejected" else [],
                                           "note": ""}, headers={"Idempotency-Key": uuid4().hex})
         self.assertEqual(response.status_code, 200, response.text)
+
+    def call_state(self, call, state):
+        """Put a drafting call in ``state``, as its Worker would have left it."""
+        with tenant_session(self.context) as session:
+            session.get(PlanningCallRecord, call["id"]).state = state
 
     def marks(self, project):
         with tenant_session(self.context) as session:
@@ -230,6 +265,10 @@ class PassTests(ReviewFixtures):
         before = self.recorded(project)
         self.assertEqual(self.pass_ad(project, asset_id).id, first.id)
         self.assertEqual(self.recorded(project), before)
+        # The page showed another check: it has to read the ad again first, also when its pass already counts.
+        stale = {**self.seen(project, asset_id), "check_id": "aiqc_other"}
+        refusal = self.refused(project, asset_id, "ad_changed", seen=stale)
+        self.assertEqual(refusal.params, {"asset_version_id": asset_id})
 
     def test_an_old_pass_verified_before_download_already_counts(self):
         project = self.checked_ads()
@@ -379,6 +418,15 @@ class RefusedPassTests(ReviewFixtures):
         with patch.object(config, "PASS_IS_CHECK_ENABLED", False):
             self.refused(project, asset_id, "pass_is_check_off")
 
+    def test_an_inactive_workspace_cannot_pass(self):
+        project = self.checked_ads()
+        self.pass_ad(project, self.version_of(project, "c1_1"))
+        with platform_session() as session:
+            session.get(WorkspaceRecord, self.context.workspace_id).lifecycle = "suspended"
+        # One ad has a fact to check, the other none: the second would write without moving the project on.
+        for combination_id in ("c2_1", "c1_2"):
+            self.refused(project, self.version_of(project, combination_id), "workspace_inactive", status=403)
+
     def test_an_unpublishable_product_leaves_nothing_of_the_pass(self):
         project = self.checked_ads()
         asset_id = self.version_of(project, "c1_1")
@@ -432,9 +480,14 @@ class PassWhileDraftingTests(ReviewFixtures):
         self.assertEqual((drafting["latest_call"]["id"], drafting["latest_call"]["state"]), (call["id"], "queued"))
 
         # Nothing new to check: the pass goes through and the project stays at the revision the draft was asked for.
+        published = [version.id for version in self.product_versions(project)[0]]
         self.pass_ad(project, same_fact)
         self.assertEqual(self.state_of(project, same_fact), ("exportable", []))
         self.assertEqual(self.read_ideas(project)["revision"], drafting["revision"])
+        # An addition rewrites no fact: what was checked stays in the product's version.
+        versions = self.product_versions(project)[0]
+        self.assertEqual([version.id for version in versions], published)
+        self.assertEqual(versions[-1].content_json["selling_points"], [FACTS[0]["statement"]])
         self.assertEqual(self.records(project, "verification")[-1].project_revision, drafting["revision"])
         # A fact to check would change what the draft was asked for: it waits, and nothing is written.
         self.refused(project, new_fact, "planning_in_progress")
@@ -449,7 +502,7 @@ class PassWhileDraftingTests(ReviewFixtures):
         self.pass_ad(project, new_fact)
         self.assertEqual(self.state_of(project, new_fact), ("exportable", []))
 
-    def test_a_pass_never_publishes_facts_about_to_come_back_unchecked(self):
+    def passed_while_redrafted(self, state):
         # Asking for a new understanding takes this project's facts out of the product's version (#198); a pass given
         # while it is being drafted checks nothing new, and does not put them back.
         project = self.finished()
@@ -457,8 +510,324 @@ class PassWhileDraftingTests(ReviewFixtures):
         self.assertEqual(self.product_versions(project)[0][-1].content_json["selling_points"], [FACTS[0]["statement"]])
         call = self.drafted_call(self.read_ideas(project), "understanding")
         self.assertEqual(self.product_versions(project)[0][-1].content_json["selling_points"], [])
+        self.call_state(call, state)
         self.pass_ad(project, self.version_of(project, "c1_2"))
+        self.assertEqual(len(self.marks(project)), 2)
         self.assertEqual(self.product_versions(project)[0][-1].content_json["selling_points"], [])
+        return project, call
+
+    def test_a_pass_publishes_no_fact_of_an_understanding_nobody_knows_the_outcome_of(self):
+        self.passed_while_redrafted("uncertain")
+
+    def test_a_pass_never_publishes_facts_about_to_come_back_unchecked(self):
+        project, call = self.passed_while_redrafted("queued")
         self.execute(call)
         self.assertEqual(set(self.confirmations(project).values()), {"unconfirmed"})
         self.assertEqual(self.product_versions(project)[0][-1].content_json["selling_points"], [])
+
+
+class PlainLineTests(unittest.TestCase):
+    """The one line a card may show of a finding: the check's own first sentence, without internal names (plan D5)."""
+    UNDERSTANDING = {"facts": [{"id": "f1"}, {"id": "two-pin"}], "inferences": [{"id": "i1"}],
+                     "unsupported_claims": [{"id": "u1"}]}
+
+    def line(self, rationale, understanding=UNDERSTANDING):
+        return ideas_review.plain_line({"rationale": rationale}, understanding)
+
+    def test_plain_line(self):
+        for rationale, line in {
+                "参考图是两孔插头，图里画成了三孔。请改。": "参考图是两孔插头，图里画成了三孔。",
+                "真的是三孔！请改。": "真的是三孔！", "是三孔吗？看不清。": "是三孔吗？",
+                "The plug has three pins. Make it two.": "The plug has three pins.",
+                "Three pins! Make it two.": "Three pins!", "Is it round? Unclear.": "Is it round?",
+                "The plug has three pins.": "The plug has three pins.",
+                "  The plug has three pins.\nMake it two.": "The plug has three pins.",
+                # Not an end: no white space follows.
+                "It shows 2.4 GHz and v1.2 of the app. Remove it.": "It shows 2.4 GHz and v1.2 of the app.",
+                "See acmecharge.example/app?x for it. Remove it.": "See acmecharge.example/app?x for it.",
+                # No end mark at all: the whole of it, and a line break inside a sentence does not end it.
+                "The plug has three pins": "The plug has three pins",
+                "The plug has\nthree pins. Fix it.": "The plug has\nthree pins."}.items():
+            self.assertEqual(self.line(rationale), line, rationale)
+
+    def test_a_sentence_too_long_for_one_line_is_not_shown(self):
+        self.assertEqual(self.line("图" * 119 + "。请改。"), "图" * 119 + "。")
+        self.assertIsNone(self.line("图" * 120 + "。请改。"))
+        self.assertIsNone(self.line("图" * 121))
+
+    def test_nothing_to_say_is_no_line(self):
+        for rationale in ("", "  \n ", None):
+            self.assertIsNone(self.line(rationale), rationale)
+
+    def test_internal_names_are_never_shown(self):
+        for rationale in ("product_fidelity 没有通过。", "The fact_ids are empty.", "It fails intent_1.", "事实f1没有这样说。",
+                          "没有事实支持（f1）。", "Only f1, not the copy.", "f1-f3 do not say so.", "two-pin does not say so.",
+                          "It rests on i1.", "u1 has no source.", "Fact #3 does not say so.", "见 #3。"):
+            self.assertIsNone(self.line(rationale), rationale)
+
+    def test_words_that_only_look_like_internal_names_are_shown(self):
+        # An id inside a longer word, an id these facts do not have, and a # before no number.
+        for rationale in ("The f12 key is lit.", "Shown in pdf1 format.", "The label says f2.", "It shows #charging at home."):
+            self.assertEqual(self.line(rationale), rationale)
+        # Only the sentence shown counts.
+        self.assertEqual(self.line("The plug is wrong. See product_fidelity and f1."), "The plug is wrong.")
+        self.assertEqual(self.line("Only f1.", {}), "Only f1.")
+
+
+class ReviewTests(ReviewFixtures):
+    """``get_marketing_ideas_review``: what each card shows."""
+
+    def test_the_card_of_an_ad_nobody_judged(self):
+        project = self.checked_ads()
+        ad = self.ads(project)["c1_1"]
+        combination = self.combination(project, "c1_1")
+        card = self.card(project, "c1_1")
+        self.assertEqual({key: card[key] for key in card if key not in ("problems", "unsure")}, {
+            "asset_version_id": ad["asset_version_id"], "pass_state": "none", "blocked_by": None,
+            "headline": combination["headline"], "body_copy": combination["body_copy"],
+            "copy_hash": service.digest({"headline": combination["headline"], "body_copy": combination["body_copy"]}),
+            "check_id": ad["check"]["id"], "facts": [{**FACTS[0], "checked": False}],
+            "exportable": False, "reasons": ad["reasons"]})
+
+    def test_pass_states(self):
+        project = self.checked_ads()
+        old, rejected = self.version_of(project, "c2_1"), self.version_of(project, "c3_1")
+        self.pass_ad(project, self.version_of(project, "c1_1"))
+        self.old_command(project, old)
+        self.old_command(project, rejected, "rejected")
+        states = {cid: self.card(project, cid)["pass_state"] for cid in ("c1_1", "c1_2", "c2_1", "c3_1")}
+        self.assertEqual(states, {"c1_1": "counts", "c1_2": "none", "c2_1": "confirm_again", "c3_1": "rejected"})
+        # Not blocked: an old pass is confirmed, and a rejection taken back, by passing.
+        self.assertEqual({cid: self.card(project, cid)["blocked_by"] for cid in states}, dict.fromkeys(states))
+
+    def test_the_ads_come_as_the_ideas_list_them_with_the_same_status(self):
+        project = self.checked_ads()
+        self.pass_ad(project, self.version_of(project, "c1_1"))
+        self.old_command(project, self.version_of(project, "c2_1"), "rejected")
+        listed, cards = self.read_ideas(project)["ads"], self.review(project)
+        self.assertEqual(list(cards), [ad["asset_version_id"] for ad in listed])
+        self.assertEqual([(card["exportable"], card["reasons"]) for card in cards.values()],
+                         [(ad["status"] == "exportable", ad["reasons"]) for ad in listed])
+        self.assertEqual([card["exportable"] for card in cards.values()].count(True), 1)
+        self.assertIn("rejected", [reason["code"] for card in cards.values() for reason in card["reasons"]])
+
+    def test_facts_back_to_unchecked_ask_to_confirm_again(self):
+        project = self.checked_ads()
+        self.pass_ad(project, self.version_of(project, "c1_1"))
+        self.assertEqual(self.card(project, "c1_1")["facts"], [{**FACTS[0], "checked": True}])
+        self.execute(self.drafted_call(self.read_ideas(project), "understanding"))
+        self.assertEqual(self.card(project, "c1_1")["blocked_by"], "needs_redo")  # until the ideas are drafted again
+        self.execute(self.drafted_call(self.read_ideas(project), "ideas"))
+        card = self.card(project, "c1_1")
+        self.assertEqual((card["pass_state"], card["blocked_by"], [reason["code"] for reason in card["reasons"]], card["facts"]),
+                         ("confirm_again", None, ["facts_unverified"], [{**FACTS[0], "checked": False}]))
+        self.assertEqual(self.post_pass(project, card).status_code, 200)
+        card = self.card(project, "c1_1")
+        self.assertEqual((card["pass_state"], card["exportable"], card["facts"]), ("counts", True, [{**FACTS[0], "checked": True}]))
+
+    def test_an_old_pass_already_verified_elsewhere_counts(self):
+        project = self.checked_ads()
+        self.old_command(project, self.version_of(project, "c1_1"))
+        self.assertEqual(self.card(project, "c1_1")["pass_state"], "confirm_again")
+        self.verify(project, fact_ids=["f1"], ads=["c1_1"])
+        card = self.card(project, "c1_1")
+        self.assertEqual((card["pass_state"], card["exportable"]), ("counts", True))
+
+    def test_planning_blocks_only_a_pass_that_would_check_new_facts(self):
+        project = self.finished()
+        self.pass_ad(project, self.version_of(project, "c1_1"))
+        # c3's fact was changed after its image was made: making it again is the first thing to do.
+        self.edit_facts(project, self.set_fact("f3", statement="The enclosure is rated IP55 for outdoor installation."))
+        ids = ("c1_1", "c1_2", "c2_1", "c3_1")
+        blocked = lambda: {cid: self.card(project, cid)["blocked_by"] for cid in ids}  # noqa: E731
+        free = {"c1_1": None, "c1_2": None, "c2_1": None, "c3_1": "needs_redo"}
+        self.assertEqual(blocked(), free)
+        call = self.add(project, {"kind": "expression", "angle_id": "a1"})
+        for state in ("queued", "running", "uncertain"):
+            self.call_state(call, state)
+            self.assertEqual(blocked(), {**free, "c2_1": "planning_in_progress"}, state)
+        # The command agrees with the reading: what is not blocked passes, what is blocked is refused for that reason.
+        refused = self.post_pass(project, self.card(project, "c2_1"))
+        self.assertEqual((refused.status_code, refused.json()["code"]), (409, "planning_in_progress"))
+        self.assertEqual(self.post_pass(project, self.card(project, "c1_2")).status_code, 200)
+        self.call_state(call, "failed")
+        self.assertEqual(blocked(), free)
+
+    def test_problems_and_unsure_are_split(self):
+        project = self.made("byok")
+        self.start_checks(project, "byok")
+        waiting = self.card(project, "c1_1")
+        # A check without a result yet is not one a pass could stand on.
+        self.assertEqual((waiting["blocked_by"], waiting["check_id"], waiting["problems"], waiting["unsure"]),
+                         ("check_in_progress", None, [], []))
+        project = self.checked_with(project, **{**DOUBTS, "facts_supported": {
+            "status": "unknown", "fact_ids": [], "rationale": "The copy says more than f1 does. Shorten it."}})
+        card, check = self.card(project, "c1_1"), self.ads(project)["c1_1"]["check"]
+        self.assertEqual(card["check_id"], check["id"])
+        self.assertEqual(card["problems"], [{"check_id": "product_fidelity", "gate_reason": None, "language": "en-US",
+                                             "text": "The plug has three pins, the reference has two."}])
+        self.assertEqual(sorted(card["unsure"], key=lambda finding: finding["check_id"]), [
+            {"check_id": "copy_consistent", "gate_reason": "low_confidence", "language": "en-US",
+             "text": "Matches the ad's claim, way of telling and copy."},
+            {"check_id": "facts_supported", "gate_reason": None, "language": "en-US", "text": None}])
+        self.assertIsNone(card["blocked_by"])
+        with tenant_session(self.context) as session:  # the language is the check's own, whatever the ideas are drafted in
+            call = session.get(MarketingAIQCRecord, check["id"])
+            call.input_json = {**call.input_json, "strategy_language": "zh-CN"}
+        card = self.card(project, "c1_1")
+        self.assertEqual({finding["language"] for finding in (*card["problems"], *card["unsure"])}, {"zh-CN"})
+
+    def test_a_check_that_failed_or_never_ran_shows_nothing(self):
+        project = self.made("byok")
+        self.assertEqual([self.card(project, "c1_1")[key] for key in ("blocked_by", "check_id", "problems", "unsure")],
+                         ["check_missing", None, [], []])
+        self.start_checks(project, "byok")
+        self.run_checks(project, AsyncMock(return_value={"summary": "Everything passes", "findings": []}))
+        self.assertEqual([self.card(project, "c1_1")[key] for key in ("blocked_by", "check_id", "problems", "unsure")],
+                         ["check_failed", None, [], []])
+
+    def test_a_fact_removed_since_the_check_is_still_not_named(self):
+        project = self.made("byok")
+        self.start_checks(project, "byok")
+        project = self.checked_with(project, product_fidelity={"status": "fail", "rationale": "It is not the charger of f4."})
+        self.edit_facts(project, lambda understanding: understanding["facts"].pop(3))
+        self.assertEqual([finding["text"] for finding in self.card(project, "c1_1")["problems"]], [None])
+
+    def test_the_facts_are_the_ads_own_as_they_read_now(self):
+        def two_facts(inputs):
+            drafted = claims(inputs)
+            for expression in drafted["angles"][0]["expressions"]:
+                expression["evidence_basis"] = {"fact_ids": ["f1", "f3", "f4"], "gap": ""}
+            return drafted
+        with patch("app.marketing.ideas.example", side_effect=two_facts):
+            project = self.checked_ads()
+        self.assertEqual(self.ads(project)["c1_1"]["cited_fact_ids"], ["f1", "f3", "f4"])
+        self.verify(project, fact_ids=["f3"])
+        changed = "The enclosure is rated IP55 for outdoor installation."
+        with tenant_session(self.context) as session:
+            row = session.get(MarketingProjectRecord, project["id"])
+            understanding = deepcopy(row.understanding_json)
+            facts = {fact["id"]: fact for fact in understanding["facts"]}
+            row.understanding_json = {**understanding, "facts": [{**facts["f3"], "statement": changed}, facts["f2"], facts["f1"]]}
+        self.assertEqual(self.card(project, "c1_1")["facts"],
+                         [{**FACTS[2], "statement": changed, "checked": True}, {**FACTS[0], "checked": False}])
+
+    def test_uploaded_ads_show_the_copy_as_it_is_now(self):
+        project = self.finished("byok")
+        creative_id, asset_id = self.uploaded(project)
+        self.place(project, creative_id, "c2_2")
+        self.start_checks(project, "byok")
+        self.checked_with(project)
+        before = self.review(project)[asset_id]
+        self.assertEqual(self.post_pass(project, before).status_code, 200)
+        self.edit_copy(project, "c2_2", *PLAIN)
+        now = self.review(project)[asset_id]
+        self.assertEqual((now["headline"], now["body_copy"]), PLAIN)
+        self.assertNotEqual((before["headline"], before["body_copy"]), PLAIN)
+        self.assertEqual(now["copy_hash"], service.digest(dict(zip(("headline", "body_copy"), PLAIN))))
+        self.assertEqual((now["pass_state"], now["blocked_by"], [reason["code"] for reason in now["reasons"]]),
+                         ("confirm_again", None, ["pass_outdated"]))
+
+    def test_the_switch_off_still_reads_and_nothing_is_written(self):
+        project = self.checked_ads()
+        self.pass_ad(project, self.version_of(project, "c1_1"))
+        self.old_command(project, self.version_of(project, "c1_1"), "rejected")
+        before = self.recorded(project)
+        with patch.object(config, "PASS_IS_CHECK_ENABLED", False), \
+                patch.object(ideas_export, "statuses", wraps=ideas_export.statuses) as statuses, \
+                patch.object(ideas_checks, "latest_by_asset", wraps=ideas_checks.latest_by_asset) as checks, \
+                patch.object(ideas_qc, "current", wraps=ideas_qc.current) as marks:
+            response = self.client.get(f"/api/v1/marketing/ideas/{project['id']}/review")
+            # Once for all six ads, not once for each.
+            self.assertEqual([mocked.call_count for mocked in (statuses, checks, marks)], [1, 1, 1])
+            card = self.read_review(project, response)[self.version_of(project, "c1_1")]
+        # With the switch off a rejection does not keep an ad in (§5.5), as today.
+        self.assertEqual((card["pass_state"], card["exportable"], card["reasons"]), ("rejected", True, []))
+        self.assertEqual(self.recorded(project), before)
+
+
+class PassOverHttpTests(ReviewFixtures):
+    """``pass_marketing_ad``: the pass as the page sends it."""
+
+    def test_a_pass_answers_with_the_review(self):
+        project = self.checked_ads()
+        ad = self.card(project, "c1_1")
+        cards = self.read_review(project, self.post_pass(project, ad))
+        self.assertEqual(cards, self.review(project))
+        self.assertEqual(self.read_ideas(project)["revision"], project["revision"] + 1)
+        card = cards[ad["asset_version_id"]]
+        self.assertEqual((card["pass_state"], card["exportable"], card["reasons"]), ("counts", True, []))
+        stored, = self.marks(project)
+        self.assertEqual((stored.decision, stored.covers_json), ("passed", {key: ad[key] for key in ("copy_hash", "check_id")}))
+
+    def test_the_same_key_records_once_and_answers_with_the_ads_as_they_are(self):
+        project, key = self.checked_ads(), uuid4().hex
+        ad = self.card(project, "c1_1")
+        self.assertEqual(self.post_pass(project, ad, key).status_code, 200)
+        self.old_command(project, ad["asset_version_id"], "rejected")
+        before = self.recorded(project)
+        card = self.read_review(project, self.post_pass(project, ad, key))[ad["asset_version_id"]]
+        self.assertEqual(card["pass_state"], "rejected")
+        self.assertEqual(self.recorded(project), before)
+        self.assertEqual([mark.decision for mark in self.marks(project)], ["passed", "rejected"])
+
+    def test_a_key_is_bound_to_what_was_passed(self):
+        project, key = self.checked_ads(), uuid4().hex
+        ad = self.card(project, "c1_1")
+        self.assertEqual(self.post_pass(project, ad, key).status_code, 200)
+        before = self.recorded(project)
+        reused = self.post_pass(project, ad, key, check_id="aiqc_other")
+        self.assertEqual((reused.status_code, reused.json()["code"]), (409, "idempotency_key_reused"))
+        self.assertEqual(self.recorded(project), before)
+
+    def test_a_pass_without_the_notice_is_invalid(self):
+        project = self.checked_ads()
+        ad, before = self.card(project, "c1_1"), self.recorded(project)
+        for changes in ({"notice": None}, {"notice": "quality_only"}, {"copy_hash": None}, {"copy_hash": ad["copy_hash"][:-1]},
+                        {"copy_hash": ad["copy_hash"] + "0"}, {"check_id": None}, {"check_id": ""}, {"check_id": "c" * 65},
+                        {"decision": "passed"}):
+            self.assertEqual(self.post_pass(project, ad, **changes).status_code, 422, changes)
+        self.assertEqual(self.recorded(project), before)
+
+    def test_a_refusal_says_what_is_in_the_way(self):
+        project = self.made()
+        ad, before = self.card(project, "c1_1"), self.recorded(project)
+        refused = self.post_pass(project, ad)
+        self.assertEqual((refused.status_code, refused.json()["code"], refused.json()["params"]),
+                         (409, "ad_not_passable", {"asset_version_id": ad["asset_version_id"], "blocked_by": "check_missing"}))
+        self.assertEqual(self.recorded(project), before)
+
+    def test_another_workspace_reads_nothing_and_passes_nothing(self):
+        project = self.checked_ads()
+        ad, before, mine = self.card(project, "c1_1"), self.recorded(project), self.context
+        self.context = self._make_context()
+        for response in (self.client.get(f"/api/v1/marketing/ideas/{project['id']}/review"), self.post_pass(project, ad)):
+            self.assertEqual((response.status_code, response.json()["code"]), (404, "marketing_project_not_found"))
+        with tenant_session(self.context) as session:
+            for model in (MarketingAdQcMarkRecord, MarketingIdeasExportRecord, AuditEventRecord):
+                self.assertEqual(session.scalar(select(func.count()).select_from(model).where(
+                    model.workspace_id == self.context.workspace_id)), 0)
+        self.context = mine
+        self.assertEqual(self.recorded(project), before)
+
+    def test_a_caller_without_an_identity_or_a_current_authorization_is_refused(self):
+        project = self.checked_ads()
+        ad, before = self.card(project, "c1_1"), self.recorded(project)
+        app.dependency_overrides.pop(request_tenant_context)
+        try:
+            with patch.object(config, "LOCAL_IDENTITY_ENABLED", False):
+                responses = (self.client.get(f"/api/v1/marketing/ideas/{project['id']}/review"), self.post_pass(project, ad))
+        finally:
+            app.dependency_overrides[request_tenant_context] = lambda: self.context
+        for response in responses:
+            self.assertEqual((response.status_code, response.json()["code"]), (401, "delegated_identity_required"))
+        lookup = ideas.get_ideas_project
+
+        def revoked_after_admission(session, ctx, project_id):
+            # The control plane changes who may act in this workspace while the pass is in flight.
+            session.get(WorkspaceRecord, ctx.workspace_id).authorization_epoch += 1
+            return lookup(session, ctx, project_id)
+        with patch.object(ideas, "get_ideas_project", revoked_after_admission):
+            refused = self.post_pass(project, ad)
+        self.assertEqual((refused.status_code, refused.json()["code"]), (403, "workspace_inactive"))
+        self.assertEqual(self.recorded(project), before)

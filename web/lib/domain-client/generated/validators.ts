@@ -8458,6 +8458,110 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['asset_version_id', 'state', 'reasons', 'note'],
   },
+  IdeasReview: {
+    properties: {
+      project_id: { type: 'string' },
+      revision: { type: 'integer' },
+      ads: {
+        items: { $ref: '#/components/schemas/IdeasReviewAd' },
+        type: 'array',
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['project_id', 'revision', 'ads'],
+    description:
+      'Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380).',
+  },
+  IdeasReviewAd: {
+    properties: {
+      asset_version_id: { type: 'string' },
+      pass_state: {
+        type: 'string',
+        enum: ['none', 'counts', 'confirm_again', 'rejected'],
+      },
+      blocked_by: {
+        anyOf: [
+          {
+            type: 'string',
+            enum: [
+              'needs_redo',
+              'check_in_progress',
+              'check_uncertain',
+              'check_failed',
+              'check_missing',
+              'check_outdated',
+              'planning_in_progress',
+            ],
+          },
+          { type: 'null' },
+        ],
+      },
+      headline: { type: 'string' },
+      body_copy: { type: 'string' },
+      copy_hash: { type: 'string' },
+      check_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      problems: {
+        items: { $ref: '#/components/schemas/IdeasReviewFinding' },
+        type: 'array',
+      },
+      unsure: {
+        items: { $ref: '#/components/schemas/IdeasReviewFinding' },
+        type: 'array',
+      },
+      facts: {
+        items: { $ref: '#/components/schemas/IdeasReviewFact' },
+        type: 'array',
+      },
+      exportable: { type: 'boolean' },
+      reasons: {
+        items: { $ref: '#/components/schemas/AdReason' },
+        type: 'array',
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'asset_version_id',
+      'pass_state',
+      'headline',
+      'body_copy',
+      'copy_hash',
+      'problems',
+      'unsure',
+      'facts',
+      'exportable',
+      'reasons',
+    ],
+    description:
+      'What the QC card of one ad shows, and what a pass of it has to send back (#380).',
+  },
+  IdeasReviewFact: {
+    properties: {
+      id: { type: 'string' },
+      statement: { type: 'string' },
+      source_quote: { type: 'string' },
+      checked: { type: 'boolean' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['id', 'statement', 'source_quote', 'checked'],
+    description:
+      'A fact the ad cites, as it reads now, and whether the user checked it.',
+  },
+  IdeasReviewFinding: {
+    properties: {
+      check_id: { type: 'string' },
+      gate_reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      text: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      language: { type: 'string' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['check_id', 'language'],
+    description:
+      "One finding of an ad's check, as the QC card words it (#380).",
+  },
   IdeasUnderstanding: {
     properties: {
       product_name: { type: 'string', maxLength: 160, minLength: 1 },
@@ -12980,6 +13084,18 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     required: ['asset_version_id', 'awaiting_combination_ids'],
     description:
       'An image whose paired check waits for usable images of these counterpart combinations.',
+  },
+  PassAd: {
+    properties: {
+      notice: { type: 'string', const: 'pass_is_check' },
+      copy_hash: { type: 'string', maxLength: 64, minLength: 64 },
+      check_id: { type: 'string', maxLength: 64, minLength: 1 },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['notice', 'copy_hash', 'check_id'],
+    description:
+      'A pass that is the check (#380): the user saw what a pass means on the page, and passes this copy and this check.',
   },
   PendingAd: {
     properties: {
@@ -23048,6 +23164,21 @@ const SCHEMAS: Record<string, object> = {
     description:
       "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again.",
   },
+  get_marketing_ideas_review_200: {
+    properties: {
+      project_id: { type: 'string' },
+      revision: { type: 'integer' },
+      ads: {
+        items: { $ref: '#/components/schemas/IdeasReviewAd' },
+        type: 'array',
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['project_id', 'revision', 'ads'],
+    description:
+      'Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380).',
+  },
   get_marketing_ladder_200: {
     properties: {
       test_id: { type: 'string' },
@@ -25191,6 +25322,33 @@ const SCHEMAS: Record<string, object> = {
       },
     },
     type: 'object',
+  },
+  pass_marketing_ad_200: {
+    properties: {
+      project_id: { type: 'string' },
+      revision: { type: 'integer' },
+      ads: {
+        items: { $ref: '#/components/schemas/IdeasReviewAd' },
+        type: 'array',
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['project_id', 'revision', 'ads'],
+    description:
+      'Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380).',
+  },
+  pass_marketing_ad_request: {
+    properties: {
+      notice: { type: 'string', const: 'pass_is_check' },
+      copy_hash: { type: 'string', maxLength: 64, minLength: 64 },
+      check_id: { type: 'string', maxLength: 64, minLength: 1 },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['notice', 'copy_hash', 'check_id'],
+    description:
+      'A pass that is the check (#380): the user saw what a pass means on the page, and passes this copy and this check.',
   },
   pause_scale_enrollment_200: {
     properties: {
@@ -29533,6 +29691,10 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['get_marketing_ideas_checks_quote_200'],
     ],
     [
+      'get_marketing_ideas_review_200',
+      VALIDATOR_FUNCTIONS['get_marketing_ideas_review_200'],
+    ],
+    [
       'get_marketing_ladder_200',
       VALIDATOR_FUNCTIONS['get_marketing_ladder_200'],
     ],
@@ -29781,6 +29943,11 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
     ],
     ['list_scale_targets_200', VALIDATOR_FUNCTIONS['list_scale_targets_200']],
     ['list_test_plans_200', VALIDATOR_FUNCTIONS['list_test_plans_200']],
+    ['pass_marketing_ad_200', VALIDATOR_FUNCTIONS['pass_marketing_ad_200']],
+    [
+      'pass_marketing_ad_request',
+      VALIDATOR_FUNCTIONS['pass_marketing_ad_request'],
+    ],
     [
       'pause_scale_enrollment_200',
       VALIDATOR_FUNCTIONS['pause_scale_enrollment_200'],
@@ -30726,6 +30893,9 @@ export const REQUEST_VALIDATORS = {
   judge_experiment: VALIDATOR_FUNCTIONS[
     'judge_experiment_request'
   ] as ValidateFunction<DomainOperationMap['judge_experiment']['requestBody']>,
+  pass_marketing_ad: VALIDATOR_FUNCTIONS[
+    'pass_marketing_ad_request'
+  ] as ValidateFunction<DomainOperationMap['pass_marketing_ad']['requestBody']>,
   pause_scale_enrollment: VALIDATOR_FUNCTIONS[
     'pause_scale_enrollment_request'
   ] as ValidateFunction<

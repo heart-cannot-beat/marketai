@@ -15,12 +15,12 @@ from app.platform.etag import extract_if_match, set_etag
 from app.platform.http_identity import request_tenant_context
 from app.platform.pagination import InvalidCursorError, decode_cursor, encode_cursor
 from app.platform.tenancy import TenantContext
-from . import ideas, ideas_qc, service
+from . import ideas, ideas_qc, ideas_review, service
 from .ideas_contracts import (AddIdeasPhoto, CreateIdeas, CreateIdeasImageEdit, DownloadIdeas, EditIdeasClaim,
                               EditIdeasCopy, EditIdeasUnderstanding, IdeasCallSummary, IdeasChecksQuote, IdeasDownload, IdeasFeedbackDraft,
                               IdeasGenerationDrafts, IdeasPhotoDownloadGrant, IdeasProjectDetail, IdeasProjectPage, IdeasQc,
-                              PlaceIdeasUpload, PrepareIdeasFeedback, PrepareIdeasGeneration, RecordAdQc, SetKept, StartIdeasChecks,
-                              StartIdeasPlanning, VerifyIdeas)
+                              IdeasReview, PassAd, PlaceIdeasUpload, PrepareIdeasFeedback, PrepareIdeasGeneration, RecordAdQc,
+                              SetKept, StartIdeasChecks, StartIdeasPlanning, VerifyIdeas)
 from .models import MarketingProjectRecord, PlanningCallRecord
 
 router = APIRouter(prefix="/marketing/ideas", tags=["marketing"])
@@ -111,6 +111,37 @@ def record_ad_qc(project_id: str, asset_version_id: str, body: RecordAdQc, reque
                                 lambda s, resource: ideas.get_ideas_project(s, ctx, resource))
         set_etag(response, row.revision)
         return ideas_qc.qc_dict(session, ctx, row)
+
+
+@router.get("/{project_id}/review", operation_id="get_marketing_ideas_review", response_model=IdeasReview)
+def get_ideas_review(project_id: str, response: Response, ctx: TenantContext = Depends(request_tenant_context)):
+    """What the QC card of each ad shows before the user passes it (#380): its copy, what its check found, the facts it
+    cites, what its last pass is worth now, and why it cannot be passed when it cannot."""
+    with tenant_session(ctx) as session:
+        row = ideas.get_ideas_project(session, ctx, project_id)
+        set_etag(response, row.revision)
+        return ideas_review.review_dict(session, ctx, row)
+
+
+@router.post("/{project_id}/ads/{asset_version_id}/pass", operation_id="pass_marketing_ad", response_model=IdeasReview,
+             openapi_extra={"x-marketai-idempotent": True})
+def pass_ad(project_id: str, asset_version_id: str, body: PassAd, request: Request, response: Response,
+            ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key)):
+    """Pass an ad, which also checks it (#380): its facts, its look and its check's findings become what the user
+    confirmed, so it can leave without a separate check before download.
+
+    409 ``pass_is_check_off`` while the switch is off, ``ad_not_passable`` (``params.blocked_by``) when passing would
+    not help, ``ad_changed`` when the copy or the check is not the one sent, ``planning_in_progress`` when a fact would
+    be checked while AI drafts. Passing needs no ``If-Match``: several ads on the same facts pass in a row."""
+    def record(s):
+        row = ideas.get_ideas_project(s, ctx, project_id)
+        ideas_review.pass_ad(s, ctx, row, asset_version_id, copy_hash=body.copy_hash, check_id=body.check_id)
+        return row
+    with tenant_session(ctx) as session:
+        row = _resource_command(session, ctx, request, key, "marketing.ideas.pass", body.model_dump(mode="json"), record,
+                                lambda s, resource: ideas.get_ideas_project(s, ctx, resource))
+        set_etag(response, row.revision)
+        return ideas_review.review_dict(session, ctx, row)
 
 
 def _planning_fingerprint(body: StartIdeasPlanning) -> dict:
