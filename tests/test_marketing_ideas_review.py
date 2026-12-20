@@ -31,7 +31,7 @@ from app.marketing import ideas, ideas_checks, ideas_export, ideas_qc, ideas_rev
 from app.marketing.ai_qc_models import MarketingAIQCRecord
 from app.marketing.ideas_contracts import AdReasonCode, IdeasReview
 from app.marketing.models import (MarketingAdQcMarkRecord, MarketingIdeasExportRecord, MarketingProjectRecord,
-                                  MarketingRevisionRecord, PlanningCallRecord)
+                                  MarketingRevisionRecord)
 from app.platform.http_identity import request_tenant_context
 from app.platform.tenancy import system_context
 from tests.test_marketing_first_batch import check_report
@@ -121,11 +121,6 @@ class ReviewFixtures(CopyCommands, RevisionFixtures):
                                     json={"decision": decision, "reasons": ["unusable"] if decision == "rejected" else [],
                                           "note": ""}, headers={"Idempotency-Key": uuid4().hex})
         self.assertEqual(response.status_code, 200, response.text)
-
-    def call_state(self, call, state):
-        """Put a drafting call in ``state``, as its Worker would have left it."""
-        with tenant_session(self.context) as session:
-            session.get(PlanningCallRecord, call["id"]).state = state
 
     def marks(self, project):
         with tenant_session(self.context) as session:
@@ -735,6 +730,17 @@ class PassWhileDraftingTests(ReviewFixtures):
         self.execute(call)
         self.assertEqual(set(self.confirmations(project).values()), {"unconfirmed"})
         self.assertEqual(self.product_versions(project)[0][-1].content_json["selling_points"], [])
+
+    def test_a_pass_publishes_no_fact_another_project_of_the_product_is_having_drafted_again(self):
+        project = self.finished()
+        other = self.project_of(project["product_id"])
+        (fact,) = other["understanding"]["facts"]
+        self.verify(other, fact_ids=[fact["id"]])
+        self.assertEqual(self.product_versions(project)[0][-1].content_json["selling_points"], [fact["statement"]])
+        self.drafted_call(self.read_ideas(other), "understanding")
+        self.pass_ad(project, self.version_of(project, "c1_1"))
+        content = self.product_versions(project)[0][-1].content_json
+        self.assertEqual((content["selling_points"], content["audience"]), ([FACTS[0]["statement"]], "United States"))
 
 
 class PlainLineTests(unittest.TestCase):

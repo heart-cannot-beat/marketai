@@ -27,7 +27,8 @@ from app.library.contracts import ENTRY_PRODUCT
 from app.marketing import ideas, ideas_export, planner
 from app.marketing.ai_qc_models import MarketingAIQCRecord
 from app.marketing.ideas_contracts import IdeasDownload, IdeasProjectDetail
-from app.marketing.models import MarketingIdeasExportRecord, MarketingProjectRecord, MarketingRevisionRecord
+from app.marketing.models import (MarketingIdeasExportRecord, MarketingProjectRecord, MarketingRevisionRecord,
+                                  PlanningCallRecord)
 from tests.test_marketing_first_batch import EXAMPLE, check_report, one_claim
 from tests.test_marketing_ideas_checks import IdeasChecksFixtures
 from tests.test_marketing_ideas_generation import IdeasGenerationFixtures
@@ -168,6 +169,19 @@ class IdeasExportFixtures(IdeasChecksFixtures):
             for row in (*versions, draft):
                 session.expunge(row)
             return versions, draft
+
+    def project_of(self, product_id, source_text=SOURCE, market="Germany", ad_language="de-DE"):
+        """One more ads-first project of the product, with its understanding drafted and nothing in it checked."""
+        response = self.client.post("/api/v1/marketing/ideas", headers=self.headers(), json={
+            "product_id": product_id, "source_text": source_text, "market": market, "ad_language": ad_language})
+        self.assertEqual(response.status_code, 201, response.text)
+        self.execute(self.drafted_call(response.json(), "understanding"))
+        return self.read_ideas(response.json())
+
+    def call_state(self, call, state):
+        """Put a drafting call in ``state``, as its Worker would have left it."""
+        with tenant_session(self.context) as session:
+            session.get(PlanningCallRecord, call["id"]).state = state
 
     def set_fact(self, fact_id, **values):
         def change(understanding):
@@ -671,12 +685,7 @@ class ProductVersionTests(IdeasExportFixtures):
         project = self.checked_ads()
         self.verify(project, fact_ids=["f1", "f2"])
         (first,), _ = self.product_versions(project)
-        response = self.client.post("/api/v1/marketing/ideas", headers=self.headers(), json={
-            "product_id": project["product_id"], "source_text": SOURCE, "market": "Germany", "ad_language": "de-DE"})
-        self.assertEqual(response.status_code, 201, response.text)
-        other = response.json()
-        self.execute(self.drafted_call(other, "understanding"))
-        other = self.read_ideas(other)
+        other = self.project_of(project["product_id"])
         (fact,) = other["understanding"]["facts"]
         # Editing a fact there, with nothing checked there, leaves the product's version as it is.
         self.edit_facts(other, lambda understanding: understanding.update(audience="Drivers with a garage"))
@@ -764,6 +773,75 @@ class ProductVersionTests(IdeasExportFixtures):
         self.verify(project, fact_ids=[project["understanding"]["facts"][0]["id"]])
         self.assertIsNone(self.records(project, "verification")[-1].library_version_id)
         self.assertEqual(self.count(LibraryVersionRecord), 0)
+
+
+class SharedProductVersionTests(IdeasExportFixtures):
+    """Two ads-first projects of one product publish into the same version: here the first has checked two facts and
+    its audience, and what the second publishes must say no more about the first than is still checked there."""
+
+    def setUp(self):
+        super().setUp()
+        product = library.create_entry(self.context, entry_type=ENTRY_PRODUCT, display_name="Acme Charge Home",
+                                       content={"name": "Acme Charge Home", "description": "Wall charger.",
+                                                "audience": "Drivers who charge at home", "selling_points": []})
+        self.first = self.project_of(product["id"], "\n".join(fact["source_quote"] for fact in FACTS), "United States", "en-US")
+        self.second = self.project_of(product["id"])
+        (self.seconds_fact,) = self.second["understanding"]["facts"]
+        self.audience = self.first["understanding"]["audience"]
+        self.verify(self.first, fact_ids=["f1", "f2"])
+        self.confirm_audience(self.first)
+        self.assertEqual(self.published(), ([FACTS[0]["statement"], FACTS[1]["statement"]], self.audience))
+
+    def confirm_audience(self, project):
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/verification", json={"audience_confirmed": True},
+                                    headers=self.headers(self.read_ideas(project)["revision"]))
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def published(self):
+        """The selling points and the audience of the product's newest version."""
+        content = self.product_versions(self.first)[0][-1].content_json
+        return content["selling_points"], content["audience"]
+
+    def test_no_project_publishes_the_facts_another_is_having_drafted_again(self):
+        """Asking for a new understanding takes the project's facts and audience out of the version: the facts come back
+        unchecked, the audience in words nobody knows yet (#198, #224). Nothing another project of the product
+        publishes meanwhile may put them back (#388)."""
+        call = self.drafted_call(self.read_ideas(self.first), "understanding")
+        self.assertEqual(self.published(), ([], "United States"))
+        only_the_second = ([self.seconds_fact["statement"]], "Germany")
+        self.verify(self.second, fact_ids=[self.seconds_fact["id"]])
+        self.assertEqual(self.published(), only_the_second)
+        # Being drafted, or lost with nobody knowing its outcome; and an edit publishes as a check does.
+        for state in ("running", "uncertain"):
+            with self.subTest(state=state):
+                self.call_state(call, state)
+                self.edit_facts(self.second, lambda understanding: understanding.update(audience=f"Drivers ({state})"))
+                self.assertEqual(self.published(), only_the_second)
+        # The facts came back unchecked, and stay out until they are checked again. The audience came back in the very
+        # words the user confirmed, so it counts again.
+        self.call_state(call, "queued")
+        self.execute(call)
+        self.edit_facts(self.second, lambda understanding: understanding.update(audience="Drivers with a garage"))
+        self.assertEqual(self.published(), ([self.seconds_fact["statement"]], self.audience))
+        self.verify(self.first, fact_ids=["f1"])
+        self.assertEqual(self.published(), ([FACTS[0]["statement"], self.seconds_fact["statement"]], self.audience))
+
+    def test_facts_whose_new_drafting_failed_are_published_again_by_the_next_check_of_any_project(self):
+        """A failed drafting changed nothing: the facts are still the ones the user checked. A lost one ends the same
+        way, once the owner closes it without a result."""
+        call = self.drafted_call(self.read_ideas(self.first), "understanding")
+        self.call_state(call, "failed")
+        self.verify(self.second, fact_ids=[self.seconds_fact["id"]])
+        self.assertEqual(self.published(), ([FACTS[0]["statement"], FACTS[1]["statement"], self.seconds_fact["statement"]],
+                                            self.audience))
+
+    def test_drafting_ideas_again_keeps_the_projects_checked_facts_in_what_another_publishes(self):
+        """Only a new understanding brings facts back unchecked; new ideas are drawn from the facts as they are."""
+        call = self.drafted_call(self.read_ideas(self.first), "ideas")
+        self.assertEqual((call["kind"], call["state"]), ("ideas", "queued"))
+        self.verify(self.second, fact_ids=[self.seconds_fact["id"]])
+        self.assertEqual(self.published(), ([FACTS[0]["statement"], FACTS[1]["statement"], self.seconds_fact["statement"]],
+                                            self.audience))
 
 
 class CommandTests(IdeasExportFixtures):
