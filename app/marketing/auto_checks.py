@@ -202,9 +202,13 @@ def run_admit(ctx, order_id: str) -> None:
                     ideas_checks.admit_for_order(session, ctx, row, order, [asset_version_id])
                 checked.add(asset_version_id)
             except _admission_errors() as exc:
+                skipped = {"order_id": order.id, "asset_version_id": asset_version_id, "code": _code(exc)}
                 append_event(session, event_type="marketing.ideas_auto_check_skipped",
-                             resource_type="marketing_project", resource_id=row.id,
-                             details={"order_id": order.id, "asset_version_id": asset_version_id, "code": _code(exc)})
+                             resource_type="marketing_project", resource_id=row.id, details=skipped)
+                # In the message too: the Worker has no logging config, so ``extra`` alone would never be printed.
+                fields = {"workspace_id": ctx.workspace_id, **skipped}
+                logger.warning("marketing_auto_check_skipped: workspace=%(workspace_id)s order=%(order_id)s"
+                               " asset_version=%(asset_version_id)s code=%(code)s", fields, extra=fields)
             except Exception as exc:
                 fault = fault or exc
     if fault is not None:
@@ -227,7 +231,7 @@ def expected(session, ctx, project_id) -> set[str]:
     return images - _checked(session, ctx, project_id, images)
 
 
-def runs_to_check(session, ctx, project_id) -> set[str]:
+def runs_with_check_ordered(session, ctx, project_id) -> set[str]:
     """The runs whose images still on the way need no check from the user: ordered, and not cancelled since, as what
     comes out of a cancelled run all the same is not checked on its order (``run_admit``)."""
     runs = _ordered(session, ctx, project_id)

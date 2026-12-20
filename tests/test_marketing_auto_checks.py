@@ -688,10 +688,10 @@ class AutoCheckFixtures(RevisionFixtures, ImageRunFixtures):
                 .order_by(SpendReservationRecord.created_at)).all()]
 
     @contextlib.contextmanager
-    def logged(self, name):
-        """The errors a module of ours logs while the block runs; Alembic's ``fileConfig`` disables its logger."""
+    def logged(self, name, level="ERROR"):
+        """What a module of ours logs from ``level`` up while the block runs; Alembic's ``fileConfig`` disables its logger."""
         logger = logging.getLogger(name)
-        with patch.object(logger, "disabled", False), self.assertLogs(logger, "ERROR") as records:
+        with patch.object(logger, "disabled", False), self.assertLogs(logger, level) as records:
             yield records
 
     def expected(self, project):
@@ -954,9 +954,16 @@ class AutoCheckRefusalTests(AutoCheckFixtures):
         project = self.paid_project()
         dearer, cheaper = self.ordered(project), self.ordered(project, index=1)
         self.make_images(rounds=1)
-        with patch.dict("os.environ", {"MARKETAI_MARKETING_QC_MAX_COST_USD": "0.11"}):
+        with patch.dict("os.environ", {"MARKETAI_MARKETING_QC_MAX_COST_USD": "0.11"}), \
+                self.logged("app.marketing.auto_checks", "WARNING") as logged:
             self.admit()
         self.left_unchecked(project, dearer, "check_price_raised")
+        # An operator sees it too: a Worker priced above the API would refuse every ordered check.
+        [record], [image], [order] = logged.records, self.out(dearer), [o for o in self.orders() if o.generation_run_id == dearer]
+        self.assertEqual((record.workspace_id, record.order_id, record.asset_version_id, record.code),
+                         (self.context.workspace_id, order.id, image, "check_price_raised"))
+        self.assertEqual(record.getMessage(), f"marketing_auto_check_skipped: workspace={self.context.workspace_id}"
+                                              f" order={order.id} asset_version={image} code=check_price_raised")
         self.make_images()
         with patch.dict("os.environ", {"MARKETAI_MARKETING_QC_MAX_COST_USD": "0.09"}):
             self.admit()
@@ -1125,12 +1132,14 @@ class OneCheckPerImageTests(AutoCheckFixtures):
         waiting, plain = self.ordered(project), self.prepared(
             project, provider="openai", model=config.OPENAI_IMAGE_MODEL)["drafts"][1]["draft_id"]
         self.make_images()
-        with self.subTest("the automatic one is on its way and nothing else is left"):
-            quote = self.checks_quote(project, "byok")
-            self.assertEqual((quote["available"], quote["unavailable_reason"], quote["quantity"], quote["maximum_cost"]),
-                             (False, "checks_in_progress", 0, "0.00"))
-            refused = self.start_checks(project, "byok", expect=409)
-            self.assertEqual((refused["code"], refused["params"]["reason"]), ("checks_unavailable", "checks_in_progress"))
+        for name, ad in (("every ad", {}), ("that one ad", {"asset_version_id": self.out(waiting)[0]})):
+            with self.subTest("the automatic one is on its way and nothing else is left", asked_for=name):
+                quote = self.checks_quote(project, "byok", **ad)
+                self.assertEqual((quote["available"], quote["unavailable_reason"], quote["quantity"], quote["maximum_cost"]),
+                                 (False, "checks_in_progress", 0, "0.00"))
+                refused = self.start_checks(project, "byok", expect=409, **ad)
+                self.assertEqual((refused["code"], refused["params"]["reason"]), ("checks_unavailable", "checks_in_progress"))
+                self.assertEqual(self.checked(project), [])
         with self.subTest("the automatic one is on its way: the user's covers the other image only"):
             self.make(plain)
             [unordered] = {ad["asset_version_id"] for ad in self.read_ideas(project)["ads"]} - set(self.out(waiting))

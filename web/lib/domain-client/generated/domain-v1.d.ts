@@ -10093,7 +10093,10 @@ export interface components {
       exportable: boolean;
       reasons: components['schemas']['AdReason'][];
     };
-    /** @description What checking one ad costs at most when the user starts it (#381): a real check, the same for every ad. */
+    /**
+     * @description What checking one ad with a real image, an upload included, costs at most when the user starts it (#381): the same
+     *     for each of them. Not for an example (Mock) image: the checks quote with ``execution_mode=mock`` prices that one.
+     */
     IdeasReviewCheck: {
       available: boolean;
       unavailable_reason?: string | null;

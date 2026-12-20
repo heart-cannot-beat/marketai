@@ -163,14 +163,15 @@ def unchecked(session, ctx, ideas_row, mode: str) -> int:
     ``ideas_checks.quote_and_inputs``, counted without building each check's input, so it may count a picture
     that call would skip for a lost product photo) and every picture on the way (``ideas.ON_THE_WAY``), which is
     unchecked once it is made. A picture confirmed together with its check (#381) is neither while that check is on
-    its way: the number the user agreed to then already included it."""
+    its way: the number the user agreed to then already included it. That money is in no reservation until each check
+    is admitted (plan D6), so the quote's limit test does not see it; the admission still enforces the limits."""
     latest = ideas_checks.latest_by_asset(session, ctx, ideas_row.id)
     expected = auto_checks.expected(session, ctx, ideas_row.id)
     made = sum(1 for version, _ in ideas.project_ads(session, ctx, ideas_row)
                if ideas_checks.mode_of(version) == mode and version.id not in expected
                and ((previous := latest.get(version.id)) is None
                     or previous.state not in (*ideas_checks.IN_FLIGHT, "succeeded")))
-    paid_for = auto_checks.runs_to_check(session, ctx, ideas_row.id)
+    paid_for = auto_checks.runs_with_check_ordered(session, ctx, ideas_row.id)
     return made + sum(1 for pending in ideas.pending_ads(session, ctx, ideas_row, with_run=True)
                       if pending["state"] in ideas.ON_THE_WAY and pending["generation_run_id"] not in paid_for)
 

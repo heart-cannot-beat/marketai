@@ -445,7 +445,8 @@ class IdeasReviewAd(Document):
 
 
 class IdeasReviewCheck(Document):
-    """What checking one ad costs at most when the user starts it (#381): a real check, the same for every ad."""
+    """What checking one ad with a real image, an upload included, costs at most when the user starts it (#381): the same
+    for each of them. Not for an example (Mock) image: the checks quote with ``execution_mode=mock`` prices that one."""
     available: bool
     # Always there when no check can be started now.
     unavailable_reason: str | None = None
@@ -457,7 +458,8 @@ class IdeasReview(Document):
     """Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380)."""
     project_id: str
     revision: int
-    # For the cards of the ads that wait for the user to start their check (``check_missing``, ``check_failed``).
+    # For the cards of the ads with a real image that wait for the user to start their check (``check_missing``,
+    # ``check_failed``); an example image's check is quoted with ``execution_mode=mock`` instead.
     check: IdeasReviewCheck
     ads: list[IdeasReviewAd]
 
