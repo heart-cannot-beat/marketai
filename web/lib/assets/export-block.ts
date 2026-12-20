@@ -39,6 +39,8 @@ const REASONS = new Set([
   'check_uncertain',
   'findings_open',
   'check_outdated',
+  'rejected',
+  'pass_outdated',
 ]);
 
 /** "Ad draft · can't be exported yet" / "Needs redoing · can't be exported". */

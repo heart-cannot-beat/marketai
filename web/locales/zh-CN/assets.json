@@ -72,6 +72,8 @@
   "export-block-reason-check_uncertain": "检查结果还不确定",
   "export-block-reason-findings_open": "检查发现的问题还没处理",
   "export-block-reason-check_outdated": "检查对照的事实已经变了，要重新检查",
+  "export-block-reason-rejected": "质检时被打回了",
+  "export-block-reason-pass_outdated": "通过之后文案变了，要重新确认",
   "export-block-reason-ideas_changed": "它的内容已经不是现在的主张和文案了",
   "export-block-reason-facts_changed": "它引用的事实在出图之后被改过",
   "export-block-reason-facts_removed": "它引用的事实已经被删掉",

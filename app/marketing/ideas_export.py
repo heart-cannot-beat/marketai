@@ -275,8 +275,13 @@ def logo_list(session, ctx, row, decisions=None) -> list[dict]:
             for logo in logos]
 
 
-def statuses(session, ctx, row, ads=None, calls=None, states=None) -> dict:
-    """Each ad's status, why it is not exportable, the facts it stands on and whether its look is confirmed."""
+def statuses(session, ctx, row, ads=None, calls=None, states=None, *, qc: bool = True) -> dict:
+    """Each ad's status, why it is not exportable, the facts it stands on and whether its look is confirmed.
+
+    With the pass-is-check switch on (#380) the user's QC record also counts: ``rejected`` and ``pass_outdated``
+    (``ideas_qc.export_reasons``) leave the ad a draft. ``qc=False`` leaves them out, for a round that froze its
+    ads before the user rejected one."""
+    from . import ideas_qc  # imported here: ideas_qc imports this module
     ads = ideas.project_ads(session, ctx, row) if ads is None else ads
     calls = ideas_checks.latest_by_asset(session, ctx, row.id) if calls is None else calls
     states = photo_states(session, ctx, row) if states is None else states
@@ -286,6 +291,7 @@ def statuses(session, ctx, row, ads=None, calls=None, states=None) -> dict:
     items = dict(session.execute(select(RunItemRecord.id, RunItemRecord.state).where(
         RunItemRecord.workspace_id == ctx.workspace_id, RunItemRecord.id.in_(item_ids))).all()) if item_ids else {}
     facts = {fact["id"]: fact for fact in (row.understanding_json or {}).get("facts", [])}
+    marked = ideas_qc.export_reasons(session, ctx, row, ads) if qc else {}
     current, photo_sets = {}, {}
 
     def now(combination_id):
@@ -353,6 +359,10 @@ def statuses(session, ctx, row, ads=None, calls=None, states=None) -> dict:
             if any(fid not in facts or fid not in checked or _text(facts[fid]) != _text(checked[fid])
                    for fid in call.input_json.get("evidence_fact_ids") or []):
                 reasons.append(_reason("check_outdated"))
+        # An uploaded ad's changed copy is its own reason; one the system made is redone instead (``ideas_changed``).
+        if version.id in marked and not (marked[version.id] == "pass_outdated"
+                                         and any(r["code"] == "ideas_changed" for r in reasons)):
+            reasons.append(_reason(marked[version.id]))
         status = "exportable" if not reasons else "needs_redo" if any(r["code"] in REDO_REASONS for r in reasons) else "draft"
         result[version.id] = {"status": status, "cited_fact_ids": cited, "appearance_confirmed": version.id in appearance,
                               "reasons": reasons}
@@ -470,7 +480,7 @@ def _ideas_of(session, ctx, asset_version_ids) -> dict:
     return found
 
 
-def _judge(session, ctx, asset_version_ids) -> tuple[dict, dict]:
+def _judge(session, ctx, asset_version_ids, *, qc: bool = True) -> tuple[dict, dict]:
     """Each image's ads-first projects (``_ideas_of``), and per project whose ideas can be read what judging
     its ads needs: the project, each ad's status (``statuses``), each ad's newest check and the ads."""
     owners = _ideas_of(session, ctx, asset_version_ids)
@@ -483,7 +493,7 @@ def _judge(session, ctx, asset_version_ids) -> tuple[dict, dict]:
         try:
             ads = ideas.project_ads(session, ctx, row)
             calls = ideas_checks.latest_by_asset(session, ctx, row.id)
-            judged[project_id] = SimpleNamespace(row=row, statuses=statuses(session, ctx, row, ads, calls), calls=calls,
+            judged[project_id] = SimpleNamespace(row=row, statuses=statuses(session, ctx, row, ads, calls, qc=qc), calls=calls,
                                                  versions={version.id: version for version, _ in ads})
         except (ValueError, LookupError, StopIteration, TypeError):
             # Stored ideas a later contract no longer reads: their images are refused (needs_redo), while
@@ -496,7 +506,7 @@ def _judge(session, ctx, asset_version_ids) -> tuple[dict, dict]:
 _UNREADABLE = {"status": "needs_redo", "reasons": [_reason("ideas_changed")]}
 
 
-def library_refusals(session, ctx, asset_version_ids) -> list[dict]:
+def library_refusals(session, ctx, asset_version_ids, *, qc: bool = True) -> list[dict]:
     """Of these images, the ads of ads-first ideas that may not be exported now (#219): each with its status
     and reasons, as ``ads_not_exportable`` names them, in the order given.
 
@@ -504,9 +514,12 @@ def library_refusals(session, ctx, asset_version_ids) -> list[dict]:
     and this is where it asks whether an image is a draft that may not leave yet (ADR 0018 §2). An image
     that is not an ad of ads-first ideas is never listed: a round's image, one made in the workbench and an
     uploaded one nobody placed under an ad are not this rule's concern. An image that is an ad of more than
-    one project's ideas leaves only when every one of them says it may."""
+    one project's ideas leaves only when every one of them says it may.
+
+    ``qc=False`` leaves the user's QC record out of the judgement (see ``statuses``): only a frozen round's ad
+    package asks that way (#380)."""
     asset_version_ids = list(dict.fromkeys(asset_version_ids))
-    return _refused(asset_version_ids, *_judge(session, ctx, asset_version_ids))
+    return _refused(asset_version_ids, *_judge(session, ctx, asset_version_ids, qc=qc))
 
 
 def ads_of_ideas(session, ctx, asset_version_ids) -> set[str]:

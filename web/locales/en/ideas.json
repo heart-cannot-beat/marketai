@@ -367,6 +367,8 @@
   "ideas-reason-check_uncertain": "Its check result isn't known yet.",
   "ideas-reason-findings_open": "The check found things you haven't looked at yet.",
   "ideas-reason-check_outdated": "It was checked against facts that have changed since.",
+  "ideas-reason-rejected": "You rejected this ad.",
+  "ideas-reason-pass_outdated": "Its copy changed after you passed it, so confirm it again.",
   "list-separator": ", ",
   "back-to-ideas": "← Back to the ad ideas",
   "paid-quoting": "Working out the cost…",

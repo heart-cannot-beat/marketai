@@ -142,11 +142,12 @@ class IdeasAdCheck(Document):
 #: confirmed the product looks right. ``image_check_in_progress``: the generation check is still running.
 #: ``check_missing`` / ``check_in_progress`` / ``check_failed`` / ``check_uncertain``: the automatic check
 #: has no result. ``findings_open``: findings the user has not handled. ``check_outdated``: the check was
-#: made against facts that have changed since.
+#: made against facts that have changed since. With the pass-is-check switch on (#380): ``rejected``: the user's
+#: latest QC decision is a rejection. ``pass_outdated``: an uploaded ad was passed, and its copy has changed since.
 AdReasonCode = Literal["ideas_changed", "facts_changed", "facts_removed", "photo_unavailable", "image_blocked",
                        "facts_unverified", "photo_unverified", "appearance_unconfirmed", "image_check_in_progress",
                        "check_missing", "check_in_progress", "check_failed", "check_uncertain", "findings_open",
-                       "check_outdated"]
+                       "check_outdated", "rejected", "pass_outdated"]
 
 
 class AdReason(Document):

@@ -1,11 +1,16 @@
 """Ad QC (#315, ADR 0020): the user passes an ads-first ad or rejects it with reasons. Records are append-only;
-an ad's current state is its latest record, and an ad without one is unchecked."""
+an ad's current state is its latest record, and an ad without one is unchecked.
+
+With the pass-is-check switch on (#380) the latest record also decides whether an ad may leave: a rejected ad may
+not (``rejected``), and nor may an uploaded ad whose copy changed after it was passed (``pass_outdated``). Both
+are status reasons of ``ideas_export.statuses``, so every gate that asks it follows."""
 from __future__ import annotations
 
 from typing import Literal
 
 from sqlalchemy import select
 
+from app import config
 from app.adapters.persistence.models import new_id, utcnow
 from app.platform.audit import append_event
 from . import ideas, ideas_export, service
@@ -94,3 +99,47 @@ def qc_dict(session, ctx, row) -> dict:
     count = lambda state: sum(1 for ad in ads if ad["state"] == state)  # noqa: E731
     return {"project_id": row.id, "ads": ads, "passed_count": count("passed"), "rejected_count": count("rejected"),
             "unchecked_count": count("unchecked"), "passed_claim_count": len(passed_claims)}
+
+
+def _copy_of_combination(combination) -> dict:
+    return {key: str((combination or {}).get(key) or "") for key in ideas.COPY_KEYS}
+
+
+def copy_of(row, recipe) -> dict:
+    """The copy of the ad's place in the ideas now: its headline and body copy. A place the ideas no longer hold
+    (redrafted away) falls back to the copy its image was made or placed with, which the recipe froze (#380)."""
+    combination = (ideas.intent_of(recipe).get("combination") or {})
+    for held in (row.ideas_json or {}).get("combinations", []):
+        if held.get("id") == combination.get("id"):
+            return _copy_of_combination(held)
+    return _copy_of_combination(combination)
+
+
+def copy_hash(copy: dict) -> str:
+    return service.digest({key: copy.get(key, "") for key in ideas.COPY_KEYS})
+
+
+def export_reasons(session, ctx, row, ads) -> dict[str, str]:
+    """Why each of these ads may not leave because of its latest QC record: asset version id -> ``rejected`` (the
+    latest record rejects it) or ``pass_outdated`` (passed, but the copy is not the one the user passed). Only an
+    uploaded ad can be outdated: a system-made image whose copy changed is redone instead (``ideas_changed``).
+    A pass that covered no copy (the old command wrote none) is compared with the copy the image was placed with.
+    ``{}`` without a query while the switch is off, as today."""
+    if not config.PASS_IS_CHECK_ENABLED:
+        return {}
+    marks = current(session, ctx, row)
+    reasons = {}
+    for version, recipe in ads:
+        mark = marks.get(version.id)
+        if mark is None:
+            continue
+        if mark.decision == "rejected":
+            reasons[version.id] = "rejected"
+            continue
+        intent = ideas.intent_of(recipe)
+        if "upload" not in intent:
+            continue
+        covered = (mark.covers_json or {}).get("copy_hash") or copy_hash(_copy_of_combination(intent.get("combination")))
+        if copy_hash(copy_of(row, recipe)) != covered:
+            reasons[version.id] = "pass_outdated"
+    return reasons

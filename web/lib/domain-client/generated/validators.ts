@@ -198,6 +198,8 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
           'check_uncertain',
           'findings_open',
           'check_outdated',
+          'rejected',
+          'pass_outdated',
         ],
       },
       fact_ids: { items: { type: 'string' }, type: 'array' },

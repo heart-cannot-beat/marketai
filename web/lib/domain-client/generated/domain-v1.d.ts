@@ -5193,7 +5193,9 @@ export interface components {
         | 'check_failed'
         | 'check_uncertain'
         | 'findings_open'
-        | 'check_outdated';
+        | 'check_outdated'
+        | 'rejected'
+        | 'pass_outdated';
       fact_ids?: string[];
       finding_ids?: string[];
     };
