@@ -134,15 +134,28 @@ META_RAW_DIR = DATA_DIR / "meta" / "raw"
 META_FRESHNESS_SLO_HOURS = int(os.getenv("META_FRESHNESS_SLO_HOURS", "36"))
 
 
+def _quoted_switch_on(name: str) -> bool:
+    """A switch given from a build.env value, which writes it quoted: ``true``, ``'true'``, ``1``, ``on``."""
+    return os.getenv(name, "").strip().strip("'\"").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def ladder_switch_on() -> bool:
     """The test ladder's switch on the API (ADR 0020, #340): given from the same build.env value as the web's
     ``NEXT_PUBLIC_MARKETAI_TEST_LADDER``, which build.env writes quoted. On, an ads-first download hands out only
     ads whose QC state is passed; off, downloads ignore QC as they did before the ladder."""
-    value = os.getenv("MARKETAI_TEST_LADDER", "").strip().strip("'\"").strip().lower()
-    return value in {"1", "true", "yes", "on"}
+    return _quoted_switch_on("MARKETAI_TEST_LADDER")
+
+
+def pass_is_check_switch_on() -> bool:
+    """The "passing an ad's QC is checking it" switch on the API (#380), given like the ladder's from build.env's
+    ``NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK``. It counts only together with the ladder: see ``PASS_IS_CHECK_ENABLED``."""
+    return _quoted_switch_on("MARKETAI_PASS_IS_CHECK")
 
 
 TEST_LADDER_ENABLED = ladder_switch_on()
+# A pass can be a check only on the ladder (QC pass / reject exists only there); off, the old pass command is the
+# only one and a mark covers nothing.
+PASS_IS_CHECK_ENABLED = TEST_LADDER_ENABLED and pass_is_check_switch_on()
 
 # ---- Meta Launch canary（默认硬禁用）----
 META_WRITE_ENABLED = os.getenv("META_WRITE_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}

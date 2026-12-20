@@ -137,7 +137,8 @@ class TestLocalizationMigration(unittest.TestCase):
             # zzx315a1b2c3 (ad QC marks, #315) follows zzw250a1b2c3 (a test round's review record without a shared review, #250).
             # zzz320a1b2c3 (test cap changes, #320) follows zzy318a1b2c3 (ladder tests, #318).
             # zzzb364a1b2c3 (provider_accepted events, #364) follows zzza321a1b2c3.
-            self.assertIn("zzzb364a1b2c3", revisions)
+            # zzzc380a1b2c3 (QC mark covers, #380) follows zzzb364a1b2c3.
+            self.assertIn("zzzc380a1b2c3", revisions)
 
     def test_downgrade_and_upgrade(self):
         up = self._alembic("upgrade", "head")

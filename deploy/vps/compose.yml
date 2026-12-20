@@ -82,6 +82,8 @@ services:
       # value as the web's: one switch, so the two can't disagree. On, a
       # download hands out only ads that passed QC.
       MARKETAI_TEST_LADDER: ${NEXT_PUBLIC_MARKETAI_TEST_LADDER:-}
+      # Passing an ad's QC is checking it (#380): needs the ladder too.
+      MARKETAI_PASS_IS_CHECK: ${NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK:-}
     depends_on:
       postgres:
         condition: service_healthy
