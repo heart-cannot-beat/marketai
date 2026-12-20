@@ -18,7 +18,7 @@
 - **开关。** 网页 `NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK`，API `MARKETAI_PASS_IS_CHECK`，两处由 `build.env` 的同一个值给；Worker 不加变量，它只认检查单。只有新开头和梯子测试两个开关都开着时才生效：`config.PASS_IS_CHECK_ENABLED = TEST_LADDER_ENABLED and pass_is_check_switch_on()`，`env.passIsCheckEnabled`。关掉时，除了多出来的接口和空表，行为和今天完全一样。
 - 导出的三个条件不变（ADR 0018 第 3 条）。照片仍按每张照片确认一次。检查判什么、怎么判不变，提示词不改。
 - 质检记录、核对记录、检查单都只追加；不改写、不删除。
-- 现有接口的返回不加字段；新内容走新接口。`AdReasonCode` 可以多两个值，只在开关打开时出现。
+- 现有接口的返回不加字段；新内容走新接口。`AdReasonCode` 可以多三个值，只在开关打开时出现。
 - 付费调用：单独预留、单独结算；受理时检查全部花费上限；同一张图不检查两次；检查失败不自动重来；不确定的不再发。
 - Worker 只多一种受理：凭检查单受理那次出图的检查。它不能写检查单，不能改花费上限。
 - 每个按工作区存取的数据都有“另一个工作区读不到、用不了”的负向测试。
@@ -63,17 +63,20 @@
 **D3 什么时候要“确认通过”。** 最新一条是通过，并且还有一件“点通过能解决的事”没解决。点通过能解决的：
 
 ```python
-SETTLED_BY_PASS = frozenset({"facts_unverified", "appearance_unconfirmed", "findings_open", "pass_outdated"})
+SETTLED_BY_PASS = frozenset({"facts_unverified", "appearance_unconfirmed", "findings_open", "pass_outdated", "not_passed"})
 ```
 
-所以以前的通过、之后改了文案的上传图、理解重新起草后事实又回到未核对，都落在同一条规则里。反过来，一张以前通过的图，如果它的三个导出条件已经由别的核对记录满足（例如以前在下载前核对里核对过），就不用再点一次：设计 §5.7 说以前的核对记录照样有效。
+所以以前的通过、之后改了文案的上传图、理解重新起草后事实又回到未核对，都落在同一条规则里。反过来，一张以前通过的图，如果它有自己的一次下载前核对（D4 的 `not_passed`），三个导出条件也都满足，就不用再点一次：设计 §5.7 说以前的核对记录照样有效。
 
-**D4 两个新的不能导出的原因**，写进 `ideas_export.statuses`，所以下载、拿去测试、创意库、导出包、复用都自动照办（它们都从这里问）。两个都算 `draft`，都只在开关打开时出现：
+**D4 三个新的不能导出的原因**，写进 `ideas_export.statuses`，所以下载、拿去测试、创意库、导出包、复用都自动照办（它们都从这里问）。三个都算 `draft`，都只在开关打开时出现：
 
 - `rejected`：最新一条质检记录是打回。不拦“通过”（改主意可以直接点）。
 - `pass_outdated`：最新一条是通过，但文案和那次通过时的不一样。只可能发生在上传的图上（系统出的图改文案会变成需要重出）。`covers_json` 为空的旧通过，拿上传时 `intent_json` 里的文案比；一样就不算变了。
+- `not_passed`：没有质检记录，或者最新一条是 `covers_json` 为空的旧通过，又没有它自己的一次下载前核对。自己的核对：不带 `qc_mark_id`，不早于这张图（素材版本），`appearance` 或 `findings` 点到这张图，或 `facts` 点到它引用的事实；只确认照片或受众的不算。已经有 `REDO_REASONS` 或别的 `SETTLED_BY_PASS` 原因时不再写它，那些已经说清楚怎么办；`photo_unverified`、`check_*` 和它并列。
 
-**已冻结的轮次除外。** 一轮冻结之后才打回的图，不影响这一轮（上位设计 §5.2，本设计 §2“不做”）：`workflow.assert_ads_exportable`（那一轮的广告包）问的时候不算这两个原因，别的地方都算。`library_refusals` 为此多一个关键字参数 `qc: bool = True`。
+重出时（`ideas_revisions._corrections`）只有下载前核对里接受过的发现不写进要求，通过时接受的照样写，不看最新一条记录是什么：页面先准备好付费草稿，用户确认价格时才记打回。
+
+**已冻结的轮次除外。** 一轮冻结之后才打回的图，不影响这一轮（上位设计 §5.2，本设计 §2“不做”）：`workflow.assert_ads_exportable`（那一轮的广告包）问的时候不算这三个原因，别的地方都算。`library_refusals` 为此多一个关键字参数 `qc: bool = True`。
 
 状态只由 API 推出来：Worker 读不到核对记录（见 `workflow.assert_ads_exportable` 的说明），`auto_checks` 在 Worker 里跑的那部分不能去算状态。
 
@@ -148,7 +151,7 @@ def test_a_mark_made_by_the_old_command_covers_nothing(self):
 ```python
 def copy_of(row, recipe) -> dict                       # {"headline": str, "body_copy": str}：想法里这个位置现在的文案；位置没了就用配方里的
 def copy_hash(copy: dict) -> str                       # service.digest
-def export_reasons(session, ctx, row, ads) -> dict[str, str]   # 素材版本 id -> "rejected" | "pass_outdated"；开关关着时返回 {}
+def export_reasons(session, ctx, row, ads, verifications) -> dict[str, str]   # 素材版本 id -> "rejected" | "pass_outdated" | "not_passed"；开关关着时返回 {}
 ```
 
 - [ ] **Step 1: 写失败的测试**（都带 `mock.patch.object(config, "PASS_IS_CHECK_ENABLED", True)`，最后一条除外）
@@ -177,7 +180,7 @@ def export_reasons(session, ctx, row, ads) -> dict[str, str]   # 素材版本 id
 def record_verification(session, ctx, row, *, facts=(), appearance=(), findings=(), photos=(), audience=None,
                         qc_mark_id: str | None = None) -> MarketingIdeasExportRecord
 # ideas_review.py
-SETTLED_BY_PASS: frozenset[str]                         # D3
+SETTLED_BY_PASS: frozenset[str]                         # D3；定义在 ideas_export.py
 def blocks_pass(reasons: list[dict]) -> str | None      # IdeasReviewAd.blocked_by；None 表示能通过
 def pass_ad(session, ctx, row, asset_version_id: str, *, copy_hash: str, check_id: str) -> MarketingAdQcMarkRecord
 ```
