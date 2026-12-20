@@ -1203,7 +1203,7 @@
   "error-qc_quote_changed": "检查的输入、报价或权限已变化。请刷新预览后重试。",
   "error-checks_unavailable": "现在还不能检查这些广告，请先处理页面上提示的问题。",
   "error-checks_quote_changed": "要检查的广告或费用已变化，请刷新后确认新的最高费用。",
-  "error-image_quote_changed": "费用变了，或者新图能不能检查变了。请看过新的最高费用再确认。",
+  "error-image_quote_changed": "费用或检查安排变了。请看过新的最高费用再确认。",
   "error-image_run_forbidden": "只有工作区成员可以确认出图的费用。",
   "error-ads_not_exportable": "这些广告还不能下载。请先核对它们用到的事实、产品外观和检查结果；需要重出的先重出。",
   "error-verification_empty": "请至少核对一条事实、一张照片、一张广告的外观或一条检查结果。",

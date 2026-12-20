@@ -952,7 +952,7 @@ export type DomainOperationMap = {
   };
   get_marketing_ideas_checks_quote: {
     pathParams: { project_id: string };
-    queryParams: { execution_mode?: string };
+    queryParams: { execution_mode?: string; asset_version_id?: string };
     requestBody: never;
     successResponses: { 200: components['schemas']['IdeasChecksQuote'] };
   };

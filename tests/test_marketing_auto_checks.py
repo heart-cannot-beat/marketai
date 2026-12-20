@@ -162,7 +162,7 @@ OTHER_SUPPLIER = "seedream"
 class ImageRunFixtures(IdeasGenerationFixtures):
     def setUp(self):
         super().setUp()
-        prices = {"openai": {config.OPENAI_IMAGE_MODEL: {"1K": "0.30"}},
+        prices = {"openai": {config.OPENAI_IMAGE_MODEL: {"1K": "0.30", "2K": "0.60"}},
                   OTHER_SUPPLIER: {get_provider(OTHER_SUPPLIER).default_model: {"1K": "0.30"}}}
         for patcher in (patch.object(config, "PASS_IS_CHECK_ENABLED", True), patch.dict("os.environ", CHECKS),
                         patch.object(config, "GENERATION_MAX_COSTS_JSON", json.dumps(prices))):
@@ -852,6 +852,28 @@ class AutoCheckTests(AutoCheckFixtures):
         self.assertEqual(done["state"], "done", done["attention"])
         self.assertEqual(len(set(self.checked({"id": done["project_id"]}))), 6)
         self.assertEqual((len(self.check_calls(done["project_id"])), self.admissions()), (6, []))
+
+
+class ImageToolOrderTests(AutoCheckFixtures):
+    def test_a_paid_image_tool_is_quoted_and_checked_the_same_way(self):
+        project = self.paid_project()
+        self.ordered(project)
+        self.drain()
+        [source], [combination_id] = self.checked(project), self.ads(project)
+        prepared = self.feedback(project, combination_id, note="", provider="openai", model=config.OPENAI_IMAGE_MODEL,
+                                 image_tool=self.tool(project, combination_id))
+        draft, preview = self.previewed(prepared["draft_id"])
+        self.assertEqual((prepared["kind"], draft["format_config"]["image_size"]), ("image_tool", "2K"))
+        quote = self.quoted(project, preview)
+        self.assertEqual((quote["quantity"], quote["check_included"], quote["image_maximum_cost"], quote["check_maximum_cost"],
+                          quote["maximum_cost"]), (1, True, "0.60", "0.1", "0.7"))
+        started = self.confirmed_image(project, draft, preview, quote)
+        self.assertTrue(started["checked"])
+        order = self.orders()[-1]
+        self.assertEqual((len(self.orders()), order.generation_run_id, order.quantity, order.unit_maximum, order.quote_hash),
+                         (2, started["generation_run_id"], 1, "0.1", quote["quote_hash"]))
+        self.drain()
+        self.assertEqual(self.checked(project), sorted([source, *self.out(started["generation_run_id"])]))
 
 
 class AutoCheckRefusalTests(AutoCheckFixtures):

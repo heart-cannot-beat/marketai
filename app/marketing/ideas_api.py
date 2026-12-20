@@ -248,12 +248,16 @@ def start_ideas_image(project_id: str, body: StartIdeasImage, request: Request,
 
 @router.get("/{project_id}/checks/quote", operation_id="get_marketing_ideas_checks_quote", response_model=IdeasChecksQuote)
 def get_ideas_checks_quote(project_id: str, execution_mode: Literal["byok", "mock"] = Query(default="byok"),
+                           asset_version_id: str | None = Query(default=None, min_length=1, max_length=64),
                            ctx: TenantContext = Depends(request_tenant_context)):
-    """What checking the unchecked ads of these ideas costs at most: one single-image check per image (#197)."""
+    """What checking the unchecked ads of these ideas costs at most: one single-image check per image (#197).
+
+    With ``asset_version_id`` only that ad is counted (#381); one that needs no check, is being checked or was made in
+    the other mode is quoted with a quantity of 0. 404 ``ad_not_found`` for an ad that is not of these ideas."""
     from . import ideas_checks
     with tenant_session(ctx) as session:
         row = ideas.get_ideas_project(session, ctx, project_id)
-        return ideas_checks.quote_and_inputs(session, ctx, row, execution_mode)[0]
+        return ideas_checks.quote(session, ctx, row, execution_mode, asset_version_id)
 
 
 @router.post("/{project_id}/checks", operation_id="start_marketing_ideas_checks", response_model=IdeasProjectDetail,
@@ -263,15 +267,20 @@ def start_ideas_checks(project_id: str, body: StartIdeasChecks, request: Request
     """Check the ads the quote counted, against the intent each image was made from (#197).
 
     The result is a suggestion on each ad (``ads[].check``), never a quality approval; no round is needed.
-    Without the workspace's key nothing is admitted (409 ``checks_unavailable``)."""
+    Without the workspace's key nothing is admitted (409 ``checks_unavailable``).
+
+    With ``asset_version_id`` only that ad is checked, under the quote that named it too (#381). A check that failed is
+    asked for again the same way: nothing sends it again by itself."""
     from . import ideas_checks
 
     def check(s):
         row = ideas.get_ideas_project(s, ctx, project_id)
-        ideas_checks.start(s, ctx, row, body.execution_mode, body.quote_hash)
+        ideas_checks.start(s, ctx, row, body.execution_mode, body.quote_hash, body.asset_version_id)
         return row
     with tenant_session(ctx) as session:
-        row = _resource_command(session, ctx, request, key, "marketing.ideas.check", body.model_dump(mode="json"), check,
+        # Without an ad the request's fingerprint stays what it was before one could be named.
+        row = _resource_command(session, ctx, request, key, "marketing.ideas.check",
+                                body.model_dump(mode="json", exclude_none=True), check,
                                 lambda s, resource: ideas.get_ideas_project(s, ctx, resource))
         set_etag(response, row.revision)
         return ideas.ideas_dict(session, ctx, row)

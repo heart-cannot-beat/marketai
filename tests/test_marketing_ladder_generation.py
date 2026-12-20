@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from app import config
 from app.adapters.persistence.database import tenant_session
-from app.adapters.persistence.models import new_id
+from app.adapters.persistence.models import GenerationRunRecord, new_id
 from app.entitlements.cost_models import SpendGuardrailRecord, SpendReservationRecord
 from app.entitlements.credential_admin import CredentialAdmin
 from app.entitlements.credential_protector import CredentialProtector
@@ -26,6 +26,7 @@ from app.marketing import ad_test_plans, ai_qc, first_batch, ideas, ideas_contra
 from app.marketing.ad_tests_contracts import MarketingLadderGenerationAnswers, MarketingLadderGenerationQuote
 from app.marketing.models import MarketingFirstBatchRecord, MarketingProjectRecord
 from tests.test_marketing_ladder_rounds import NextRoundFixtures
+from tests.test_marketing_auto_checks import ImagesCancelledMeanwhile
 from tests.test_marketing_ideas_checks import IMAGE_JOBS, IdeasChecksFixtures
 from tests.test_marketing_planning import MarketingPlanningFixtures
 from tests.test_marketing_ideas_revisions import RevisionFixtures
@@ -455,6 +456,71 @@ class FirstBatchSupplierTests(ExpressionsImages):
         with tenant_session(other) as session:
             self.assertEqual(first_batch.project_image(session, other, self.project["id"], "byok"),
                              first_batch.image_choice("byok"))
+
+
+class OrderedChecksTests(ExpressionsImages):
+    """Pictures confirmed together with their check (#381): the quote asks for no second one."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch.object(config, "PASS_IS_CHECK_ENABLED", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.test, self.project = self.claims_won({"a1": "20"}, mode="byok")
+        self.assertEqual(self.checks_counted(), 0)
+
+    def checks_counted(self) -> int:
+        """The pictures the ``checks`` step counts besides the ones the button makes."""
+        steps = {s["step"]: s["quantity"] for s in self.generation_quote(self.test["id"], count=0)["steps"]}
+        return steps["checks"] - steps["images"]
+
+    def to_check(self) -> list[str]:
+        """The pictures the page's own checks call would check now."""
+        return self.checks_quote(self.project, "byok")["asset_version_ids"]
+
+    def order(self, combination_id) -> str:
+        """Confirm one more picture of the combination together with its check; its run, not made yet."""
+        draft, preview = self.preview(self.drafts(self.project, "byok")[combination_id])
+        self.assertEqual(preview.status_code, 201, preview.text)
+        ideas_url, preview = f"/api/v1/marketing/ideas/{self.project['id']}", preview.json()
+        quote = self.client.get(f"{ideas_url}/image-quotes/{preview['id']}").json()
+        started = self.client.post(f"{ideas_url}/image-runs", headers=self.headers(draft["revision"]), json={
+            "preview_id": preview["id"], "preview_hash": preview["preview_hash"], "quote_hash": quote["quote_hash"]})
+        self.assertEqual((started.status_code, started.json()["checked"]), (202, True), started.text)
+        return started.json()["generation_run_id"]
+
+    def test_ladder_quote_does_not_count_an_ordered_check_twice(self):
+        self.order("c1_1")
+        self.assertEqual(self.checks_counted(), 0, "on the way, its check paid for")
+        self.submit(self.drafts(self.project, "byok")["c1_2"])
+        self.assertEqual(self.checks_counted(), 1, "one on the way without an order has to be checked")
+        self.drain(job_types=IMAGE_JOBS)
+        self.assertEqual((self.checks_counted(), len(self.to_check())), (1, 1), "both are out, the admission has not run")
+        self.drain()
+        self.assertEqual((self.checks_counted(), len(self.to_check())), (1, 1), "the ordered one is checked")
+
+    def test_a_refused_ordered_check_is_counted_again(self):
+        self.order("c1_1")
+        self.drain(job_types=IMAGE_JOBS)
+        self.assertEqual((self.checks_counted(), self.to_check()), (0, []))
+        with patch.dict("os.environ", {"MARKETAI_MARKETING_QC_MAX_COST_USD": "0.06"}):  # dearer than was agreed to
+            self.drain()
+        self.assertEqual((self.checks_counted(), len(self.to_check())), (1, 1))
+
+    def test_a_picture_still_coming_from_a_cancelled_run_is_counted(self):
+        """Its order is not used any more (``auto_checks.run_admit``), so its check is the page's once it is out."""
+        run_id, counted = self.order("c1_1"), []
+
+        def cancel():
+            counted.append(self.checks_counted())
+            with tenant_session(self.context) as session:
+                revision = session.get(GenerationRunRecord, run_id).revision
+            response = self.client.post(f"/api/v1/generation/runs/{run_id}/cancel", headers=self.headers(revision))
+            self.assertEqual(response.status_code, 200, response.text)
+            counted.append(self.checks_counted())
+        self.images = ImagesCancelledMeanwhile(cancel)
+        self.drain()
+        self.assertEqual((counted, self.checks_counted(), len(self.to_check())), ([0, 1], 1, 1))
 
 
 class ExpressionsRoundTests(ExpressionsImages):

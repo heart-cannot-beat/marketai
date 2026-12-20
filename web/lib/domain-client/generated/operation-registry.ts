@@ -3978,7 +3978,7 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
       method: 'GET',
       pathTemplate: '/api/v1/marketing/ideas/{project_id}/checks/quote',
       pathParams: ['project_id'],
-      queryParams: ['execution_mode'],
+      queryParams: ['execution_mode', 'asset_version_id'],
       requestMediaTypes: [],
       requiresIdempotency: false,
       maxRequestBytes: 0,

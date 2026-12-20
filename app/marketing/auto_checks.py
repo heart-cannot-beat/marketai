@@ -118,7 +118,7 @@ def start(session, ctx, row, draft_revision: int, *, preview_id: str, preview_ha
     ideas_checks._lock(session, ctx, row)
     quoted, checks = _quote_and_checks(session, ctx, row, preview_id)
     if quoted["quote_hash"] != quote_hash:
-        raise service.MarketingError("image_quote_changed", "费用变了，或者新图能不能检查变了。请看过新的最高费用再确认。", 409)
+        raise service.MarketingError("image_quote_changed", "费用或检查安排变了。请看过新的最高费用再确认。", 409)
     submitted = submit_generation(session, ctx, preview_id=preview_id, preview_hash=preview_hash,
                                   expected_draft_revision=draft_revision,
                                   idempotency_key=f"ideas-image:{hash_idempotency_key(idempotency_key)}")
@@ -191,7 +191,7 @@ def run_admit(ctx, order_id: str) -> None:
         images = _images_out(session, ctx, [order.generation_run_id])
         # Whoever started them: an order makes at most one check of an image, so it has made no more than these.
         checked = _checked(session, ctx, row.id, images)
-        cancelled = _cancelled(session, ctx, order.generation_run_id)
+        cancelled = bool(_cancelled(session, ctx, [order.generation_run_id]))
         for asset_version_id in sorted(images - checked):
             try:
                 with session.begin_nested():
@@ -215,9 +215,7 @@ def expected(session, ctx, project_id) -> set[str]:
     """The images of these ideas whose ordered check is on its way: out, not checked, their admission not ended.
 
     Once the admission has ended, however it did, the image either has a check or is the user's to check."""
-    runs = session.scalars(select(MarketingImageCheckOrderRecord.generation_run_id).where(
-        MarketingImageCheckOrderRecord.workspace_id == ctx.workspace_id,
-        MarketingImageCheckOrderRecord.project_id == project_id)).all()
+    runs = _ordered(session, ctx, project_id)
     if not runs:
         return set()
     admitting = session.scalars(select(JobRecord.resource_id).where(
@@ -227,6 +225,22 @@ def expected(session, ctx, project_id) -> set[str]:
         return set()
     images = _images_out(session, ctx, admitting)
     return images - _checked(session, ctx, project_id, images)
+
+
+def runs_to_check(session, ctx, project_id) -> set[str]:
+    """The runs whose images still on the way need no check from the user: ordered, and not cancelled since, as what
+    comes out of a cancelled run all the same is not checked on its order (``run_admit``)."""
+    runs = _ordered(session, ctx, project_id)
+    if not runs:
+        return set()
+    return runs - _cancelled(session, ctx, runs)
+
+
+def _ordered(session, ctx, project_id) -> set[str]:
+    """The generation runs of these ideas that carry a check order."""
+    return set(session.scalars(select(MarketingImageCheckOrderRecord.generation_run_id).where(
+        MarketingImageCheckOrderRecord.workspace_id == ctx.workspace_id,
+        MarketingImageCheckOrderRecord.project_id == project_id)).all())
 
 
 def _images_out(session, ctx, run_ids) -> set[str]:
@@ -239,12 +253,12 @@ def _images_out(session, ctx, run_ids) -> set[str]:
                RunItemRecord.state.in_(OUT))).all())
 
 
-def _cancelled(session, ctx, run_id) -> bool:
-    """Whether the user cancelled this run: by the command, as an image that still comes out overwrites the status."""
-    return session.scalar(select(GenerationRunCommandRecord.id).where(
+def _cancelled(session, ctx, run_ids) -> set[str]:
+    """Those of these runs the user cancelled: by the command, as an image that still comes out overwrites the status."""
+    return set(session.scalars(select(GenerationRunCommandRecord.generation_run_id).where(
         GenerationRunCommandRecord.workspace_id == ctx.workspace_id,
-        GenerationRunCommandRecord.generation_run_id == run_id,
-        GenerationRunCommandRecord.command_kind == "cancel").limit(1)) is not None
+        GenerationRunCommandRecord.generation_run_id.in_(run_ids),
+        GenerationRunCommandRecord.command_kind == "cancel")).all())
 
 
 def _checked(session, ctx, project_id, images) -> set[str]:

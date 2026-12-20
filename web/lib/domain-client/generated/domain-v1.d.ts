@@ -2673,6 +2673,9 @@ export interface paths {
      *
      *     The result is a suggestion on each ad (``ads[].check``), never a quality approval; no round is needed.
      *     Without the workspace's key nothing is admitted (409 ``checks_unavailable``).
+     *
+     *     With ``asset_version_id`` only that ad is checked, under the quote that named it too (#381). A check that failed is
+     *     asked for again the same way: nothing sends it again by itself.
      */
     post: operations['start_marketing_ideas_checks'];
     delete?: never;
@@ -2691,6 +2694,9 @@ export interface paths {
     /**
      * Get Ideas Checks Quote
      * @description What checking the unchecked ads of these ideas costs at most: one single-image check per image (#197).
+     *
+     *     With ``asset_version_id`` only that ad is counted (#381); one that needs no check, is being checked or was made in
+     *     the other mode is quoted with a quantity of 0. 404 ``ad_not_found`` for an ad that is not of these ideas.
      */
     get: operations['get_marketing_ideas_checks_quote'];
     put?: never;
@@ -9851,7 +9857,8 @@ export interface components {
      * @description What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.
      *
      *     Only images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real
-     *     check. An image with a check queued, running or uncertain, or with a finished one, is not counted again.
+     *     check. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is
+     *     one whose check was ordered with it and is about to start (#381).
      */
     IdeasChecksQuote: {
       available: boolean;
@@ -9938,7 +9945,10 @@ export interface components {
       currency: 'USD';
       quote_hash: string;
     };
-    /** @description The images on their way. ``checked``: each is checked automatically once it is made. */
+    /**
+     * @description The images on their way. ``checked``: a check of each was ordered, and runs once the image is made unless something
+     *     stands in its way then (its key, a spend limit, a higher price); the ad then says it is not checked.
+     */
     IdeasImageStarted: {
       operation_id: string;
       generation_run_id: string;
@@ -10054,6 +10064,7 @@ export interface components {
     IdeasReview: {
       project_id: string;
       revision: number;
+      check: components['schemas']['IdeasReviewCheck'];
       ads: components['schemas']['IdeasReviewAd'][];
     };
     /** @description What the QC card of one ad shows, and what a pass of it has to send back (#380). */
@@ -10081,6 +10092,12 @@ export interface components {
       facts: components['schemas']['IdeasReviewFact'][];
       exportable: boolean;
       reasons: components['schemas']['AdReason'][];
+    };
+    /** @description What checking one ad costs at most when the user starts it (#381): a real check, the same for every ad. */
+    IdeasReviewCheck: {
+      available: boolean;
+      unavailable_reason?: string | null;
+      maximum_cost: string;
     };
     /** @description A fact the ad cites, as it reads now, and whether the user checked it. */
     IdeasReviewFact: {
@@ -13834,6 +13851,7 @@ export interface components {
       /** @enum {string} */
       execution_mode: 'byok' | 'mock';
       quote_hash: string;
+      asset_version_id?: string | null;
     };
     /** @description Make a preview's images under the quote the user saw. */
     StartIdeasImage: {
@@ -20206,6 +20224,7 @@ export interface operations {
     parameters: {
       query?: {
         execution_mode?: 'byok' | 'mock';
+        asset_version_id?: string | null;
       };
       header?: never;
       path: {

@@ -105,13 +105,14 @@ def review_dict(session, ctx, row) -> dict:
     """The ``IdeasReview`` of these ideas. Only a reading, also with the switch off.
 
     ``blocked_by`` says what ``pass_ad`` would refuse the ad for. ``check_id`` and the findings are the newest check's,
-    and empty until it has a result: a pass is compared with that check, so an older one could not be passed on."""
+    and empty until it has a result: a pass is compared with that check, so an older one could not be passed on.
+    ``check`` is the price of one check the user starts, read once for all of them (#381)."""
     ads = ideas.project_ads(session, ctx, row)
     calls = ideas_checks.latest_by_asset(session, ctx, row.id)
     statuses = ideas_export.statuses(session, ctx, row, ads=ads, calls=calls)
     marks = ideas_qc.current(session, ctx, row)
     drafting = service.open_call(session, ctx, row.id) is not None
-    return {"project_id": row.id, "revision": row.revision, "ads": [
+    return {"project_id": row.id, "revision": row.revision, "check": ideas_checks.price_of_one(session, ctx), "ads": [
         _review_ad(row, version, recipe, statuses[version.id], marks.get(version.id), calls.get(version.id), drafting)
         for version, recipe in ads]}
 

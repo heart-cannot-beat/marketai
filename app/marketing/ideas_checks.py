@@ -56,6 +56,32 @@ def _ad(session, ctx, row, asset_version_id):
     raise MarketingError("ad_not_found", "这张广告不属于这些广告想法。", 404)
 
 
+def price_of_one(session, ctx) -> dict:
+    """The ``IdeasReviewCheck``: what one real check the user starts costs at most, or why none can be started now.
+
+    Only a reading, and never an error: a Workspace that cannot pay for a check still reads its ads."""
+    cap = ai_qc.mode_capability(session, ctx, "byok")
+    reason, maximum = cap["reason"], Decimal(cap["unit_maximum"])
+    if reason is None:
+        try:
+            check_budget(session, ctx, maximum)
+        except SelectionError as exc:
+            reason = exc.code
+    return {"available": reason is None, "unavailable_reason": reason, "maximum_cost": str(maximum) if reason is None else "0"}
+
+
+def quote(session, ctx, row, execution_mode: str, asset_version_id: str | None = None) -> dict:
+    """The ``IdeasChecksQuote`` the user is shown: for every unchecked ad, or for the one named (#381)."""
+    return _quoted(session, ctx, row, execution_mode, asset_version_id)[0]
+
+
+def _quoted(session, ctx, row, execution_mode, asset_version_id):
+    """``quote_and_inputs`` for what the user asks to check. An ad that is not of these ideas is ``ad_not_found``,
+    rather than an ad with nothing to check."""
+    only = None if asset_version_id is None else {_ad(session, ctx, row, asset_version_id)[0].id}
+    return quote_and_inputs(session, ctx, row, execution_mode, only=only)
+
+
 def quote_and_inputs(session, ctx, row, execution_mode, *, only=None, include_expected=False):
     """The quote for checking these ideas' unchecked images made in ``execution_mode``, and the frozen inputs.
 
@@ -65,7 +91,7 @@ def quote_and_inputs(session, ctx, row, execution_mode, *, only=None, include_ex
     made (for instance its product photo lost its rights) is listed in ``skipped`` with the reason.
     An image whose ordered check the Worker is about to admit (``auto_checks.expected``) is in progress
     too, or the user would pay for a second one; ``include_expected`` is for the Worker's own admissions.
-    ``only`` limits the quote to those images (a first batch checks the images it made)."""
+    ``only`` limits the quote to those images (a first batch checks the images it made, the user may check one)."""
     from .auto_checks import expected
     ensure_active(session, ctx)
     cap = ai_qc.mode_capability(session, ctx, execution_mode)
@@ -129,12 +155,13 @@ def _admit(session, ctx, row, execution_mode, candidates, cap, details) -> list:
     return records
 
 
-def start(session, ctx, row, execution_mode: str, quote_hash: str) -> list:
-    """Admit one check per image the confirmed quote counted, in this transaction (design doc §8).
+def start(session, ctx, row, execution_mode: str, quote_hash: str, asset_version_id: str | None = None) -> list:
+    """Admit one check per image the confirmed quote counted, in this transaction (design doc §8): of every
+    unchecked ad, or of the one named (#381), which is also how a failed check is asked for again.
 
     Without the workspace's key nothing is admitted (``checks_unavailable`` with ``credential_required``)."""
     _lock(session, ctx, row)
-    quoted, candidates, cap = quote_and_inputs(session, ctx, row, execution_mode)
+    quoted, candidates, cap = _quoted(session, ctx, row, execution_mode, asset_version_id)
     if not quoted["available"]:
         raise MarketingError("checks_unavailable", "现在不能检查这些广告，请先处理提示的问题。", 409,
                              params={"reason": quoted["unavailable_reason"]})

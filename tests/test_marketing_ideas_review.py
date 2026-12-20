@@ -14,6 +14,7 @@ import unittest
 from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import get_args
 from unittest.mock import AsyncMock, patch
@@ -27,13 +28,14 @@ from app.adapters.persistence.models import AssetVersionRecord, AuditEventRecord
 from app.generation.models import RunItemRecord
 from app.library import service as library
 from app.main import app
-from app.marketing import ideas, ideas_checks, ideas_export, ideas_qc, ideas_review, service
+from app.marketing import ai_qc, auto_checks, ideas, ideas_checks, ideas_export, ideas_qc, ideas_review, service
 from app.marketing.ai_qc_models import MarketingAIQCRecord
 from app.marketing.ideas_contracts import AdReasonCode, IdeasReview
 from app.marketing.models import (MarketingAdQcMarkRecord, MarketingIdeasExportRecord, MarketingProjectRecord,
                                   MarketingRevisionRecord, PlanningCallRecord)
 from app.platform.http_identity import request_tenant_context
 from app.platform.tenancy import system_context
+from tests.test_marketing_auto_checks import AutoCheckFixtures
 from tests.test_marketing_first_batch import check_report
 from tests.test_marketing_ideas_copy import PLAIN, CopyCommands
 from tests.test_marketing_ideas_export import FACTS, claims
@@ -986,6 +988,103 @@ class ReviewTests(ReviewFixtures):
         # With the switch off a rejection does not keep an ad in (§5.5), as today.
         self.assertEqual((card["pass_state"], card["exportable"], card["reasons"]), ("rejected", True, []))
         self.assertEqual(self.recorded(project), before)
+
+
+class OrderedCheckTests(ReviewFixtures, AutoCheckFixtures):
+    """What the readings say of an image whose check was ordered with it, before the Worker has admitted it (#381)."""
+
+    def status_of(self, project, asset_version_id):
+        """The ad's status and reasons, the same on the ideas page and on its card."""
+        ad, card = self.by_version(project)[asset_version_id], self.review(project)[asset_version_id]
+        self.assertEqual((card["reasons"], card["check_id"], ad["check"]), (ad["reasons"], None, None))
+        return card["blocked_by"], self.reasons(ad)
+
+    def test_an_expected_check_reads_as_in_progress(self):
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        self.make_images()
+        [image], to_confirm = self.out(run_id), ["facts_unverified", "appearance_unconfirmed"]
+        self.assertEqual(self.status_of(project, image), ("check_in_progress", [*to_confirm, "check_in_progress"]))
+        refused = self.post_pass(project, self.review(project)[image])
+        self.assertEqual((refused.json()["code"], refused.json()["params"]["blocked_by"]), ("ad_not_passable", "check_in_progress"))
+        with patch.dict("os.environ", {"MARKETAI_MARKETING_QC_MAX_COST_USD": "0.11"}):  # dearer than was agreed to
+            self.admit()
+        self.assertEqual((self.admissions(), self.checked(project)), (["succeeded"], []))
+        self.assertEqual(self.status_of(project, image), ("check_missing", [*to_confirm, "check_missing"]))
+
+    def test_only_the_image_whose_check_is_on_its_way_reads_so(self):
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        self.make_images()
+        draft = self.prepared(project, provider="openai", model=config.OPENAI_IMAGE_MODEL)["drafts"][1]["draft_id"]
+        self.make(draft)  # confirmed without a check
+        [unordered] = set(self.by_version(project)) - set(self.out(run_id))
+        self.assertEqual([self.status_of(project, image)[0] for image in (*self.out(run_id), unordered)],
+                         ["check_in_progress", "check_missing"])
+
+    def test_what_is_on_its_way_is_asked_once_and_only_while_an_ad_has_no_check(self):
+        project = self.paid_project()
+        self.ordered(project, variants=2)
+        self.make_images()
+
+        def asked(reading):
+            with patch.object(auto_checks, "expected", wraps=auto_checks.expected) as expected:
+                response = self.client.get(f"/api/v1/marketing/ideas/{project['id']}{reading}")
+            self.assertEqual((response.status_code, len(response.json()["ads"])), (200, 2), response.text)
+            return expected.call_count
+        self.assertEqual([asked(reading) for reading in ("", "/review")], [1, 1])
+        self.drain()
+        self.assertEqual({ad["check"]["state"] for ad in self.read_ideas(project)["ads"]}, {"succeeded"})
+        self.assertEqual([asked(reading) for reading in ("", "/review")], [0, 0])
+
+
+class OneCheckPriceTests(ReviewFixtures, AutoCheckFixtures):
+    """``IdeasReview.check``: what the button of an ad the user has to check says (#381)."""
+
+    def price(self, project):
+        response = self.client.get(f"/api/v1/marketing/ideas/{project['id']}/review")
+        self.read_review(project, response)
+        return response.json()["check"]
+
+    def unavailable(self, project, reason):
+        self.assertEqual(self.price(project), {"available": False, "unavailable_reason": reason, "maximum_cost": "0"})
+
+    def test_the_price_is_the_one_the_quote_of_an_ad_gives(self):
+        project = self.paid_project()
+        before = self.written()
+        self.assertEqual(self.price(project), {"available": True, "unavailable_reason": None, "maximum_cost": "0.10"})
+        self.assertEqual(self.written(), before)
+        self.make(self.prepared(project, provider="openai", model=config.OPENAI_IMAGE_MODEL)["drafts"][0]["draft_id"])
+        [image] = self.by_version(project)
+        self.assertEqual(self.checks_quote(project, "byok", asset_version_id=image)["maximum_cost"],
+                         self.price(project)["maximum_cost"])
+
+    def test_why_no_check_can_be_started(self):
+        project = self.paid_project()
+        for name, limits in (("the day", {"rolling_24h_limit": Decimal("0.05")}), ("one call", {"per_operation_limit": Decimal("0.05")})):
+            with self.subTest(name):
+                self.limits(**limits)
+                self.unavailable(project, "budget_exceeded")
+                self.limits(**{limit: Decimal("5") for limit in limits})
+        with self.subTest("settings"), patch.dict("os.environ", {"MARKETAI_MARKETING_QC_MAX_COST_USD": "0"}):
+            self.unavailable(project, "qc_not_configured")
+        with self.subTest("key"):
+            self.revoke()
+            self.unavailable(project, "credential_required")
+
+    def test_a_workspace_that_pays_for_nothing_still_reads(self):
+        project = self.paid_project()
+        with platform_session() as session:
+            session.get(WorkspaceRecord, self.context.workspace_id).lifecycle = "suspended"
+        self.unavailable(project, "generation_not_entitled")
+        self.context = self._make_context()  # no key, no limits, nothing it is entitled to
+        self.unavailable(self.with_ideas(), "credential_required")
+
+    def test_the_price_is_read_once_however_many_ads_there_are(self):
+        project = self.checked_ads()
+        with patch.object(ai_qc, "mode_capability", wraps=ai_qc.mode_capability) as capability:
+            self.assertEqual(len(self.review(project)), 6)
+        self.assertEqual(capability.call_count, 1)
 
 
 class PassOverHttpTests(ReviewFixtures):
