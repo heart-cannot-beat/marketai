@@ -1184,74 +1184,142 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
                 patch.object(jobs, "engine", engine):
             yield
 
-    def _seed_made_image(self, workspace: str) -> tuple[str, str, str]:
-        """An ads-first project of a Workspace of its own, with one Controlled Mock image just made: ``(project,
-        run, image)``. The owner writes them and removes every row the Workspace has got by the end: the shared
-        database is downgraded past some of these tables later, and those migrations refuse while a row exists."""
+    def _remove_workspace(self, workspace: str) -> None:
+        """Every row of ``workspace``, children first: the shared database is downgraded past some of these tables
+        later, and those migrations refuse while a row exists. Append-only rows go with their triggers off."""
+        from app.adapters.persistence.models import Base
+
+        with self.owner.begin() as connection:
+            for table in reversed(Base.metadata.sorted_tables):
+                if "workspace_id" not in table.c or not connection.scalar(self.text(
+                        f"SELECT EXISTS (SELECT 1 FROM {table.name} WHERE workspace_id = :ws)"), {"ws": workspace}):
+                    continue
+                connection.execute(self.text(f"ALTER TABLE {table.name} DISABLE TRIGGER USER"))
+                connection.execute(self.text(f"DELETE FROM {table.name} WHERE workspace_id = :ws"), {"ws": workspace})
+                connection.execute(self.text(f"ALTER TABLE {table.name} ENABLE TRIGGER USER"))
+            connection.execute(self.text("DELETE FROM workspaces WHERE id = :ws"), {"ws": workspace})
+
+    def _seed_made_image(self, *, paid: bool = False):
+        """Ads-first ideas in a Workspace of their own with one image just made, written as the owner and removed
+        again: ``(context of a member, project, run, image)``. ``paid``: made on the Workspace's own OpenAI key,
+        with the entitlement and the spend limits a paid call needs; else the Controlled Mock example."""
+        from datetime import timedelta
+        from decimal import Decimal
+
         from sqlalchemy.orm import Session
 
         from app.adapters.persistence.models import (AssetRecord, AssetVersionRecord, GenerationRunRecord, PlanRecord,
                                                      ProductRecord, WorkspaceRecord, utcnow)
+        from app.entitlements.cost_models import SpendGuardrailRecord
+        from app.entitlements.credentials import CredentialBindingRecord, CredentialVersionRecord
+        from app.entitlements.models import EntitlementProjectionRecord
         from app.generation.models import (GenerationRecipeSnapshotRecord, RunItemAssetVersionBindingRecord,
                                            RunItemRecord)
+        from app.marketing import ideas
         from app.marketing.models import MarketingProjectRecord
+        from app.marketing.planner import example_result
+        from app.platform.tenancy import TenantContext
 
-        tag, now = uuid.uuid4().hex[:8], utcnow()
-        project, run, image = f"mp_{tag}", f"gr_{tag}", f"av_{tag}"
-        intent = {"schema_version": 2, "flow": "ads_first", "project_id": project, "strategy_language": "en-US",
-                  "ad_language": "en-US", "understanding": {"product_name": "Acme Charge Home", "facts": []},
-                  "proposition": "Charge on your schedule", "expression": "A calm evening driveway",
-                  "combination": {"id": "c1_1", "angle_id": "a1", "expression_id": "e1", "checks": []}}
-
-        def remove() -> None:
-            append_only = ("audit_events", "operation_state_events", "run_item_asset_version_bindings",
-                           "generation_recipe_snapshots")
-            with self.owner.begin() as connection:
-                for table in append_only:
-                    connection.execute(self.text(f"ALTER TABLE {table} DISABLE TRIGGER USER"))
-                for table in ("marketing_ai_qc_calls", "marketing_image_check_orders", "jobs", "audit_events",
-                              "operation_state_events", "operation_records", "run_item_asset_version_bindings",
-                              "asset_versions", "assets", "run_items", "generation_runs", "generation_recipe_snapshots",
-                              "marketing_projects", "plans", "products"):
-                    connection.execute(self.text(f"DELETE FROM {table} WHERE workspace_id = :ws"), {"ws": workspace})
-                connection.execute(self.text("DELETE FROM workspaces WHERE id = :ws"), {"ws": workspace})
-                for table in append_only:
-                    connection.execute(self.text(f"ALTER TABLE {table} ENABLE TRIGGER USER"))
-
-        self.addCleanup(remove)
+        tag, now, mode = uuid.uuid4().hex[:8], utcnow(), "byok" if paid else "mock"
+        workspace, project, run, image = f"ws_auto_check_{tag}", f"mp_{tag}", f"gr_{tag}", f"av_{tag}"
+        source = "Acme Charge Home\nCharging can be scheduled from the Acme Charge app."
+        understanding = example_result("understanding", {"source_text": source})
+        row = MarketingProjectRecord(
+            id=project, workspace_id=workspace, product_id=f"prod_{tag}", revision=1, state="ideas_ready",
+            source_text=source, flow="ads_first", market="United States", ad_language="en-US",
+            understanding_json=understanding, ideas_json=example_result("ideas", {
+                "understanding": understanding, "market": "United States", "ad_language": "en-US",
+                "strategy_language": "en-US"}))
+        made = {"provider": "openai" if paid else "mock", "model": "fixture-image"}
+        intent = ideas.ideas_intent(row, row.ideas_json["combinations"][0]["id"])
+        money = [
+            CredentialVersionRecord(id=f"cv_{tag}", workspace_id=workspace, credential_key="images", version_no=1,
+                                    provider="openai", state="active", encrypted_secret=b"fixture",
+                                    encrypted_data_key=b"fixture", encryption_key_id="fixture", nonce=b"fixture",
+                                    created_by="owner", created_at=now),
+            EntitlementProjectionRecord(workspace_id=workspace, entitlement_version=1, lease_sequence=1,
+                                        semantic_hash="fixture", issued_at=now, valid_until=now + timedelta(days=1),
+                                        resolved_entitlements_json={"controlled_mock": True,
+                                                                    "storage.bytes.max": 10 ** 10}),
+            SpendGuardrailRecord(workspace_id=workspace, budget_currency="USD", per_operation_limit=Decimal("1"),
+                                 rolling_24h_limit=Decimal("5"), period_limit=Decimal("5"),
+                                 outstanding_exposure_limit=Decimal("5"), created_at=now, updated_at=now,
+                                 updated_by="owner")]
+        binding = [CredentialBindingRecord(id=f"cb_{tag}", workspace_id=workspace, binding_scope="generation",
+                                           provider="openai", credential_version_id=f"cv_{tag}", bound_by="owner",
+                                           created_at=now, updated_at=now)]
+        self.addCleanup(self._remove_workspace, workspace)
         with Session(self.owner) as session, session.begin():
             for rows in (
                 [WorkspaceRecord(id=workspace, name=workspace, default_currency="USD", budget_currency="USD",
                                  authorization_epoch=17, lifecycle="active", created_at=now)],
                 [ProductRecord(id=f"prod_{tag}", workspace_id=workspace, name="Acme Charge Home")],
+                *([money, binding] if paid else []),
                 [PlanRecord(id=f"plan_{tag}", workspace_id=workspace, product_id=f"prod_{tag}", mode="full", cap=0,
-                            total_full=1, snapshot_hash="a" * 64),
-                 MarketingProjectRecord(id=project, workspace_id=workspace, product_id=f"prod_{tag}", revision=1,
-                                        state="ideas_ready", source_text="Acme Charge Home", flow="ads_first"),
+                            total_full=1, snapshot_hash="a" * 64), row,
                  GenerationRecipeSnapshotRecord(id=f"rs_{tag}", workspace_id=workspace, canonicalization_version="v1",
-                                                recipe_hash=tag * 8, execution_mode="mock", created_at=now,
+                                                recipe_hash=tag * 8, execution_mode=mode, created_at=now,
                                                 canonical_json={"selection": {"marketing_intent": intent}})],
                 [GenerationRunRecord(id=run, workspace_id=workspace, product_id=f"prod_{tag}", plan_id=f"plan_{tag}",
-                                     provider="mock", model="mock-v1", aspect_ratio="4:5", image_size="1K", variants=1,
-                                     use_ref=False, status="succeeded", total=1, done=1, failed=0, currency="USD",
-                                     revision=1, recipe_snapshot_id=f"rs_{tag}", execution_mode="mock")],
+                                     **made, aspect_ratio="4:5", image_size="1K", variants=1, use_ref=False,
+                                     status="succeeded", total=1, done=1, failed=0, currency="USD", revision=1,
+                                     recipe_snapshot_id=f"rs_{tag}", execution_mode=mode)],
                 [RunItemRecord(id=f"ri_{tag}", workspace_id=workspace, generation_run_id=run, ordinal=0,
-                               combination_fingerprint="fp", semantic_fingerprint="sf", execution_mode="mock",
+                               combination_fingerprint="fp", semantic_fingerprint="sf", execution_mode=mode,
                                state="succeeded", revision=1, created_at=now, updated_at=now),
-                 AssetRecord(id=f"asset_{tag}", workspace_id=workspace, product_id=f"prod_{tag}", run_id=run,
-                             combo_id="fp", combo_code="fp", tags_json={}, filename="ad.png", provider="mock",
-                             model="mock-v1", prompt="Acme Charge ad", fingerprint=tag * 8, status="succeeded")],
+                 AssetRecord(id=f"asset_{tag}", workspace_id=workspace, product_id=f"prod_{tag}", run_id=run, **made,
+                             combo_id="fp", combo_code="fp", tags_json={}, filename="ad.png", prompt="Acme Charge ad",
+                             fingerprint=tag * 8, status="succeeded")],
                 [AssetVersionRecord(id=image, workspace_id=workspace, asset_id=f"asset_{tag}", kind="image",
-                                    aspect_ratio="4:5", object_key=f"ads/{tag}.png", committed_object_key=f"ads/{tag}.png",
-                                    committed_storage_version_id="v1", content_sha256=tag * 8, byte_size=10,
-                                    mime_type="image/png", producing_run_item_id=f"ri_{tag}",
-                                    origin_kind="generation", execution_mode="mock")],
+                                    aspect_ratio="4:5", object_key=f"ads/{tag}.png",
+                                    committed_object_key=f"ads/{tag}.png", committed_storage_version_id="v1",
+                                    content_sha256=tag * 8, byte_size=10, mime_type="image/png",
+                                    producing_run_item_id=f"ri_{tag}", origin_kind="generation", execution_mode=mode)],
                 [RunItemAssetVersionBindingRecord(id=f"bind_{tag}", workspace_id=workspace, run_item_id=f"ri_{tag}",
                                                   asset_version_id=image, kind="produced", created_at=now)],
             ):
                 session.add_all(rows)
                 session.flush()
-        return project, run, image
+        return TenantContext(workspace_id=workspace, role="member", initiator_id="user_runtime",
+                             request_id="req_auto_check", trace_id="trace_auto_check",
+                             authorization_epoch=17), project, run, image
+
+    def _order_check(self, context, project: str, run: str, *, unit: str = "0") -> str:
+        """The check order of a seeded image, written the way the API writes it."""
+        from app.adapters.persistence.database import tenant_session
+        from app.marketing.models import MarketingImageCheckOrderRecord
+
+        order, paid = f"mico_{uuid.uuid4().hex[:8]}", unit != "0"
+        with self._as_role(self.api), tenant_session(context) as session:
+            session.add(MarketingImageCheckOrderRecord(
+                id=order, workspace_id=context.workspace_id, project_id=project, generation_run_id=run, quantity=1,
+                execution_mode="byok" if paid else "mock", provider="openai" if paid else "mock",
+                model="vision-test" if paid else "marketing-qc-example-v1", unit_maximum=unit, maximum_cost=unit,
+                quote_hash="q" * 64, actor_id="user_runtime"))
+        return order
+
+    def _checked_images(self, context, project: str) -> list[str]:
+        """The image of every check of these ideas, as often as it was checked."""
+        with self.owner.connect() as connection:
+            return list(connection.scalars(self.text(
+                "SELECT asset_version_id FROM marketing_ai_qc_calls"
+                " WHERE workspace_id = :ws AND project_id = :project"),
+                {"ws": context.workspace_id, "project": project}))
+
+    def _wait_until_blocking(self, session, unless=lambda: False) -> None:
+        """Return once another connection waits for a lock ``session`` holds, or ``unless`` became true."""
+        import time
+
+        backend = session.scalar(self.text("SELECT pg_backend_pid()"))
+        deadline = time.monotonic() + 30
+        with self.owner.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            while time.monotonic() < deadline:
+                if unless() or connection.scalar(self.text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE :backend = ANY(pg_blocking_pids(pid)))"),
+                        {"backend": backend}):
+                    return
+                time.sleep(0.01)
+        self.fail("no other connection came to wait for this one")
 
     def test_worker_admits_an_ordered_check_under_its_own_role(self) -> None:
         """#381: the API writes what the user agreed to; the Worker, which can write no order, admits the check on
@@ -1262,18 +1330,13 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
         from app.adapters.persistence.models import GenerationRunRecord, JobRecord
         from app.marketing import auto_checks, ideas, ideas_checks
         from app.marketing.ai_qc_models import MarketingAIQCRecord
-        from app.marketing.models import MarketingImageCheckOrderRecord
         from app.platform import jobs
         from app.platform.tenancy import TenantContext
         from app.worker_runtime import WorkerRuntime
 
-        workspace = f"ws_auto_check_{uuid.uuid4().hex[:8]}"
-        project, run, image = self._seed_made_image(workspace)
-        context = TenantContext(workspace_id=workspace, role="member", initiator_id="user_runtime",
-                                request_id="req_auto_check", trace_id="trace_auto_check", authorization_epoch=17)
+        context, project, run, image = self._seed_made_image()
         other = TenantContext(workspace_id=self.workspace, role="member", initiator_id="user_runtime",
                               authorization_epoch=17)
-        order = f"mico_{uuid.uuid4().hex[:8]}"
 
         def seen_by_the_page():
             """``(images expected to be checked, why the user cannot start a check, the checks there are)``."""
@@ -1284,11 +1347,7 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
                 return (auto_checks.expected(session, context, project), quoted["unavailable_reason"],
                         [(call.asset_version_id, call.state) for call in calls])
 
-        with self._as_role(self.api), tenant_session(context) as session:
-            session.add(MarketingImageCheckOrderRecord(
-                id=order, workspace_id=workspace, project_id=project, generation_run_id=run, execution_mode="mock",
-                quantity=1, provider="mock", model="marketing-qc-example-v1", unit_maximum="0", maximum_cost="0",
-                quote_hash="q" * 64, actor_id="user_runtime"))
+        order = self._order_check(context, project, run)
         self.assertEqual(seen_by_the_page(), (set(), None, []))
 
         with self._as_role(self.worker):
@@ -1300,12 +1359,98 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
         with self._as_role(self.worker):
             owner = f"auto-check-{uuid.uuid4().hex[:6]}"
             claimed = jobs.claim_next(owner, job_types=(auto_checks.JOB_TYPE,))
-            self.assertEqual((claimed.context.workspace_id, claimed.payload), (workspace, {"order_id": order}))
+            self.assertEqual((claimed.context.workspace_id, claimed.payload),
+                             (context.workspace_id, {"order_id": order}))
             WorkerRuntime(owner=owner)._marketing_auto_check(claimed)
             with tenant_session(context) as session:
                 self.assertEqual(session.get(JobRecord, claimed.id).state, "succeeded")
             auto_checks.run_admit(context, order)  # run once more: still one check
         self.assertEqual(seen_by_the_page(), (set(), "checks_in_progress", [(image, "queued")]))
+
+    def test_confirming_an_image_while_a_check_is_admitted_does_not_deadlock(self) -> None:
+        """#381: both need the project and the spend limits. The admission is held with the project locked until the
+        user's confirmation of another image of the same ideas either waits for it or has the spend limits itself."""
+        import json
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        from app import config
+        from app.adapters.persistence.database import tenant_session
+        from app.generation.draft import get_draft
+        from app.generation.preview import create_preview
+        from app.marketing import auto_checks, ideas, ideas_checks
+
+        prices = json.dumps({"openai": {config.OPENAI_IMAGE_MODEL: {"1K": "0.30"}}})
+        checks = {"MARKETAI_MARKETING_QC_PROVIDER": "openai", "MARKETAI_MARKETING_QC_MODEL": "vision-test",
+                  "MARKETAI_MARKETING_QC_MAX_COST_USD": "0.10"}
+        for patcher in (patch.object(config, "PASS_IS_CHECK_ENABLED", True), patch.dict(os.environ, checks),
+                        patch.object(config, "GENERATION_MAX_COSTS_JSON", prices)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        context, project, run, image = self._seed_made_image(paid=True)
+        order = self._order_check(context, project, run, unit="0.10")
+        project_locked, limits_locked = threading.Event(), threading.Event()
+        admit, submit = ideas_checks.admit_for_order, auto_checks.submit_generation
+
+        def held_admission(session, *args):
+            project_locked.set()
+            self._wait_until_blocking(session, unless=limits_locked.is_set)
+            return admit(session, *args)
+
+        def noted_submission(*args, **kwargs):
+            submitted = submit(*args, **kwargs)
+            limits_locked.set()
+            return submitted
+
+        with self._as_role(self.api):
+            with tenant_session(context) as session:
+                row = ideas.get_ideas_project(session, context, project)
+                drafts = ideas.generation_drafts(
+                    session, context, row, row.revision, "openai", config.OPENAI_IMAGE_MODEL,
+                    {"aspect_ratio": "4:5", "image_size": "1K", "variants": 1})
+                draft = get_draft(session, context, drafts[1]["draft_id"])
+                preview = create_preview(session, context, draft.id, draft.revision)
+                quoted = auto_checks.quote(session, context, row, preview.id)
+            self.assertTrue(quoted["check_included"], quoted)
+            with ThreadPoolExecutor(1) as pool:
+                with tenant_session(context) as session, self._as_role(self.worker), \
+                        patch.object(ideas_checks, "admit_for_order", held_admission), \
+                        patch.object(auto_checks, "submit_generation", noted_submission):
+                    admission = pool.submit(auto_checks.run_admit, context, order)
+                    self.assertTrue(project_locked.wait(30))
+                    confirmed = auto_checks.start(
+                        session, context, ideas.get_ideas_project(session, context, project), draft.revision,
+                        preview_id=preview.id, preview_hash=preview.preview_hash, quote_hash=quoted["quote_hash"],
+                        idempotency_key=uuid.uuid4().hex)
+                    self.assertIsNotNone(auto_checks.order_of(session, context, confirmed.id))
+                admission.result(60)
+        self.assertEqual(self._checked_images(context, project), [image])
+
+    def test_a_check_started_by_hand_and_an_admission_at_once_make_one_check(self) -> None:
+        """#381: the user's start has not committed yet when the admission comes, so only the project's lock tells the
+        admission to wait for it: it then finds the image checked and leaves it alone, without an error."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        from app.adapters.persistence.database import tenant_session
+        from app.marketing import auto_checks, ideas, ideas_checks
+
+        context, project, run, image = self._seed_made_image()
+        order = self._order_check(context, project, run)
+        with ThreadPoolExecutor(1) as pool:
+            with self._as_role(self.api), tenant_session(context) as session:
+                row = ideas.get_ideas_project(session, context, project)
+                quoted = ideas_checks.quote_and_inputs(session, context, row, "mock")[0]
+                ideas_checks.start(session, context, row, "mock", quoted["quote_hash"])
+                with self._as_role(self.worker):
+                    admission = pool.submit(auto_checks.run_admit, context, order)
+                    self._wait_until_blocking(session)
+            admission.result(60)
+        self.assertEqual(self._checked_images(context, project), [image])
+        with self.owner.connect() as connection:
+            self.assertEqual(connection.scalar(self.text(
+                "SELECT count(*) FROM audit_events WHERE workspace_id = :ws"
+                " AND event_type = 'marketing.ideas_auto_check_skipped'"), {"ws": context.workspace_id}), 0)
 
     def test_process_startup_checks_the_role_it_really_connected_as(self) -> None:
         import subprocess

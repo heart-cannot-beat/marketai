@@ -266,6 +266,8 @@ const NOT_SHOWN: Record<string, string> = {
     "the planner's Operation reason; an Operation's reason is not shown",
   check_order_used_up:
     "why the Worker left out an image's automatic check (#381), kept in the audit event; the ad only shows it has no check",
+  run_cancelled:
+    "why the Worker left out an image's automatic check (#381), kept in the audit event; the ad only shows it has no check",
   check_price_raised:
     "why the Worker left out an image's automatic check (#381), kept in the audit event; the ad only shows it has no check",
   error:

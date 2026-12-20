@@ -20,6 +20,7 @@ each (``run_admit``), which is then run and settled like any other. This is mone
 
 * an image is checked once, whoever asked for it: any check it has, a failed one too, is left as it is;
 * never more checks than were ordered, and none at a higher price than was agreed to;
+* none for a run the user cancelled, though an image the supplier was already making still comes out;
 * every rule of a paid call still holds at that moment: the key, the entitlement, the spend limits.
 
 An image whose check is refused stays as it was made, with why in the audit, and the user can still start its check.
@@ -35,7 +36,7 @@ from sqlalchemy import select
 from app import config
 from app.adapters.persistence.database import tenant_session
 from app.adapters.persistence.models import GenerationRunRecord, JobRecord, ResolutionPreviewRecord, new_id
-from app.generation.models import RunItemAssetVersionBindingRecord, RunItemRecord
+from app.generation.models import GenerationRunCommandRecord, RunItemAssetVersionBindingRecord, RunItemRecord
 from app.generation.run_queries import get_run
 from app.generation.selection import SelectionError, check_budget, check_guardrail
 from app.generation.submission import submit_generation
@@ -111,6 +112,10 @@ def start(session, ctx, row, draft_revision: int, *, preview_id: str, preview_ha
     the submission refuses comes through as it is. Only a member may confirm: it agrees to a cost."""
     if ctx.role not in ("owner", "member"):
         raise service.MarketingError("image_run_forbidden", "只有工作区成员可以确认出图的费用。", 403)
+    # The project before the spend limits, as ``run_admit`` and every other admission on these ideas lock them: the
+    # submission locks the limits, and the order's foreign key needs the project afterwards. The other way round, this
+    # and an admission for an image made before would each wait for the other, and PostgreSQL would abort one.
+    ideas_checks._lock(session, ctx, row)
     quoted, checks = _quote_and_checks(session, ctx, row, preview_id)
     if quoted["quote_hash"] != quote_hash:
         raise service.MarketingError("image_quote_changed", "费用变了，或者新图能不能检查变了。请看过新的最高费用再确认。", 409)
@@ -167,8 +172,12 @@ def run_admit(ctx, order_id: str) -> None:
     """The ``marketing.auto_check`` Job: admit one check of each image of the ordered run that is out.
 
     Each image is decided on its own. One that has a check is left alone, its check says what happened. One that
-    cannot be checked now is recorded (``marketing.ideas_auto_check_skipped``) and not tried again by this Job. An
-    error of ours is raised once the other images are decided, for the Job's own retry, which finds them checked."""
+    cannot be checked now is recorded (``marketing.ideas_auto_check_skipped``), and that alone does not bring the Job
+    back. An error of ours is raised once the other images are decided, for the Job's own retry.
+
+    Every admission looks at all images of the run that are out. So in a run of several, an image refused before is
+    decided again when another one's error makes this Job run again, or when a further image comes out and queues its
+    own: it may be admitted then, within the same order, or is recorded once more."""
     fault = None
     with tenant_session(ctx) as session:
         order = session.scalar(select(MarketingImageCheckOrderRecord).where(
@@ -182,9 +191,12 @@ def run_admit(ctx, order_id: str) -> None:
         images = _images_out(session, ctx, [order.generation_run_id])
         # Whoever started them: an order makes at most one check of an image, so it has made no more than these.
         checked = _checked(session, ctx, row.id, images)
+        cancelled = _cancelled(session, ctx, order.generation_run_id)
         for asset_version_id in sorted(images - checked):
             try:
                 with session.begin_nested():
+                    if cancelled:
+                        raise service.MarketingError("run_cancelled", "这次出图已经取消，不再自动检查。", 409)
                     if len(checked) >= order.quantity:
                         raise service.MarketingError("check_order_used_up", "这次出图同意的检查次数已经用完。", 409)
                     ideas_checks.admit_for_order(session, ctx, row, order, [asset_version_id])
@@ -225,6 +237,14 @@ def _images_out(session, ctx, run_ids) -> set[str]:
                              & (RunItemRecord.workspace_id == RunItemAssetVersionBindingRecord.workspace_id))
         .where(RunItemRecord.workspace_id == ctx.workspace_id, RunItemRecord.generation_run_id.in_(run_ids),
                RunItemRecord.state.in_(OUT))).all())
+
+
+def _cancelled(session, ctx, run_id) -> bool:
+    """Whether the user cancelled this run: by the command, as an image that still comes out overwrites the status."""
+    return session.scalar(select(GenerationRunCommandRecord.id).where(
+        GenerationRunCommandRecord.workspace_id == ctx.workspace_id,
+        GenerationRunCommandRecord.generation_run_id == run_id,
+        GenerationRunCommandRecord.command_kind == "cancel").limit(1)) is not None
 
 
 def _checked(session, ctx, project_id, images) -> set[str]:

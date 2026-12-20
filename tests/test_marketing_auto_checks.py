@@ -597,6 +597,18 @@ class SecondImageRefused(FakeImages):
         return await super().execute(request)
 
 
+class ImagesCancelledMeanwhile(FakeImages):
+    """The user cancels the run while the supplier is making its image, which comes out and is charged all the same."""
+
+    def __init__(self, cancel):
+        super().__init__()
+        self.cancel = cancel
+
+    async def execute(self, request):
+        self.cancel()
+        return await super().execute(request)
+
+
 class AutoCheckFixtures(RevisionFixtures, ImageRunFixtures):
     def setUp(self):
         super().setUp()
@@ -614,6 +626,12 @@ class AutoCheckFixtures(RevisionFixtures, ImageRunFixtures):
         started = self.confirmed_image(project, draft, preview)
         self.assertTrue(started["checked"])
         return started["generation_run_id"]
+
+    def cancel(self, run_id):
+        with tenant_session(self.context) as session:
+            revision = session.get(GenerationRunRecord, run_id).revision
+        response = self.client.post(f"/api/v1/generation/runs/{run_id}/cancel", headers=self.headers(revision))
+        self.assertEqual(response.status_code, 200, response.text)
 
     def make_images(self, rounds=80):
         self.drain(rounds, job_types=IMAGE_JOBS)
@@ -886,6 +904,29 @@ class AutoCheckRefusalTests(AutoCheckFixtures):
             session.get(WorkspaceRecord, self.context.workspace_id).lifecycle = "suspended"
         self.admit()
         self.left_unchecked(project, second, "workspace_inactive")
+
+    def test_a_run_cancelled_while_its_image_is_made_gets_no_check(self):
+        project = self.paid_project()
+        run_id = self.ordered(project)
+        self.images = ImagesCancelledMeanwhile(lambda: self.cancel(run_id))
+        self.drain()
+        with tenant_session(self.context) as session:  # the image's arrival overwrites the status the cancel left
+            self.assertEqual(session.get(GenerationRunRecord, run_id).status, "succeeded")
+        self.left_unchecked(project, run_id, "run_cancelled")
+        self.assertEqual((len(self.skips(project)), self.reservations()), (1, [("0.3", "settled")]))
+        self.assertEqual(self.checks_quote(project, "byok")["asset_version_ids"], self.out(run_id), "theirs to start")
+
+    def test_a_run_cancelled_after_the_admission_was_queued_gets_no_check(self):
+        project = self.paid_project()
+        run_id = self.ordered(project, variants=2)
+        self.make_images(rounds=1)
+        self.assertEqual(self.admissions(), ["queued"])
+        self.cancel(run_id)
+        self.drain()
+        self.assertEqual((sorted(self.items(run_id)), self.admissions()), (["cancelled", "succeeded"], ["succeeded"]))
+        self.assertEqual([(skip["asset_version_id"], skip["code"]) for skip in self.skips(project)],
+                         [(self.out(run_id)[0], "run_cancelled")])
+        self.assertEqual((self.checked(project), self.reservations()), ([], [("0.3", "settled"), ("0.3", "released")]))
 
     def test_a_dearer_check_is_not_admitted(self):
         project = self.paid_project()
