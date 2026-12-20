@@ -9,7 +9,7 @@ The ads come from a real first batch (fake page, fake model, fake image provider
 a real confirmed plan, and packages are built by the real Worker. No paid call is made. The product is the
 fictional Acme Charge Home (see ``tests.test_marketing_ideas_export``).
 """
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from sqlalchemy import func, select
@@ -22,6 +22,7 @@ from app.generation.models import ExportPackageRecord
 from app.generation.response_models import AssetGalleryPage, DownloadIntentResponse, ExportPackageDetail
 from app.marketing import ideas, ideas_export, ideas_qc
 from app.marketing.models import MarketingAdQcMarkRecord, MarketingIdeasExportRecord, MarketingProjectRecord
+from tests.test_marketing_first_batch import check_report
 from tests.test_marketing_ideas_export import ADS_OF, IdeasExportFixtures
 from tests.test_marketing_ideas_revisions import RevisionFixtures
 from tests.test_marketing_workflow import MarketingWorkflowFixtures
@@ -560,10 +561,20 @@ class QcExportGateTests(LibraryGateFixtures, RevisionFixtures):
         self.verify_everything(project)
         return self.read_ideas(project)
 
-    def placed(self, project):
+    def checked_upload(self):
+        """Ideas whose uploaded ad (under c2_2) is checked by a real (fake-model) check and verified, so it is
+        exportable: only then does its own reason show alone."""
+        project = self.finished("byok")
         creative_id, version_id = self.uploaded(project)
         self.place(project, creative_id, "c2_2")
-        return version_id
+        quote = self.checks_quote(project, "byok")
+        self.assertEqual(quote["asset_version_ids"], [version_id])
+        self.start_checks(project, "byok", quote_hash=quote["quote_hash"])
+        self.run_checks(project, AsyncMock(side_effect=lambda provider, model, credential, inputs, images:
+                                           check_report(inputs)))
+        self.verify_everything(project)
+        self.assertEqual(self.codes(project, version_id), ("exportable", []))
+        return project, version_id
 
     def codes(self, project, asset_version_id):
         ad = next(ad for ad in self.read_ideas(project)["ads"] if ad["asset_version_id"] == asset_version_id)
@@ -600,25 +611,24 @@ class QcExportGateTests(LibraryGateFixtures, RevisionFixtures):
         self.link(asset_id)
 
     def test_an_uploaded_ad_whose_copy_changed_after_the_pass_is_outdated(self):
-        project = self.exportable()
-        version_id = self.placed(project)
+        project, version_id = self.checked_upload()
         original = self.combination(project, "c2_2")
         self.pass_with_cover(project, version_id)
-        self.assertNotIn("pass_outdated", self.codes(project, version_id)[1])
+        self.assertEqual(self.codes(project, version_id), ("exportable", []))
+        self.link(version_id)
         self.edit_copy(project, "c2_2", *PLAIN)
-        status, codes = self.codes(project, version_id)
-        self.assertEqual((status, "pass_outdated" in codes, "ideas_changed" in codes), ("draft", True, False))
-        self.refused_ads(self.link(version_id, expect=409))
+        self.assertEqual(self.codes(project, version_id), ("draft", ["pass_outdated"]))
+        refused = self.refused_ads(self.link(version_id, expect=409))
+        self.assertEqual(self.reasons(refused[version_id]), ["pass_outdated"])
         self.edit_copy(project, "c2_2", original["headline"], original["body_copy"])
-        self.assertNotIn("pass_outdated", self.codes(project, version_id)[1])
+        self.assertEqual(self.codes(project, version_id), ("exportable", []))
 
     def test_an_old_pass_of_an_upload_compares_with_the_copy_it_was_placed_with(self):
-        project = self.exportable()
-        version_id = self.placed(project)
+        project, version_id = self.checked_upload()
         self.pass_with_cover(project, version_id, covered=False)
-        self.assertNotIn("pass_outdated", self.codes(project, version_id)[1])
+        self.assertEqual(self.codes(project, version_id), ("exportable", []))
         self.edit_copy(project, "c2_2", *PLAIN)
-        self.assertIn("pass_outdated", self.codes(project, version_id)[1])
+        self.assertEqual(self.codes(project, version_id), ("draft", ["pass_outdated"]))
 
     def test_with_the_switch_off_nothing_changes(self):
         project = self.exportable()

@@ -6,7 +6,7 @@ import threading
 import zipfile
 from datetime import date, timedelta
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from sqlalchemy import func, select, text
@@ -24,6 +24,7 @@ from app.marketing.workflow_models import MarketingHandoffRecord, MarketingRound
 from app.generation.review import create_review
 from tests.test_marketing_adds_to_cart import AddsToCartRoundFixtures
 from tests.test_marketing_ladder import CLAIMS, ROUNDS
+from tests.test_marketing_first_batch import check_report
 from tests.test_marketing_ideas_revisions import RevisionFixtures
 from tests.test_marketing_test_package import PackageCommands
 from tests.test_marketing_test_schedule import days
@@ -476,9 +477,14 @@ class LadderPassIsCheckTests(LadderFixtures, RevisionFixtures):
         return self.read_ideas(project)
 
     def test_take_to_test_names_a_passed_ad_whose_copy_changed(self):
-        project = self.finished_and_verified()
+        project = self.finished("byok")
         creative_id, upload = self.uploaded(project)
         self.place(project, creative_id, "c3_2")
+        quote = self.checks_quote(project, "byok")
+        self.start_checks(project, "byok", quote_hash=quote["quote_hash"])
+        self.run_checks(project, AsyncMock(side_effect=lambda provider, model, credential, inputs, images:
+                                           check_report(inputs)))
+        self.verify_everything(project)
         self.pass_ads(project, "c1_1", "c2_1")
         with tenant_session(self.context) as session:
             row = ideas.get_ideas_project(session, self.context, project["id"])
@@ -487,16 +493,24 @@ class LadderPassIsCheckTests(LadderFixtures, RevisionFixtures):
                 project_id=row.id, asset_version_id=upload, decision="passed", reasons_json=[], note="", actor_id="u1",
                 covers_json={"copy_hash": ideas_qc.copy_hash(ideas_qc.copy_of(row, recipe)), "check_id": "chk_1"},
                 created_at=utcnow()))
+        # Checked, verified and passed: the upload is exportable and the round is available.
+        before = self.ladder_quote(project)
+        self.assertEqual((before["available"], before["not_exportable"]), (True, []))
+        self.assertEqual(self.ads(project)["c3_2"]["status"], "exportable")
         response = self.client.patch(f"/api/v1/marketing/ideas/{project['id']}/combinations/c3_2", headers=self.headers(
             self.read_ideas(project)["revision"]), json={"headline": "Charging made simple",
                                                          "body_copy": "Plug in tonight and let the charger do the rest."})
         self.assertEqual(response.status_code, 200, response.text)
+        upload_ad = next(a for a in self.read_ideas(project)["ads"] if a["asset_version_id"] == upload)
+        self.assertEqual((upload_ad["status"], [r["code"] for r in upload_ad["reasons"]]), ("draft", ["pass_outdated"]))
         quote = self.ladder_quote(project)
         self.assertEqual((quote["available"], quote["unavailable_reason"]), (False, "ads_not_exportable"))
-        self.assertIn(upload, [r["asset_version_id"] for r in quote["not_exportable"]])
+        self.assertEqual([(r["asset_version_id"], [x["code"] for x in r["reasons"]]) for r in quote["not_exportable"]],
+                         [(upload, ["pass_outdated"])])
         refused = self.start_ladder(project, expect=409)
         self.assertEqual(refused["code"], "ads_not_exportable")
-        self.assertIn(upload, [item["asset_version_id"] for item in refused["params"]["ads"]])
+        self.assertEqual([(i["asset_version_id"], [x["code"] for x in i["reasons"]]) for i in refused["params"]["ads"]],
+                         [(upload, ["pass_outdated"])])
         self.nothing_started(project)
 
     def test_a_frozen_round_is_not_affected_by_a_later_rejection(self):
@@ -504,9 +518,17 @@ class LadderPassIsCheckTests(LadderFixtures, RevisionFixtures):
         self.pass_ads(project, "c1_1", "c1_2", "c2_1")
         test = self.start_ladder(project)
         self.answer_checks(test)
+        round_id = test["current_round_id"]
         self.pass_ads(project, "c1_1", decision="rejected")
         asset_id = self.ads(project)["c1_1"]["asset_version_id"]
+        # The round's package is still made, built and handed out with the ad in it.
         self.assertEqual(self.package_test(test)["handoff_state"], "queued")
+        [handoff_id] = self.handoff_ids(round_id)
+        self.assertIn(asset_id, [e["asset_version_id"] for e in
+                                 self.round_read(round_id)["handoff"]["entries"]])
+        self.exported(handoff_id)
+        link = self.client.post(f"/api/v1/marketing/rounds/{round_id}/download-intent", headers=self.headers())
+        self.assertEqual(link.status_code, 201, link.text)
         # The library, on the other hand, no longer hands this ad out.
         refused = self.client.post(f"/api/v1/generation/asset-versions/{asset_id}/download-intent", headers=self.headers())
         self.assertEqual((refused.status_code, refused.json()["code"]), (409, "ads_not_exportable"))
