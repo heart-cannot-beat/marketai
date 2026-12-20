@@ -131,6 +131,38 @@ class MarketingAdQcMarkRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class MarketingImageCheckOrderRecord(Base):
+    """Append-only order for the one automatic check of an image made after a cost confirmation (#381, ADR 0020).
+
+    The API writes it when the user confirms a cost whose button price included the check; it records what they
+    agreed to pay (``quantity`` checks, each at most ``unit_maximum``, ``maximum_cost`` in all, against
+    ``quote_hash``). The Worker reads it when the image is made and admits the check on that authority, so it
+    cannot write one. Never updated or deleted; a run has at most one.
+    """
+    __tablename__ = "marketing_image_check_orders"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "generation_run_id", name="uq_marketing_image_check_orders_run"),
+        ForeignKeyConstraint(["workspace_id", "project_id"], ["marketing_projects.workspace_id", "marketing_projects.id"],
+                             ondelete="RESTRICT", name="fk_marketing_image_check_order_project"),
+        ForeignKeyConstraint(["workspace_id", "generation_run_id"], ["generation_runs.workspace_id", "generation_runs.id"],
+                             ondelete="RESTRICT", name="fk_marketing_image_check_order_run"),
+        CheckConstraint("quantity >= 1", name="quantity"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), nullable=False, index=True)
+    project_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    generation_run_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    execution_mode: Mapped[str] = mapped_column(String(20), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    unit_maximum: Mapped[str] = mapped_column(String(32), nullable=False)
+    maximum_cost: Mapped[str] = mapped_column(String(32), nullable=False)
+    quote_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class MarketingTestCapChangeRecord(Base):
     """Append-only record of one raise of a ladder test's media budget and round cap (#320).
 

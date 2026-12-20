@@ -55,6 +55,7 @@ CURRENT_AGGREGATE_TABLES = {
         "marketing_ad_qc_marks",
         "marketing_test_cap_changes",
         "marketing_element_drafts",
+        "marketing_image_check_orders",
     },
     "platform": {
         "workspaces",
@@ -375,6 +376,7 @@ def all_protected_tables() -> tuple[str, ...]:
     from migrations.versions.zzx315a1b2c3_marketing_ad_qc_marks import NEW_WORKSPACE_OWNED as AD_QC_MARKS
     from migrations.versions.zzz320a1b2c3_marketing_test_cap_changes import NEW_WORKSPACE_OWNED as TEST_CAP_CHANGES
     from migrations.versions.zzza321a1b2c3_marketing_element_drafts import NEW_WORKSPACE_OWNED as ELEMENT_DRAFTS
+    from migrations.versions.zzzd381a1b2c3_marketing_image_check_orders import NEW_WORKSPACE_OWNED as IMAGE_CHECK_ORDERS
     from migrations.versions.zn9a0b1c2d3e_marketing_planning import NEW_WORKSPACE_OWNED as MARKETING_0
     from migrations.versions.zo0b1c2d3e4f_marketing_delivery import NEW_WORKSPACE_OWNED as MARKETING_1
     from migrations.versions.zp1c2d3e4f5a_marketing_ai_qc import NEW_WORKSPACE_OWNED as MARKETING_2
@@ -479,6 +481,7 @@ def all_protected_tables() -> tuple[str, ...]:
         + AD_QC_MARKS
         + TEST_CAP_CHANGES
         + ELEMENT_DRAFTS
+        + IMAGE_CHECK_ORDERS
         + NEW_WORKSPACE_OWNED
         + OPERATION_TABLES
         + IDEMPOTENCY_TABLES

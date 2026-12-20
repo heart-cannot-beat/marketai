@@ -53,7 +53,8 @@ class QcMarkCoversMigrationTests(unittest.TestCase):
                 (f"mqc_{uuid.uuid4().hex}", covers))
 
     def test_head_has_a_nullable_covers_column(self):
-        self.assertEqual(self._query("SELECT version_num FROM alembic_version")[0][0], REVISION)
+        # Later revisions move head on: this one only has to be applied (the database is at head, past it).
+        self.assertIn(REVISION, self._run("history").stdout)
         self.assertIn("covers_json", self._columns())
         self._insert(None)
         self._insert('{"copy_hash": "h", "check_id": "c"}')

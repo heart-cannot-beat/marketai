@@ -1064,6 +1064,111 @@ class PostgresRuntimeWiringTests(unittest.TestCase):
             }
         self.assertEqual(privileges, {"SELECT": True, "INSERT": False, "UPDATE": False, "DELETE": False})
 
+    def _seed_check_order_parents(self, workspace: str) -> tuple[str, str]:
+        """A project and the run that made an image in ``workspace``, written as the owner and removed again
+        with every check order they carry (the shared database is downgraded past this table later)."""
+        tag = uuid.uuid4().hex[:8]
+        project, run, plan, product = f"mp_{tag}", f"gr_{tag}", f"plan_{tag}", f"prod_{tag}"
+        with self.owner.begin() as connection:
+            for statement, parameters in (
+                ("INSERT INTO products (id, workspace_id, name, description, selling_points, audience, brand_notes,"
+                 " ref_images, economics, revision, created_at, updated_at) VALUES (:id, :ws, 'Acme Charge', '', '[]',"
+                 " '', '', '[]', '{}', 1, now(), now())", {"id": product}),
+                ("INSERT INTO plans (id, workspace_id, product_id, mode, cap, total_full, snapshot_hash, created_at)"
+                 " VALUES (:id, :ws, :product, 'full', 0, 1, :hash, now())",
+                 {"id": plan, "product": product, "hash": "a" * 64}),
+                ("INSERT INTO generation_runs (id, workspace_id, product_id, plan_id, provider, model, aspect_ratio,"
+                 " image_size, variants, use_ref, status, total, done, failed, est_cost, currency, revision,"
+                 " created_at, updated_at) VALUES (:id, :ws, :product, :plan, 'mock', 'mock', '1:1', '1K', 1, false,"
+                 " 'queued', 1, 0, 0, 0, 'USD', 1, now(), now())", {"id": run, "product": product, "plan": plan}),
+                ("INSERT INTO marketing_projects (id, workspace_id, revision, state, source_text, flow, created_at,"
+                 " updated_at) VALUES (:id, :ws, 1, 'ideas_ready', 'Acme Charge Home', 'ads_first', now(), now())",
+                 {"id": project}),
+            ):
+                connection.execute(self.text(statement), {"ws": workspace, **parameters})
+
+        def remove() -> None:
+            with self.owner.begin() as connection:
+                for table, column, value in (
+                    ("marketing_image_check_orders", "project_id", project),
+                    ("generation_runs", "id", run), ("plans", "id", plan),
+                    ("marketing_projects", "id", project), ("products", "id", product),
+                ):
+                    connection.execute(self.text(f"DELETE FROM {table} WHERE {column} = :value"), {"value": value})
+
+        self.addCleanup(remove)
+        return project, run
+
+    _CHECK_ORDER_INSERT = (
+        "INSERT INTO marketing_image_check_orders (id, workspace_id, project_id, generation_run_id, execution_mode,"
+        " quantity, provider, model, unit_maximum, maximum_cost, quote_hash, actor_id, created_at)"
+        " VALUES (:id, :ws, :project, :run, 'byok', 1, 'openai', 'gpt-5.5-mini', '0.10', '0.10', :hash, 'u1', now())")
+
+    def test_worker_cannot_order_an_image_check(self) -> None:
+        """#381: a check order is what the user agreed to pay, so the API alone writes it; the Worker reads it
+        when the image is made, and nobody changes or deletes one."""
+        from sqlalchemy.exc import ProgrammingError
+
+        project, run = self._seed_check_order_parents(self.workspace)
+        parameters = {"id": f"mico_{uuid.uuid4().hex[:8]}", "ws": self.workspace, "project": project, "run": run,
+                      "hash": "q" * 64}
+        with self.worker.begin() as connection:
+            self._scope(connection, self.workspace, 17)
+            with self.assertRaises(ProgrammingError):
+                with connection.begin_nested():
+                    connection.execute(self.text(self._CHECK_ORDER_INSERT), parameters)
+        with self.api.begin() as connection:
+            self._scope(connection, self.workspace, 17)
+            connection.execute(self.text(self._CHECK_ORDER_INSERT), parameters)
+
+        with self.worker.begin() as connection:
+            self._scope(connection, self.workspace, 17)
+            self.assertEqual(connection.scalar(self.text(
+                "SELECT count(*) FROM marketing_image_check_orders WHERE generation_run_id = :run"), {"run": run}), 1)
+        for role in (self.api, self.worker):
+            with role.begin() as connection:
+                self._scope(connection, self.workspace, 17)
+                for statement in ("UPDATE marketing_image_check_orders SET quantity = 2 WHERE id = :id",
+                                  "DELETE FROM marketing_image_check_orders WHERE id = :id"):
+                    with self.subTest(role=connection.scalar(self.text("SELECT current_user")), statement=statement):
+                        with self.assertRaises(ProgrammingError):
+                            with connection.begin_nested():
+                                connection.execute(self.text(statement), parameters)
+
+    def test_check_orders_stay_in_their_workspace(self) -> None:
+        """#381: another Workspace reads none of an order and cannot place one next to this Workspace's run."""
+        from sqlalchemy.exc import IntegrityError, ProgrammingError
+
+        other = f"ws_orders_{uuid.uuid4().hex[:8]}"
+        with self.owner.begin() as connection:
+            connection.execute(self.text(
+                "INSERT INTO workspaces (id, name, default_currency, authorization_epoch, lifecycle, budget_currency,"
+                " created_at) VALUES (:id, :id, 'USD', 17, 'active', 'USD', now())"), {"id": other})
+
+        def remove_workspace() -> None:
+            with self.owner.begin() as connection:
+                connection.execute(self.text("DELETE FROM workspaces WHERE id = :id"), {"id": other})
+
+        self.addCleanup(remove_workspace)
+        project, run = self._seed_check_order_parents(self.workspace)
+        parameters = {"id": f"mico_{uuid.uuid4().hex[:8]}", "ws": self.workspace, "project": project, "run": run,
+                      "hash": "q" * 64}
+        with self.api.begin() as connection:
+            self._scope(connection, self.workspace, 17)
+            connection.execute(self.text(self._CHECK_ORDER_INSERT), parameters)
+
+        with self.api.begin() as connection:
+            self._scope(connection, other, 17)
+            self.assertEqual(connection.scalar(self.text("SELECT count(*) FROM marketing_image_check_orders")), 0)
+            with self.assertRaises(ProgrammingError):  # a row of this Workspace written from the other one
+                with connection.begin_nested():
+                    connection.execute(self.text(self._CHECK_ORDER_INSERT),
+                                       {**parameters, "id": f"mico_{uuid.uuid4().hex[:8]}"})
+            with self.assertRaises(IntegrityError):  # its own row, but the run and project belong to this one
+                with connection.begin_nested():
+                    connection.execute(self.text(self._CHECK_ORDER_INSERT),
+                                       {**parameters, "id": f"mico_{uuid.uuid4().hex[:8]}", "ws": other})
+
     def test_process_startup_checks_the_role_it_really_connected_as(self) -> None:
         import subprocess
         import sys
