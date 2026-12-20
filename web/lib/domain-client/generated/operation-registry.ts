@@ -3999,6 +3999,34 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
+    'get_marketing_ideas_image_quote',
+    {
+      operationId: 'get_marketing_ideas_image_quote',
+      method: 'GET',
+      pathTemplate:
+        '/api/v1/marketing/ideas/{project_id}/image-quotes/{preview_id}',
+      pathParams: ['project_id', 'preview_id'],
+      queryParams: [],
+      requestMediaTypes: [],
+      requiresIdempotency: false,
+      maxRequestBytes: 0,
+      maxResponseBytes: 65536,
+      responses: {
+        ...COMMON_ERROR_RESPONSES,
+        200: {
+          mediaTypes: ['application/json'],
+          body: { validatorId: 'get_marketing_ideas_image_quote_200' },
+          locationShapes: [],
+        },
+        422: {
+          mediaTypes: ['application/problem+json'],
+          body: { validatorId: 'problem_details' },
+          locationShapes: [],
+        },
+      },
+    },
+  ],
+  [
     'get_marketing_ideas_review',
     {
       operationId: 'get_marketing_ideas_review',
@@ -7637,6 +7665,33 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
         202: {
           mediaTypes: ['application/json'],
           body: { validatorId: 'start_marketing_ideas_checks_202' },
+          locationShapes: [],
+        },
+        422: {
+          mediaTypes: ['application/problem+json'],
+          body: { validatorId: 'problem_details' },
+          locationShapes: [],
+        },
+      },
+    },
+  ],
+  [
+    'start_marketing_ideas_image',
+    {
+      operationId: 'start_marketing_ideas_image',
+      method: 'POST',
+      pathTemplate: '/api/v1/marketing/ideas/{project_id}/image-runs',
+      pathParams: ['project_id'],
+      queryParams: [],
+      requestMediaTypes: ['application/json'],
+      requiresIdempotency: true,
+      maxRequestBytes: 1024,
+      maxResponseBytes: 65536,
+      responses: {
+        ...COMMON_ERROR_RESPONSES,
+        202: {
+          mediaTypes: ['application/json'],
+          body: { validatorId: 'start_marketing_ideas_image_202' },
           locationShapes: [],
         },
         422: {

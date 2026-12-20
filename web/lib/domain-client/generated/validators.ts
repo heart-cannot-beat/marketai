@@ -8239,6 +8239,47 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     description:
       'A crop or rotation of one ad (#200): a local Worker job, free of charge. ``unchanged`` when the result\nwas the source itself; ``result_asset_version_id`` is then that existing version.',
   },
+  IdeasImageQuote: {
+    properties: {
+      preview_id: { type: 'string' },
+      quantity: { type: 'integer' },
+      image_maximum_cost: { type: 'string' },
+      check_included: { type: 'boolean' },
+      check_unavailable_reason: {
+        anyOf: [{ type: 'string' }, { type: 'null' }],
+      },
+      check_maximum_cost: { type: 'string' },
+      maximum_cost: { type: 'string' },
+      currency: { type: 'string', const: 'USD' },
+      quote_hash: { type: 'string' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'preview_id',
+      'quantity',
+      'image_maximum_cost',
+      'check_included',
+      'check_maximum_cost',
+      'maximum_cost',
+      'currency',
+      'quote_hash',
+    ],
+    description:
+      "What making a preview's images costs at most, one automatic check per image included when one can run (#381).\n\nThe images can be made either way: without a check, ``check_unavailable_reason`` says why none will run.",
+  },
+  IdeasImageStarted: {
+    properties: {
+      operation_id: { type: 'string' },
+      generation_run_id: { type: 'string' },
+      checked: { type: 'boolean' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['operation_id', 'generation_run_id', 'checked'],
+    description:
+      'The images on their way. ``checked``: each is checked automatically once it is made.',
+  },
   IdeasLogo: {
     properties: {
       photo_id: { type: 'string' },
@@ -15244,6 +15285,17 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['execution_mode', 'quote_hash'],
     description: 'Check the ads the quote counted, confirming its maximum.',
+  },
+  StartIdeasImage: {
+    properties: {
+      preview_id: { type: 'string', maxLength: 64, minLength: 1 },
+      preview_hash: { type: 'string', maxLength: 64, minLength: 64 },
+      quote_hash: { type: 'string', maxLength: 64, minLength: 64 },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['preview_id', 'preview_hash', 'quote_hash'],
+    description: "Make a preview's images under the quote the user saw.",
   },
   StartIdeasPlanning: {
     properties: {
@@ -23165,6 +23217,35 @@ const SCHEMAS: Record<string, object> = {
     description:
       "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again.",
   },
+  get_marketing_ideas_image_quote_200: {
+    properties: {
+      preview_id: { type: 'string' },
+      quantity: { type: 'integer' },
+      image_maximum_cost: { type: 'string' },
+      check_included: { type: 'boolean' },
+      check_unavailable_reason: {
+        anyOf: [{ type: 'string' }, { type: 'null' }],
+      },
+      check_maximum_cost: { type: 'string' },
+      maximum_cost: { type: 'string' },
+      currency: { type: 'string', const: 'USD' },
+      quote_hash: { type: 'string' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'preview_id',
+      'quantity',
+      'image_maximum_cost',
+      'check_included',
+      'check_maximum_cost',
+      'maximum_cost',
+      'currency',
+      'quote_hash',
+    ],
+    description:
+      "What making a preview's images costs at most, one automatic check per image included when one can run (#381).\n\nThe images can be made either way: without a check, ``check_unavailable_reason`` says why none will run.",
+  },
   get_marketing_ideas_review_200: {
     properties: {
       project_id: { type: 'string' },
@@ -27956,6 +28037,29 @@ const SCHEMAS: Record<string, object> = {
     required: ['execution_mode', 'quote_hash'],
     description: 'Check the ads the quote counted, confirming its maximum.',
   },
+  start_marketing_ideas_image_202: {
+    properties: {
+      operation_id: { type: 'string' },
+      generation_run_id: { type: 'string' },
+      checked: { type: 'boolean' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['operation_id', 'generation_run_id', 'checked'],
+    description:
+      'The images on their way. ``checked``: each is checked automatically once it is made.',
+  },
+  start_marketing_ideas_image_request: {
+    properties: {
+      preview_id: { type: 'string', maxLength: 64, minLength: 1 },
+      preview_hash: { type: 'string', maxLength: 64, minLength: 64 },
+      quote_hash: { type: 'string', maxLength: 64, minLength: 64 },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['preview_id', 'preview_hash', 'quote_hash'],
+    description: "Make a preview's images under the quote the user saw.",
+  },
   start_marketing_ideas_planning_202: {
     properties: {
       id: { type: 'string' },
@@ -29692,6 +29796,10 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['get_marketing_ideas_checks_quote_200'],
     ],
     [
+      'get_marketing_ideas_image_quote_200',
+      VALIDATOR_FUNCTIONS['get_marketing_ideas_image_quote_200'],
+    ],
+    [
       'get_marketing_ideas_review_200',
       VALIDATOR_FUNCTIONS['get_marketing_ideas_review_200'],
     ],
@@ -30302,6 +30410,14 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
     [
       'start_marketing_ideas_checks_request',
       VALIDATOR_FUNCTIONS['start_marketing_ideas_checks_request'],
+    ],
+    [
+      'start_marketing_ideas_image_202',
+      VALIDATOR_FUNCTIONS['start_marketing_ideas_image_202'],
+    ],
+    [
+      'start_marketing_ideas_image_request',
+      VALIDATOR_FUNCTIONS['start_marketing_ideas_image_request'],
     ],
     [
       'start_marketing_ideas_planning_202',
@@ -31088,6 +31204,11 @@ export const REQUEST_VALIDATORS = {
     'start_marketing_ideas_checks_request'
   ] as ValidateFunction<
     DomainOperationMap['start_marketing_ideas_checks']['requestBody']
+  >,
+  start_marketing_ideas_image: VALIDATOR_FUNCTIONS[
+    'start_marketing_ideas_image_request'
+  ] as ValidateFunction<
+    DomainOperationMap['start_marketing_ideas_image']['requestBody']
   >,
   start_marketing_ideas_planning: VALIDATOR_FUNCTIONS[
     'start_marketing_ideas_planning_request'

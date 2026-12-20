@@ -150,6 +150,8 @@ describe('DomainGateway operation coverage', () => {
     // 290 -> 291: end a ladder test `end_marketing_ladder` (#320).
     // 291 -> 292: the ways-of-telling images' quote `get_marketing_ladder_generation_quote` (#317).
     // 292 -> 294: a pass that is the check `get_marketing_ideas_review`, `pass_marketing_ad` (#380).
-    expect(DOMAIN_ALLOWLIST.length).toBe(294);
+    // 294 -> 296: an image and its automatic check under one confirmed maximum
+    // `get_marketing_ideas_image_quote`, `start_marketing_ideas_image` (#381).
+    expect(DOMAIN_ALLOWLIST.length).toBe(296);
   });
 });

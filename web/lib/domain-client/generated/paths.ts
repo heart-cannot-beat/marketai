@@ -1083,6 +1083,14 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: false,
   },
   {
+    operationId: 'get_marketing_ideas_image_quote',
+    method: 'GET',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/ideas/:project_id/image-quotes/:preview_id',
+    pathParams: ['project_id', 'preview_id'],
+    requiresIdempotency: false,
+  },
+  {
     operationId: 'get_marketing_ideas_review',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/ideas/:project_id/review',
@@ -2048,6 +2056,13 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     operationId: 'start_marketing_ideas_checks',
     method: 'POST',
     bffPattern: '/api/domain/v1/w/:slug/marketing/ideas/:project_id/checks',
+    pathParams: ['project_id'],
+    requiresIdempotency: true,
+  },
+  {
+    operationId: 'start_marketing_ideas_image',
+    method: 'POST',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/ideas/:project_id/image-runs',
     pathParams: ['project_id'],
     requiresIdempotency: true,
   },

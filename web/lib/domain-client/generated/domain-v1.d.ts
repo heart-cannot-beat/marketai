@@ -2882,6 +2882,55 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/ideas/{project_id}/image-quotes/{preview_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Ideas Image Quote
+     * @description What making a preview's images costs at most, one automatic check per image included (#381).
+     *
+     *     When no check can run the images are still quoted: ``check_unavailable_reason`` says why, and the maximum is theirs
+     *     alone. 404 ``preview_not_found`` for a preview that is not of these ideas; 409 ``pass_is_check_off`` while the
+     *     switch is off.
+     */
+    get: operations['get_marketing_ideas_image_quote'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/marketing/ideas/{project_id}/image-runs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Ideas Image
+     * @description Make a preview's images under the quote the user saw, each checked once it is made when the quote included
+     *     that (#381). ``If-Match`` is the draft's revision, as for ``submit_generation_run``, whose refusals this keeps.
+     *
+     *     403 ``image_run_forbidden`` for anyone but a member of the Workspace. 409 ``image_quote_changed`` when the cost, or
+     *     whether and by whom the images are checked, is no longer what the quote said; ``pass_is_check_off`` while the
+     *     switch is off.
+     */
+    post: operations['start_marketing_ideas_image'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/ideas/{project_id}/ladder': {
     parameters: {
       query?: never;
@@ -9873,6 +9922,29 @@ export interface components {
       error_code?: string | null;
     };
     /**
+     * @description What making a preview's images costs at most, one automatic check per image included when one can run (#381).
+     *
+     *     The images can be made either way: without a check, ``check_unavailable_reason`` says why none will run.
+     */
+    IdeasImageQuote: {
+      preview_id: string;
+      quantity: number;
+      image_maximum_cost: string;
+      check_included: boolean;
+      check_unavailable_reason?: string | null;
+      check_maximum_cost: string;
+      maximum_cost: string;
+      /** @constant */
+      currency: 'USD';
+      quote_hash: string;
+    };
+    /** @description The images on their way. ``checked``: each is checked automatically once it is made. */
+    IdeasImageStarted: {
+      operation_id: string;
+      generation_run_id: string;
+      checked: boolean;
+    };
+    /**
      * @description A logo the user added to the product (``add_marketing_ideas_photo`` with ``role = "logo"``, #233).
      *
      *     It is never sent as a photo of the product's look. Checking it (``verify_marketing_ideas`` ``photo_ids``)
@@ -13761,6 +13833,12 @@ export interface components {
     StartIdeasChecks: {
       /** @enum {string} */
       execution_mode: 'byok' | 'mock';
+      quote_hash: string;
+    };
+    /** @description Make a preview's images under the quote the user saw. */
+    StartIdeasImage: {
+      preview_id: string;
+      preview_hash: string;
       quote_hash: string;
     };
     /**
@@ -20437,6 +20515,76 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['IdeasProjectDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  get_marketing_ideas_image_quote: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+        preview_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['IdeasImageQuote'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  start_marketing_ideas_image: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match'?: string | null;
+        'Idempotency-Key': string;
+      };
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StartIdeasImage'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['IdeasImageStarted'];
         };
       };
       /** @description Validation Error */

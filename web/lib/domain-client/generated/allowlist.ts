@@ -2318,6 +2318,22 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: false,
   },
   {
+    operationId: 'get_marketing_ideas_image_quote',
+    method: 'GET',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/ideas/:project_id/image-quotes/:preview_id',
+    fastapiPathTemplate:
+      '/api/v1/marketing/ideas/{project_id}/image-quotes/{preview_id}',
+    pathParams: ['project_id', 'preview_id'],
+    querySchema: null,
+    requestBodyValidator: null,
+    requestMediaTypes: [],
+    maxRequestBytes: 0,
+    maxResponseBytes: 65536,
+    requiresIdempotency: false,
+    forwardConditionalHeaders: false,
+  },
+  {
     operationId: 'get_marketing_ideas_review',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/ideas/:project_id/review',
@@ -4996,6 +5012,20 @@ export const DOMAIN_ALLOWLIST = [
     maxResponseBytes: 524288,
     requiresIdempotency: true,
     forwardConditionalHeaders: false,
+  },
+  {
+    operationId: 'start_marketing_ideas_image',
+    method: 'POST',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/ideas/:project_id/image-runs',
+    fastapiPathTemplate: '/api/v1/marketing/ideas/{project_id}/image-runs',
+    pathParams: ['project_id'],
+    querySchema: null,
+    requestBodyValidator: REQUEST_VALIDATORS.start_marketing_ideas_image,
+    requestMediaTypes: ['application/json'],
+    maxRequestBytes: 1024,
+    maxResponseBytes: 65536,
+    requiresIdempotency: true,
+    forwardConditionalHeaders: true,
   },
   {
     operationId: 'start_marketing_ideas_planning',

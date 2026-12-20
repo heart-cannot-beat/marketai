@@ -686,6 +686,39 @@ class StartIdeasChecks(Document):
     quote_hash: str = Field(min_length=64, max_length=64)
 
 
+class IdeasImageQuote(Document):
+    """What making a preview's images costs at most, one automatic check per image included when one can run (#381).
+
+    The images can be made either way: without a check, ``check_unavailable_reason`` says why none will run."""
+    preview_id: str
+    quantity: int
+    # The preview's own maximum, as it stands there.
+    image_maximum_cost: str
+    check_included: bool
+    # Always there when no check is included.
+    check_unavailable_reason: str | None = None
+    # ``"0"`` when no check is included, and in the example mode, where a check is free.
+    check_maximum_cost: str
+    # What the button says: the two together.
+    maximum_cost: str
+    currency: Literal["USD"]
+    quote_hash: str
+
+
+class StartIdeasImage(Document):
+    """Make a preview's images under the quote the user saw."""
+    preview_id: str = Field(min_length=1, max_length=64)
+    preview_hash: str = Field(min_length=64, max_length=64)
+    quote_hash: str = Field(min_length=64, max_length=64)
+
+
+class IdeasImageStarted(Document):
+    """The images on their way. ``checked``: each is checked automatically once it is made."""
+    operation_id: str
+    generation_run_id: str
+    checked: bool
+
+
 class FirstBatchQuoteStep(Document):
     step: Literal["reading", "understanding", "understanding_retry", "ideas", "ideas_retry", "images", "checks"]
     quantity: int
