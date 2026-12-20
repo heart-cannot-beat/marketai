@@ -124,13 +124,18 @@ def _prompt(session, ctx, row, frozen, intent, *, references: bool) -> str:
 
 
 def _corrections(session, ctx, row, version, intent) -> tuple[str | None, list]:
-    """The findings of the source's newest finished check that the user has not accepted, as corrections."""
+    """The findings of the source's newest finished check that the user has not accepted, as corrections.
+
+    Accepted one by one, in the check before download. A pass accepts them all so that the ad may leave (#380); a user
+    who then has it made again wants them fixed. That does not wait for a rejection: the page prepares the redo first
+    and records the rejection once the user confirms its price."""
     from . import ai_qc, ideas_checks, ideas_export
     from .feedback import guidance
     call = ideas_checks.latest_by_asset(session, ctx, row.id).get(version.id)
     if call is None or call.state != "succeeded":
         return None, []
-    _, accepted = ideas_export.confirmations(session, ctx, row)
+    checks = ideas_export.before_download(ideas_export.verifications(session, ctx, row))
+    _, accepted = ideas_export.confirmations(session, ctx, row, checks)
     taken = accepted.get((version.id, call.id), set())
     required = ai_qc.ideas_required_checks(intent)
     corrections = [{"check_id": finding["check_id"], "status": finding["status"],

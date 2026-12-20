@@ -34,7 +34,8 @@ class ProviderAcceptedEventMigrationTests(unittest.TestCase):
         self.database = Path(self.temp.name) / "migration.db"
         self.environment = {**os.environ, "MARKETAI_DATABASE_URL": f"sqlite:///{self.database}",
                             "MARKETAI_DATA_DIR": str(Path(self.temp.name) / "data")}
-        self._alembic("upgrade", "head")
+        # Pinned to this revision, not head: later migrations (#380) move head on.
+        self._alembic("upgrade", REVISION)
 
     def _run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, "-m", "alembic", *arguments], cwd=ROOT, env=self.environment,
@@ -86,7 +87,7 @@ class ProviderAcceptedEventMigrationTests(unittest.TestCase):
             self._insert(event_type)
         # These rows have no parent attempt; the migration's foreign-key check would refuse them.
         self._delete_all()
-        self._alembic("upgrade", "head")
+        self._alembic("upgrade", REVISION)
         self._insert("provider_accepted")
 
     def test_downgrade_refuses_while_an_accepted_event_exists(self):

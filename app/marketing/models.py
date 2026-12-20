@@ -125,6 +125,9 @@ class MarketingAdQcMarkRecord(Base):
     reasons_json: Mapped[list] = mapped_column(JSON, nullable=False)
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     actor_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # What a pass saw when it was given (#380): {"copy_hash": str, "check_id": str}. NULL for a rejection and for a
+    # mark the old command made, which covers nothing.
+    covers_json: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -160,6 +163,7 @@ class MarketingIdeasExportRecord(Base):
 
     ``verification``: the facts one "check before download" confirmed, the ads whose appearance the user
     confirmed, the check findings the user accepted, and the product version it published.
+    One that came from passing an ad (#380) also names that pass: ``qc_mark_id`` in ``content_json``.
     ``download``: the ads one download handed out and the download intents it created. Never updated: an
     ad's status is derived from these rows, the project's facts and the image's check.
     """

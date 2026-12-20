@@ -1083,6 +1083,13 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: false,
   },
   {
+    operationId: 'get_marketing_ideas_review',
+    method: 'GET',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/ideas/:project_id/review',
+    pathParams: ['project_id'],
+    requiresIdempotency: false,
+  },
+  {
     operationId: 'get_marketing_ladder',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/tests/:test_id/ladder',
@@ -1634,6 +1641,14 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     bffPattern: '/api/domain/v1/w/:slug/test-plans',
     pathParams: [],
     requiresIdempotency: false,
+  },
+  {
+    operationId: 'pass_marketing_ad',
+    method: 'POST',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/ideas/:project_id/ads/:asset_version_id/pass',
+    pathParams: ['project_id', 'asset_version_id'],
+    requiresIdempotency: true,
   },
   {
     operationId: 'pause_scale_enrollment',

@@ -18,13 +18,14 @@ import httpx
 from sqlalchemy import func, select
 
 from app.adapters.persistence.database import tenant_session
-from app.adapters.persistence.models import (AssetVersionRecord, GenerationRunRecord, LibraryVersionRecord, ProductRecord,
-                                            ReferenceObjectRecord, utcnow)
+from app.adapters.persistence.models import (AssetVersionRecord, AuditEventRecord, GenerationRunRecord, LibraryVersionRecord,
+                                            ProductRecord, ReferenceObjectRecord, utcnow)
 from app.generation.models import GenerationDraftRecord, GenerationRecipeSnapshotRecord, RunItemRecord
 from app.library import service as library
 from app.marketing import ideas, ideas_export, product_references
 from app.marketing.ideas_contracts import IdeasProjectDetail
 from app.marketing.models import MarketingIdeasExportRecord
+from app.marketing.service import digest
 from app.marketing.workflow_models import MarketingFeedbackDraftRecord
 from app.products import intake_extraction as extraction
 from app.products.reference_sets import published
@@ -131,6 +132,23 @@ class PhotoFixtures(RevisionFixtures):
     def published_version(self, project):
         versions, draft = self.product_versions(project)
         return versions[-1] if versions else None, draft
+
+
+class PaidPhotoFixtures(PhotoFixtures):
+    """The same ads made and checked as a paying user's are (BYOK, fake models): a check that finds nothing leaves no
+    finding to accept, so such an ad needs only its facts and its photos checked."""
+
+    def byok(self, planning=None):
+        super().byok(planning)
+        # The fake OpenAI reading ranks the page's four pictures the way ``photo_card`` does.
+        reading = photo_card()(SimpleNamespace(images=[None] * len(PICTURES), schema_name=extraction.SCHEMA_NAME,
+                                               json_schema={}))
+        self.llm_client._adapters["openai"] = OpenAIChatAdapter(
+            base_url="https://openai.test/v1", timeout=5, transport=httpx.MockTransport(lambda request: httpx.Response(
+                200, json={"id": "chatcmpl-photos", "model": "gpt-6-luna",
+                           "choices": [{"index": 0, "message": {"role": "assistant", "content": json.dumps(reading)},
+                                        "finish_reason": "stop"}],
+                           "usage": {"prompt_tokens": 900, "completion_tokens": 300}})))
 
 
 class UncheckedPhotoDraftTests(PhotoFixtures):
@@ -253,6 +271,43 @@ class CheckingPhotosTests(PhotoFixtures):
         self.assertEqual(version.content_json["description"], version.content_json["name"])
         self.assertEqual(version.content_json["audience"], "United States")
         self.assertEqual(len(version.content_json["reference_bindings"]), 1)
+
+    def test_one_check_records_and_audits_every_line_it_was_given(self):
+        # Pins the record and the audit event of ``verify`` whole (#380): a pass writes its record through the same code.
+        project = self.checked_ads()
+        photos, ads = self.photos(project), self.ads(project)
+        checked, rejected = [photos["main"]["photo_id"], photos["angle"]["photo_id"]], [photos["detail"]["photo_id"]]
+        accepted = [{"asset_version_id": ads[cid]["asset_version_id"], "check_id": ads[cid]["check"]["id"],
+                     "finding_ids": sorted(f["check_id"] for f in ads[cid]["check"]["findings"])} for cid in ("c2_1", "c1_1")]
+        self.assertTrue(all(item["finding_ids"] for item in accepted))
+        body = {"fact_ids": ["f2", "f1"], "photo_ids": checked, "rejected_photo_ids": rejected, "accepted_findings": accepted,
+                "audience_confirmed": True}
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/verification", json=body,
+                                    headers=self.headers(project["revision"]))
+        self.assertEqual(response.status_code, 200, response.text)
+        understanding = response.json()["understanding"]
+        facts = {fact["id"]: fact for fact in understanding["facts"]}
+        record, = self.records(project, "verification")
+        content = record.content_json
+        accepted.sort(key=lambda item: item["asset_version_id"])
+        self.assertEqual(set(content), {"facts", "appearance", "findings", "photos", "audience"})
+        self.assertEqual((content["facts"], content["appearance"], content["findings"]),
+                         ([{"id": fid, "hash": ideas_export.fact_hash(facts[fid])} for fid in ("f2", "f1")], [], accepted))
+        self.assertEqual([(line["photo_id"], line["decision"], "reference_version_id" in line) for line in content["photos"]],
+                         [(checked[0], "verified", True), (checked[1], "verified", True), (rejected[0], "rejected", False)])
+        self.assertEqual(content["audience"], {"text": understanding["audience"], "hash": digest(understanding["audience"])})
+        version, _ = self.published_version(project)
+        self.assertEqual((record.project_revision, record.content_hash, record.actor_id, record.library_version_id),
+                         (project["revision"] + 1, digest(content), self.context.initiator_id, version.id))
+        self.assertEqual([b["conditions"]["product_reference_item"]["added_by"] for b in version.content_json["reference_bindings"]],
+                         [self.context.initiator_id] * 2)
+        self.assertEqual(version.content_json["audience"], understanding["audience"])
+        with tenant_session(self.context) as session:
+            event = session.scalars(select(AuditEventRecord).where(AuditEventRecord.resource_id == project["id"],
+                AuditEventRecord.event_type == "marketing.ideas_verified")).one()
+            self.assertEqual(event.details_json, {"record_id": record.id, "revision": project["revision"] + 1,
+                "fact_ids": ["f2", "f1"], "appearance": [], "findings": accepted, "photo_ids": checked,
+                "rejected_photo_ids": rejected, "audience_confirmed": True, "library_version_id": version.id})
 
     def test_new_images_use_the_checked_photos_from_the_creative_library(self):
         project = self.checked_ads()

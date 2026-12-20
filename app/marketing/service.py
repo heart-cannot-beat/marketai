@@ -100,6 +100,13 @@ def latest_call(session, ctx, project_id):
         .order_by(PlanningCallRecord.created_at.desc(), PlanningCallRecord.id.desc()).limit(1))
 
 
+def open_call(session, ctx, project_id):
+    """The newest drafting call while its outcome is open -- waiting, running, or lost with nobody knowing it -- else
+    ``None``. Until then nothing may change what it was asked for (``advance``)."""
+    call = latest_call(session, ctx, project_id)
+    return call if call is not None and call.state in ("queued", "running", "uncertain") else None
+
+
 def project_dict(session, ctx, row, *, include_recovery=False, include_languages=False, include_plan_review=False,
                  include_brand_style=False, include_execution_plan=False, include_competitor_review=False):
     call = latest_call(session, ctx, row.id)
@@ -214,8 +221,7 @@ def create_project(session, ctx, source_text, product_id=None):
 
 def advance(session, ctx, row, revision, reason, *, allow_call=False, **fields):
     ensure_active(session, ctx)
-    call = latest_call(session, ctx, row.id)
-    if not allow_call and call and call.state in ("queued", "running", "uncertain"):
+    if not allow_call and open_call(session, ctx, row.id):
         raise MarketingError("planning_in_progress", "AI 正在处理或结果待核对，请先查看任务状态。", 409)
     result = session.execute(update(MarketingProjectRecord).where(
         MarketingProjectRecord.workspace_id == ctx.workspace_id,
@@ -602,8 +608,7 @@ def image_brief(combo, intent, *, brand=(), only_copy_text=False):
 
 def generation_drafts(session, ctx, row, revision, provider, model, format_config, product_references=None):
     ensure_active(session, ctx)
-    call = latest_call(session, ctx, row.id)
-    if call and call.state in ("queued", "running", "uncertain"):
+    if open_call(session, ctx, row.id):
         raise MarketingError("planning_in_progress", "请先等待策划完成或核对不确定调用。", 409)
     if row.state != "plan_confirmed" or row.revision != revision:
         raise MarketingError("plan_not_confirmed", "请确认当前版本测试方案后再准备素材。", 409)

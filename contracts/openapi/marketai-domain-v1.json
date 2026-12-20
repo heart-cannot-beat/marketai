@@ -8787,6 +8787,74 @@
         }
       }
     },
+    "/api/v1/marketing/ideas/{project_id}/ads/{asset_version_id}/pass": {
+      "post": {
+        "operationId": "pass_marketing_ad",
+        "summary": "Pass Ad",
+        "description": "Pass an ad, which also checks it (#380): its facts, its look and its check's findings become what the user\nconfirmed, so it can leave without a separate check before download.\n\n403 ``pass_forbidden`` for anyone but a member of the Workspace.\n409 ``pass_is_check_off`` while the switch is off, ``ad_not_passable`` (``params.blocked_by``) when passing would\nnot help, ``ad_changed`` when the copy or the check is not the one sent, ``planning_in_progress`` when a fact would\nbe checked while AI drafts. Passing needs no ``If-Match``: several ads on the same facts pass in a row.",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asset_version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PassAd"
+              }
+            }
+          }
+        },
+        "x-marketai-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeasReview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketing/ideas/{project_id}/ads/{asset_version_id}/qc": {
       "post": {
         "operationId": "record_marketing_ad_qc",
@@ -10056,6 +10124,45 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IdeasQc"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/marketing/ideas/{project_id}/review": {
+      "get": {
+        "operationId": "get_marketing_ideas_review",
+        "summary": "Get Ideas Review",
+        "description": "What the QC card of each ad shows before the user passes it (#380): its copy, what its check found, the facts it\ncites, what its last pass is worth now, and why it cannot be passed when it cannot.",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeasReview"
                 }
               }
             }
@@ -18578,7 +18685,10 @@
               "check_failed",
               "check_uncertain",
               "findings_open",
-              "check_outdated"
+              "check_outdated",
+              "rejected",
+              "pass_outdated",
+              "not_passed"
             ]
           },
           "fact_ids": {
@@ -37437,6 +37547,188 @@
           "note"
         ]
       },
+      "IdeasReview": {
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "ads": {
+            "items": {
+              "$ref": "#/components/schemas/IdeasReviewAd"
+            },
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "revision",
+          "ads"
+        ],
+        "description": "Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380)."
+      },
+      "IdeasReviewAd": {
+        "properties": {
+          "asset_version_id": {
+            "type": "string"
+          },
+          "pass_state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "counts",
+              "confirm_again",
+              "rejected"
+            ]
+          },
+          "blocked_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "needs_redo",
+                  "check_in_progress",
+                  "check_uncertain",
+                  "check_failed",
+                  "check_missing",
+                  "check_outdated",
+                  "planning_in_progress"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "headline": {
+            "type": "string"
+          },
+          "body_copy": {
+            "type": "string"
+          },
+          "copy_hash": {
+            "type": "string"
+          },
+          "check_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/IdeasReviewFinding"
+            },
+            "type": "array"
+          },
+          "unsure": {
+            "items": {
+              "$ref": "#/components/schemas/IdeasReviewFinding"
+            },
+            "type": "array"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/IdeasReviewFact"
+            },
+            "type": "array"
+          },
+          "exportable": {
+            "type": "boolean"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/AdReason"
+            },
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "asset_version_id",
+          "pass_state",
+          "headline",
+          "body_copy",
+          "copy_hash",
+          "problems",
+          "unsure",
+          "facts",
+          "exportable",
+          "reasons"
+        ],
+        "description": "What the QC card of one ad shows, and what a pass of it has to send back (#380)."
+      },
+      "IdeasReviewFact": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "source_quote": {
+            "type": "string"
+          },
+          "checked": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "statement",
+          "source_quote",
+          "checked"
+        ],
+        "description": "A fact the ad cites, as it reads now, and whether the user checked it."
+      },
+      "IdeasReviewFinding": {
+        "properties": {
+          "check_id": {
+            "type": "string"
+          },
+          "gate_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "language": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "check_id",
+          "language"
+        ],
+        "description": "One finding of an ad's check, as the QC card words it (#380)."
+      },
       "IdeasUnderstanding": {
         "properties": {
           "product_name": {
@@ -46721,6 +47013,32 @@
           "awaiting_combination_ids"
         ],
         "description": "An image whose paired check waits for usable images of these counterpart combinations."
+      },
+      "PassAd": {
+        "properties": {
+          "notice": {
+            "type": "string",
+            "const": "pass_is_check"
+          },
+          "copy_hash": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64
+          },
+          "check_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "notice",
+          "copy_hash",
+          "check_id"
+        ],
+        "description": "A pass that is the check (#380): the user saw what a pass means on the page, and passes this copy and this check."
       },
       "PendingAd": {
         "properties": {

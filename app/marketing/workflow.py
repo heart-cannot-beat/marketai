@@ -368,9 +368,12 @@ def assert_ads_exportable(session, ctx, asset_version_ids, message):
     A draft cannot be reused into a round (``reuse.attach``), but an ad checked when it was reused stops
     being exportable once a fact it stands on changes; so the handoff asks again when it is built and when
     its link is handed out, as the library's export package does (#219). Any other image is not judged.
-    The API's own question: the Worker that builds the ZIP cannot read the verification records."""
+    The API's own question: the Worker that builds the ZIP cannot read the verification records.
+
+    The user's QC record is left out (``qc=False``, #380): a round frozen before the user rejected one of its ads, or
+    changed its copy, or before passing was checking, keeps its package. Every other gate counts the record."""
     from .ideas_export import library_refusals, refusal_params
-    refused = library_refusals(session, ctx, list(asset_version_ids))
+    refused = library_refusals(session, ctx, list(asset_version_ids), qc=False)
     if refused:
         raise MarketingError("ads_not_exportable", message, 409, params=refusal_params(refused))
 

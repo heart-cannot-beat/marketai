@@ -13,6 +13,11 @@ ideas is ``exportable`` when all three hold, and nothing else stops its image:
 longer what the ideas say under that combination, a photo it used is no longer usable, or the image check
 of its generation stopped the image. Everything else that is not exportable is a ``draft``.
 
+With the pass-is-check switch on (#380) the user's QC record counts too, and three more reasons leave an ad a
+``draft``: its latest record rejects it (``rejected``); it is an upload whose copy changed after its pass
+(``pass_outdated``); nobody passed it, or only as before passing was checking, and no check before download of its
+own stands behind it (``not_passed``). A round frozen before is not affected: its ad package leaves them out.
+
 The status is derived, never stored (design doc §7): from the image's recipe (the understanding as it
 was, the cited facts, the photos sent), the project's facts as they are, the image's newest check, and the
 append-only verification records (``MarketingIdeasExportRecord``). Checking never rewrites an image, a
@@ -47,6 +52,12 @@ from .service import MarketingError, digest
 
 #: Why an ad needs making again; any other reason leaves it a draft.
 REDO_REASONS = frozenset({"ideas_changed", "facts_changed", "facts_removed", "photo_unavailable", "image_blocked"})
+#: The reasons a pass settles (#380). A passed ad with one of them open is confirmed by passing it again (§5.7).
+SETTLED_BY_PASS = frozenset({"facts_unverified", "appearance_unconfirmed", "findings_open", "pass_outdated", "not_passed"})
+#: What makes a reason of the QC record (``ideas_qc.export_reasons``) needless: the ad already has one that says what to
+#: do. An upload's changed copy is its own reason, an image the system made is redone instead; "nobody passed it" says
+#: no more than a reason a pass settles.
+_SAID_ALREADY = {"pass_outdated": frozenset({"ideas_changed"}), "not_passed": REDO_REASONS | SETTLED_BY_PASS}
 #: Attestations of a frozen product photo that mean a person checked it against the real product.
 VERIFIED_PHOTOS = ("verified_physical_product", "user_confirmed_real_product")
 SOURCE_LIMIT = 16000
@@ -65,12 +76,33 @@ def _references(recipe) -> list:
     return ((recipe.canonical_json or {}).get("selection") or {}).get("product_references") or []
 
 
-def confirmations(session, ctx, row):
-    """What the user confirmed about the ads of these ideas, over every verification: the ads whose
-    appearance was confirmed, and per (ad, check) the findings accepted as they are."""
+def verifications(session, ctx, row) -> list[Record]:
+    """Every verification of these ideas: each check before download, and each pass that was also the check (#380)."""
+    return list(session.scalars(select(Record).where(Record.workspace_id == ctx.workspace_id, Record.project_id == row.id,
+                                                     Record.kind == "verification")).all())
+
+
+def before_download(records) -> list[Record]:
+    """Of these verifications, the checks before download: what the user confirmed one by one, not by a pass (#380)."""
+    return [record for record in records if not record.content_json.get("qc_mark_id")]
+
+
+def checked_itself(records, version, cited_fact_ids) -> bool:
+    """Whether one of these checks before download is this ad's own (#380): made once its image existed, and naming
+    its look, a finding of its check or a fact it cites. One that only decided photos or the audience is nobody's."""
+    from app.generation.preview import _as_aware
+    made = _as_aware(version.created_at)
+    return any(_as_aware(record.created_at) >= made and (
+        version.id in record.content_json.get("appearance", [])
+        or any(item["asset_version_id"] == version.id for item in record.content_json.get("findings", []))
+        or any(fact["id"] in cited_fact_ids for fact in record.content_json.get("facts", []))) for record in records)
+
+
+def confirmations(session, ctx, row, records=None):
+    """What the user confirmed about the ads of these ideas, over every verification (or over ``records``, when the
+    caller has them): the ads whose appearance was confirmed, and per (ad, check) the findings accepted as they are."""
     appearance, findings = set(), {}
-    for record in session.scalars(select(Record).where(Record.workspace_id == ctx.workspace_id, Record.project_id == row.id,
-                                                       Record.kind == "verification")).all():
+    for record in verifications(session, ctx, row) if records is None else records:
         appearance.update(record.content_json.get("appearance", []))
         for item in record.content_json.get("findings", []):
             findings.setdefault((item["asset_version_id"], item["check_id"]), set()).update(item["finding_ids"])
@@ -275,17 +307,24 @@ def logo_list(session, ctx, row, decisions=None) -> list[dict]:
             for logo in logos]
 
 
-def statuses(session, ctx, row, ads=None, calls=None, states=None) -> dict:
-    """Each ad's status, why it is not exportable, the facts it stands on and whether its look is confirmed."""
+def statuses(session, ctx, row, ads=None, calls=None, states=None, *, qc: bool = True) -> dict:
+    """Each ad's status, why it is not exportable, the facts it stands on and whether its look is confirmed.
+
+    With the pass-is-check switch on (#380) the user's QC record also counts: ``rejected``, ``pass_outdated`` and
+    ``not_passed`` (``ideas_qc.export_reasons``) leave the ad a draft. ``qc=False`` leaves them out, for a round that
+    froze its ads before the user rejected one, or before passing was checking."""
+    from . import ideas_qc  # imported here: ideas_qc imports this module
     ads = ideas.project_ads(session, ctx, row) if ads is None else ads
     calls = ideas_checks.latest_by_asset(session, ctx, row.id) if calls is None else calls
     states = photo_states(session, ctx, row) if states is None else states
     decisions = photo_decisions(session, ctx, row)
-    appearance, accepted = confirmations(session, ctx, row)
+    records = verifications(session, ctx, row)
+    appearance, accepted = confirmations(session, ctx, row, records)
     item_ids = [version.producing_run_item_id for version, _ in ads if version.producing_run_item_id]
     items = dict(session.execute(select(RunItemRecord.id, RunItemRecord.state).where(
         RunItemRecord.workspace_id == ctx.workspace_id, RunItemRecord.id.in_(item_ids))).all()) if item_ids else {}
     facts = {fact["id"]: fact for fact in (row.understanding_json or {}).get("facts", [])}
+    marked = ideas_qc.export_reasons(session, ctx, row, ads, records) if qc else {}
     current, photo_sets = {}, {}
 
     def now(combination_id):
@@ -353,6 +392,9 @@ def statuses(session, ctx, row, ads=None, calls=None, states=None) -> dict:
             if any(fid not in facts or fid not in checked or _text(facts[fid]) != _text(checked[fid])
                    for fid in call.input_json.get("evidence_fact_ids") or []):
                 reasons.append(_reason("check_outdated"))
+        given = marked.get(version.id)
+        if given and not _SAID_ALREADY.get(given, frozenset()) & {r["code"] for r in reasons}:
+            reasons.append(_reason(given))
         status = "exportable" if not reasons else "needs_redo" if any(r["code"] in REDO_REASONS for r in reasons) else "draft"
         result[version.id] = {"status": status, "cited_fact_ids": cited, "appearance_confirmed": version.id in appearance,
                               "reasons": reasons}
@@ -470,7 +512,7 @@ def _ideas_of(session, ctx, asset_version_ids) -> dict:
     return found
 
 
-def _judge(session, ctx, asset_version_ids) -> tuple[dict, dict]:
+def _judge(session, ctx, asset_version_ids, *, qc: bool = True) -> tuple[dict, dict]:
     """Each image's ads-first projects (``_ideas_of``), and per project whose ideas can be read what judging
     its ads needs: the project, each ad's status (``statuses``), each ad's newest check and the ads."""
     owners = _ideas_of(session, ctx, asset_version_ids)
@@ -483,7 +525,7 @@ def _judge(session, ctx, asset_version_ids) -> tuple[dict, dict]:
         try:
             ads = ideas.project_ads(session, ctx, row)
             calls = ideas_checks.latest_by_asset(session, ctx, row.id)
-            judged[project_id] = SimpleNamespace(row=row, statuses=statuses(session, ctx, row, ads, calls), calls=calls,
+            judged[project_id] = SimpleNamespace(row=row, statuses=statuses(session, ctx, row, ads, calls, qc=qc), calls=calls,
                                                  versions={version.id: version for version, _ in ads})
         except (ValueError, LookupError, StopIteration, TypeError):
             # Stored ideas a later contract no longer reads: their images are refused (needs_redo), while
@@ -496,7 +538,7 @@ def _judge(session, ctx, asset_version_ids) -> tuple[dict, dict]:
 _UNREADABLE = {"status": "needs_redo", "reasons": [_reason("ideas_changed")]}
 
 
-def library_refusals(session, ctx, asset_version_ids) -> list[dict]:
+def library_refusals(session, ctx, asset_version_ids, *, qc: bool = True) -> list[dict]:
     """Of these images, the ads of ads-first ideas that may not be exported now (#219): each with its status
     and reasons, as ``ads_not_exportable`` names them, in the order given.
 
@@ -504,9 +546,12 @@ def library_refusals(session, ctx, asset_version_ids) -> list[dict]:
     and this is where it asks whether an image is a draft that may not leave yet (ADR 0018 §2). An image
     that is not an ad of ads-first ideas is never listed: a round's image, one made in the workbench and an
     uploaded one nobody placed under an ad are not this rule's concern. An image that is an ad of more than
-    one project's ideas leaves only when every one of them says it may."""
+    one project's ideas leaves only when every one of them says it may.
+
+    ``qc=False`` leaves the user's QC record out of the judgement (see ``statuses``): only a frozen round's ad
+    package asks that way (#380)."""
     asset_version_ids = list(dict.fromkeys(asset_version_ids))
-    return _refused(asset_version_ids, *_judge(session, ctx, asset_version_ids))
+    return _refused(asset_version_ids, *_judge(session, ctx, asset_version_ids, qc=qc))
 
 
 def ads_of_ideas(session, ctx, asset_version_ids) -> set[str]:
@@ -904,30 +949,59 @@ def verify(session, ctx, row, revision, *, fact_ids=(), appearance=(), findings=
             raise MarketingError("finding_not_found", "检查结果里没有这条需要处理的发现，请刷新后重试。",
                                  params={"asset_version_id": item["asset_version_id"], "finding_ids": unknown})
         accepted.setdefault((item["asset_version_id"], call.id), set()).update(item["finding_ids"])
-    document = {**understanding, "facts": [{**fact, "confirmation": "confirmed"} if fact["id"] in fact_ids else fact
-                                           for fact in understanding.get("facts", [])]}
-    # A checked fact still needs its quote in the source material.
-    service.validate_understanding(row, IdeasUnderstanding.model_validate(document))
+    document = checked_understanding(row, fact_ids)
     photos = _photo_decisions_to_record(session, ctx, row, photo_ids, rejected_photo_ids)
     service.advance(session, ctx, row, revision, "verified", understanding_json=document)
-    # The audience's words as the user confirmed them: a later edit of the words undoes the confirmation.
-    audience_line = {"text": understanding["audience"], "hash": digest(understanding["audience"])} if audience else None
-    content = {"facts": [{"id": fid, "hash": fact_hash(facts[fid])} for fid in fact_ids], "appearance": appearance,
-               "findings": [{"asset_version_id": asset_id, "check_id": call_id, "finding_ids": sorted(ids)}
-                            for (asset_id, call_id), ids in sorted(accepted.items())],
-               **({"photos": photos} if photos else {}), **({"audience": audience_line} if audience_line else {})}
+    return record_verification(session, ctx, row, facts=[facts[fid] for fid in fact_ids], appearance=appearance,
+        findings=[{"asset_version_id": asset_id, "check_id": call_id, "finding_ids": sorted(ids)}
+                  for (asset_id, call_id), ids in sorted(accepted.items())],
+        photos=photos, audience=understanding["audience"] if audience else None)
+
+
+def checked_understanding(row, fact_ids) -> dict:
+    """The understanding with these facts checked; refused when a fact's quote is not in the source material."""
+    understanding = row.understanding_json
+    document = {**understanding, "facts": [{**fact, "confirmation": "confirmed"} if fact["id"] in fact_ids else fact
+                                           for fact in understanding.get("facts", [])]}
+    service.validate_understanding(row, IdeasUnderstanding.model_validate(document))
+    return document
+
+
+def _understanding_redrafting(session, ctx, row) -> bool:
+    """Whether this project's understanding was asked for again and has not come back, or nobody knows yet."""
+    call = service.open_call(session, ctx, row.id)
+    return call is not None and call.kind == "understanding"
+
+
+def record_verification(session, ctx, row, *, facts=(), appearance=(), findings=(), photos=(), audience: str | None = None,
+                        qc_mark_id: str | None = None) -> Record:
+    """Append what the user confirmed, publish the checked content as the product's version and audit it.
+
+    The caller has validated everything, and has stored the facts as checked when any is new (``service.advance``):
+    the record names the project's current revision. ``facts``: the understanding's facts the user confirmed;
+    ``findings``: ``{asset_version_id, check_id, finding_ids}`` lines; ``photos``: the lines of
+    ``_photo_decisions_to_record``; ``audience``: the words confirmed, which a later edit of them undoes.
+    ``qc_mark_id`` (#380): the pass this came from, when one click on an ad was both (``ideas_review.pass_ad``)."""
+    content = {"facts": [{"id": fact["id"], "hash": fact_hash(fact)} for fact in facts], "appearance": list(appearance),
+               "findings": list(findings), **({"photos": photos} if photos else {}),
+               **({"audience": {"text": audience, "hash": digest(audience)}} if audience is not None else {}),
+               **({"qc_mark_id": qc_mark_id} if qc_mark_id else {})}
     now, actor = utcnow(), _actor(ctx)
     pending = [{**line, "actor_id": actor, "decided_at": _stamp(now)} for line in photos]
+    # ``verify`` is refused while AI drafts, but a pass that checks nothing new is not (#380). Facts about to come back
+    # unchecked then stay out of the product's version, as when their drafting was asked for (#198).
+    excluding = row.id if _understanding_redrafting(session, ctx, row) else None
     record = Record(id=new_id("mie"), workspace_id=ctx.workspace_id, project_id=row.id, kind="verification",
                     project_revision=row.revision, actor_id=actor, content_json=content, content_hash=digest(content),
-                    library_version_id=publish_verified(session, ctx, row, pending=pending,
-                                                        pending_audience=audience_line["text"] if audience_line else None),
-                    created_at=now)
+                    library_version_id=publish_verified(session, ctx, row, excluding=excluding, pending=pending,
+                                                        pending_audience=audience), created_at=now)
     session.add(record)
+    decided = {decision: [line["photo_id"] for line in photos if line["decision"] == decision] for decision in ("verified", "rejected")}
     append_event(session, event_type="marketing.ideas_verified", resource_type="marketing_project", resource_id=row.id,
-                 details={"record_id": record.id, "revision": row.revision, "fact_ids": fact_ids, "appearance": appearance,
-                          "findings": content["findings"], "photo_ids": photo_ids, "rejected_photo_ids": rejected_photo_ids,
-                          "audience_confirmed": bool(audience_line), "library_version_id": record.library_version_id})
+                 details={"record_id": record.id, "revision": row.revision, "fact_ids": [fact["id"] for fact in facts],
+                          "appearance": content["appearance"], "findings": content["findings"], "photo_ids": decided["verified"],
+                          "rejected_photo_ids": decided["rejected"], "audience_confirmed": audience is not None,
+                          "library_version_id": record.library_version_id})
     session.flush()
     return record
 

@@ -1,9 +1,10 @@
 """Ad QC marks (#315, ADR 0020): the user's pass / reject decisions on ads-first ads, append-only."""
+import importlib.util
 from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app import config
 from app.adapters.persistence.database import tenant_session
@@ -80,6 +81,19 @@ class IdeasQcServiceTests(IdeasQcFixtures):
                     ideas_qc.record(session, self.context, row, ad, "rejected", reasons, note)
                 self.assertEqual((caught.exception.code, caught.exception.status), (expected, 422))
             self.assertEqual(ideas_qc.current(session, self.context, row), {})
+
+    @mock.patch("app.marketing.ideas_export.ad_status", return_value=DRAFT)
+    def test_a_mark_made_by_the_old_command_covers_nothing(self, _status):
+        # #380: ``covers_json`` is what a pass saw when it was given; the old command records none (SQL NULL).
+        project_id = self.make()
+        ad = self.plant_ad(project_id)
+        with tenant_session(self.context) as session:
+            row = ideas.get_ideas_project(session, self.context, project_id)
+            mark = ideas_qc.record(session, self.context, row, ad, "passed", [], "")
+            session.flush()
+            self.assertIsNone(mark.covers_json)
+            self.assertEqual(session.execute(text("SELECT COUNT(*) FROM marketing_ad_qc_marks "
+                                                  "WHERE id = :id AND covers_json IS NULL"), {"id": mark.id}).scalar(), 1)
 
     def test_an_ad_of_another_project_is_not_found(self):
         project_id = self.make()
@@ -387,6 +401,25 @@ class LadderDownloadTests(export_tests.IdeasExportFixtures):
         self.mark(project, "c1_1", "rejected", ["unusable"])
         downloaded = self.download(project, ["c1_1", "c1_2"])
         self.assertEqual(len(downloaded["downloads"]), 2)
+
+    def test_pass_is_check_needs_the_ladder_too(self):
+        # #380: the new switch counts only together with the ladder's.
+        for ladder, own, expected in (("true", "true", True), ("true", "", False), ("", "true", False),
+                                      ("'true'", "'true'", True)):
+            with mock.patch.dict("os.environ", {"MARKETAI_TEST_LADDER": ladder, "MARKETAI_PASS_IS_CHECK": own}):
+                self.assertIs(config.ladder_switch_on() and config.pass_is_check_switch_on(), expected)
+
+    def test_the_switch_the_app_reads_is_on_only_with_both(self):
+        # The value itself, as an API process starting with this environment has it: the module is loaded under another
+        # name, so ``app.config`` of this process stays as it is.
+        spec = importlib.util.spec_from_file_location("config_of_a_new_process", config.__file__)
+        for ladder, own, expected in (("true", "true", True), ("'true'", "'true'", True), ("true", "", False),
+                                      ("", "true", False), ("false", "true", False), ("true", "false", False), ("", "", False)):
+            with mock.patch.dict("os.environ", {"MARKETAI_TEST_LADDER": ladder, "MARKETAI_PASS_IS_CHECK": own}):
+                started = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(started)
+            self.assertIs(started.PASS_IS_CHECK_ENABLED, expected, (ladder, own))
+            self.assertIs(started.TEST_LADDER_ENABLED, ladder.strip("'") == "true", (ladder, own))
 
     def test_the_switch_reads_the_api_environment(self):
         # build.env writes the web's value quoted ('true'); the API is given the same value.

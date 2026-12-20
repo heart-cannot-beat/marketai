@@ -2612,6 +2612,32 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/ideas/{project_id}/ads/{asset_version_id}/pass': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pass Ad
+     * @description Pass an ad, which also checks it (#380): its facts, its look and its check's findings become what the user
+     *     confirmed, so it can leave without a separate check before download.
+     *
+     *     403 ``pass_forbidden`` for anyone but a member of the Workspace.
+     *     409 ``pass_is_check_off`` while the switch is off, ``ad_not_passable`` (``params.blocked_by``) when passing would
+     *     not help, ``ad_changed`` when the copy or the check is not the one sent, ``planning_in_progress`` when a fact would
+     *     be checked while AI drafts. Passing needs no ``If-Match``: several ads on the same facts pass in a row.
+     */
+    post: operations['pass_marketing_ad'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/ideas/{project_id}/ads/{asset_version_id}/qc': {
     parameters: {
       query?: never;
@@ -2980,6 +3006,27 @@ export interface paths {
      * @description Each ad of these ideas with its latest QC state, and the counts.
      */
     get: operations['list_marketing_ideas_qc'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/marketing/ideas/{project_id}/review': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Ideas Review
+     * @description What the QC card of each ad shows before the user passes it (#380): its copy, what its check found, the facts it
+     *     cites, what its last pass is worth now, and why it cannot be passed when it cannot.
+     */
+    get: operations['get_marketing_ideas_review'];
     put?: never;
     post?: never;
     delete?: never;
@@ -5193,7 +5240,10 @@ export interface components {
         | 'check_failed'
         | 'check_uncertain'
         | 'findings_open'
-        | 'check_outdated';
+        | 'check_outdated'
+        | 'rejected'
+        | 'pass_outdated'
+        | 'not_passed';
       fact_ids?: string[];
       finding_ids?: string[];
     };
@@ -9928,6 +9978,52 @@ export interface components {
       actor_id?: string | null;
       recorded_at?: string | null;
     };
+    /** @description Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380). */
+    IdeasReview: {
+      project_id: string;
+      revision: number;
+      ads: components['schemas']['IdeasReviewAd'][];
+    };
+    /** @description What the QC card of one ad shows, and what a pass of it has to send back (#380). */
+    IdeasReviewAd: {
+      asset_version_id: string;
+      /** @enum {string} */
+      pass_state: 'none' | 'counts' | 'confirm_again' | 'rejected';
+      blocked_by?:
+        | (
+            | 'needs_redo'
+            | 'check_in_progress'
+            | 'check_uncertain'
+            | 'check_failed'
+            | 'check_missing'
+            | 'check_outdated'
+            | 'planning_in_progress'
+          )
+        | null;
+      headline: string;
+      body_copy: string;
+      copy_hash: string;
+      check_id?: string | null;
+      problems: components['schemas']['IdeasReviewFinding'][];
+      unsure: components['schemas']['IdeasReviewFinding'][];
+      facts: components['schemas']['IdeasReviewFact'][];
+      exportable: boolean;
+      reasons: components['schemas']['AdReason'][];
+    };
+    /** @description A fact the ad cites, as it reads now, and whether the user checked it. */
+    IdeasReviewFact: {
+      id: string;
+      statement: string;
+      source_quote: string;
+      checked: boolean;
+    };
+    /** @description One finding of an ad's check, as the QC card words it (#380). */
+    IdeasReviewFinding: {
+      check_id: string;
+      gate_reason?: string | null;
+      text?: string | null;
+      language: string;
+    };
     /**
      * @description The product understanding of ads-first ideas: the plan-first ``Understanding`` and the claims the AI
      *     read without a source (#224). The plan-first document is unchanged; this list is optional, so an
@@ -12356,6 +12452,13 @@ export interface components {
     PairedQCWaiting: {
       asset_version_id: string;
       awaiting_combination_ids: string[];
+    };
+    /** @description A pass that is the check (#380): the user saw what a pass means on the page, and passes this copy and this check. */
+    PassAd: {
+      /** @constant */
+      notice: 'pass_is_check';
+      copy_hash: string;
+      check_id: string;
     };
     /** @description An ad of the ideas with no image yet: one on its way, one whose outcome nobody knows, or one that failed. */
     PendingAd: {
@@ -19908,6 +20011,44 @@ export interface operations {
       };
     };
   };
+  pass_marketing_ad: {
+    parameters: {
+      query?: never;
+      header: {
+        'Idempotency-Key': string;
+      };
+      path: {
+        project_id: string;
+        asset_version_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PassAd'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['IdeasReview'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
   record_marketing_ad_qc: {
     parameters: {
       query?: never;
@@ -20548,6 +20689,37 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['IdeasQc'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  get_marketing_ideas_review: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['IdeasReview'];
         };
       };
       /** @description Validation Error */

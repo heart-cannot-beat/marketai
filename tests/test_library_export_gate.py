@@ -9,17 +9,20 @@ The ads come from a real first batch (fake page, fake model, fake image provider
 a real confirmed plan, and packages are built by the real Worker. No paid call is made. The product is the
 fictional Acme Charge Home (see ``tests.test_marketing_ideas_export``).
 """
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 from sqlalchemy import func, select
 
 from app.adapters.persistence.database import tenant_session
+from app import config
 from app.adapters.persistence.models import (AssetVersionRecord, AuditEventRecord, DownloadIntentRecord, JobRecord,
-                                            OperationRecord)
+                                            OperationRecord, new_id, utcnow)
 from app.generation.models import ExportPackageRecord
 from app.generation.response_models import AssetGalleryPage, DownloadIntentResponse, ExportPackageDetail
-from app.marketing import ideas_export
-from app.marketing.models import MarketingIdeasExportRecord, MarketingProjectRecord
+from app.marketing import ideas, ideas_export, ideas_qc
+from app.marketing.models import MarketingAdQcMarkRecord, MarketingIdeasExportRecord, MarketingProjectRecord
+from tests.test_marketing_first_batch import check_report
 from tests.test_marketing_ideas_export import ADS_OF, IdeasExportFixtures
 from tests.test_marketing_ideas_revisions import RevisionFixtures
 from tests.test_marketing_workflow import MarketingWorkflowFixtures
@@ -510,6 +513,135 @@ class RevisedAdsTests(LibraryGateFixtures, RevisionFixtures):
         self.link(version_id)
         self.place(project, creative_id, "c2_2")
         self.judged_like_its_ad(project, version_id)
+
+
+#: Copy any claim may carry: it states no number, price or certification.
+PLAIN = ("Charging made simple", "Plug in tonight and let the charger do the rest.")
+
+
+class QcExportGateTests(LibraryGateFixtures, RevisionFixtures):
+    """With the pass-is-check switch on, a rejected ad, and an uploaded ad whose copy changed after its pass, are
+    not exportable from anywhere (#380); with it off nothing changes."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("TEST_LADDER_ENABLED", "PASS_IS_CHECK_ENABLED"):
+            patcher = patch.object(config, name, True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def edit_copy(self, project, combination_id, headline, body_copy):
+        response = self.client.patch(f"/api/v1/marketing/ideas/{project['id']}/combinations/{combination_id}",
+                                     json={"headline": headline, "body_copy": body_copy},
+                                     headers=self.headers(self.read_ideas(project)["revision"]))
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def combination(self, project, combination_id):
+        return next(c for c in self.read_ideas(project)["ideas"]["combinations"] if c["id"] == combination_id)
+
+    def decide(self, project, asset_version_id, decision):
+        body = {"decision": decision, "reasons": ["unusable"] if decision == "rejected" else [], "note": ""}
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ads/{asset_version_id}/qc", json=body,
+                                    headers={"Idempotency-Key": uuid4().hex})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def pass_with_cover(self, project, asset_version_id, covered=True):
+        """A pass as the next task writes it: with the copy the user saw (``covers_json``), or as the old command did."""
+        with tenant_session(self.context) as session:
+            row = ideas.get_ideas_project(session, self.context, project["id"])
+            recipe = next(recipe for version, recipe in ideas.project_ads(session, self.context, row)
+                          if version.id == asset_version_id)
+            covers = {"copy_hash": ideas_qc.copy_hash(ideas_qc.copy_of(row, recipe)), "check_id": "chk_1"} if covered else None
+            session.add(MarketingAdQcMarkRecord(id=new_id("mqc"), workspace_id=self.context.workspace_id,
+                project_id=row.id, asset_version_id=asset_version_id, decision="passed", reasons_json=[], note="",
+                actor_id="u1", covers_json=covers, created_at=utcnow()))
+
+    def exportable(self):
+        project = self.finished()  # the first batch is over, so the copy may be edited
+        self.verify_everything(project)
+        return self.read_ideas(project)
+
+    def checked_upload(self):
+        """Ideas whose uploaded ad (under c2_2) is checked by a real (fake-model) check and verified, so it is
+        exportable: only then does its own reason show alone."""
+        project = self.finished("byok")
+        creative_id, version_id = self.uploaded(project)
+        self.place(project, creative_id, "c2_2")
+        quote = self.checks_quote(project, "byok")
+        self.assertEqual(quote["asset_version_ids"], [version_id])
+        self.start_checks(project, "byok", quote_hash=quote["quote_hash"])
+        self.run_checks(project, AsyncMock(side_effect=lambda provider, model, credential, inputs, images:
+                                           check_report(inputs)))
+        self.verify_everything(project)
+        self.assertEqual(self.codes(project, version_id), ("exportable", []))
+        return project, version_id
+
+    def codes(self, project, asset_version_id):
+        ad = next(ad for ad in self.read_ideas(project)["ads"] if ad["asset_version_id"] == asset_version_id)
+        return ad["status"], [reason["code"] for reason in ad["reasons"]]
+
+    def test_a_rejected_ad_is_not_exportable_anywhere(self):
+        project = self.exportable()
+        asset_id = self.ids(project, ["c1_1"])[0]
+        self.link(asset_id)
+        self.decide(project, asset_id, "rejected")
+        status, codes = self.codes(project, asset_id)
+        self.assertEqual((status, "rejected" in codes), ("draft", True))
+        self.assertEqual([r["asset_version_id"] for r in ideas_export_refusals(self, [asset_id])], [asset_id])
+        self.refused_ads(self.link(asset_id, expect=409))
+        self.refused_ads(self.package({"kind": "explicit", "version_ids": [asset_id]}, expect=409))
+
+    def test_passing_again_after_a_rejection_restores_it(self):
+        project = self.exportable()
+        asset_id = self.ids(project, ["c1_1"])[0]
+        self.decide(project, asset_id, "rejected")
+        self.decide(project, asset_id, "passed")
+        self.assertEqual(self.codes(project, asset_id), ("exportable", []))
+
+    def test_rejecting_keeps_the_facts_checked(self):
+        project = self.exportable()
+        self.decide(project, self.ids(project, ["c1_1"])[0], "rejected")
+        facts = {fact["id"]: fact["confirmation"] for fact in self.read_ideas(project)["understanding"]["facts"]}
+        self.assertEqual(facts["f1"], "confirmed")
+
+    def test_an_unmarked_ad_keeps_todays_rule(self):
+        project = self.exportable()
+        asset_id = self.ids(project, ["c1_1"])[0]
+        self.assertEqual(self.codes(project, asset_id), ("exportable", []))
+        self.link(asset_id)
+
+    def test_an_uploaded_ad_whose_copy_changed_after_the_pass_is_outdated(self):
+        project, version_id = self.checked_upload()
+        original = self.combination(project, "c2_2")
+        self.pass_with_cover(project, version_id)
+        self.assertEqual(self.codes(project, version_id), ("exportable", []))
+        self.link(version_id)
+        self.edit_copy(project, "c2_2", *PLAIN)
+        self.assertEqual(self.codes(project, version_id), ("draft", ["pass_outdated"]))
+        refused = self.refused_ads(self.link(version_id, expect=409))
+        self.assertEqual(self.reasons(refused[version_id]), ["pass_outdated"])
+        self.edit_copy(project, "c2_2", original["headline"], original["body_copy"])
+        self.assertEqual(self.codes(project, version_id), ("exportable", []))
+
+    def test_an_old_pass_of_an_upload_compares_with_the_copy_it_was_placed_with(self):
+        project, version_id = self.checked_upload()
+        self.pass_with_cover(project, version_id, covered=False)
+        self.assertEqual(self.codes(project, version_id), ("exportable", []))
+        self.edit_copy(project, "c2_2", *PLAIN)
+        self.assertEqual(self.codes(project, version_id), ("draft", ["pass_outdated"]))
+
+    def test_with_the_switch_off_nothing_changes(self):
+        project = self.exportable()
+        asset_id = self.ids(project, ["c1_1"])[0]
+        self.decide(project, asset_id, "rejected")
+        with patch.object(config, "PASS_IS_CHECK_ENABLED", False):
+            self.assertEqual(self.codes(project, asset_id), ("exportable", []))
+            self.link(asset_id)
+
+
+def ideas_export_refusals(test, asset_version_ids):
+    with tenant_session(test.context) as session:
+        return ideas_export.library_refusals(session, test.context, asset_version_ids)
 
 
 class TenantTests(LibraryGateFixtures):

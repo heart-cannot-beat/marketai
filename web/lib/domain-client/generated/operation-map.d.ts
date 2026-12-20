@@ -956,6 +956,12 @@ export type DomainOperationMap = {
     requestBody: never;
     successResponses: { 200: components['schemas']['IdeasChecksQuote'] };
   };
+  get_marketing_ideas_review: {
+    pathParams: { project_id: string };
+    queryParams: Record<string, never>;
+    requestBody: never;
+    successResponses: { 200: components['schemas']['IdeasReview'] };
+  };
   get_marketing_ladder: {
     pathParams: { test_id: string };
     queryParams: Record<string, never>;
@@ -1587,6 +1593,12 @@ export type DomainOperationMap = {
     queryParams: { product_id?: string; run_id?: string; limit?: string };
     requestBody: never;
     successResponses: { 200: components['schemas']['TestPlanList'] };
+  };
+  pass_marketing_ad: {
+    pathParams: { project_id: string; asset_version_id: string };
+    queryParams: Record<string, never>;
+    requestBody: components['schemas']['PassAd'];
+    successResponses: { 200: components['schemas']['IdeasReview'] };
   };
   pause_scale_enrollment: {
     pathParams: { meta_mode: string; enrollment_id: string };
