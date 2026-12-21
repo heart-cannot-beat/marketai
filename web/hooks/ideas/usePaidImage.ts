@@ -54,7 +54,20 @@ export interface PaidImage {
   held?: boolean;
   quote: (draft: () => Promise<CommandOutcome<string>>) => Promise<void>;
   confirm: () => Promise<void>;
+  /**
+   * What was quoted is not wanted any more: the offer goes, and a quote still
+   * on its way is dropped, so another may be asked for at once (#383). A start
+   * that was sent goes on, and says what became of it.
+   */
   cancel: () => void;
+}
+
+/** What is under way; one at a time. */
+interface Turn {
+  /** The user confirmed: only the answer ends it, `cancel` does not. */
+  confirmed?: boolean;
+  /** Cancelled since it was confirmed. */
+  cancelled?: boolean;
 }
 
 export function usePaidImage(
@@ -71,7 +84,7 @@ export function usePaidImage(
   beforeConfirm?: () => Promise<boolean>
 ): PaidImage {
   const [phase, setPhase] = useState<PaidPhase>({ kind: 'idle' });
-  const busy = useRef(false);
+  const turn = useRef<Turn | null>(null);
   const started = useRef(onStarted);
   started.current = onStarted;
 
@@ -83,13 +96,17 @@ export function usePaidImage(
 
   const quote = useCallback(
     async (draft: () => Promise<CommandOutcome<string>>) => {
-      if (busy.current) return;
-      busy.current = true;
+      if (turn.current) return;
+      const mine: Turn = {};
+      turn.current = mine;
       setPhase({ kind: 'quoting' });
       try {
         const prepared = await draft();
+        // Cancelled meanwhile, it answers for other words than these.
+        if (turn.current !== mine) return;
         if (prepared.kind !== 'done') return fail(prepared);
         const quoted = await commands.quoteDraft(prepared.data);
+        if (turn.current !== mine) return;
         if (quoted.kind !== 'done') return fail(quoted);
         const offer: Offer = { preview: quoted.data, quote: quoted.quote };
         // This very image was confirmed before (#393): it is on its way, or
@@ -100,15 +117,16 @@ export function usePaidImage(
           setPhase({ kind: 'quoted', ...offer, uncertain: true });
         else setPhase({ kind: 'quoted', ...offer });
       } finally {
-        busy.current = false;
+        if (turn.current === mine) turn.current = null;
       }
     },
     [commands]
   );
 
   const confirm = useCallback(async () => {
-    if (busy.current || phase.kind !== 'quoted') return;
-    busy.current = true;
+    if (turn.current || phase.kind !== 'quoted') return;
+    const mine: Turn = { confirmed: true };
+    turn.current = mine;
     const { preview, quote, changed } = phase;
     const offer: Offer = { preview, quote, changed };
     setPhase({ kind: 'submitting', ...offer });
@@ -120,6 +138,8 @@ export function usePaidImage(
         } catch {
           go = false;
         }
+        // Nothing was sent yet, and now nothing is.
+        if (mine.cancelled) return;
         if (!go) {
           setPhase({ kind: 'quoted', ...offer });
           return;
@@ -135,21 +155,24 @@ export function usePaidImage(
         // The same preview is asked for again: never a second image.
         setPhase({ kind: 'quoted', ...offer, uncertain: true });
       else if (quote && outcome.problem.code === 'image_quote_changed') {
+        // Nothing was started: from here on it is a quote like any other.
+        if (mine.cancelled) return;
+        mine.confirmed = false;
         const now = await commands.quoteImage(preview);
+        if (turn.current !== mine) return;
         if (now.kind !== 'done') return fail(now);
-        // Unless it was cancelled meanwhile, for other words than these.
-        setPhase((shown) =>
-          shown.kind === 'submitting'
-            ? { kind: 'quoted', preview, quote: now.data, changed: true }
-            : shown
-        );
+        setPhase({ kind: 'quoted', preview, quote: now.data, changed: true });
       } else fail(outcome);
     } finally {
-      busy.current = false;
+      if (turn.current === mine) turn.current = null;
     }
   }, [beforeConfirm, commands, phase]);
 
-  const cancel = useCallback(() => setPhase({ kind: 'idle' }), []);
+  const cancel = useCallback(() => {
+    if (turn.current?.confirmed) turn.current.cancelled = true;
+    else turn.current = null;
+    setPhase({ kind: 'idle' });
+  }, []);
 
   return { phase, held: commands.held, quote, confirm, cancel };
 }

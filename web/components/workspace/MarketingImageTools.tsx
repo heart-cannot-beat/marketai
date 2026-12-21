@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'next-i18next';
 import useSWR from 'swr';
 import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
@@ -26,19 +26,24 @@ export interface ImageToolsLabels {
 /**
  * Upscale, remove the background or erase an area of one image with the
  * workspace's image supplier. `onPrepare` receives the request; the caller
- * prepares it (a round's feedback, or a project's, #200) and quotes it.
+ * prepares it (a round's feedback, or a project's, #200) and quotes it, and
+ * with `onRequestChange` hears when that quote is for another request than the
+ * tools now show (#383).
  */
 export function MarketingImageTools({
   assetVersionId,
   mode,
   busy,
   onPrepare,
+  onRequestChange,
   labels,
 }: {
   assetVersionId: string;
   mode: 'mock' | 'byok';
   busy: boolean;
   onPrepare: (body: Feedback) => void;
+  /** Something that goes into `onPrepare`'s request is another than before. */
+  onRequestChange?: () => void;
   labels?: ImageToolsLabels;
 }) {
   const { t } = useTranslation('common');
@@ -119,6 +124,23 @@ export function MarketingImageTools({
     size.height > 0 &&
     size.width * size.height * factor * factor <= 25_000_000 &&
     Math.max(size.width, size.height) * factor <= 8192;
+  // What `onPrepare` would ask for, an area as it is typed.
+  const request = JSON.stringify([
+    assetVersionId,
+    provider?.id,
+    model?.id,
+    size,
+    kind,
+    kind === 'upscale' && scale,
+    kind === 'erase' && (selectionMode === 'brush' ? strokes : region),
+  ]);
+  const last = useRef(request);
+  useEffect(() => {
+    // Folded, the tools know no suppliers: they ask for what they did before.
+    if (!open || last.current === request) return;
+    last.current = request;
+    onRequestChange?.();
+  }, [onRequestChange, open, request]);
   return (
     <details
       open={open}

@@ -461,10 +461,11 @@ function Redo({
   const correction = usePaidImage(commands);
   const again = usePaidImage(commands);
   const canCorrect = !uploaded && !removedFact && !ideasChanged;
-  const quick = (text: string) =>
-    setNote((current) =>
-      current.includes(text) ? current : `${current} ${text}`.trim()
-    );
+  /** Typed or by a quick note: what was quoted was for the note before (#383). */
+  const changeNote = (text: string) => {
+    setNote(text);
+    if (correction.phase.kind !== 'idle') correction.cancel();
+  };
 
   return (
     <section className={SECTION} aria-labelledby="edit-redo">
@@ -522,11 +523,11 @@ function Redo({
                       : 'border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-900'
                   )}
                   onClick={() =>
-                    on
-                      ? setNote((current) =>
-                          current.replace(text, '').replace(/\s+/g, ' ').trim()
-                        )
-                      : quick(text)
+                    changeNote(
+                      on
+                        ? note.replace(text, '').replace(/\s+/g, ' ').trim()
+                        : `${note} ${text}`.trim()
+                    )
                   }
                 >
                   {t(`edit-quick-${key}`)}
@@ -543,10 +544,7 @@ function Redo({
             maxLength={1200}
             value={note}
             placeholder={t('edit-note-placeholder')}
-            onChange={(e) => {
-              setNote(e.target.value);
-              if (correction.phase.kind !== 'idle') correction.cancel();
-            }}
+            onChange={(e) => changeNote(e.target.value)}
           />
           <p className="text-xs text-gray-600 dark:text-gray-400">
             {hasFindings ? t('edit-note-findings') : t('edit-note-hint')}
@@ -701,6 +699,9 @@ function ImageWork({
                       : prepared;
                   })
                 }
+                onRequestChange={() => {
+                  if (tools.phase.kind !== 'idle') tools.cancel();
+                }}
               />
               <PaidImageAction
                 paid={tools}

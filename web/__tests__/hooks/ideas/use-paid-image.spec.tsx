@@ -233,3 +233,166 @@ describe('usePaidImage with the check in its number', () => {
     expect(commands.submitPreview).toHaveBeenCalledTimes(1);
   });
 });
+
+/** A cancelled quote never comes back, with the switch off as well (#383). */
+describe('usePaidImage after a cancel', () => {
+  type Answer = Record<string, unknown>;
+  const other = { id: 'gp_2' } as unknown as GenerationPreview;
+  const quoted = imageQuote();
+  const done = (data: unknown): Answer => ({ kind: 'done', data });
+  const refused = (code: string): Answer => ({
+    kind: 'refused',
+    problem: { code, status: 409 },
+  });
+  const LATE: [string, Answer][] = [
+    ['arrives', done(preview)],
+    ['is refused', refused('draft_not_found')],
+    ['gets no answer', { kind: 'uncertain' }],
+  ];
+
+  /** An answer that comes when the test says so. */
+  function later() {
+    let answer: (value: Answer) => void = () => undefined;
+    const promise = new Promise<Answer>((resolve) => {
+      answer = resolve;
+    });
+    return { promise, answer };
+  }
+
+  function start() {
+    const commands = {
+      quoteDraft: jest.fn(),
+      quoteImage: jest.fn(),
+      submitPreview: jest.fn(),
+    };
+    const { result } = renderHook(() => usePaidImage(commands as never));
+    const ask = (draft: () => Promise<Answer>) =>
+      act(async () => void result.current.quote(draft as never));
+    const cancel = () => act(() => result.current.cancel());
+    const confirm = () => act(async () => void result.current.confirm());
+    return { commands, result, ask, cancel, confirm };
+  }
+
+  it.each(LATE)(
+    'quotes the new words, whatever the old quote says when it %s',
+    async (_, late) => {
+      const { commands, result, ask, cancel } = start();
+      const old = later();
+      const now = later();
+      commands.quoteDraft
+        .mockReturnValueOnce(old.promise)
+        .mockReturnValueOnce(now.promise);
+      await ask(async () => done('draft_old'));
+      cancel();
+      expect(result.current.phase).toEqual({ kind: 'idle' });
+
+      await ask(async () => done('draft_new'));
+      expect(commands.quoteDraft.mock.calls).toEqual([
+        ['draft_old'],
+        ['draft_new'],
+      ]);
+      await act(async () => old.answer(late));
+      expect(result.current.phase).toEqual({ kind: 'quoting' });
+      // The new one is still being asked for: no third one beside it.
+      const third = jest.fn();
+      await ask(third);
+      expect(third).not.toHaveBeenCalled();
+
+      await act(async () => now.answer(done(other)));
+      expect(result.current.phase).toEqual({ kind: 'quoted', preview: other });
+    }
+  );
+
+  it.each([
+    ['arrives', done('draft_old')],
+    ['is refused', refused('ad_needs_redo')],
+  ])(
+    'goes no further with a draft for the old words that %s late',
+    async (_, late) => {
+      const { commands, result, ask, cancel } = start();
+      const draft = later();
+      await ask(() => draft.promise);
+      cancel();
+      await act(async () => draft.answer(late));
+      expect(result.current.phase).toEqual({ kind: 'idle' });
+      expect(commands.quoteDraft).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(LATE)(
+    'does not bring back the changed quote of a start that was refused when it %s',
+    async (_, late) => {
+      const { commands, result, ask, cancel, confirm } = start();
+      const again = later();
+      commands.quoteDraft
+        .mockResolvedValueOnce({ ...done(preview), quote: quoted })
+        .mockResolvedValueOnce({ ...done(other), quote: quoted });
+      commands.submitPreview.mockResolvedValue(refused('image_quote_changed'));
+      commands.quoteImage.mockReturnValue(again.promise);
+      await ask(async () => done('draft_old'));
+      await confirm();
+      cancel();
+      // Nothing was started, so the new words need not wait for that number.
+      await ask(async () => done('draft_new'));
+      const offer = { kind: 'quoted', preview: other, quote: quoted };
+      expect(result.current.phase).toEqual(offer);
+      await act(async () => again.answer(late));
+      expect(result.current.phase).toEqual(offer);
+      expect(commands.submitPreview).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('waits for a start that was sent, and says what became of it', async () => {
+    const { commands, result, ask, cancel, confirm } = start();
+    const sent = later();
+    commands.quoteDraft.mockResolvedValue(done(preview));
+    commands.submitPreview.mockReturnValue(sent.promise);
+    await ask(async () => done('draft_old'));
+    await confirm();
+    cancel();
+    const next = jest.fn();
+    await ask(next);
+    expect(next).not.toHaveBeenCalled();
+    await act(async () => sent.answer(done({ checked: true })));
+    expect(result.current.phase).toEqual({ kind: 'started', checked: true });
+  });
+
+  it.each([true, false])(
+    'sends nothing once it was cancelled during what comes first (%s)',
+    async (go) => {
+      const commands = {
+        quoteDraft: jest.fn().mockResolvedValue(done(preview)),
+        submitPreview: jest.fn(),
+      };
+      let answer: (value: boolean) => void = () => undefined;
+      const before = () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve;
+        });
+      const { result } = renderHook(() =>
+        usePaidImage(commands as never, undefined, before)
+      );
+      await act(async () =>
+        result.current.quote(async () => done('draft_old') as never)
+      );
+      await act(async () => void result.current.confirm());
+      act(() => result.current.cancel());
+      await act(async () => answer(go));
+      expect(result.current.phase).toEqual({ kind: 'idle' });
+      expect(commands.submitPreview).not.toHaveBeenCalled();
+    }
+  );
+
+  it('asks for no new number once it was cancelled while the start was sent', async () => {
+    const { commands, result, ask, cancel, confirm } = start();
+    const sent = later();
+    commands.quoteDraft.mockResolvedValue({ ...done(preview), quote: quoted });
+    commands.submitPreview.mockReturnValue(sent.promise);
+    await ask(async () => done('draft_old'));
+    await confirm();
+    cancel();
+    await act(async () => sent.answer(refused('image_quote_changed')));
+    expect(result.current.phase).toEqual({ kind: 'idle' });
+    expect(commands.quoteImage).not.toHaveBeenCalled();
+  });
+});
