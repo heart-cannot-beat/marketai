@@ -49,6 +49,7 @@ const mockGateway = {
   downloadMarketingIdeas: jest.fn(),
   listMarketingIdeasQc: jest.fn(),
   recordMarketingAdQc: jest.fn(),
+  getMarketingIdeasReview: jest.fn(),
   prepareMarketingIdeasFeedback: jest.fn(),
   getGenerationDraft: jest.fn(),
   createGenerationPreview: jest.fn(),
@@ -779,6 +780,101 @@ describe('the check with quality checks on (test ladder)', () => {
       await screen.findByText("1 ad that passed review wasn't downloaded:")
     ).toBeInTheDocument();
     expect(screen.queryByText(/kept ad/)).toBeNull();
+  });
+
+  it('the check sheet behaves as before while the switch is off', async () => {
+    // Passing is not checking: the bar leads to the sheet (#383).
+    const detail = sheetDetail();
+    const ready = {
+      ...detail,
+      ads: detail.ads.map((item) =>
+        item.asset_version_id in marks
+          ? { ...item, status: 'exportable' as const, reasons: [] }
+          : item
+      ),
+    };
+    await openPassedSheet(ready);
+    expect(mockGateway.getMarketingIdeasReview).not.toHaveBeenCalled();
+    expect(mockGateway.downloadMarketingIdeas).not.toHaveBeenCalled();
+
+    // Refused: the ideas are read once more, and each ad says why.
+    const reads = () => mockGateway.getMarketingIdeas.mock.calls.length;
+    const before = reads();
+    mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(
+      refused('ads_not_exportable', 409, {
+        ads: [
+          {
+            asset_version_id: 'av_4',
+            status: 'draft',
+            reasons: [reason('facts_unverified', ['f3'])],
+          },
+        ],
+      })
+    );
+    fireEvent.click(confirmButton());
+    expect(
+      await screen.findByText("These ads can't be downloaded:")
+    ).toBeInTheDocument();
+    expect(reads()).toBe(before + 1);
+
+    // One file does not arrive: it alone is asked for again.
+    const files = (ids: string[]) =>
+      ok(
+        {
+          id: 'mid_1',
+          project_id: 'mp_secret',
+          downloads: ids.map((id) => ({
+            asset_version_id: id,
+            combination_id: 'c1',
+            filename: `ad-${id === 'av_1' ? 'MK-000001' : 'MK-000004'}.png`,
+            intent_id: `di_${id}`,
+            expires_at: '2026-11-18T10:05:00+00:00',
+            download_grant: {
+              url: `https://files.example/${id}`,
+              kind: 'signed_get',
+              headers: {},
+              content_disposition: 'attachment',
+            },
+          })),
+        },
+        201
+      );
+    mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(
+      files(['av_1', 'av_4'])
+    );
+    mockDownloadBlob.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.click(confirmButton());
+    expect(
+      await screen.findByRole('heading', { name: 'Downloaded 2 images' })
+    ).toBeInTheDocument();
+    const again = await screen.findByRole('button', { name: 'Download again' });
+    expect(screen.getByText("This one didn't download.")).toBeInTheDocument();
+    await waitFor(() => expect(mockSaveBlob).toHaveBeenCalledTimes(1));
+
+    // Refused that time: the same line, and nothing is read again for it.
+    mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(
+      refused('ads_not_exportable')
+    );
+    fireEvent.click(again);
+    await waitFor(() =>
+      expect(mockGateway.downloadMarketingIdeas).toHaveBeenCalledTimes(3)
+    );
+    expect(mockGateway.downloadMarketingIdeas).toHaveBeenLastCalledWith(
+      expect.objectContaining({ body: { asset_version_ids: ['av_1'] } })
+    );
+    expect(screen.getByText("This one didn't download.")).toBeInTheDocument();
+    expect(reads()).toBe(before + 1);
+
+    mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(files(['av_1']));
+    fireEvent.click(again);
+    await waitFor(() =>
+      expect(mockSaveBlob).toHaveBeenLastCalledWith(
+        'ad-MK-000001.png',
+        expect.any(Blob)
+      )
+    );
+    expect(await screen.findAllByText('Downloaded')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Download again' })).toBeNull();
   });
 
   it('points a started redo to Reject, not to "Leave this one out"', async () => {

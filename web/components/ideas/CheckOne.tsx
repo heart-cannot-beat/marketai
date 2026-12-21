@@ -158,6 +158,7 @@ export function CheckOne({
         // A card is half a phone wide: the label takes two lines there.
         className={`${BUTTON} w-full py-2 text-center`}
         disabled={busy || commands.held}
+        data-qc-check={one.assetVersionId}
         onClick={() => void start()}
       >
         {t(again ? 'check-again' : 'check-one', {

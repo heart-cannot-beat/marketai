@@ -15,6 +15,7 @@ export type ReviewAd = components['schemas']['IdeasReviewAd'];
 export type ReviewFinding = components['schemas']['IdeasReviewFinding'];
 /** Why an ad cannot be passed now. */
 export type PassBlock = NonNullable<ReviewAd['blocked_by']>;
+type ReasonCode = components['schemas']['AdReason']['code'];
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -201,4 +202,106 @@ export function reviewMark(
     confirmAgain: worth === 'confirm_again' && !blockedBy,
     blockedBy,
   };
+}
+
+/** What a passed ad that cannot leave yet still needs (#383), and where that is settled. */
+export type LeftOut = {
+  id: string;
+  why: 'needs_redo' | 'confirm_again' | 'check' | 'photo';
+  /** "Edit this ad", the ad's own card, or the photos of the product's profile. */
+  goTo: 'edit' | 'card' | 'photos';
+};
+
+/** What settles each reason an ad may not leave for. */
+const SETTLED_BY: Record<ReasonCode, LeftOut['why']> = {
+  ideas_changed: 'needs_redo',
+  facts_changed: 'needs_redo',
+  facts_removed: 'needs_redo',
+  photo_unavailable: 'needs_redo',
+  image_blocked: 'needs_redo',
+  // Only making it again helps then too (`toMakeAgain`).
+  check_outdated: 'needs_redo',
+  check_missing: 'check',
+  check_in_progress: 'check',
+  image_check_in_progress: 'check',
+  check_failed: 'check',
+  check_uncertain: 'check',
+  pass_outdated: 'confirm_again',
+  not_passed: 'confirm_again',
+  facts_unverified: 'confirm_again',
+  findings_open: 'confirm_again',
+  appearance_unconfirmed: 'confirm_again',
+  rejected: 'confirm_again',
+  photo_unverified: 'photo',
+};
+
+/**
+ * What comes first of several, and the order the page lists them in. An ad
+ * without a check cannot be confirmed yet, so its check comes before that, as
+ * on its card.
+ */
+export const LEFT_OUT_ORDER = [
+  'needs_redo',
+  'check',
+  'confirm_again',
+  'photo',
+] as const satisfies readonly LeftOut['why'][];
+
+const GO_TO: Record<LeftOut['why'], LeftOut['goTo']> = {
+  needs_redo: 'edit',
+  check: 'card',
+  confirm_again: 'card',
+  photo: 'photos',
+};
+
+/**
+ * Why an ad that passed stays behind, from its reasons (#383): the one
+ * sentence for the bar of the ideas page and for "take to test", whether the
+ * ad comes from the review or from a refusal (`{ asset_version_id, status,
+ * reasons }`).
+ *
+ * `renewable`: its photo's check ran out and nothing else happened to its
+ * photos (`renewRestores`), which the reasons do not say. Renewing brings the
+ * ad back as it was, unless something else means making it again.
+ */
+export function whyLeftOut(
+  reasons: readonly { code: ReasonCode }[],
+  renewable = false
+): LeftOut['why'] {
+  const codes = reasons.map((reason) => reason.code);
+  const redo = codes.filter((code) => SETTLED_BY[code] === 'needs_redo');
+  if (
+    renewable &&
+    redo.length > 0 &&
+    redo.every((code) => code === 'photo_unavailable')
+  )
+    return 'photo';
+  const found = new Set(codes.map((code) => SETTLED_BY[code]));
+  // A reason this page does not know: the ad's card is where to look.
+  return LEFT_OUT_ORDER.find((why) => found.has(why)) ?? 'confirm_again';
+}
+
+/**
+ * What a download takes now and what stays behind (design 2026-12-18 §5.4,
+ * #383), of the ads whose last mark is a pass; the others are in neither
+ * list. `renewable`: the ads whose photo only has to be renewed, which a
+ * review does not know (`renewRestores`).
+ */
+export function downloadSplit(
+  ads: Iterable<ReviewAd>,
+  renewable: ReadonlySet<string> = new Set()
+): { ready: string[]; left: LeftOut[] } {
+  const ready: string[] = [];
+  const left: LeftOut[] = [];
+  for (const ad of Array.from(ads)) {
+    if (ad.pass_state !== 'counts' && ad.pass_state !== 'confirm_again')
+      continue;
+    const id = ad.asset_version_id;
+    if (ad.exportable) ready.push(id);
+    else {
+      const why = whyLeftOut(ad.reasons, renewable.has(id));
+      left.push({ id, why, goTo: GO_TO[why] });
+    }
+  }
+  return { ready, left };
 }

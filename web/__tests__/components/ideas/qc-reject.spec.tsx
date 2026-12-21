@@ -62,6 +62,9 @@ jest.mock('@/components/workspace/useMarketingImageSource', () => ({
     onImageError: jest.fn(),
   }),
 }));
+jest.mock('@/lib/domain-client/upload-deps', () => ({
+  useBlobTransferClient: () => ({ downloadBlob: jest.fn() }),
+}));
 jest.mock('@/hooks/products/useWorkspaceProducts', () => ({
   useWorkspaceProducts: () => ({ refresh: jest.fn() }),
 }));

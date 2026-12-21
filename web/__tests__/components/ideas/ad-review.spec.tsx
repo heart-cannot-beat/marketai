@@ -1481,8 +1481,7 @@ describe('marks on their way (#382)', () => {
     expect(button(cards[1], 'Reject')).toBeDisabled();
   });
 
-  it('holds a reject back too, when the check before downloading leads to it', async () => {
-    // An old pass still counts among the marks, so the way there is open.
+  it('holds the download back too, until the pass is answered (#383)', async () => {
     const findings = check('qc_1', [finding('text_readable')]);
     await renderCards(
       one({
@@ -1492,28 +1491,29 @@ describe('marks on their way (#382)', () => {
       reviewState([reviewAd('av_1', { pass_state: 'confirm_again' })]),
       { av_1: { state: 'passed' } }
     );
-    const [card] = screen.getAllByTestId('ad-card');
+    const bar = within(screen.getByTestId('ideas-qc-bar'));
+    const download = bar.getByRole('button', { name: 'Download images only' });
+    const none = /None of the passed ads can be downloaded yet/;
+    expect(bar.getByText(none)).toBeInTheDocument();
     const answer = held(mockGateway.passMarketingAd);
     fireEvent.click(
-      await within(card).findByRole('button', { name: 'Confirm pass' })
+      await screen.findByRole('button', { name: 'Confirm pass' })
     );
-    fireEvent.click(
-      within(screen.getByTestId('ideas-qc-bar')).getByRole('button', {
-        name: 'Download images only',
-      })
+    // Whether it can leave is not known yet, so nothing is said of it either.
+    expect(download).toBeDisabled();
+    expect(bar.queryByText(none)).toBeNull();
+    const passed = ok(
+      reviewState([
+        reviewAd('av_1', {
+          pass_state: 'counts',
+          exportable: true,
+          reasons: [],
+        }),
+      ])
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Reject' }));
-    fireEvent.click(
-      await screen.findByRole('checkbox', {
-        name: /The product is drawn wrong/,
-      })
-    );
-    const only = screen.getByRole('button', {
-      name: "Reject only, don't redo",
-    });
-    expect(only).toBeDisabled();
-    await answer(ok(reviewState([reviewAd('av_1', { pass_state: 'counts' })])));
-    expect(only).toBeEnabled();
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(passed);
+    await answer(passed);
+    await waitFor(() => expect(download).toBeEnabled());
   });
 
   it('reads the review again after a reject, before it goes back (U25)', async () => {

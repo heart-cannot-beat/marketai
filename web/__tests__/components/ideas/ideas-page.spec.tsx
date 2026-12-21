@@ -741,6 +741,38 @@ describe('IdeasPage (#196)', () => {
     ).toBeInTheDocument();
   });
 
+  it('?check=1 opens the ideas while the switch is on', async () => {
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+    try {
+      const detail = ideasDetail();
+      mockGateway.getMarketingIdeas.mockResolvedValue(ok(detail));
+      mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+      mockGateway.listMarketingClaimResults.mockResolvedValue(
+        ok({ claims: [] })
+      );
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(
+        ok(
+          reviewState(detail.ads.map((item) => reviewAd(item.asset_version_id)))
+        )
+      );
+      render(
+        <Fresh>
+          <IdeasPage product={product()} startWithCheck />
+        </Fresh>
+      );
+      expect(await screen.findByTestId('ideas-qc-bar')).toBeInTheDocument();
+      expect(screen.getAllByTestId('ad-card').length).toBeGreaterThan(0);
+      expect(screen.queryByTestId('check-sheet')).toBeNull();
+      expect(
+        screen.queryByRole('heading', { name: 'Check once before downloading' })
+      ).toBeNull();
+    } finally {
+      env.testLadderEnabled = false;
+      env.passIsCheckEnabled = false;
+    }
+  });
+
   it('shows the facts the AI read on the side, each not checked yet until it is', async () => {
     await renderPage();
     const panel = screen.getByRole('complementary', {

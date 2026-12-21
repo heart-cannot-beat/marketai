@@ -12,6 +12,7 @@ import {
 } from '@/hooks/ideas/useClaimResults';
 import { QcFailed, useIdeasQc } from '@/hooks/ideas/useIdeasQc';
 import { usePassIsCheck } from '@/hooks/ideas/usePassIsCheck';
+import { useAdDownload } from '@/hooks/ideas/useAdDownload';
 import { KEEP_PROBLEM_COPY, qcProblemCopy } from '@/lib/ideas/qc-problem';
 import { useFirstBatch } from '@/hooks/ideas/useFirstBatch';
 import {
@@ -31,12 +32,14 @@ import {
   firstBatchChecking,
   ideasView,
   openFindings,
+  placeOf,
   type ClaimGroup,
   type IdeaSlot,
   type IdeasAd,
 } from '@/lib/ideas/ideas-view';
 import type { QcMark } from '@/lib/ideas/qc';
 import { renewRestores } from '@/lib/ideas/photos';
+import type { LeftOut } from '@/lib/ideas/review';
 import {
   productViewHref,
   takeToTestHref,
@@ -95,6 +98,9 @@ type Screen =
  *
  * The bottom bar also takes the kept ads to a test (step 2, ADR 0019, #256).
  *
+ * While passing is checking there is no check before downloading (design
+ * 2026-12-18 §5.4, #383): a pass is all it asked for, and the bar downloads.
+ *
  * Left for later on purpose: the image model's own instructions (no server
  * path yet).
  */
@@ -103,7 +109,10 @@ export function IdeasPage({
   startWithCheck = false,
 }: {
   product: WorkspaceProduct;
-  /** Open on the check before downloading ("take to test" sends the user here, #256). */
+  /**
+   * Open on the check before downloading ("take to test" sends the user here,
+   * #256); on the ideas while passing is checking, for there is none (#383).
+   */
   startWithCheck?: boolean;
 }) {
   const { t } = useTranslation('ideas');
@@ -163,7 +172,7 @@ function IdeasProject({
   const [settingsAsked, setSettingsAsked] = useState(0);
   const changeSettings = () => setSettingsAsked((asked) => asked + 1);
   const [screen, setScreen] = useState<Screen>({
-    kind: startWithCheck ? 'check' : 'ideas',
+    kind: startWithCheck && !env.passIsCheckEnabled ? 'check' : 'ideas',
   });
   const [uploading, setUploading] = useState(false);
   const [telling, setTelling] = useState<string | null>(null);
@@ -197,13 +206,7 @@ function IdeasProject({
   useEffect(() => {
     if (screen.kind !== 'ideas' || !returnTo) return;
     setReturnTo(null);
-    const button = Array.from(
-      document.querySelectorAll<HTMLElement>('[data-qc-reject]')
-    ).find((element) => element.dataset.qcReject === returnTo);
-    if (!button) return;
-    if (typeof button.scrollIntoView === 'function')
-      button.scrollIntoView({ block: 'center' });
-    button.focus();
+    focusOnCard(returnTo, ['qcReject']);
   }, [screen.kind, returnTo]);
 
   // The first batch's failed images are tried again together, confirming
@@ -267,6 +270,9 @@ function IdeasProject({
     commands,
     photoHref: renewHref,
   });
+  // The bar's download (#383). It belongs to the page: files go on being
+  // saved while another of its screens is open, and the bar still says so.
+  const download = useAdDownload(commands, passes?.readNow);
   // "The latest version is shown" is not true while it could not be read.
   const markProblem =
     passes?.unread && qcProblem?.code === 'ad_changed' ? null : qcProblem;
@@ -376,6 +382,17 @@ function IdeasProject({
   const openEdit = (assetVersionId: string) => {
     setQcProblem(null);
     setScreen({ kind: 'edit', assetVersionId });
+  };
+
+  /** Where a passed ad that stays behind is settled; its photo is on another page. */
+  const goToLeftOut = ({ id, goTo }: LeftOut) =>
+    goTo === 'edit' ? openEdit(id) : focusOnCard(id, ['qcCheck', 'qcPass']);
+
+  const nameOf = (assetVersionId: string) => {
+    const item = detail.ads.find(
+      (other) => other.asset_version_id === assetVersionId
+    );
+    return (item && placeOf(detail, item).headline) ?? t('ideas-ad-image');
   };
 
   const rejectAd = (
@@ -760,17 +777,29 @@ function IdeasProject({
           facts too, where a phone shows them (design §5.8). */}
       {ladder ? (
         <QcBar
-          counts={qc.counts}
+          counts={passes?.bar.counts ?? qc.counts}
           problem={markProblem?.text ?? null}
           unread={passes?.unread}
-          loading={qc.isLoading}
+          loading={qc.isLoading || !!passes?.bar.reading}
           failed={qc.failed}
           onRetry={() => void qc.refresh()}
-          onCheck={() => {
+          onDownload={() => {
             setQcProblem(null);
-            setScreen({ kind: 'check' });
+            if (passes) void download.download(passes.bar.ready);
+            else setScreen({ kind: 'check' });
           }}
           testHref={takeToTestHref(current.slug, product.productId)}
+          leaving={
+            passes
+              ? {
+                  ...passes.bar,
+                  download,
+                  nameOf,
+                  photoHref: renewHref,
+                  onGoTo: goToLeftOut,
+                }
+              : undefined
+          }
         />
       ) : (
         <KeptBar
@@ -782,6 +811,26 @@ function IdeasProject({
       )}
     </div>
   );
+}
+
+/**
+ * Brings an ad's card into view, with the focus on the first of these buttons
+ * that is there and can be pressed. A card that is gone leaves the page as it is.
+ */
+function focusOnCard(
+  assetVersionId: string,
+  buttons: readonly ('qcReject' | 'qcCheck' | 'qcPass')[]
+) {
+  const found = buttons.flatMap((name) =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>('button')).filter(
+      (element) => element.dataset[name] === assetVersionId
+    )
+  );
+  const button = found.find((element) => !element.disabled) ?? found[0];
+  if (!button) return;
+  if (typeof button.scrollIntoView === 'function')
+    button.scrollIntoView({ block: 'center' });
+  button.focus();
 }
 
 /**

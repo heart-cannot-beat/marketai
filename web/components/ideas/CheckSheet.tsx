@@ -1,9 +1,6 @@
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'next-i18next';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
-import type { DownloadGrant } from '@/lib/domain-client/blob-transfer';
-import type { ProblemDetails } from '@/lib/domain-client/result-types';
-import { useBlobTransferClient } from '@/lib/domain-client/upload-deps';
 import {
   allTicked,
   checkSheet,
@@ -11,7 +8,6 @@ import {
   findingKey,
   leftToTick,
   mainReasons,
-  refusedAds,
   verifyBody,
   type RefusedAd,
   type SheetPhoto,
@@ -25,10 +21,9 @@ import {
   type IdeasDetail,
 } from '@/lib/ideas/ideas-view';
 import { photoDecision } from '@/lib/ideas/photos';
-import { saveBlob } from '@/lib/ideas/save-file';
+import { useAdDownload } from '@/hooks/ideas/useAdDownload';
 import type {
   IdeasCommands,
-  IdeasDownload,
   ImageSettings,
 } from '@/hooks/ideas/useIdeasCommands';
 import { usePaidImage } from '@/hooks/ideas/usePaidImage';
@@ -51,20 +46,6 @@ const SECTION =
 const ROW =
   'flex flex-wrap items-start gap-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700';
 const CHECKBOX = 'mt-0.5 h-6 w-6 shrink-0 accent-gray-900';
-
-type Save = 'saving' | 'saved' | 'failed';
-type Phase =
-  | { kind: 'idle' }
-  | { kind: 'working' }
-  | { kind: 'refused'; ads: RefusedAd[] }
-  | { kind: 'problem'; problem: ProblemDetails | null }
-  | {
-      kind: 'done';
-      downloads: IdeasDownload['downloads'];
-      saves: Record<string, Save>;
-      /** Ready ads the confirmation did not make exportable, with why. */
-      left: IdeasAd[];
-    };
 
 export interface CheckSheetProps {
   projectId: string;
@@ -107,7 +88,6 @@ export function CheckSheet({
   onReject,
 }: CheckSheetProps) {
   const { t } = useTranslation('ideas');
-  const blobClient = useBlobTransferClient();
   const model = useMemo(
     () => checkSheet(detail, passedIds),
     [detail, passedIds]
@@ -116,7 +96,10 @@ export function CheckSheet({
   const [photos, setPhotos] = useState<Set<string>>(new Set());
   const [looks, setLooks] = useState<Set<string>>(new Set());
   const [findings, setFindings] = useState<Set<string>>(new Set());
-  const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
+  // The confirming, and after it the download (`useAdDownload`).
+  const { phase, show, download, saveAgain } = useAdDownload(commands);
+  /** Ready ads the confirmation did not make exportable, with why. */
+  const [notReady, setNotReady] = useState<IdeasAd[]>([]);
   const declaration = useCheckDeclaration();
   const ticks = { facts, photos, looks, findings };
   const left = leftToTick(model, ticks);
@@ -137,54 +120,9 @@ export function CheckSheet({
   const tickLook = toggle(looks, setLooks);
   const tickFinding = toggle(findings, setFindings);
 
-  async function saveOne(item: IdeasDownload['downloads'][number]) {
-    try {
-      const blob = await blobClient.downloadBlob(
-        item.download_grant as unknown as DownloadGrant
-      );
-      saveBlob(item.filename, blob);
-      return 'saved' as const;
-    } catch {
-      return 'failed' as const;
-    }
-  }
-
-  async function saveAll(
-    downloads: IdeasDownload['downloads'],
-    leftOut: IdeasAd[]
-  ) {
-    const saves: Record<string, Save> = Object.fromEntries(
-      downloads.map((item) => [item.asset_version_id, 'saving' as Save])
-    );
-    setPhase({ kind: 'done', downloads, saves: { ...saves }, left: leftOut });
-    // One file at a time: browsers handle a row of saves better than a burst.
-    for (const item of downloads) {
-      saves[item.asset_version_id] = await saveOne(item);
-      setPhase({ kind: 'done', downloads, saves: { ...saves }, left: leftOut });
-    }
-  }
-
-  async function download(ids: string[], leftOut: IdeasAd[]) {
-    const outcome = await commands.download(ids);
-    if (outcome.kind === 'done')
-      return saveAll(outcome.data.downloads, leftOut);
-    if (outcome.kind === 'refused') {
-      await commands.refresh();
-      const refused = refusedAds(
-        (outcome.problem as { params?: Record<string, unknown> }).params
-      );
-      return setPhase(
-        outcome.problem.code === 'ads_not_exportable' && refused.length > 0
-          ? { kind: 'refused', ads: refused }
-          : { kind: 'problem', problem: outcome.problem }
-      );
-    }
-    setPhase({ kind: 'problem', problem: null });
-  }
-
   async function confirm() {
     if (!canConfirm) return;
-    setPhase({ kind: 'working' });
+    show({ kind: 'working', total: ready });
     const readyIds = new Set(model.ready.map((item) => item.asset_version_id));
     const body = verifyBody(model, ticks);
     let now = detail;
@@ -192,7 +130,7 @@ export function CheckSheet({
       const verified = await commands.verify(body);
       if (verified.kind !== 'done') {
         if (verified.kind === 'refused') await commands.refresh();
-        return setPhase({
+        return show({
           kind: 'problem',
           problem: verified.kind === 'refused' ? verified.problem : null,
         });
@@ -203,7 +141,7 @@ export function CheckSheet({
     const exportable = after.filter((item) => item.status === 'exportable');
     const leftOut = after.filter((item) => item.status !== 'exportable');
     if (exportable.length === 0)
-      return setPhase({
+      return show({
         kind: 'refused',
         ads: leftOut.map((item) => ({
           asset_version_id: item.asset_version_id,
@@ -211,25 +149,8 @@ export function CheckSheet({
           reasons: item.reasons ?? [],
         })),
       });
-    await download(
-      exportable.map((item) => item.asset_version_id),
-      leftOut
-    );
-  }
-
-  async function saveAgain(id: string) {
-    if (phase.kind !== 'done') return;
-    const outcome = await commands.download([id]);
-    const fresh =
-      outcome.kind === 'done'
-        ? outcome.data.downloads.find((item) => item.asset_version_id === id)
-        : undefined;
-    const result = fresh ? await saveOne(fresh) : 'failed';
-    setPhase((current) =>
-      current.kind === 'done'
-        ? { ...current, saves: { ...current.saves, [id]: result } }
-        : current
-    );
+    setNotReady(leftOut);
+    await download(exportable.map((item) => item.asset_version_id));
   }
 
   const adLabel = (ad: IdeasAd) =>
@@ -276,9 +197,9 @@ export function CheckSheet({
               );
             })}
           </ul>
-          {phase.left.length > 0 && (
+          {notReady.length > 0 && (
             <NotDownloaded
-              ads={phase.left}
+              ads={notReady}
               label={adLabel}
               passed={Boolean(passedIds)}
             />

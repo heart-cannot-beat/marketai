@@ -6,10 +6,14 @@ import {
   type IdeasDetail,
 } from '@/lib/ideas/ideas-view';
 import { renewRestores } from '@/lib/ideas/photos';
+import type { QcCounts } from '@/lib/ideas/qc';
 import {
   besideIdeas,
+  downloadSplit,
   reviewMark,
+  whyLeftOut,
   type IdeasReview,
+  type LeftOut,
   type ReviewAd,
   type ReviewMark,
 } from '@/lib/ideas/review';
@@ -70,6 +74,19 @@ export interface AdPass {
   unread?: Unread;
 }
 
+/** What the bottom bar says of the ads, out of the same review as their cards (#383). */
+export interface PassBar {
+  counts: QcCounts;
+  /** The passed ads a download takes now, in the ideas' order. */
+  ready: string[];
+  /** The passed ads that stay behind, and why. */
+  left: LeftOut[];
+  /** A mark is on its way: its ad is in neither list, and a download waits. */
+  waiting: boolean;
+  /** The review is being read for the first time. */
+  reading: boolean;
+}
+
 export interface PassIsCheck {
   /** Reads the ideas and the review as they are now; always the same function. */
   readNow: () => Promise<void>;
@@ -80,6 +97,7 @@ export interface PassIsCheck {
   /** Both throw `QcFailed` when the mark is not saved. */
   pass: (assetVersionId: string) => Promise<void>;
   reject: (assetVersionId: string, body: QcBody) => Promise<void>;
+  bar: PassBar;
   unread?: Unread;
 }
 
@@ -214,8 +232,49 @@ export function usePassIsCheck({
     );
   }
 
+  function bar(): PassBar {
+    const passed = ideas.ads.filter(
+      (item) => read(item).mark.state === 'passed'
+    );
+    const last = ideas.ads.flatMap((item) => {
+      const { review: shown, mark } = read(item);
+      // A reject comes before a review that does not know of it (`reviewMark`).
+      return !shown ||
+        mark.state === 'rejected' ||
+        isMarking(shown.asset_version_id)
+        ? []
+        : [shown];
+    });
+    return {
+      counts: {
+        passed: passed.length,
+        claims: new Set(passed.map((item) => item.angle_id).filter(Boolean))
+          .size,
+        unchecked: ideas.ads.filter((item) => {
+          const { review: shown, mark } = read(item);
+          // An ad newer than the review has not been looked at either.
+          return (
+            mark.state !== 'rejected' &&
+            (shown?.pass_state ?? 'none') === 'none'
+          );
+        }).length,
+      },
+      ...downloadSplit(
+        last,
+        new Set(
+          ideas.ads
+            .filter((item) => renewRestores(ideas, item))
+            .map((item) => item.asset_version_id)
+        )
+      ),
+      waiting: marking.length > 0,
+      reading: review.isLoading,
+    };
+  }
+
   return {
     readNow,
+    bar: bar(),
     of: (item) => {
       const { review: shown, mark } = read(item);
       return {
@@ -224,7 +283,11 @@ export function usePassIsCheck({
         busy: isMarking(item.asset_version_id),
         waiting: review.failed || !shown,
         check: offer(item, mark),
-        renew: mark.blockedBy === 'needs_redo' && renewRestores(ideas, item),
+        // As the bar has it: not when it has to be made again all the same.
+        renew:
+          mark.blockedBy === 'needs_redo' &&
+          whyLeftOut(shown?.reasons ?? [], renewRestores(ideas, item)) ===
+            'photo',
         photoHref,
         refused: refusalOf(item.asset_version_id),
         unread,
