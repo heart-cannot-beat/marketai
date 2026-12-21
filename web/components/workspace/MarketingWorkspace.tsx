@@ -634,6 +634,7 @@ function MarketingWorkspaceContent() {
         | 'openai'
         | 'seedream'
         | 'mage'
+        | 'krea'
         | 'mock',
       model: chosenProvider.default_model,
       aspect_ratio: '4:5' as const,

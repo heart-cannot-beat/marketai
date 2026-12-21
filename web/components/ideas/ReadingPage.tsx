@@ -74,6 +74,17 @@ export const SUPPLIER_IMAGE_WHY: Record<string, string> = {
   mage_upload_failed: 'stop-why-supplier-upload',
   // Mage takes 20 requests at once per account; past that it answers 429.
   mage_429: 'stop-why-supplier-busy',
+  krea_upload_failed: 'stop-why-supplier-upload',
+  krea_429: 'stop-why-supplier-busy',
+};
+
+/**
+ * Sentences one supplier says in its own way, by supplier and then code,
+ * looked up before `SUPPLIER_IMAGE_WHY`. Krea's API balance is separate from
+ * the credits on its website, which the general sentence cannot say.
+ */
+const SUPPLIER_OWN_IMAGE_WHY: Record<string, Record<string, string>> = {
+  krea: { quota_exhausted: 'stop-why-krea-quota' },
 };
 
 /** Any other refusal a supplier gave an image request, by its status (`mage_400`). */
@@ -96,6 +107,10 @@ export function stepFailedWhy(
     if (code === 'provider_reported_failure')
       return 'stop-why-supplier-reported-failure';
     if (imageProvider !== 'openai') {
+      const own = Object.hasOwn(SUPPLIER_OWN_IMAGE_WHY, imageProvider)
+        ? SUPPLIER_OWN_IMAGE_WHY[imageProvider]
+        : undefined;
+      if (own && Object.hasOwn(own, code)) return own[code];
       if (Object.prototype.hasOwnProperty.call(SUPPLIER_IMAGE_WHY, code))
         return SUPPLIER_IMAGE_WHY[code];
       if (
