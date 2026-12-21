@@ -16,6 +16,7 @@ import {
 import type { IdeasCommands, OneCheck } from './useIdeasCommands';
 import { QcFailed, type QcBody, type UseIdeasQcResult } from './useIdeasQc';
 import { useIdeasReview } from './useIdeasReview';
+import { usePaidStarts, type LostCheck } from './usePaidStarts';
 
 /** The check the user can start from one ad's card (`CheckOne`). */
 export interface CheckOffer {
@@ -27,6 +28,8 @@ export interface CheckOffer {
   /** What it costs at most, or why none can be started now. */
   price: IdeasReview['check'];
   commands: Pick<IdeasCommands, 'quoteCheck' | 'startChecks' | 'held'>;
+  /** The checks nobody answered for, by ad; they outlive the card. */
+  lostChecks: Map<string, LostCheck>;
   readNow: PassIsCheck['readNow'];
 }
 
@@ -105,6 +108,7 @@ export function usePassIsCheck({
   photoHref: string;
 }): PassIsCheck | null {
   const review = useIdeasReview(projectId, detail, env.passIsCheckEnabled);
+  const { lostChecks } = usePaidStarts(projectId);
   // The ads whose mark is on its way. Two marks of one ad never wait together,
   // or its card could not tell which of them came last.
   const [marking, setMarking] = useState<readonly string[]>([]);
@@ -188,6 +192,7 @@ export function usePassIsCheck({
         last: item.check?.id ?? null,
         price,
         commands,
+        lostChecks,
         readNow,
       }
     );

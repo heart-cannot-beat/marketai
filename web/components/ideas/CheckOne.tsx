@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'next-i18next';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import { costCents, costLabel } from '@/lib/ideas/first-batch-view';
@@ -30,11 +30,12 @@ type Said =
  * is not more than the button said. When it is, the button says the new
  * number and waits for another click.
  *
- * A start whose answer is lost may have gone through, and its check may even
- * have failed since. What there is now is read before the button can be
- * pressed again, and only that same start is sent again without saying more:
- * under another quote it would be a second check, paid again. A refusal does
- * not settle it, for the first start may still be worked on.
+ * A start whose answer is lost, of this ad alone or of all of them, may have
+ * gone through, and its check may even have failed since. What there is now is
+ * read before the button can be pressed again, and only that same start is
+ * sent again without saying more: under another quote it would be a second
+ * check, paid again. A refusal does not settle it, for the first start may
+ * still be worked on; nor does leaving the card (`lostChecks`).
  */
 export function CheckOne({
   one,
@@ -42,6 +43,7 @@ export function CheckOne({
   last,
   price,
   commands,
+  lostChecks,
   readNow,
   onPress,
 }: CheckOffer & {
@@ -60,8 +62,6 @@ export function CheckOne({
   const setSaid = (what: Said) => setAnswer({ said: what, after: last });
   // A number a quote gave, in place of the price it was asked over.
   const [quoted, setQuoted] = useState<{ over: string; cost: string }>();
-  // The start nobody answered, and the newest check when it was sent.
-  const lost = useRef<{ hash: string; after: string | null } | null>(null);
   if (!price.available)
     return <ChecksUnavailable reason={price.unavailable_reason ?? ''} />;
   const cost =
@@ -98,8 +98,8 @@ export function CheckOne({
     const repriced = costCents(quote.maximum_cost) !== costCents(cost);
     // At the same number it is the ad that changed: the card is read again,
     // as it is to see what became of a lost start.
-    if (lost.current || !repriced) await readNow();
-    lost.current = null;
+    if (lostChecks.has(one.assetVersionId) || !repriced) await readNow();
+    lostChecks.delete(one.assetVersionId);
     setQuoted({ over: price.maximum_cost, cost: quote.maximum_cost });
     setSaid({ kind: repriced ? 'repriced' : 'changed' });
   }
@@ -111,7 +111,7 @@ export function CheckOne({
     try {
       const quote = await ask();
       if (!quote) return;
-      const sent = lost.current;
+      const sent = lostChecks.get(one.assetVersionId);
       if (
         // Against what the button says, which is whole cents.
         costCents(quote.maximum_cost) > costCents(cost) ||
@@ -121,7 +121,6 @@ export function CheckOne({
       const outcome = await commands.startChecks(quote.quote_hash, one);
       if (outcome.kind === 'done') return;
       if (outcome.kind === 'uncertain') {
-        lost.current = { hash: quote.quote_hash, after: last };
         await readNow();
         setSaid({ kind: 'problem', problem: null });
       } else if (outcome.problem.code === 'checks_quote_changed') {

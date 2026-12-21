@@ -5,6 +5,7 @@ import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import type { ReconciliationRequired } from '@/lib/domain-client/intent';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
+import env from '@/lib/env';
 import { DomainProblemError } from '@/lib/i18n/domain-errors';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
 import { ideasProjectKey, type Loaded } from './useIdeasProject';
@@ -246,8 +247,10 @@ export function useIdeasCommands(
   /**
    * Reads the ideas after a paid start whose answer was lost: the server may
    * have taken it. A read that fails as well leaves the page as it is, with
-   * what the user has typed and what it says of an earlier read that failed
-   * (`held`), and answers nothing.
+   * what the user has typed, and answers nothing. While passing is checking
+   * the page says that it could not be read (`held`): it is then read once
+   * more the usual way, which keeps what is shown, says so and tries again
+   * by itself. That also makes up for a read this one took the place of.
    */
   const lookAgain = useCallback(async () => {
     try {
@@ -269,6 +272,7 @@ export function useIdeasCommands(
       );
       return loaded?.detail;
     } catch {
+      if (env.passIsCheckEnabled) await mutate(key);
       return undefined;
     }
   }, [gateway, key, mutate, paid, projectId, slug]);
@@ -348,6 +352,12 @@ export function useIdeasCommands(
         })
       );
       if (outcome.kind === 'uncertain') {
+        for (const { asset_version_id: id, check } of ads ?? [])
+          if (!one || id === one.assetVersionId)
+            paid.lostChecks.set(id, {
+              hash: quoteHash,
+              after: check?.id ?? null,
+            });
         // The card of one ad reads the ideas itself, with the review.
         if (!one) void lookAgain();
       }
@@ -356,7 +366,7 @@ export function useIdeasCommands(
       else await store(outcome);
       return outcome;
     },
-    [gateway, lookAgain, paid, projectId, slug, store]
+    [ads, gateway, lookAgain, paid, projectId, slug, store]
   );
 
   const strategy = detail?.ideas?.strategy_language ?? 'en-US';
