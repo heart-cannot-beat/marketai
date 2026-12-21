@@ -171,10 +171,20 @@ function Fresh({ children }: { children: ReactNode }) {
   );
 }
 
+const REDO_ROW =
+  '1 ad you passed before needs making again, or rejecting if you no longer want it';
+const CHECK_ROW = '1 ad you passed before has no check result yet';
+const CHANGED_ROW =
+  '1 ad has changed since you passed it and needs confirming again';
+const PHOTO_ROW =
+  "1 ad uses a product photo that isn't confirmed or has expired";
+
 const bar = () => screen.getByTestId('ideas-qc-bar');
 const downloadButton = () =>
   within(bar()).getByRole('button', { name: 'Download images only' });
 const cards = () => screen.getAllByTestId('ad-card');
+/** The page reads everything again by itself, as it does after a lost connection. */
+const reconnect = () => fireEvent(window, new Event('online'));
 /** Everything asked for has been answered. */
 const settle = async () => {
   for (let turn = 0; turn < 10; turn += 1) await act(async () => undefined);
@@ -393,17 +403,11 @@ describe('what stays behind (#383)', () => {
             document.getElementById(group.getAttribute('aria-labelledby')!)
               ?.textContent
         )
-    ).toEqual([
-      '1 passed ad needs making again',
-      '1 passed ad has no check result yet',
-      '1 passed ad has changed since and needs confirming again',
-      "1 passed ad uses a product photo that isn't confirmed or has expired",
-    ]);
+    ).toEqual([REDO_ROW, CHECK_ROW, CHANGED_ROW, PHOTO_ROW]);
     // Each by its picture, and named by its headline: never by a number.
-    const redo = within(row('1 passed ad needs making again')).getByRole(
-      'button',
-      { name: 'Set it once.: make it again' }
-    );
+    const redo = within(row(REDO_ROW)).getByRole('button', {
+      name: 'Set it once.: make it again',
+    });
     expect(redo.querySelector('img')).toHaveAttribute('src', 'blob:image-av_2');
     expect(redo).toHaveClass('min-h-11', 'min-w-11');
     const text = bar().textContent ?? '';
@@ -418,29 +422,19 @@ describe('what stays behind (#383)', () => {
 
     // A photo is settled on the profile, once for every ad that used it.
     expect(
-      within(
-        row(
-          "1 passed ad uses a product photo that isn't confirmed or has expired"
-        )
-      ).getByRole('link', {
+      within(row(PHOTO_ROW)).getByRole('link', {
         name: 'Dryer on? It eases off.: confirm or renew its product photo',
       })
     ).toHaveAttribute('href', '/w/acme/p/prod_home/profile#product-photos');
 
     // On the card: its check, or its pass.
-    fireEvent.click(
-      within(row('1 passed ad has no check result yet')).getByRole('button')
-    );
+    fireEvent.click(within(row(CHECK_ROW)).getByRole('button'));
     const checkOne = await screen.findByRole('button', {
       name: 'Check · up to $0.02',
     });
     expect(checkOne).toHaveFocus();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
-    fireEvent.click(
-      within(
-        row('1 passed ad has changed since and needs confirming again')
-      ).getByRole('button')
-    );
+    fireEvent.click(within(row(CHANGED_ROW)).getByRole('button'));
     expect(screen.getByRole('button', { name: 'Confirm pass' })).toHaveFocus();
 
     // Making it again is on its own page.
@@ -459,9 +453,7 @@ describe('what stays behind (#383)', () => {
         reasons: because('check_in_progress'),
       },
     });
-    fireEvent.click(
-      within(row('1 passed ad has no check result yet')).getByRole('button')
-    );
+    fireEvent.click(within(row(CHECK_ROW)).getByRole('button'));
     const pass = within(cards()[0]).getByRole('button', { name: 'Pass' });
     expect(pass).toHaveFocus();
     expect(pass).toHaveAccessibleDescription(/Being checked/);
@@ -475,9 +467,11 @@ describe('what stays behind (#383)', () => {
         ads: ids.map((id, index) => ad(id, `c${index + 1}`)),
       }),
     });
-    const pictures = within(row('6 passed ads need making again')).getAllByRole(
-      'button'
-    );
+    const pictures = within(
+      row(
+        '6 ads you passed before need making again, or rejecting if you no longer want them'
+      )
+    ).getAllByRole('button');
     expect(pictures).toHaveLength(5);
     expect(pictures[4]).toHaveTextContent('+2');
     expect(pictures[4]).toHaveAccessibleName(
@@ -490,7 +484,8 @@ describe('what stays behind (#383)', () => {
     ).toHaveAttribute('src', 'blob:image-av_5');
   });
 
-  it('sends an ad whose photo ran out to the photo, as its card does (U66)', async () => {
+  /** Both used a photo whose check ran out; the second one's fact changed too. */
+  const renderExpired = () => {
     const gone = (codes: Code[]) => ({
       status: 'needs_redo' as const,
       photo_ids: ['ph_1'],
@@ -501,7 +496,7 @@ describe('what stays behind (#383)', () => {
       blocked_by: 'needs_redo',
       reasons: because(...codes),
     });
-    await renderBar(
+    return renderBar(
       {
         av_1: review(['photo_unavailable']),
         av_2: review(['photo_unavailable', 'facts_changed']),
@@ -522,16 +517,16 @@ describe('what stays behind (#383)', () => {
         }),
       }
     );
-    expect(
-      within(
-        row(
-          "1 passed ad uses a product photo that isn't confirmed or has expired"
-        )
-      ).getByRole('link')
-    ).toHaveAccessibleName(/^Plug in\. Go to bed\./);
-    expect(
-      within(row('1 passed ad needs making again')).getByRole('button')
-    ).toHaveAccessibleName(/^Set it once\./);
+  };
+
+  it('sends an ad whose photo ran out to the photo, as its card does (U66)', async () => {
+    await renderExpired();
+    expect(within(row(PHOTO_ROW)).getByRole('link')).toHaveAccessibleName(
+      /^Plug in\. Go to bed\./
+    );
+    expect(within(row(REDO_ROW)).getByRole('button')).toHaveAccessibleName(
+      /^Set it once\./
+    );
     // The cards say the same of each.
     expect(
       within(cards()[0]).getByText(/Renew it before this one can pass/)
@@ -539,6 +534,86 @@ describe('what stays behind (#383)', () => {
     expect(
       within(cards()[1]).getByText(/has to be made again before it can pass/)
     ).toBeInTheDocument();
+  });
+
+  it('says "no redoing" only where the photo is all it needs: card and edit page (U95)', async () => {
+    await renderExpired();
+    const back = /comes back as it was, with no redoing/;
+    expect(within(cards()[0]).getByText(back)).toBeInTheDocument();
+    expect(within(cards()[1]).queryByText(back)).toBeNull();
+    expect(
+      within(cards()[1]).getByText(/make it again without that photo/)
+    ).toBeInTheDocument();
+    expect(
+      within(cards()[1]).queryByRole('link', { name: 'Renew the photo' })
+    ).toBeNull();
+
+    // The page the bar leads to says what the bar says.
+    fireEvent.click(within(row(REDO_ROW)).getByRole('button'));
+    const second = await screen.findByTestId('edit-ad');
+    expect(within(second).queryByText(/no redoing/)).toBeNull();
+    expect(
+      within(second).queryByRole('link', { name: 'Renew the photo' })
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole('button', { name: '← Back to the ad ideas' })
+    );
+    fireEvent.click(within(cards()[0]).getByRole('button', { name: 'Edit' }));
+    const first = await screen.findByTestId('edit-ad');
+    expect(within(first).getByText(/no redoing/)).toBeInTheDocument();
+    expect(
+      within(first).getByRole('link', { name: 'Renew the photo' })
+    ).toHaveAttribute('href', '/w/acme/p/prod_home/profile#product-photos');
+  });
+
+  it('says it while a check is on its way too, and Pass what it waits for (U95)', async () => {
+    const reasons = because('photo_unavailable', 'check_in_progress');
+    await renderBar(
+      {
+        av_1: {
+          pass_state: 'counts',
+          blocked_by: 'check_in_progress',
+          reasons,
+        },
+      },
+      {
+        detail: ideasDetail({
+          pending: [],
+          photos: [
+            photo('ph_1', {
+              status: 'unavailable',
+              unavailable_reason: 'expired',
+            }),
+          ],
+          ads: [
+            ad('av_1', 'c1', {
+              status: 'needs_redo',
+              photo_ids: ['ph_1'],
+              reasons,
+            }),
+          ],
+        }),
+      }
+    );
+    expect(within(row(PHOTO_ROW)).getByRole('link')).toBeInTheDocument();
+    expect(within(cards()[0]).getByText(/no redoing/)).toBeInTheDocument();
+    expect(
+      within(cards()[0]).getByRole('button', { name: 'Pass' })
+    ).toHaveAccessibleDescription(/Being checked/);
+  });
+
+  it('says it by the ideas alone while the review cannot be read (U95)', async () => {
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      refused('workspace_unavailable')
+    );
+    await renderExpired();
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      refused('workspace_unavailable')
+    );
+    reconnect();
+    await within(bar()).findByText(/We couldn't load what the check found/);
+    expect(within(cards()[0]).getByText(/no redoing/)).toBeInTheDocument();
+    expect(within(cards()[1]).queryByText(/no redoing/)).toBeNull();
   });
 
   it('downloads nothing and says so when none can leave', async () => {
@@ -710,6 +785,241 @@ describe('a download that did not go through (#383)', () => {
     // It stays behind now, which its row says: it is not offered twice.
     expect(within(bar()).getByText(/changed since/)).toBeInTheDocument();
     expect(within(bar()).queryByText("This one didn't download.")).toBeNull();
+  });
+
+  describe('goes away once it is no longer true (U96)', () => {
+    /** Refused, and read again: `after` is how the ads turn out to be. */
+    async function refusedOnce(
+      before: Record<string, Partial<ReviewAd>>,
+      after: Record<string, Partial<ReviewAd>>
+    ) {
+      await renderBar(before);
+      mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(
+        refused('ads_not_exportable')
+      );
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(reviews(after)));
+      fireEvent.click(downloadButton());
+      await within(bar()).findByText(CHANGED_NOW);
+      // The reading that came with the refusal is not such a change.
+      await settle();
+      expect(within(bar()).getByText(CHANGED_NOW)).toBeInTheDocument();
+    }
+
+    it('with a mark, at once', async () => {
+      await refusedOnce(
+        { av_1: LEAVES, av_3: LEAVES },
+        { av_1: LEAVES, av_3: CHANGED }
+      );
+      const answer = held(mockGateway.passMarketingAd);
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm pass' }));
+      expect(within(bar()).queryByText(CHANGED_NOW)).toBeNull();
+      const now = ok(reviews({ av_1: LEAVES, av_3: LEAVES }));
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(now);
+      await answer(now);
+      await waitFor(() => expect(downloadButton()).toBeEnabled());
+      expect(within(bar()).queryByText(CHANGED_NOW)).toBeNull();
+    });
+
+    it('with the reject of any ad, though the lists stay as they are', async () => {
+      const after = { av_1: LEAVES, av_2: {}, av_3: CHANGED };
+      await refusedOnce({ av_1: LEAVES, av_2: {}, av_3: LEAVES }, after);
+      const answer = held(mockGateway.recordMarketingAdQc);
+      fireEvent.click(
+        within(cards()[1]).getByRole('button', { name: 'Reject' })
+      );
+      fireEvent.click(
+        await screen.findByRole('checkbox', {
+          name: /The product is drawn wrong/,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole('button', { name: "Reject only, don't redo" })
+      );
+      const marks = ok(
+        qcState(ideasDetail(), {
+          av_2: { state: 'rejected', reasons: ['product_wrong'] },
+        })
+      );
+      mockGateway.listMarketingIdeasQc.mockResolvedValue(marks);
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(
+        ok(reviews({ ...after, av_2: REJECTED }))
+      );
+      await answer(marks);
+      expect(
+        await within(await screen.findByTestId('ideas-qc-bar')).findByText(
+          CHANGED_ROW
+        )
+      ).toBeInTheDocument();
+      expect(within(bar()).queryByText(CHANGED_NOW)).toBeNull();
+    });
+
+    it('when none could leave, once one can', async () => {
+      await refusedOnce({ av_1: LEAVES }, { av_1: PHOTO });
+      // Nothing can be clicked again meanwhile, so no click would clear it.
+      expect(downloadButton()).toBeDisabled();
+      // The photo was confirmed on another page.
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(
+        ok(reviews({ av_1: LEAVES }))
+      );
+      reconnect();
+      await waitFor(() => expect(downloadButton()).toBeEnabled());
+      expect(within(bar()).queryByText(CHANGED_NOW)).toBeNull();
+    });
+
+    it('but not with a reading that changes nothing, or one that came late', async () => {
+      await renderBar({ av_1: LEAVES, av_3: LEAVES });
+      mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(
+        refused('ads_not_exportable')
+      );
+      // The reading after the refusal does not get through at first.
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(
+        refused('workspace_unavailable')
+      );
+      fireEvent.click(downloadButton());
+      await within(bar()).findByText(CHANGED_NOW);
+      await within(bar()).findByText(/We couldn't load what the check found/);
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(
+        ok(reviews({ av_1: LEAVES, av_3: CHANGED }))
+      );
+      fireEvent.click(within(bar()).getByRole('button', { name: 'Try again' }));
+      expect(await within(bar()).findByText(CHANGED_ROW)).toBeInTheDocument();
+      expect(within(bar()).getByText(CHANGED_NOW)).toBeInTheDocument();
+      reconnect();
+      await settle();
+      expect(within(bar()).getByText(CHANGED_NOW)).toBeInTheDocument();
+    });
+
+    it('but not with the reading of a second refusal, which is its own', async () => {
+      await refusedOnce(
+        { av_1: LEAVES, av_3: LEAVES },
+        { av_1: LEAVES, av_3: CHANGED }
+      );
+      mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(
+        refused('ads_not_exportable')
+      );
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(
+        ok(reviews({ av_1: PHOTO, av_3: CHANGED }))
+      );
+      fireEvent.click(downloadButton());
+      expect(await within(bar()).findByText(PHOTO_ROW)).toBeInTheDocument();
+      await settle();
+      expect(within(bar()).getByText(CHANGED_NOW)).toBeInTheDocument();
+    });
+
+    it('but not with the answer to a mark made before it came', async () => {
+      await renderBar({ av_1: LEAVES, av_3: CHANGED });
+      const refuse = held(mockGateway.downloadMarketingIdeas);
+      const answer = held(mockGateway.passMarketingAd);
+      fireEvent.click(downloadButton());
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm pass' }));
+      await refuse(refused('ads_not_exportable'));
+      expect(await within(bar()).findByText(CHANGED_NOW)).toBeInTheDocument();
+      const now = ok(reviews({ av_1: PHOTO, av_3: LEAVES }));
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(now);
+      await answer(now);
+      expect(await within(bar()).findByText(PHOTO_ROW)).toBeInTheDocument();
+      await settle();
+      expect(within(bar()).getByText(CHANGED_NOW)).toBeInTheDocument();
+    });
+
+    it('the refusal of a file asked for again too', async () => {
+      const { again } = await oneNotSaved();
+      mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(
+        refused('ads_not_exportable')
+      );
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(
+        ok(reviews({ av_1: CHANGED, av_3: LEAVES }))
+      );
+      fireEvent.click(again);
+      await within(bar()).findByText(CHANGED_NOW);
+      await settle();
+      expect(within(bar()).getByText(CHANGED_NOW)).toBeInTheDocument();
+      held(mockGateway.passMarketingAd);
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm pass' }));
+      expect(within(bar()).queryByText(CHANGED_NOW)).toBeNull();
+      // What was saved before still is.
+      expect(within(bar()).getByText('Downloaded 1 image')).toBeInTheDocument();
+    });
+  });
+
+  it.each(['refused first', 'refused last'])(
+    'keeps the refusal of one file beside the answer to another: %s (U96)',
+    async (order) => {
+      await renderBar({ av_1: LEAVES, av_3: LEAVES });
+      mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(
+        files(['av_1', 'av_3'])
+      );
+      mockDownloadBlob
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      fireEvent.click(downloadButton());
+      await waitFor(() =>
+        expect(
+          within(bar()).getAllByRole('button', { name: /^Download again/ })
+        ).toHaveLength(2)
+      );
+      const [one, other] = within(bar()).getAllByRole('button', {
+        name: /^Download again/,
+      });
+      const first = held(mockGateway.downloadMarketingIdeas);
+      const second = held(mockGateway.downloadMarketingIdeas);
+      fireEvent.click(one);
+      fireEvent.click(other);
+      const refuse = () => first(refused('output_unavailable'));
+      const save = () => second(files(['av_3']));
+      const why = 'This earlier creative has no downloadable file.';
+      if (order === 'refused first') {
+        await refuse();
+        await within(bar()).findByText(why);
+        await save();
+        // Said as well: this one was saved after that refusal.
+        await within(bar()).findByText('Downloaded 1 image');
+      } else {
+        await save();
+        await within(bar()).findByText('Downloaded 1 image');
+        await refuse();
+      }
+      expect(await within(bar()).findByText(why)).toBeInTheDocument();
+      expect(saved()).toEqual(['ad-MK-000003.png']);
+
+      // Asked for once more, and now it is saved: nothing is left to say.
+      mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(files(['av_1']));
+      fireEvent.click(
+        within(bar()).getByRole('button', { name: /^Download again/ })
+      );
+      await within(bar()).findByText('Downloaded 2 images');
+      expect(within(bar()).queryByText(why)).toBeNull();
+    }
+  );
+
+  it('says it once when two files are refused for the same reason', async () => {
+    await renderBar({ av_1: LEAVES, av_3: LEAVES });
+    mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(
+      files(['av_1', 'av_3'])
+    );
+    mockDownloadBlob
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.click(downloadButton());
+    await waitFor(() =>
+      expect(
+        within(bar()).getAllByText("This one didn't download.")
+      ).toHaveLength(2)
+    );
+    mockGateway.downloadMarketingIdeas.mockResolvedValue(
+      refused('ads_not_exportable')
+    );
+    for (const again of within(bar()).getAllByRole('button', {
+      name: /^Download again/,
+    }))
+      fireEvent.click(again);
+    await waitFor(() =>
+      expect(
+        within(bar()).getAllByText("This one didn't download.")
+      ).toHaveLength(2)
+    );
+    expect(within(bar()).getAllByRole('alert')).toHaveLength(1);
+    expect(within(bar()).getByText(CHANGED_NOW)).toBeInTheDocument();
   });
 
   it('forgets the file of an ad that has left the list', async () => {

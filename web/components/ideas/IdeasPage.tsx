@@ -272,7 +272,10 @@ function IdeasProject({
   });
   // The bar's download (#383). It belongs to the page: files go on being
   // saved while another of its screens is open, and the bar still says so.
-  const download = useAdDownload(commands, passes?.readNow);
+  const download = useAdDownload(
+    commands,
+    passes && { readNow: passes.readNow, lists: passes.bar.lists }
+  );
   // "The latest version is shown" is not true while it could not be read.
   const markProblem =
     passes?.unread && qcProblem?.code === 'ad_changed' ? null : qcProblem;
@@ -360,6 +363,7 @@ function IdeasProject({
   async function passAd(item: IdeasAd) {
     setBusyAd(item.asset_version_id);
     setQcProblem(null);
+    download.forget();
     try {
       if (passes) await passes.pass(item.asset_version_id);
       else
@@ -433,7 +437,14 @@ function IdeasProject({
         assetVersionId={screen.assetVersionId}
         commands={commands}
         image={image}
-        record={passes?.reject ?? qc.record}
+        record={
+          passes
+            ? (assetVersionId, body) => {
+                download.forget();
+                return passes.reject(assetVersionId, body);
+              }
+            : qc.record
+        }
         busy={passes?.marking(screen.assetVersionId)}
         readAgain={failed ? passes?.unread?.readAgain : undefined}
         from={screen.from}
@@ -547,7 +558,8 @@ function IdeasProject({
         }
         language={detail.ad_language}
         renewHref={
-          slot.kind === 'ad' && renewRestores(detail, slot.ad)
+          slot.kind === 'ad' &&
+          (pass ? pass.renew : renewRestores(detail, slot.ad))
             ? renewHref
             : undefined
         }

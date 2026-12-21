@@ -64,7 +64,7 @@ export interface AdPass {
   waiting: boolean;
   /** Absent where no check can be asked for. */
   check?: CheckOffer;
-  /** It cannot be passed, and renewing its photo is all it needs (#233). */
+  /** Renewing its photo is all it needs (#233), as the bar has it too. */
   renew: boolean;
   /** Where a product photo is confirmed. */
   photoHref: string;
@@ -85,6 +85,11 @@ export interface PassBar {
   waiting: boolean;
   /** The review is being read for the first time. */
   reading: boolean;
+  /**
+   * `ready` and `left` as one string, to tell whether they changed; `null`
+   * while a mark is on its way or they could not be read.
+   */
+  lists: string | null;
 }
 
 export interface PassIsCheck {
@@ -185,6 +190,16 @@ export function usePassIsCheck({
     };
   };
 
+  /**
+   * Whether renewing its photo is all an ad needs: one answer for the bar, its
+   * card and its edit page (#383). `renewRestores` knows the photos only; the
+   * ad may have to be made again all the same. By the ideas' own reasons while
+   * its review is not read.
+   */
+  const renews = (item: IdeasAd) =>
+    renewRestores(ideas, item) &&
+    whyLeftOut((read(item).review ?? item).reasons ?? [], true) === 'photo';
+
   function settle(ids: readonly string[]) {
     setRefusals((now) =>
       ids.some((id) => now.has(id))
@@ -245,6 +260,11 @@ export function usePassIsCheck({
         ? []
         : [shown];
     });
+    const split = downloadSplit(
+      last,
+      new Set(ideas.ads.filter(renews).map((item) => item.asset_version_id))
+    );
+    const waiting = marking.length > 0;
     return {
       counts: {
         passed: passed.length,
@@ -259,16 +279,11 @@ export function usePassIsCheck({
           );
         }).length,
       },
-      ...downloadSplit(
-        last,
-        new Set(
-          ideas.ads
-            .filter((item) => renewRestores(ideas, item))
-            .map((item) => item.asset_version_id)
-        )
-      ),
-      waiting: marking.length > 0,
+      ...split,
+      waiting,
       reading: review.isLoading,
+      lists:
+        waiting || unread || review.isLoading ? null : JSON.stringify(split),
     };
   }
 
@@ -283,11 +298,7 @@ export function usePassIsCheck({
         busy: isMarking(item.asset_version_id),
         waiting: review.failed || !shown,
         check: offer(item, mark),
-        // As the bar has it: not when it has to be made again all the same.
-        renew:
-          mark.blockedBy === 'needs_redo' &&
-          whyLeftOut(shown?.reasons ?? [], renewRestores(ideas, item)) ===
-            'photo',
+        renew: renews(item),
         photoHref,
         refused: refusalOf(item.asset_version_id),
         unread,

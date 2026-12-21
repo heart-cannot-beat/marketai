@@ -63,7 +63,9 @@ export function QcButtons({
   const held = pass ? !!blockedBy : blocked;
   const checking = blockedBy === 'check_in_progress';
   const why = blockedBy
-    ? t(`review-blocked-${pass?.renew ? 'renew' : blockedBy}`)
+    ? t(
+        `review-blocked-${blockedBy === 'needs_redo' && pass?.renew ? 'renew' : blockedBy}`
+      )
     : confirmAgain
       ? t('review-confirm-again')
       : held

@@ -333,7 +333,10 @@ export function EditAd({
             again={copySavedOn !== ad.asset_version_id}
             photoGone={reasons.has('photo_unavailable')}
             renewHref={
-              renewHref && renewRestores(detail, ad) ? renewHref : undefined
+              // While passing is checking, as its card and the bar have it.
+              (pass ? pass.renew : renewRestores(detail, ad))
+                ? renewHref
+                : undefined
             }
             hasFindings={hasFindings}
           />

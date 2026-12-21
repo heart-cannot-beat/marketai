@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DownloadGrant } from '@/lib/domain-client/blob-transfer';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import { useBlobTransferClient } from '@/lib/domain-client/upload-deps';
@@ -22,9 +22,23 @@ export type DownloadPhase =
       kind: 'done';
       downloads: Files;
       saves: Record<string, Save>;
-      /** Why a file asked for again was refused. The check sheet does not say it. */
-      problem?: ProblemDetails;
+      /** Why files asked for again were refused, each its own. The check sheet does not say it. */
+      refusals?: Record<string, Refusal>;
     };
+
+export interface Refusal {
+  problem: ProblemDetails;
+  /** How many files were saved when it came. */
+  saved: number;
+}
+
+/** What the bar has and the check sheet does not (#383). */
+export interface DownloadBar {
+  /** Reads the ideas and the review as they are now. */
+  readNow: () => Promise<void>;
+  /** Which ads can leave and which cannot (`PassBar.lists`). */
+  lists: string | null;
+}
 
 export interface AdDownload {
   phase: DownloadPhase;
@@ -34,10 +48,35 @@ export interface AdDownload {
   download: (ids: string[]) => Promise<void>;
   /** One more try for a file that was not saved. */
   saveAgain: (id: string) => Promise<void>;
+  /** A mark was made: what a refusal said is over. */
+  forget: () => void;
   /** The files being asked for again. */
   again: readonly string[];
   /** Something is being asked for or saved. */
   busy: boolean;
+}
+
+export const savedIn = (saves: Record<string, Save>): number =>
+  Object.values(saves).filter((save) => save === 'saved').length;
+
+/**
+ * The phase without what a refusal said, or without what it said of one file;
+ * the same phase when there is nothing to take away. A download that got no
+ * answer is no refusal: nobody knows what became of it, whatever changes.
+ */
+function forgotten(phase: DownloadPhase, id?: string): DownloadPhase {
+  if (phase.kind === 'done') {
+    const { refusals = {} } = phase;
+    const left = Object.entries(refusals).filter(
+      ([other]) => id !== undefined && other !== id
+    );
+    return left.length === Object.keys(refusals).length
+      ? phase
+      : { ...phase, refusals: Object.fromEntries(left) };
+  }
+  const refused =
+    phase.kind === 'refused' || (phase.kind === 'problem' && !!phase.problem);
+  return refused && id === undefined ? { kind: 'idle' } : phase;
 }
 
 /**
@@ -46,17 +85,30 @@ export interface AdDownload {
  * Shared by the check before downloading and, while passing is checking, the
  * bottom bar of the ideas page (#383).
  *
- * `readNow` is the bar's: a refusal means that the page shows something old,
- * and there it also stands on the review; a file asked for again and refused
- * says the same. Without it, only a refused download reads the ideas again.
+ * With `bar`, a refusal means that the page shows something old, and there it
+ * also stands on the review; a file asked for again and refused says the same.
+ * What it said goes once the ads that can or cannot leave are others than
+ * those read after it. Without `bar`, only a refused download reads the ideas
+ * again, and what it said stays until the next one.
  */
 export function useAdDownload(
   commands: Pick<IdeasCommands, 'download' | 'refresh'>,
-  readNow?: () => Promise<void>
+  bar?: DownloadBar | null
 ): AdDownload {
   const blobClient = useBlobTransferClient();
   const [phase, setPhase] = useState<DownloadPhase>({ kind: 'idle' });
   const [again, setAgain] = useState<readonly string[]>([]);
+
+  // The lists as they were read after the last refusal: that reading is the
+  // one its words are about, so it does not take them away.
+  const readAfter = useRef<string | null>(null);
+  const lists = bar?.lists ?? null;
+  useEffect(() => {
+    if (lists === null || forgotten(phase) === phase) return;
+    if (readAfter.current === null) readAfter.current = lists;
+    else if (readAfter.current !== lists)
+      setPhase((current) => forgotten(current));
+  }, [lists, phase]);
 
   async function saveOne(item: Files[number]): Promise<Save> {
     try {
@@ -87,10 +139,11 @@ export function useAdDownload(
     const outcome = await commands.download(ids);
     if (outcome.kind === 'done') return saveAll(outcome.data.downloads);
     if (outcome.kind === 'refused') {
-      await (readNow ?? commands.refresh)();
+      await (bar?.readNow ?? commands.refresh)();
       const refused = refusedAds(
         (outcome.problem as { params?: Record<string, unknown> }).params
       );
+      readAfter.current = null;
       return setPhase(
         outcome.problem.code === 'ads_not_exportable' && refused.length > 0
           ? { kind: 'refused', ads: refused }
@@ -103,6 +156,8 @@ export function useAdDownload(
   async function saveAgain(id: string) {
     if (phase.kind !== 'done') return;
     setAgain((ids) => [...ids, id]);
+    // Its own refusal is over; another file's is not.
+    setPhase((current) => forgotten(current, id));
     const outcome = await commands.download([id]);
     const fresh =
       outcome.kind === 'done'
@@ -110,12 +165,21 @@ export function useAdDownload(
         : undefined;
     const result = fresh ? await saveOne(fresh) : 'failed';
     const problem = outcome.kind === 'refused' ? outcome.problem : undefined;
-    if (problem) await readNow?.();
-    setPhase((current) =>
-      current.kind === 'done'
-        ? { ...current, saves: { ...current.saves, [id]: result }, problem }
-        : current
-    );
+    if (problem) {
+      await bar?.readNow();
+      readAfter.current = null;
+    }
+    setPhase((current) => {
+      if (current.kind !== 'done') return current;
+      const saves = { ...current.saves, [id]: result };
+      if (!problem) return { ...current, saves };
+      const refusal = { problem, saved: savedIn(saves) };
+      return {
+        ...current,
+        saves,
+        refusals: { ...current.refusals, [id]: refusal },
+      };
+    });
     setAgain((ids) => ids.filter((other) => other !== id));
   }
 
@@ -124,6 +188,7 @@ export function useAdDownload(
     show: setPhase,
     download,
     saveAgain,
+    forget: () => setPhase((current) => forgotten(current)),
     again,
     busy:
       phase.kind === 'working' ||
