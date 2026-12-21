@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { IDEAS_POLL_MS, useIdeasProject } from '@/hooks/ideas/useIdeasProject';
-import { QcFailed, useIdeasQc } from '@/hooks/ideas/useIdeasQc';
+import { QcFailed, useIdeasQc, type QcBody } from '@/hooks/ideas/useIdeasQc';
 import { useIdeasReview } from '@/hooks/ideas/useIdeasReview';
 import { reviewMark, type ReviewAd } from '@/lib/ideas/review';
 import {
@@ -26,6 +26,7 @@ const mockGateway = {
   listMarketingIdeasQc: jest.fn(),
   getMarketingIdeasReview: jest.fn(),
   passMarketingAd: jest.fn(),
+  recordMarketingAdQc: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -88,14 +89,35 @@ function setupPage() {
   );
 }
 
-/** Answers the next passes by hand, in the order they arrive. */
-function heldPasses() {
+/** Answers the next requests of one kind by hand, in the order they arrive. */
+function held(request: jest.Mock) {
   const releases: Array<(value: unknown) => void> = [];
-  mockGateway.passMarketingAd.mockImplementation(
+  request.mockImplementation(
     () => new Promise((resolve) => releases.push(resolve))
   );
   return releases;
 }
+const heldPasses = () => held(mockGateway.passMarketingAd);
+const heldRejects = () => held(mockGateway.recordMarketingAdQc);
+
+const REJECT: QcBody = {
+  decision: 'rejected',
+  reasons: ['unusable'],
+  note: '',
+};
+/** The marks once av_1 is rejected, and the review that knows of it. */
+const marksRejected = () =>
+  qcState(two, { av_1: { state: 'rejected', reasons: ['unusable'] } });
+const reviewRejected = () =>
+  reviewState([
+    reviewAd('av_1', {
+      pass_state: 'rejected',
+      reasons: [{ code: 'rejected' }],
+    }),
+    reviewAd('av_2'),
+  ]);
+const reviewPassed = () =>
+  reviewState([counting(reviewAd('av_1')), reviewAd('av_2')]);
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -479,6 +501,192 @@ describe('useIdeasReview.pass', () => {
     expect(other).not.toBe(lost);
     // Answered: passing it once more is a new action.
     expect(later).not.toBe(lost);
+  });
+});
+
+describe('passes and rejects of one project (U31)', () => {
+  it('sends a reject only after the pass made before it, and the ad ends rejected', async () => {
+    const view = setupPage();
+    await waitFor(() => expect(view.result.current.review.byAd.size).toBe(2));
+    const passes = heldPasses();
+    const rejects = heldRejects();
+    let both: Promise<unknown> = Promise.resolve();
+    act(() => {
+      both = Promise.all([
+        view.result.current.review.pass('av_1'),
+        view.result.current.qc.record('av_1', REJECT),
+      ]);
+    });
+    await waitFor(() => expect(passes).toHaveLength(1));
+    await act(async () => undefined);
+    expect(rejects).toHaveLength(0);
+    // The last word shows at once: the user rejected it.
+    expect(view.result.current.mark('av_1').state).toBe('rejected');
+
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(two, { av_1: { state: 'passed' } }))
+    );
+    await act(async () => passes[0](ok(reviewPassed())));
+    await waitFor(() => expect(rejects).toHaveLength(1));
+    expect(view.result.current.mark('av_1').state).toBe('rejected');
+
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(marksRejected()));
+    await act(async () => {
+      rejects[0](ok(marksRejected()));
+      await both;
+    });
+    expect(view.result.current.mark('av_1')).toMatchObject({
+      state: 'rejected',
+      reasons: ['unusable'],
+    });
+    expect(view.result.current.qc.states.get('av_1')?.state).toBe('rejected');
+  });
+
+  it('sends a pass only after the reject made before it, and the ad ends passed', async () => {
+    const view = setupPage();
+    await waitFor(() => expect(view.result.current.review.byAd.size).toBe(2));
+    const passes = heldPasses();
+    const rejects = heldRejects();
+    let both: Promise<unknown> = Promise.resolve();
+    act(() => {
+      both = Promise.all([
+        view.result.current.qc.record('av_1', REJECT),
+        view.result.current.review.pass('av_1'),
+      ]);
+    });
+    await waitFor(() => expect(rejects).toHaveLength(1));
+    await act(async () => undefined);
+    expect(passes).toHaveLength(0);
+
+    await act(async () => rejects[0](ok(marksRejected())));
+    await waitFor(() => expect(passes).toHaveLength(1));
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(two, { av_1: { state: 'passed' } }))
+    );
+    await act(async () => {
+      passes[0](ok(reviewPassed()));
+      await both;
+    });
+    expect(view.result.current.mark('av_1').state).toBe('passed');
+  });
+
+  it('keeps one order for every screen that marks, and a refused mark holds up nothing', async () => {
+    // The grid and the reject screen, each with a hook of its own.
+    const view = renderHook(
+      () => ({
+        grid: useIdeasReview('mp_secret', two, true),
+        first: useIdeasQc('mp_secret', two, true),
+        second: useIdeasQc('mp_secret', two, true),
+      }),
+      { wrapper: Fresh }
+    );
+    await waitFor(() => expect(view.result.current.grid.byAd.size).toBe(2));
+    const passes = heldPasses();
+    const rejects = heldRejects();
+    let all: Promise<unknown> = Promise.resolve();
+    act(() => {
+      all = Promise.allSettled([
+        view.result.current.first.record('av_1', REJECT),
+        view.result.current.grid.pass('av_2'),
+        view.result.current.second.record('av_2', REJECT),
+      ]);
+    });
+    await waitFor(() => expect(rejects).toHaveLength(1));
+    await act(async () => rejects[0](refused('ad_not_found')));
+    await waitFor(() => expect(passes).toHaveLength(1));
+    expect(rejects).toHaveLength(1);
+    await act(async () => passes[0](refused('pass_forbidden')));
+    await waitFor(() => expect(rejects).toHaveLength(2));
+    await act(async () => {
+      rejects[1](ok(qcState(two, { av_2: { state: 'rejected' } })));
+      expect(await all).toMatchObject([
+        { status: 'rejected' },
+        { status: 'rejected' },
+        { status: 'fulfilled' },
+      ]);
+    });
+  });
+
+  it('two projects do not wait for each other', async () => {
+    const view = renderHook(
+      () => ({
+        one: useIdeasReview('mp_secret', two, true),
+        other: useIdeasQc('mp_other', two, true),
+      }),
+      { wrapper: Fresh }
+    );
+    await waitFor(() => expect(view.result.current.one.byAd.size).toBe(2));
+    const passes = heldPasses();
+    const rejects = heldRejects();
+    act(() => {
+      void view.result.current.one.pass('av_1');
+      void view.result.current.other.record('av_1', REJECT);
+    });
+    await waitFor(() => expect(passes).toHaveLength(1));
+    await waitFor(() => expect(rejects).toHaveLength(1));
+    // Neither is ever answered: the next test must not wait for them.
+  });
+});
+
+describe('the QC marks when the ideas change (U32)', () => {
+  /** av_1 rejected, by this user; the ideas are then read again, changed. */
+  async function rejectedPage() {
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(marksRejected()));
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(reviewRejected()));
+    const view = setupPage();
+    await waitFor(() =>
+      expect(view.result.current.mark('av_1').state).toBe('rejected')
+    );
+    return view;
+  }
+  const moved = { ...two, revision: 4 };
+
+  it("shows a colleague's pass over the reject it settled", async () => {
+    const view = await rejectedPage();
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(two, { av_1: { state: 'passed' } }))
+    );
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(reviewPassed()));
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(moved));
+    await act(async () => view.result.current.project.refresh());
+    await waitFor(() =>
+      expect(view.result.current.mark('av_1').state).toBe('passed')
+    );
+  });
+
+  it('never lays an old mark over a reject on its way, nor over its answer', async () => {
+    const view = setupPage();
+    await waitFor(() => expect(view.result.current.review.byAd.size).toBe(2));
+    const rejects = heldRejects();
+    let done: Promise<void> = Promise.resolve();
+    act(() => {
+      done = view.result.current.qc.record('av_1', REJECT);
+    });
+    await waitFor(() => expect(rejects).toHaveLength(1));
+
+    // The ideas change meanwhile; the marks read then do not know the reject.
+    const reads = held(mockGateway.listMarketingIdeasQc);
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(moved));
+    await act(async () => view.result.current.project.refresh());
+    await waitFor(() => expect(reads).toHaveLength(1));
+    await act(async () => reads[0](ok(qcState(two))));
+    expect(view.result.current.mark('av_1').state).toBe('rejected');
+
+    // Read once more, and this time the reject is answered first.
+    mockGateway.getMarketingIdeas.mockResolvedValue(
+      ok({ ...two, revision: 5 })
+    );
+    await act(async () => view.result.current.project.refresh());
+    await waitFor(() => expect(reads).toHaveLength(2));
+    await act(async () => {
+      rejects[0](ok(marksRejected()));
+      await done;
+    });
+    await act(async () => reads[1](ok(qcState(two))));
+    expect(view.result.current.mark('av_1')).toMatchObject({
+      state: 'rejected',
+      reasons: ['unusable'],
+    });
   });
 });
 

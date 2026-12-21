@@ -7,7 +7,7 @@ import type { components } from '@/lib/domain-client/generated/domain-v1';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
 import type { IdeasReview, ReviewAd } from '@/lib/ideas/review';
 import { IDEAS_POLL_MS, ideasProjectKey } from './useIdeasProject';
-import { ideasQcKey, QcFailed, type LoadedQc } from './useIdeasQc';
+import { ideasQcKey, markInTurn, QcFailed, type LoadedQc } from './useIdeasQc';
 
 type PassBody = components['schemas']['PassAd'];
 
@@ -27,7 +27,7 @@ export interface UseIdeasReview {
   /**
    * Passes one ad on the copy and the check its card shows; the pass shows at
    * once and is put back if refused, with `QcFailed`. Passes go to the server
-   * one at a time, in the order they were made.
+   * one at a time, in one order with the rejects of `useIdeasQc`.
    */
   pass: (assetVersionId: string) => Promise<void>;
 }
@@ -92,7 +92,7 @@ export function useIdeasReview(
 ): UseIdeasReview {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
-  const { mutate: mutateKey } = useSWRConfig();
+  const { cache, mutate: mutateKey } = useSWRConfig();
   const query = useSWR<Loaded>(
     enabled ? ['marketing-ideas-review', current.workspaceId, projectId] : null,
     async () => {
@@ -121,10 +121,15 @@ export function useIdeasReview(
     if (!enabled || !detail) return;
     const previous = seen.current;
     seen.current = source;
-    if (previous !== null && previous !== source) void mutate();
+    if (previous === null || previous === source) return;
+    void mutate();
+    // A reject the marks hold comes before the review (`reviewMark`), so one
+    // that somebody has passed since must not stay among them. What is still
+    // on its way is laid over whatever this reads (`qcStates`).
+    void mutateKey(ideasQcKey(current.workspaceId, projectId));
     // The string stands for the ideas: only a change in it matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, enabled, mutate]);
+  }, [source, enabled, mutate, mutateKey, current.workspaceId, projectId]);
 
   // One action id per intended pass, kept until it is answered, so asking
   // again after a lost reply replays the same command (idempotency).
@@ -178,9 +183,6 @@ export function useIdeasReview(
     return ads;
   }, [answered, pending]);
 
-  // Sent one after the other so the newest answer holds every earlier pass
-  // (the same reason as `setKept`, #285).
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const pass = useCallback(
     async (assetVersionId: string) => {
       const shown = byAd.get(assetVersionId);
@@ -195,10 +197,10 @@ export function useIdeasReview(
       };
       const mark: ReviewAd = { ...shown, pass_state: 'counts' };
       setPending((marks) => [...marks, mark]);
-      const turn = queue.current.then(() => send(assetVersionId, body));
-      queue.current = turn.catch(() => undefined);
       try {
-        await turn;
+        await markInTurn(cache, current.workspaceId, projectId, () =>
+          send(assetVersionId, body)
+        );
       } catch (error) {
         if (
           error instanceof QcFailed &&
@@ -214,7 +216,7 @@ export function useIdeasReview(
         setPending((marks) => marks.filter((other) => other !== mark));
       }
     },
-    [byAd, current.workspaceId, mutate, mutateKey, projectId, send]
+    [byAd, cache, current.workspaceId, mutate, mutateKey, projectId, send]
   );
 
   const refresh = useCallback(async () => {

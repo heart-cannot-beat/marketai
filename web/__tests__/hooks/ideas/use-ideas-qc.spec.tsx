@@ -4,7 +4,12 @@
 import type { ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
-import { QcFailed, useIdeasQc, type QcBody } from '@/hooks/ideas/useIdeasQc';
+import {
+  markInTurn,
+  QcFailed,
+  useIdeasQc,
+  type QcBody,
+} from '@/hooks/ideas/useIdeasQc';
 import { ad, ideasDetail } from '../../components/ideas/fixtures';
 
 jest.mock('@/components/workspace/WorkspaceProvider', () => ({
@@ -244,5 +249,29 @@ describe('useIdeasQc (F1)', () => {
     await waitFor(() => expect(view.result.current.failed).toBe(false));
     expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledTimes(2);
     expect(view.result.current.states.get('av_1')?.state).toBe('passed');
+  });
+});
+
+describe('markInTurn (#382)', () => {
+  it('goes on after a mark that fails, and keeps nothing once all are settled', async () => {
+    // The only way to see what is kept: the map it holds for this cache.
+    const held = jest.spyOn(WeakMap.prototype, 'set');
+    const cache = new Map();
+    const order: string[] = [];
+    const failing = markInTurn(cache, 'ws_1', 'mp_1', async () => {
+      order.push('first');
+      throw new QcFailed(null);
+    });
+    const next = markInTurn(cache, 'ws_1', 'mp_1', async () => {
+      order.push('second');
+    });
+    const kept = held.mock.calls.find(([key]) => key === cache)![1];
+    held.mockRestore();
+    expect(kept.size).toBe(1);
+    await expect(failing).rejects.toBeInstanceOf(QcFailed);
+    await next;
+    expect(order).toEqual(['first', 'second']);
+    await act(async () => undefined);
+    expect(kept.size).toBe(0);
   });
 });

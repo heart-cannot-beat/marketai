@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig, type Cache } from 'swr';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
@@ -38,7 +38,7 @@ export interface UseIdeasQcResult {
   /**
    * Marks one ad passed or rejected; the mark shows at once and is put back
    * if refused. Marks go to the server one at a time, in the order they were
-   * made, like the keep marks (#285).
+   * made, like the keep marks (#285), passes of `useIdeasReview` included.
    */
   record: (assetVersionId: string, body: QcBody) => Promise<void>;
 }
@@ -50,6 +50,38 @@ export const ideasQcKey = (workspaceId: string, projectId: string) =>
 export type LoadedQc =
   | { qc: IdeasQc; problem?: undefined }
   | { qc?: undefined; problem: ProblemDetails };
+
+/** The last mark of each project still waiting or on its way, for each SWR cache. */
+const lastMarks = new WeakMap<Cache, Map<string, Promise<void>>>();
+
+/**
+ * Sends one mark of a project's ads, a pass or a reject, after every mark
+ * made before it, whichever hook or screen made that one. The server keeps
+ * the latest mark it was given, so one overtaken by an earlier one would lose
+ * to it (#382); and the newest answer then holds every earlier mark (the same
+ * reason as `setKept`, #285). A mark that fails does not stop the next.
+ *
+ * The order belongs to the cache the answers are written to: the whole app
+ * shares one, and a test that has its own waits for no other test's marks.
+ */
+export function markInTurn(
+  cache: Cache,
+  workspaceId: string,
+  projectId: string,
+  send: () => Promise<void>
+): Promise<void> {
+  const last = lastMarks.get(cache) ?? new Map<string, Promise<void>>();
+  lastMarks.set(cache, last);
+  const project = `${workspaceId}:${projectId}`;
+  const turn = (last.get(project) ?? Promise.resolve()).then(send);
+  const settled = () => {
+    // Nobody came after it: the next mark has nothing to wait for.
+    if (last.get(project) === over) last.delete(project);
+  };
+  const over = turn.then(settled, settled);
+  last.set(project, over);
+  return turn;
+}
 
 function useIdeasQcQuery(projectId: string, enabled: boolean) {
   const { current } = useWorkspace();
@@ -116,6 +148,7 @@ export function useIdeasQc(
   const gateway = useDomainGateway();
   const query = useIdeasQcQuery(projectId, enabled);
   const { mutate } = query;
+  const { cache } = useSWRConfig();
 
   const adIds = detail
     ? detail.ads
@@ -163,9 +196,6 @@ export function useIdeasQc(
     [current.slug, gateway, mutate, projectId]
   );
 
-  // Sent one after the other so the newest answer holds every earlier mark
-  // (the same reason as `setKept`, #285).
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const [pending, setPending] = useState<readonly PendingQc[]>([]);
   const record = useCallback(
     async (assetVersionId: string, body: QcBody) => {
@@ -176,15 +206,15 @@ export function useIdeasQc(
         note: body.note,
       };
       setPending((marks) => [...marks, mark]);
-      const turn = queue.current.then(() => send(assetVersionId, body));
-      queue.current = turn.catch(() => undefined);
       try {
-        await turn;
+        await markInTurn(cache, current.workspaceId, projectId, () =>
+          send(assetVersionId, body)
+        );
       } finally {
         setPending((marks) => marks.filter((other) => other !== mark));
       }
     },
-    [send]
+    [cache, current.workspaceId, projectId, send]
   );
 
   const answered = query.data?.qc;
