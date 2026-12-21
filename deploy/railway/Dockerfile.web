@@ -30,6 +30,9 @@ ENV NEXT_PUBLIC_MARKETAI_ADS_FIRST=${NEXT_PUBLIC_MARKETAI_ADS_FIRST}
 # The test ladder (quality check instead of keep); needs the ads-first opening; off unless set to "true".
 ARG NEXT_PUBLIC_MARKETAI_TEST_LADDER=""
 ENV NEXT_PUBLIC_MARKETAI_TEST_LADDER=${NEXT_PUBLIC_MARKETAI_TEST_LADDER}
+# Passing an ad's QC is checking it (#382); needs both switches above; off unless set to "true".
+ARG NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK=""
+ENV NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK=${NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK}
 
 # Prisma generate must run before next build.
 RUN npx prisma generate \

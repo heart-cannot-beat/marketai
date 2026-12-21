@@ -233,13 +233,17 @@ export function quoteState(quote: FirstBatchQuote | undefined): QuoteState {
   return { kind: 'unavailable', reason: quote.unavailable_reason || 'unknown' };
 }
 
+/** The cents a maximum is shown as, rounded up. */
+export function costCents(amount: string): number {
+  return Math.max(Math.ceil(Number(amount) * 100 - 1e-9), 0);
+}
+
 /**
  * A maximum as the button says it: US dollars, rounded up to the cent so the
  * label is never below what the click confirms.
  */
 export function costLabel(locale: string, amount: string): string {
-  const cents = Math.ceil(Number(amount) * 100 - 1e-9);
-  return formatNumber(locale, Math.max(cents, 0) / 100, {
+  return formatNumber(locale, costCents(amount) / 100, {
     style: 'currency',
     currency: 'USD',
     minimumFractionDigits: 2,

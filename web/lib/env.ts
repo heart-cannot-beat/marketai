@@ -127,6 +127,19 @@ const env = {
   testLadderEnabled: process.env.NEXT_PUBLIC_MARKETAI_TEST_LADDER === 'true',
 
   /**
+   * Passing is checking (design 2026-12-18, #382): one pass on an ad's QC
+   * card also records its facts, look and check findings as checked, so there
+   * is no separate check before download. It means nothing without the two
+   * switches above, so it answers for all three and readers ask only this
+   * one. Each is written out in full because `next build` inlines a
+   * `NEXT_PUBLIC_*` only where it is read literally.
+   */
+  passIsCheckEnabled:
+    process.env.NEXT_PUBLIC_MARKETAI_ADS_FIRST === 'true' &&
+    process.env.NEXT_PUBLIC_MARKETAI_TEST_LADDER === 'true' &&
+    process.env.NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK === 'true',
+
+  /**
    * Beta entry policy. These are asserted server-side; they are not UI hints.
    *
    * Workspace deletion has no flag: the lifecycle

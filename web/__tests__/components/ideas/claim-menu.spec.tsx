@@ -22,6 +22,8 @@ import {
   plannerCapabilities,
   product,
   qcState,
+  reviewAd,
+  reviewState,
 } from './fixtures';
 
 /**
@@ -46,6 +48,7 @@ const mockGateway = {
   editMarketingIdeasClaim: jest.fn(),
   deleteMarketingIdeasClaim: jest.fn(),
   listMarketingIdeasQc: jest.fn(),
+  getMarketingIdeasReview: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -408,5 +411,60 @@ describe('deleting a claim with the quality check on (test ladder)', () => {
     );
     expect(question).not.toHaveTextContent('kept');
     expect(question).not.toHaveTextContent('lists it');
+  });
+});
+
+describe('the facts of a claim while passing is checking (U46, #382)', () => {
+  const BY_PASS = 'Checked when you passed an ad';
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+    env.passIsCheckEnabled = false;
+  });
+
+  /** The form that changes claim 1, and its fact rows by their words. */
+  async function openForm() {
+    const detail = withImages();
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      ok(reviewState(detail.ads.map((item) => reviewAd(item.asset_version_id))))
+    );
+    await renderPage(detail);
+    openMore(1, 'Change this claim');
+    const form = within(screen.getByRole('form', { name: 'Change claim 1' }));
+    const row = (statement: RegExp) =>
+      within(form.getByRole('checkbox', { name: statement }).closest('li')!);
+    return { form, row };
+  }
+
+  it('marks no fact as unchecked; a checked one says so in small print', async () => {
+    const { form, row } = await openForm();
+    expect(form.getAllByRole('checkbox')).toHaveLength(3);
+    expect(form.queryByText('Not checked yet')).toBeNull();
+    expect(form.queryByText('Checked')).toBeNull();
+    expect(form.getAllByText(BY_PASS)).toHaveLength(1);
+    const line = row(/Load balancing with the home/).getByText(BY_PASS);
+    expect(line).toHaveClass('text-xs', 'text-gray-600', 'dark:text-gray-400');
+    expect(line).not.toHaveClass('rounded-full');
+    // Choosing the facts a claim rests on is not checking them: it stays.
+    fireEvent.click(
+      form.getByRole('checkbox', { name: /IP55-rated enclosure/ })
+    );
+    expect(
+      form.getByRole('checkbox', { name: /IP55-rated enclosure/ })
+    ).toBeChecked();
+  });
+
+  it('keeps both marks while the switch is off', async () => {
+    env.passIsCheckEnabled = false;
+    const { form, row } = await openForm();
+    expect(form.getAllByText('Not checked yet')).toHaveLength(2);
+    expect(
+      row(/Load balancing with the home/).getByText('Checked')
+    ).toHaveClass('rounded-full', 'bg-emerald-100');
+    expect(form.queryByText(BY_PASS)).toBeNull();
   });
 });

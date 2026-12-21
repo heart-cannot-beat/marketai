@@ -2,6 +2,7 @@ import { useId } from 'react';
 import { useTranslation } from 'next-i18next';
 import classNames from 'classnames';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
+import { CheckedByPass } from './CheckedByPass';
 
 type Understanding = components['schemas']['Understanding'];
 
@@ -13,14 +14,20 @@ export const PRODUCT_PANEL_ID = 'ideas-product-panel';
  * yet" until the user checks it. Read only here; checking, editing and
  * deleting facts come with the product profile and the check before
  * downloading.
+ *
+ * While passing is checking (#382) no fact waits for the user: one that is
+ * checked says so in small print, the others carry no mark.
  */
 export function ProductPanel({
   understanding,
   passed,
+  passIsCheck,
 }: {
   understanding: Understanding | null;
   /** Test ladder: the note speaks of pictures that passed, not kept ones. */
   passed?: boolean;
+  /** Passing an ad checks the facts it uses: nothing here is left to check. */
+  passIsCheck?: boolean;
 }) {
   const { t } = useTranslation('ideas');
   const title = useId();
@@ -56,18 +63,20 @@ export function ProductPanel({
               return (
                 <li key={fact.id} className="space-y-1">
                   <p className="text-sm">{fact.statement}</p>
-                  <p
-                    className={classNames(
-                      'inline-block rounded-full px-2 py-px text-xs font-semibold',
-                      checked
-                        ? 'bg-emerald-100 text-emerald-900'
-                        : 'bg-amber-100 text-amber-900'
-                    )}
-                  >
-                    {checked
-                      ? t('ideas-panel-fact-checked')
-                      : t('ideas-panel-fact-unchecked')}
-                  </p>
+                  {!passIsCheck && (
+                    <p
+                      className={classNames(
+                        'inline-block rounded-full px-2 py-px text-xs font-semibold',
+                        checked
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : 'bg-amber-100 text-amber-900'
+                      )}
+                    >
+                      {checked
+                        ? t('ideas-panel-fact-checked')
+                        : t('ideas-panel-fact-unchecked')}
+                    </p>
+                  )}
                   {fact.source_quote && (
                     <p className="text-xs text-gray-500 dark:text-gray-400">
                       {t('ideas-panel-fact-source', {
@@ -75,6 +84,7 @@ export function ProductPanel({
                       })}
                     </p>
                   )}
+                  <CheckedByPass fact={fact} passIsCheck={passIsCheck} />
                 </li>
               );
             })}
@@ -82,9 +92,19 @@ export function ProductPanel({
         )}
       </section>
       {facts.some((fact) => fact.confirmation !== 'confirmed') && (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+        <p
+          className={
+            passIsCheck
+              ? 'text-sm text-gray-600 dark:text-gray-400'
+              : 'rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200'
+          }
+        >
           {t(
-            passed ? 'ideas-panel-check-note-passed' : 'ideas-panel-check-note'
+            passIsCheck
+              ? 'profile-facts-intro-pass'
+              : passed
+                ? 'ideas-panel-check-note-passed'
+                : 'ideas-panel-check-note'
           )}
         </p>
       )}

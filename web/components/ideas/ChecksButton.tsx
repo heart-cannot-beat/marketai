@@ -20,6 +20,29 @@ const KNOWN_UNAVAILABLE = new Set([
 ]);
 
 /**
+ * Why no check can be started now, in one sentence, with the way to the spend
+ * limits when they are why. Shared with the check of one ad (`CheckOne`).
+ */
+export function ChecksUnavailable({ reason }: { reason: string }) {
+  const { t } = useTranslation('ideas');
+  return (
+    <>
+      <p className="text-sm text-gray-700 dark:text-gray-300" role="note">
+        {KNOWN_UNAVAILABLE.has(reason)
+          ? t(`checks-unavailable-${reason}`)
+          : t('checks-unavailable-reason', {
+              reason: t(`error-${reason}`, {
+                ns: 'common',
+                defaultValue: t('checks-unavailable'),
+              }),
+            })}
+      </p>
+      {isSpendLimit(reason) && <SpendLimitLink />}
+    </>
+  );
+}
+
+/**
  * "Check N ads · up to $X" (#197, #200): new versions are not checked by
  * themselves, so the user starts their check. The number is the checks
  * quote's; clicking confirms it (`quote_hash`). The quote counts every ad of
@@ -53,21 +76,7 @@ export function ChecksButton({
   if (!data.available) {
     const reason = data.unavailable_reason ?? '';
     if (reason === 'nothing_to_check') return null;
-    return (
-      <>
-        <p className="text-sm text-gray-700 dark:text-gray-300" role="note">
-          {KNOWN_UNAVAILABLE.has(reason)
-            ? t(`checks-unavailable-${reason}`)
-            : t('checks-unavailable-reason', {
-                reason: t(`error-${reason}`, {
-                  ns: 'common',
-                  defaultValue: t('checks-unavailable'),
-                }),
-              })}
-        </p>
-        {isSpendLimit(reason) && <SpendLimitLink />}
-      </>
-    );
+    return <ChecksUnavailable reason={reason} />;
   }
   async function start() {
     setBusy(true);

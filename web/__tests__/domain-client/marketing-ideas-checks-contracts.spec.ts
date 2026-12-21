@@ -222,6 +222,20 @@ describe('ideas checks gateway', () => {
     });
   });
 
+  test('reads the quote for one ad (#382)', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(reply(200, {}));
+    await makeGateway(fetchMock).getMarketingIdeasChecksQuote({
+      workspaceSlug: 'acme',
+      projectId: 'mp_1',
+      executionMode: 'byok',
+      assetVersionId: 'av_1',
+    });
+    expect(call(fetchMock).query).toEqual({
+      execution_mode: 'byok',
+      asset_version_id: 'av_1',
+    });
+  });
+
   test('starts the checks', async () => {
     const fetchMock = jest.fn().mockResolvedValueOnce(reply(202, project));
     const body = {
@@ -307,4 +321,67 @@ test('a first batch checks its images before it is done (#197)', () => {
       ],
     })
   ).toBe(true);
+});
+
+/** A pass that is the check (#380, #382): the card's reading, and the pass that sends back what it showed. */
+describe('ideas review gateway', () => {
+  const review = {
+    project_id: 'mp_1',
+    revision: 4,
+    check: { available: true, unavailable_reason: null, maximum_cost: '0.10' },
+    ads: [
+      {
+        asset_version_id: 'av_1',
+        pass_state: 'counts',
+        blocked_by: null,
+        headline: 'Charge overnight',
+        body_copy: 'Plug in and go to bed.',
+        copy_hash: 'c'.repeat(64),
+        check_id: 'maqc_1',
+        problems: [],
+        unsure: [],
+        facts: [],
+        exportable: true,
+        reasons: [],
+      },
+    ],
+  };
+
+  test('reads what each card shows', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(reply(200, review));
+    const read = await makeGateway(fetchMock).getMarketingIdeasReview({
+      workspaceSlug: 'acme',
+      projectId: 'mp_1',
+    });
+    expect(read).toMatchObject({ kind: 'ok', data: review });
+    expect(call(fetchMock)).toEqual({
+      method: 'GET',
+      pathname: '/api/domain/v1/w/acme/marketing/ideas/mp_1/review',
+      query: {},
+      body: undefined,
+    });
+  });
+
+  test('passes an ad and answers with the review', async () => {
+    const fetchMock = jest.fn().mockResolvedValueOnce(reply(200, review));
+    const body = {
+      notice: 'pass_is_check' as const,
+      copy_hash: 'c'.repeat(64),
+      check_id: 'maqc_1',
+    };
+    const passed = await makeGateway(fetchMock).passMarketingAd({
+      workspaceSlug: 'acme',
+      actionInstanceId: 'ideas-pass:1',
+      projectId: 'mp_1',
+      assetVersionId: 'av_1',
+      body,
+    });
+    expect(passed).toMatchObject({ kind: 'ok', data: review });
+    expect(call(fetchMock)).toEqual({
+      method: 'POST',
+      pathname: '/api/domain/v1/w/acme/marketing/ideas/mp_1/ads/av_1/pass',
+      query: {},
+      body,
+    });
+  });
 });

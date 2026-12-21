@@ -21,10 +21,13 @@ import {
   type IdeasDetail,
 } from '@/lib/ideas/ideas-view';
 import type { IdeasCommands } from '@/hooks/ideas/useIdeasCommands';
+import { useCopySeen } from '@/hooks/ideas/useCopySeen';
+import type { AdPass } from '@/hooks/ideas/usePassIsCheck';
 import type { UseImageSettings } from '@/hooks/ideas/useImageSettings';
 import { usePaidImage } from '@/hooks/ideas/usePaidImage';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import { AdImage, AdThumbnail } from './AdCard';
+import { AdReview, UnreadNote } from './AdReview';
 import { ChecksButton } from './ChecksButton';
 import { FindingList } from './FindingList';
 import { EditCopy } from './EditCopy';
@@ -75,6 +78,12 @@ export interface EditAdProps {
     markOf: (assetVersionId: string) => QcMark;
     /** The marks are not known yet: Pass and Reject wait. */
     disabled?: boolean;
+    /** Passing is checking (#382): this ad's review, in place of its findings. */
+    pass?: AdPass;
+    /** Reads the ideas and the review again, while passing is checking. */
+    readNow?: () => Promise<void>;
+    /** Why the last pass of this ad did not go through, said beside the buttons. */
+    problem?: string | null;
     onPass: (ad: IdeasAd) => void;
     onReject: (ad: IdeasAd) => void;
   };
@@ -117,6 +126,9 @@ export function EditAd({
   // The image whose copy was just changed here: the copy offers one image
   // with the new copy, so "make it again" below would offer the same (#228).
   const [copySavedOn, setCopySavedOn] = useState<string | null>(null);
+  const pass = qc?.pass;
+  const review = pass?.review;
+  const copySeen = useCopySeen(detail, ad, review, qc?.readNow);
   if (!ad)
     return (
       <div className="mx-auto max-w-5xl space-y-4" data-testid="edit-ad">
@@ -136,6 +148,11 @@ export function EditAd({
   const uploaded = fromUpload(detail, ad);
   const needsRedo = ad.status === 'needs_redo';
   const findings = openFindings(ad);
+  // A pass accepts the check's findings so that the ad may leave, and a redo
+  // still fixes them (#382): the review says how many there are either way.
+  const hasFindings = review
+    ? review.problems.length + review.unsure.length > 0
+    : findings.length > 0;
   const check = checkView(ad, detail);
   const label = place.headline ?? t('ideas-ad-image');
 
@@ -183,12 +200,25 @@ export function EditAd({
               </span>
               {t(`ideas-ad-origin-${ad.origin ?? 'generated'}`)}
             </p>
+            {pass?.unread && <UnreadNote unread={pass.unread} />}
+            {pass && review && (
+              <AdReview
+                // Another version's folded lines start closed.
+                key={ad.asset_version_id}
+                ad={ad}
+                review={review}
+                photoHref={pass.photoHref}
+              />
+            )}
             {qc ? (
               <QcButtons
                 mark={qc.markOf(ad.asset_version_id)}
                 adId={ad.asset_version_id}
                 blocked={needsRedo}
+                busy={pass?.busy}
                 disabled={qc.disabled}
+                pass={pass && { ...pass, waiting: pass.waiting || !copySeen }}
+                problem={qc.problem}
                 onPass={() => qc.onPass(ad)}
                 onReject={() => qc.onReject(ad)}
               />
@@ -238,52 +268,51 @@ export function EditAd({
             />
           </section>
 
-          <section className={SECTION} aria-labelledby="edit-check">
-            <h2 id="edit-check" className="text-base font-semibold">
-              {t('edit-check-title')}
-            </h2>
-            {check === 'checking' && (
-              <p className="text-sm" role="status">
-                {t('ideas-ad-checking')}
-              </p>
-            )}
-            {check === 'unchecked' && (
-              <div className="space-y-2">
-                <p className="text-sm">{t('edit-check-none')}</p>
-                {!needsRedo && (
-                  <ChecksButton
-                    projectId={projectId}
-                    detail={detail}
-                    commands={commands}
-                  />
-                )}
-              </div>
-            )}
-            {check === 'clear' && (
-              <p className="text-sm">{t('edit-check-clear')}</p>
-            )}
-            {findings.length > 0 && (
-              <>
-                <p className="text-sm">
-                  {t('edit-check-findings', { count: findings.length })}
+          {pass ? (
+            needsRedo && (
+              <section className={SECTION} aria-labelledby="edit-needs-redo">
+                <WhyRedo ad={ad} titleId="edit-needs-redo" />
+              </section>
+            )
+          ) : (
+            <section className={SECTION} aria-labelledby="edit-check">
+              <h2 id="edit-check" className="text-base font-semibold">
+                {t('edit-check-title')}
+              </h2>
+              {check === 'checking' && (
+                <p className="text-sm" role="status">
+                  {t('ideas-ad-checking')}
                 </p>
-                <FindingList
-                  findings={findings}
-                  language={detail.ad_language}
-                />
-              </>
-            )}
-            {needsRedo && (
-              <div className="space-y-1 text-sm text-red-900 dark:text-red-200">
-                <p className="font-semibold">{t('edit-needs-redo')}</p>
-                <ul className="list-disc pl-5">
-                  {mainReasons(ad).map((code) => (
-                    <li key={code}>{t(`ideas-reason-${code}`)}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </section>
+              )}
+              {check === 'unchecked' && (
+                <div className="space-y-2">
+                  <p className="text-sm">{t('edit-check-none')}</p>
+                  {!needsRedo && (
+                    <ChecksButton
+                      projectId={projectId}
+                      detail={detail}
+                      commands={commands}
+                    />
+                  )}
+                </div>
+              )}
+              {check === 'clear' && (
+                <p className="text-sm">{t('edit-check-clear')}</p>
+              )}
+              {findings.length > 0 && (
+                <>
+                  <p className="text-sm">
+                    {t('edit-check-findings', { count: findings.length })}
+                  </p>
+                  <FindingList
+                    findings={findings}
+                    language={detail.ad_language}
+                  />
+                </>
+              )}
+              {needsRedo && <WhyRedo ad={ad} />}
+            </section>
+          )}
 
           <Redo
             ad={ad}
@@ -306,7 +335,7 @@ export function EditAd({
             renewHref={
               renewHref && renewRestores(detail, ad) ? renewHref : undefined
             }
-            hasFindings={findings.length > 0}
+            hasFindings={hasFindings}
           />
 
           {onAnotherTelling &&
@@ -368,6 +397,23 @@ function BackButton({ onClose }: { onClose: () => void }) {
     >
       {t('back-to-ideas')}
     </button>
+  );
+}
+
+/** Why this ad has to be made again, each reason on its own. */
+function WhyRedo({ ad, titleId }: { ad: IdeasAd; titleId?: string }) {
+  const { t } = useTranslation('ideas');
+  return (
+    <div className="space-y-1 text-sm text-red-900 dark:text-red-200">
+      <p id={titleId} className="font-semibold">
+        {t('edit-needs-redo')}
+      </p>
+      <ul className="list-disc pl-5">
+        {mainReasons(ad).map((code) => (
+          <li key={code}>{t(`ideas-reason-${code}`)}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -635,6 +681,7 @@ function ImageWork({
                 assetVersionId={ad.asset_version_id}
                 mode="byok"
                 busy={
+                  tools.held ||
                   tools.phase.kind === 'quoting' ||
                   tools.phase.kind === 'submitting'
                 }

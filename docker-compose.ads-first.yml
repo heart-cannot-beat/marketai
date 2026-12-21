@@ -11,6 +11,9 @@ services:
         # local stack can build with it on without editing this file:
         #   NEXT_PUBLIC_MARKETAI_TEST_LADDER=true docker compose ... build
         NEXT_PUBLIC_MARKETAI_TEST_LADDER: ${NEXT_PUBLIC_MARKETAI_TEST_LADDER:-}
+        # Passing an ad's QC is checking it (#382): needs the ladder too, and
+        # stays off the same way.
+        NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK: ${NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK:-}
   api:
     environment:
       # The same switch on the API (#340): on, a download hands out only ads
