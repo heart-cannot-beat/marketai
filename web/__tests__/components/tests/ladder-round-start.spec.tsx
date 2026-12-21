@@ -12,10 +12,12 @@ import {
 import { LadderCap } from '@/components/tests/LadderCap';
 import { LadderRoundStart } from '@/components/tests/LadderRoundStart';
 import { QuotePanelShell } from '@/components/tests/TestQuotePanel';
+import env from '@/lib/env';
 import type { MarketingLadder } from '@/hooks/tests/useLadder';
 import type { QuoteState } from '@/hooks/tests/useTestQuote';
 import type { TestInProgress } from '@/hooks/tests/useTestInProgress';
 import type { RoundAnswers, RoundQuote } from '@/lib/tests/ladder-next';
+import { ad, ideasDetail, photo } from '../ideas/fixtures';
 import { readNamespace } from '../../locales/locale-files';
 
 /**
@@ -53,6 +55,19 @@ jest.mock('@/hooks/tests/useLadderNext', () => ({
   ...jest.requireActual('@/hooks/tests/useLadderNext'),
   useLadderRoundStart: () => ({ start: mockStart }),
   useRaiseCap: () => ({ raise: mockRaise }),
+}));
+
+const mockIdeas = jest.fn();
+jest.mock('@/hooks/ideas/useIdeasProject', () => ({
+  useIdeasProject: (...args: unknown[]) => mockIdeas(...args),
+}));
+let mockImageFailed = false;
+jest.mock('@/components/workspace/useMarketingImageSource', () => ({
+  useMarketingImageSource: (id: string) => ({
+    imageUrl: `blob:image-${id}`,
+    imageFailed: mockImageFailed,
+    onImageError: jest.fn(),
+  }),
 }));
 
 const IDEAS = '/w/acme/p/prod_home/ideas';
@@ -620,6 +635,375 @@ describe('starting', () => {
     renderStart();
     fill();
     expect(screen.getByTestId('take-start')).toBeDisabled();
+  });
+});
+
+/** One passed ad a start refuses, with why (`MarketingTestRefusedAd`). */
+type Refused = RoundQuote['not_exportable'][number];
+type Code = Refused['reasons'][number]['code'];
+const refusedAd = (id: string, ...codes: Code[]): Refused => ({
+  asset_version_id: id,
+  status: 'draft',
+  reasons: codes.map((code) => ({ code })),
+});
+/** The quote of a round these ads keep from starting. */
+const heldBack = (ads: Refused[], over: Partial<RoundQuote> = {}) =>
+  roundQuote({
+    available: false,
+    unavailable_reason: 'ads_not_exportable',
+    not_exportable: ads,
+    ...over,
+  });
+
+describe('passed ads that cannot be used, while the switch is off', () => {
+  it('says how many in the quote and sends to the check before downloading', () => {
+    serve(
+      heldBack([
+        refusedAd('av_1', 'photo_unavailable'),
+        refusedAd('av_3', 'pass_outdated'),
+      ])
+    );
+    renderStart();
+    fill();
+    expect(screen.getByTestId('test-unavailable').innerHTML).toBe(
+      '<p class="min-w-0 flex-1 basis-48">2 ads that passed review can\'t be used yet. Do the check before downloading first.</p>' +
+        `<a class="btn btn-sm min-h-11 bg-white" href="${IDEAS}?check=1">Check them</a>`
+    );
+  });
+
+  it('says it under the button when the start is refused, and reads nothing again', async () => {
+    serve(roundQuote());
+    mockStart.mockResolvedValue({
+      kind: 'refused',
+      problem: problemOf('ads_not_exportable', {
+        ads: [refusedAd('av_1', 'photo_unavailable')],
+      }),
+    });
+    const { run } = renderStart();
+    fill();
+    fireEvent.click(screen.getByTestId('take-start'));
+    expect((await screen.findByRole('alert')).outerHTML).toBe(
+      '<div class="space-y-2" role="alert">' +
+        '<p class="text-sm text-red-700 dark:text-red-300">These ads can\'t be downloaded yet. First check the facts, the product\'s look and the check results they rely on; remake the ads that need it.</p>' +
+        `<a class="btn btn-sm min-h-11" href="${IDEAS}?check=1">Check them</a></div>`
+    );
+    expect(refresh).not.toHaveBeenCalled();
+    expect(mockMutate).not.toHaveBeenCalled();
+    expect(run.refresh).not.toHaveBeenCalled();
+
+    // The next quote says it too: the refusal stays until something is typed.
+    serve(heldBack([refusedAd('av_1', 'photo_unavailable')]));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(screen.getByTestId('test-unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    fill('301');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('passed ads that cannot be used, while passing is checking (#383)', () => {
+  const PHOTOS = '/w/acme/p/prod_home/profile#product-photos';
+  const IN_LADDER = {
+    ...LADDER,
+    product_id: 'prod_home',
+    source_project_id: 'mp_ideas',
+  } as MarketingLadder;
+  const readIdeas = jest.fn(async () => undefined);
+  const detailWith = (extra: Parameters<typeof ideasDetail>[0] = {}) =>
+    ideasDetail({
+      ads: [ad('av_1', 'c1'), ad('av_2', 'c2'), ad('av_3', 'c3')],
+      ...extra,
+    });
+  const serveIdeas = (
+    detail: ReturnType<typeof ideasDetail> | undefined,
+    isLoading = false
+  ) =>
+    mockIdeas.mockReturnValue({
+      detail,
+      isLoading,
+      failed: !detail && !isLoading,
+      refresh: readIdeas,
+    });
+  /** Each row as it is read: the picture's name, then what is said of it. */
+  const rowsOf = (list: HTMLElement) =>
+    within(list)
+      .getAllByRole('listitem')
+      .map((row) => [
+        within(row).getByRole('img').getAttribute('aria-label'),
+        row.textContent,
+      ]);
+  const open = (
+    over: Partial<React.ComponentProps<typeof LadderRoundStart>> = {}
+  ) => {
+    const view = renderStart({ ladder: IN_LADDER, ...over });
+    fill();
+    return view;
+  };
+  const theList = () => screen.getByTestId('ladder-left-out');
+  const ALL_FOUR = [
+    refusedAd('av_1', 'photo_unverified'),
+    refusedAd('av_2', 'pass_outdated', 'facts_unverified'),
+    refusedAd('av_3', 'check_failed'),
+    refusedAd('av_9', 'image_blocked'),
+  ];
+
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+    mockImageFailed = false;
+    mockIdeas.mockReset();
+    readIdeas.mockClear();
+    serveIdeas(detailWith());
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+    env.passIsCheckEnabled = false;
+  });
+
+  it('refuses to start and lists each ad, what it lacks and what to do', () => {
+    serve(heldBack(ALL_FOUR));
+    open();
+    expect(theList()).toHaveAttribute('role', 'note');
+    expect(theList()).toHaveTextContent(
+      "4 ads that passed review can't be used yet. Sort these out first:"
+    );
+    // The last ad is not in the ideas any more: its picture still has a name.
+    expect(rowsOf(theList())).toEqual([
+      ['Ad image', 'Make it again, or reject it'],
+      ['Rain or shine.', 'No check result yet: check it, or reject it'],
+      [
+        'Set it once.',
+        'Changed since you passed it: confirm the pass again, or reject it',
+      ],
+      [
+        'Plug in. Go to bed.',
+        "It uses a product photo that isn't confirmed or has expired: confirm the photo, or reject it",
+      ],
+    ]);
+    const links = within(theList()).getAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      IDEAS,
+      PHOTOS,
+    ]);
+    for (const link of links) expect(link).toHaveClass('min-h-11');
+    expect(screen.getByTestId('take-start')).toBeDisabled();
+    expect(screen.queryByTestId('test-unavailable')).toBeNull();
+    expect(screen.getByTestId('ladder-round-start').textContent).not.toMatch(
+      /av_|mp_|[a-z]_[a-z]|check before download/
+    );
+    expect(document.querySelector('a[href*="check=1"]')).toBeNull();
+    expect(mockIdeas).toHaveBeenLastCalledWith('mp_ideas', true);
+  });
+
+  it.each([
+    ['a round that compares elements', 'elements', 'elements'],
+    ['the top two of claims again', 'rerun_top_two', 'claims'],
+    ['the top two versions again', 'rerun_top_two', 'elements'],
+  ] as const)(
+    'offers no reject for %s, which would end that way on',
+    async (_, kind, compares) => {
+      const held = heldBack(ALL_FOUR, { kind, compares });
+      serve(held);
+      const view = open({
+        kind,
+        element: kind === 'elements' ? 'scene' : null,
+      });
+      expect(rowsOf(theList()).map(([, says]) => says)).toEqual([
+        'Make it again',
+        'No check result yet: check it',
+        'Changed since you passed it: confirm the pass again',
+        "It uses a product photo that isn't confirmed or has expired: confirm the photo",
+      ]);
+      expect(theList()).not.toHaveTextContent(/reject/i);
+      view.unmount();
+
+      serve(roundQuote({ kind, compares }));
+      mockStart.mockResolvedValue({
+        kind: 'refused',
+        problem: problemOf('ads_not_exportable', { ads: ALL_FOUR }),
+      });
+      open({ kind, element: kind === 'elements' ? 'scene' : null });
+      fireEvent.click(screen.getByTestId('take-start'));
+      expect(await screen.findByRole('alert')).toBe(theList());
+      expect(rowsOf(theList())).toHaveLength(4);
+      expect(theList()).not.toHaveTextContent(/reject/i);
+    }
+  );
+
+  it('asks to confirm an expired photo, and to make the ad again only without the ideas', () => {
+    serveIdeas(
+      detailWith({
+        ads: [
+          ad('av_1', 'c1', {
+            status: 'needs_redo',
+            reasons: [{ code: 'photo_unavailable' }],
+            photo_ids: ['ph_1'],
+          }),
+        ],
+        photos: [
+          photo('ph_1', {
+            status: 'unavailable',
+            unavailable_reason: 'expired',
+          }),
+        ],
+      })
+    );
+    serve(heldBack([refusedAd('av_1', 'photo_unavailable')]));
+    const view = open();
+    expect(rowsOf(theList())).toEqual([
+      [
+        'Plug in. Go to bed.',
+        "It uses a product photo that isn't confirmed or has expired: confirm the photo, or reject it",
+      ],
+    ]);
+    view.unmount();
+
+    serveIdeas(undefined);
+    open();
+    expect(rowsOf(theList())).toEqual([
+      ['Ad image', 'Make it again, or reject it'],
+    ]);
+    expect(within(theList()).getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('says nothing of an ad until the ideas are read, which may change what to do', () => {
+    serveIdeas(undefined, true);
+    serve(heldBack([refusedAd('av_1', 'photo_unavailable')]));
+    open();
+    expect(theList()).toHaveTextContent(
+      "1 ad that passed review can't be used"
+    );
+    expect(within(theList()).queryByRole('listitem')).toBeNull();
+    expect(within(theList()).getByRole('status')).toHaveTextContent(
+      'Loading the ad ideas'
+    );
+  });
+
+  it('still names an ad whose picture did not load', () => {
+    mockImageFailed = true;
+    serve(heldBack([refusedAd('av_1', 'check_missing')]));
+    open();
+    expect(
+      within(theList()).getByRole('img', { name: 'Plug in. Go to bed.' })
+    ).toBeInTheDocument();
+  });
+
+  it('reads the ideas again when the quote names other ads or reasons', () => {
+    let held = heldBack([refusedAd('av_1', 'pass_outdated')]);
+    serve(() => held);
+    open();
+    fill('301');
+    expect(readIdeas).not.toHaveBeenCalled();
+    held = heldBack([refusedAd('av_1', 'photo_unavailable')]);
+    fill('302');
+    expect(readIdeas).toHaveBeenCalledTimes(1);
+    fill('303');
+    expect(readIdeas).toHaveBeenCalledTimes(1);
+    held = heldBack([refusedAd('av_1', 'pass_outdated')]);
+    fill('304');
+    expect(readIdeas).toHaveBeenCalledTimes(2);
+  });
+
+  it('lists the ads a refused start names, until the next quote', async () => {
+    let now = roundQuote();
+    serve(() => now);
+    mockStart.mockResolvedValue({
+      kind: 'refused',
+      problem: problemOf('ads_not_exportable', {
+        ads: [refusedAd('av_3', 'check_missing')],
+      }),
+    });
+    open();
+    fireEvent.click(screen.getByTestId('take-start'));
+    expect(await screen.findByRole('alert')).toBe(theList());
+    expect(rowsOf(theList())).toEqual([
+      ['Rain or shine.', 'No check result yet: check it, or reject it'],
+    ]);
+    // The quote on the page is older than the refusal.
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+
+    // A quote that cannot be read says nothing of the ads.
+    mockQuote.mockReturnValue({
+      kind: 'problem',
+      problem: problemOf('internal_error'),
+      current: true,
+      refresh,
+    });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(theList()).toHaveAttribute('role', 'alert');
+
+    serve(() => now);
+    now = heldBack([refusedAd('av_3', 'check_missing')]);
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    // Said once, by the quote.
+    expect(theList()).toHaveAttribute('role', 'note');
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    now = roundQuote();
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(screen.queryByTestId('ladder-left-out')).toBeNull();
+    expect(screen.getByTestId('take-start')).toBeEnabled();
+  });
+
+  it('says it once when the quote named the ads before the refusal came', async () => {
+    let now = roundQuote();
+    let answer: (value: unknown) => void = () => undefined;
+    serve(() => now);
+    mockStart.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    open();
+    fireEvent.click(screen.getByTestId('take-start'));
+    const ads = [refusedAd('av_3', 'check_missing')];
+    now = heldBack(ads);
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await act(async () => {
+      answer({
+        kind: 'refused',
+        problem: problemOf('ads_not_exportable', { ads }),
+      });
+    });
+    expect(theList()).toHaveAttribute('role', 'note');
+  });
+
+  it.each([
+    ['no list of ads', undefined],
+    ['an empty one', { ads: [] }],
+  ])('says a refusal in one sentence when it gives %s', async (_, params) => {
+    serve(roundQuote());
+    mockStart.mockResolvedValue({
+      kind: 'refused',
+      problem: problemOf('ads_not_exportable', params),
+    });
+    open();
+    fireEvent.click(screen.getByTestId('take-start'));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent("These ads can't be downloaded yet.");
+    expect(within(alert).queryByRole('list')).toBeNull();
+    expect(within(alert).getByRole('link')).toHaveAttribute('href', IDEAS);
+  });
+
+  it('says it in one sentence when the quote names no ad', () => {
+    serve(heldBack([]));
+    open();
+    const note = screen.getByTestId('test-unavailable');
+    expect(note).toHaveTextContent("These ads can't be downloaded yet.");
+    expect(within(note).queryByRole('list')).toBeNull();
+    expect(within(note).getByRole('link')).toHaveAttribute('href', IDEAS);
+  });
+
+  it('asks for no ideas while no ad is held back', () => {
+    serve(roundQuote());
+    open();
+    expect(mockIdeas).not.toHaveBeenCalled();
   });
 });
 

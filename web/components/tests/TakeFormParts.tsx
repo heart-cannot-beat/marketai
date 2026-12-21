@@ -3,8 +3,10 @@ import { useTranslation } from 'next-i18next';
 import classNames from 'classnames';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { PRESSED, BUTTON } from '@/components/ideas/PaidImageAction';
+import { problemParams } from '@/hooks/tests/useTestStart';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import { errorMessage } from '@/lib/i18n/domain-errors';
+import { refusedAds } from '@/lib/ideas/check-sheet';
 import { ideasProblem } from '@/lib/ideas/ideas-problems';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
 import {
@@ -18,6 +20,7 @@ import {
   type TakeToTestForm,
   type TestQuote,
 } from '@/lib/tests/take-to-test';
+import { LadderLeftOut, type LeftOutPlace } from './LadderLeftOut';
 
 /**
  * The parts of the "take to test" form that step 2's page and the ladder's
@@ -43,11 +46,14 @@ export type CommonForm = Omit<TakeToTestForm, 'attributionWindow'>;
 export function StartNotice({
   problem,
   checkHref,
+  leftOut,
   onRefresh,
   changed = { codes: CHANGED, copy: 'take-changed' },
 }: {
   problem: ProblemDetails | null;
   checkHref: string;
+  /** Only while passing is checking: the ads that cannot be used are named, and there is no check before downloading. */
+  leftOut?: LeftOutPlace;
   onRefresh: () => void;
   /** The refusals that ask the user to look again, and the key of what that says (also its test id). */
   changed?: { codes: ReadonlySet<string>; copy: string };
@@ -76,17 +82,23 @@ export function StartNotice({
         </button>
       </div>
     );
+  const notExportable = problem.code === 'ads_not_exportable';
+  const ads = notExportable ? refusedAds(problemParams(problem)) : [];
+  if (leftOut && ads.length > 0)
+    return <LadderLeftOut ads={ads} role="alert" {...leftOut} />;
   return (
     <div className="space-y-2" role="alert">
       <p className="text-sm text-red-700 dark:text-red-300">
-        {problem.code === 'ads_not_exportable' ||
-        problem.code === 'checks_unavailable'
+        {notExportable || problem.code === 'checks_unavailable'
           ? ideasProblem(t, problem)
           : errorMessage(t, problem)}
       </p>
-      {problem.code === 'ads_not_exportable' && (
-        <GuardedLink href={checkHref} className="btn btn-sm min-h-11">
-          {t('take-go-check')}
+      {notExportable && (
+        <GuardedLink
+          href={leftOut ? leftOut.ideasHref : checkHref}
+          className="btn btn-sm min-h-11"
+        >
+          {t(leftOut ? 'take-back-to-ideas' : 'take-go-check')}
         </GuardedLink>
       )}
     </div>

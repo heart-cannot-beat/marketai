@@ -10,6 +10,7 @@ import { errorCodeMessage } from '@/lib/i18n/domain-errors';
 import { quoteReason } from '@/lib/ideas/ideas-problems';
 import { dayLabel, moneyLabel } from '@/lib/tests/take-to-test';
 import type { LadderQuote } from '@/lib/tests/ladder-start';
+import { AdsNotExportable, type LeftOutPlace } from './LadderLeftOut';
 import {
   QuotePanelShell,
   StepList,
@@ -24,6 +25,7 @@ import {
 export function LadderQuotePanel({
   quote,
   checkHref,
+  leftOut,
   ideasHref,
   idle,
   ...rest
@@ -37,6 +39,8 @@ export function LadderQuotePanel({
   onStart: () => void;
   /** Where the check before download opens. */
   checkHref: string;
+  /** Only while passing is checking: the ads that cannot be used are named, and there is no such check. */
+  leftOut?: LeftOutPlace;
   ideasHref: string;
   notice?: ReactNode;
 }) {
@@ -52,6 +56,7 @@ export function LadderQuotePanel({
         <LadderQuoteContent
           quote={data}
           checkHref={checkHref}
+          leftOut={leftOut}
           ideasHref={ideasHref}
         />
       )}
@@ -63,10 +68,12 @@ export function LadderQuotePanel({
 export function LadderQuoteContent({
   quote,
   checkHref,
+  leftOut,
   ideasHref,
 }: {
   quote: LadderQuote;
   checkHref: string;
+  leftOut?: LeftOutPlace;
   ideasHref: string;
 }) {
   return (
@@ -75,7 +82,12 @@ export function LadderQuoteContent({
       <Schedule quote={quote} />
       <Steps quote={quote} />
       <Limitations limitations={quote.limitations} />
-      <Unavailable quote={quote} checkHref={checkHref} ideasHref={ideasHref} />
+      <Unavailable
+        quote={quote}
+        checkHref={checkHref}
+        leftOut={leftOut}
+        ideasHref={ideasHref}
+      />
     </>
   );
 }
@@ -184,10 +196,12 @@ function Limitations({ limitations }: { limitations: string[] }) {
 function Unavailable({
   quote,
   checkHref,
+  leftOut,
   ideasHref,
 }: {
   quote: LadderQuote;
   checkHref: string;
+  leftOut?: LeftOutPlace;
   ideasHref: string;
 }) {
   const { t } = useTranslation('tests');
@@ -202,11 +216,10 @@ function Unavailable({
   );
   if (reason === 'ads_not_exportable')
     return (
-      <UnavailableNote
-        sentence={t('ladder-unavailable-ads_not_exportable', {
-          count: quote.not_exportable.length,
-        })}
-        action={link(checkHref, t('take-go-check'))}
+      <AdsNotExportable
+        ads={quote.not_exportable}
+        checkHref={checkHref}
+        leftOut={leftOut}
       />
     );
   if (reason === 'checks_unavailable')

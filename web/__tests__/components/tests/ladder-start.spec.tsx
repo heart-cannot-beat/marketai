@@ -3,6 +3,7 @@
  */
 import type { ReactNode } from 'react';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -13,7 +14,7 @@ import { SWRConfig } from 'swr';
 import { LadderQuotePanel } from '@/components/tests/LadderQuote';
 import { TakeToTest } from '@/components/tests/TakeToTest';
 import env from '@/lib/env';
-import { ad, ideasDetail, product } from '../ideas/fixtures';
+import { ad, ideasDetail, photo, product } from '../ideas/fixtures';
 import type { UseLadderQuote } from '@/hooks/tests/useTestQuote';
 import { readNamespace } from '../../locales/locale-files';
 import type { LadderQuote } from '@/lib/tests/ladder-start';
@@ -1125,6 +1126,560 @@ describe('ladder start page', () => {
       await screen.findByLabelText('What counts as an order')
     ).toBeInTheDocument();
     expect(screen.queryByTestId('ladder-start')).toBeNull();
+  });
+});
+
+/** One passed ad a start refuses, with why (`MarketingTestRefusedAd`). */
+type Refused = LadderQuote['not_exportable'][number];
+type Code = Refused['reasons'][number]['code'];
+const because = (...codes: Code[]) => codes.map((code) => ({ code }));
+const refusedAd = (id: string, ...codes: Code[]): Refused => ({
+  asset_version_id: id,
+  status: 'draft',
+  reasons: because(...codes),
+});
+
+/** Serves the page of these ads, whose passed ones are in `BOTH_CLAIMS`. */
+function servePage() {
+  jest.clearAllMocks();
+  env.testLadderEnabled = true;
+  mockGateway.getMarketingIdeas.mockReset().mockResolvedValue(ok(DETAIL));
+  mockGateway.listMarketingIdeasQc
+    .mockReset()
+    .mockResolvedValue(ok(BOTH_CLAIMS));
+  mockGateway.listMarketingTests.mockResolvedValue(
+    ok({ product_id: 'prod_home', tests: [], earlier_tests: [] })
+  );
+  mockGateway.getMarketingLadderQuote
+    .mockReset()
+    .mockResolvedValue(ok(ladderQuote()));
+  mockGateway.startMarketingLadder.mockReset();
+}
+
+/** The quote of a round these ads keep from starting. */
+const heldBack = (...ads: Refused[]) =>
+  ladderQuote({
+    available: false,
+    unavailable_reason: 'ads_not_exportable',
+    not_exportable: ads,
+  });
+
+/** Long enough for what a reading or an answer sets off to be asked for. */
+const settle = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+
+/** The page, whose failed readings are tried again soon after. */
+function renderRetrying() {
+  return render(
+    <SWRConfig
+      value={{
+        provider: () => new Map(),
+        dedupingInterval: 0,
+        revalidateOnFocus: false,
+        errorRetryInterval: 10,
+      }}
+    >
+      <TakeToTest product={product()} />
+    </SWRConfig>
+  );
+}
+
+describe('passed ads that cannot be used, while the switch is off', () => {
+  beforeEach(servePage);
+  afterEach(() => {
+    env.testLadderEnabled = false;
+  });
+
+  it('says how many in the quote and sends to the check before downloading', async () => {
+    mockGateway.getMarketingLadderQuote.mockResolvedValue(
+      ok(
+        heldBack(
+          refusedAd('av_1', 'photo_unavailable'),
+          refusedAd('av_3', 'pass_outdated')
+        )
+      )
+    );
+    renderPage();
+    await answer();
+    expect((await screen.findByTestId('test-unavailable')).innerHTML).toBe(
+      '<p class="min-w-0 flex-1 basis-48">2 ads that passed review can\'t be used yet. Do the check before downloading first.</p>' +
+        '<a class="btn btn-sm min-h-11 bg-white" href="/w/acme/p/prod_home/ideas?check=1">Check them</a>'
+    );
+    expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(1);
+  });
+
+  it('says it under the button when the start is refused, and leaves it there', async () => {
+    mockGateway.startMarketingLadder.mockResolvedValue(
+      refused('ads_not_exportable', {
+        ads: [refusedAd('av_1', 'photo_unavailable')],
+      })
+    );
+    renderPage();
+    await answer();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    fireEvent.click(startButton());
+    const alert = await screen.findByRole('alert');
+    expect(alert.outerHTML).toBe(
+      '<div class="space-y-2" role="alert">' +
+        '<p class="text-sm text-red-700 dark:text-red-300">These ads can\'t be downloaded yet. First check the facts, the product\'s look and the check results they rely on; remake the ads that need it.</p>' +
+        '<a class="btn btn-sm min-h-11" href="/w/acme/p/prod_home/ideas?check=1">Check them</a></div>'
+    );
+    await settle();
+    expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(1);
+    expect(mockGateway.listMarketingIdeasQc).toHaveBeenCalledTimes(1);
+    expect(mockGateway.getMarketingLadderQuote).toHaveBeenCalledTimes(1);
+    expect(alert).toBeInTheDocument();
+  });
+
+  it('asks for no new quote when only what an ad may do changed', async () => {
+    renderPage();
+    await answer();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    mockGateway.getMarketingIdeas.mockResolvedValue(
+      ok({
+        ...DETAIL,
+        ads: DETAIL.ads.map((item) => ({ ...item, status: 'exportable' })),
+      })
+    );
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(2)
+    );
+    await settle();
+    expect(mockGateway.getMarketingLadderQuote).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['are refused', async () => refused('internal_error')],
+    ['do not arrive', () => Promise.reject(new Error('network'))],
+  ])(
+    'gives its place to a retry when the ideas %s later',
+    async (_, failing) => {
+      renderPage();
+      await answer();
+      mockGateway.getMarketingIdeas.mockImplementation(failing);
+      fireEvent.focus(window);
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        "This page didn't load."
+      );
+      expect(screen.queryByTestId('ladder-start')).toBeNull();
+    }
+  );
+
+  it('leaves refused ideas to the user to read again', async () => {
+    mockGateway.getMarketingIdeas.mockResolvedValue(refused('internal_error'));
+    renderRetrying();
+    await screen.findByRole('alert');
+    await settle();
+    expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('passed ads that cannot be used, while passing is checking (#383)', () => {
+  const IDEAS = '/w/acme/p/prod_home/ideas';
+  const PHOTOS = '/w/acme/p/prod_home/profile#product-photos';
+  const allPassed = qcOf({
+    av_1: 'passed',
+    av_2: 'passed',
+    av_3: 'passed',
+    av_4: 'passed',
+  });
+  /** The ideas, whose ads are held back for these reasons and leave otherwise. */
+  const ideasWith = (
+    held: Record<string, Code[]> = {},
+    extra: Parameters<typeof ideasDetail>[0] = {}
+  ) =>
+    ideasDetail({
+      ads: ['av_1', 'av_2', 'av_3', 'av_4'].map((id, at) =>
+        ad(id, `c${at + 1}`, {
+          status: held[id] ? 'draft' : 'exportable',
+          reasons: because(...(held[id] ?? [])),
+        })
+      ),
+      pending: [],
+      ...extra,
+    });
+  /** The server as it is now: the ideas, and the quote that goes with them. */
+  function serveHeld(
+    held: Record<string, Code[]>,
+    extra: Parameters<typeof ideasDetail>[0] = {}
+  ) {
+    const ads = Object.entries(held).map(([id, codes]) =>
+      refusedAd(id, ...codes)
+    );
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(ideasWith(held, extra)));
+    mockGateway.getMarketingLadderQuote.mockResolvedValue(
+      ok(ads.length > 0 ? heldBack(...ads) : ladderQuote())
+    );
+  }
+  const quotes = () => mockGateway.getMarketingLadderQuote.mock.calls.length;
+  const theList = () => screen.findByTestId('ladder-left-out');
+  /** Each row as it is read: the picture's name, then what is said of it. */
+  const rowsOf = (list: HTMLElement) =>
+    within(list)
+      .getAllByRole('listitem')
+      .map((row) => [
+        within(row).getByRole('img').getAttribute('aria-label'),
+        row.textContent,
+      ]);
+  async function openAndAnswer() {
+    renderPage();
+    await answer();
+  }
+
+  beforeEach(() => {
+    servePage();
+    env.passIsCheckEnabled = true;
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(allPassed));
+    serveHeld({});
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+    env.passIsCheckEnabled = false;
+  });
+
+  it('refuses to start and lists each ad, what it lacks and what to do', async () => {
+    serveHeld({
+      av_1: ['photo_unverified'],
+      av_2: ['pass_outdated'],
+      av_3: ['check_missing'],
+      av_4: ['facts_changed'],
+    });
+    await openAndAnswer();
+    const list = await theList();
+    expect(list).toHaveTextContent(
+      "4 ads that passed review can't be used yet. Sort these out first:"
+    );
+    expect(rowsOf(list)).toEqual([
+      ['Can it live outside?', 'Make it again, or reject it'],
+      ['Rain or shine.', 'No check result yet: check it, or reject it'],
+      [
+        'Set it once.',
+        'Changed since you passed it: confirm the pass again, or reject it',
+      ],
+      [
+        'Plug in. Go to bed.',
+        "It uses a product photo that isn't confirmed or has expired: confirm the photo, or reject it",
+      ],
+    ]);
+    const links = within(list).getAllByRole('link');
+    expect(links.map((link) => [link.textContent, link])).toEqual([
+      ['Back to the ad ideas', expect.anything()],
+      ['Confirm the photo', expect.anything()],
+    ]);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      IDEAS,
+      PHOTOS,
+    ]);
+    for (const link of links) expect(link).toHaveClass('min-h-11');
+    expect(startButton()).toBeDisabled();
+    // Nothing of the server's own names, and no way to a check that is gone.
+    expect(screen.getByTestId('ladder-start').textContent).not.toMatch(
+      /av_|mp_|[a-z]_[a-z]|check before download/
+    );
+    expect(document.querySelector('a[href*="check=1"]')).toBeNull();
+  });
+
+  it('gives an ad with several reasons one row, and links to no photo without one', async () => {
+    serveHeld({
+      av_3: ['facts_unverified', 'photo_unverified', 'pass_outdated'],
+    });
+    await openAndAnswer();
+    const list = await theList();
+    expect(list).toHaveTextContent(
+      "1 ad that passed review can't be used yet. Sort it out first:"
+    );
+    expect(rowsOf(list)).toEqual([
+      [
+        'Rain or shine.',
+        'Changed since you passed it: confirm the pass again, or reject it',
+      ],
+    ]);
+    expect(within(list).getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('asks to confirm the photo again when its check ran out, not to make the ad again', async () => {
+    const detail = ideasWith({ av_1: ['photo_unavailable'] });
+    serveHeld(
+      { av_1: ['photo_unavailable'] },
+      {
+        ads: detail.ads.map((item) => ({ ...item, photo_ids: ['ph_1'] })),
+        photos: [
+          photo('ph_1', {
+            status: 'unavailable',
+            unavailable_reason: 'expired',
+            asset_version_ids: ['av_1'],
+          }),
+        ],
+      }
+    );
+    await openAndAnswer();
+    const list = await theList();
+    expect(rowsOf(list)).toEqual([
+      [
+        'Plug in. Go to bed.',
+        "It uses a product photo that isn't confirmed or has expired: confirm the photo, or reject it",
+      ],
+    ]);
+    expect(
+      within(list).getByRole('link', { name: 'Confirm the photo' })
+    ).toHaveAttribute('href', PHOTOS);
+  });
+
+  it('names a picture whose words the ideas no longer hold', async () => {
+    serveHeld({ av_1: ['ideas_changed'] });
+    await openAndAnswer();
+    expect(rowsOf(await theList())).toEqual([
+      ['Ad image', 'Make it again, or reject it'],
+    ]);
+  });
+
+  describe('when the start is refused', () => {
+    const refusal = () =>
+      refused('ads_not_exportable', {
+        ads: [refusedAd('av_1', 'photo_unverified', 'pass_outdated')],
+      });
+    async function clickStart() {
+      await openAndAnswer();
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.click(startButton());
+    }
+
+    it('lists the ads it names, though the page took them for ready', async () => {
+      mockGateway.startMarketingLadder.mockResolvedValue(refusal());
+      await clickStart();
+      const list = await theList();
+      expect(screen.getByRole('alert')).toBe(list);
+      expect(rowsOf(list)).toEqual([
+        [
+          'Plug in. Go to bed.',
+          'Changed since you passed it: confirm the pass again, or reject it',
+        ],
+      ]);
+      expect(within(list).getByRole('link')).toHaveAttribute('href', IDEAS);
+      expect(screen.queryByText(/can't be downloaded yet/)).toBeNull();
+    });
+
+    it('reads the ads again, and the quote then names them once, until they are sorted out', async () => {
+      mockGateway.startMarketingLadder.mockImplementation(async () => {
+        serveHeld({ av_1: ['pass_outdated'] });
+        return refusal();
+      });
+      await clickStart();
+      const note = await within(screen.getByTestId('test-quote')).findByRole(
+        'note'
+      );
+      expect(note).toBe(screen.getByTestId('ladder-left-out'));
+      expect(quotes()).toBe(2);
+      expect(startButton()).toBeDisabled();
+
+      serveHeld({});
+      fireEvent.focus(window);
+      await waitFor(() => expect(quotes()).toBe(3));
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      expect(screen.queryByTestId('ladder-left-out')).toBeNull();
+      await settle();
+      expect(quotes()).toBe(3);
+    });
+
+    it.each([
+      ['names the ads', refusal],
+      ['names none', () => refused('ads_not_exportable')],
+    ])(
+      'reads the ads again although they were just read, when it %s',
+      async (_, answered) => {
+        // The workspace's own setting: a reading within SWR's 2 s is shared.
+        render(
+          <SWRConfig
+            value={{ provider: () => new Map(), revalidateOnFocus: false }}
+          >
+            <TakeToTest product={product()} />
+          </SWRConfig>
+        );
+        await answer();
+        await waitFor(() => expect(startButton()).toBeEnabled());
+        mockGateway.startMarketingLadder.mockImplementation(async () => {
+          serveHeld({ av_1: ['pass_outdated'] });
+          return answered();
+        });
+        fireEvent.click(startButton());
+        await waitFor(() => expect(quotes()).toBe(2));
+        expect(
+          await within(screen.getByTestId('test-quote')).findByRole('note')
+        ).toBe(screen.getByTestId('ladder-left-out'));
+        await settle();
+        expect(quotes()).toBe(2);
+      }
+    );
+
+    it.each([
+      ['no list of ads', undefined],
+      ['an empty one', { ads: [] }],
+    ])('says it in one sentence when it gives %s', async (_, params) => {
+      mockGateway.startMarketingLadder.mockResolvedValue(
+        refused('ads_not_exportable', params)
+      );
+      await clickStart();
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent("These ads can't be downloaded yet.");
+      expect(within(alert).queryByRole('list')).toBeNull();
+      expect(
+        within(alert).getByRole('link', { name: 'Back to the ad ideas' })
+      ).toHaveAttribute('href', IDEAS);
+      expect(screen.queryByTestId('ladder-left-out')).toBeNull();
+    });
+
+    it('still says any other refusal in its own words', async () => {
+      mockGateway.startMarketingLadder.mockResolvedValue(
+        refused('ladder_quote_changed')
+      );
+      await clickStart();
+      expect(await screen.findByTestId('ladder-changed')).toBeInTheDocument();
+      expect(screen.queryByTestId('ladder-left-out')).toBeNull();
+    });
+  });
+
+  it('says it in one sentence when the quote names no ad', async () => {
+    mockGateway.getMarketingLadderQuote.mockResolvedValue(ok(heldBack()));
+    await openAndAnswer();
+    const note = await screen.findByTestId('test-unavailable');
+    expect(note).toHaveTextContent("These ads can't be downloaded yet.");
+    expect(within(note).queryByRole('list')).toBeNull();
+    expect(within(note).getByRole('link')).toHaveAttribute('href', IDEAS);
+  });
+
+  it('can start once a pass is confirmed on the ideas page: one change, one new quote', async () => {
+    serveHeld({ av_1: ['pass_outdated'] });
+    await openAndAnswer();
+    await theList();
+    await settle();
+    expect(quotes()).toBe(1);
+
+    // Neither the revision nor which ads passed is different.
+    serveHeld({});
+    fireEvent.focus(window);
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect(screen.queryByTestId('ladder-left-out')).toBeNull();
+    expect(quotes()).toBe(2);
+
+    fireEvent.focus(window);
+    await settle();
+    expect(quotes()).toBe(2);
+  });
+
+  it('asks again when only the reason changed, and the row follows', async () => {
+    serveHeld({ av_1: ['check_in_progress'] });
+    await openAndAnswer();
+    expect(rowsOf(await theList())[0][1]).toMatch(/^No check result yet/);
+    serveHeld({ av_1: ['findings_open'] });
+    fireEvent.focus(window);
+    await waitFor(async () =>
+      expect(rowsOf(await theList())[0][1]).toMatch(/^Changed since/)
+    );
+    expect(quotes()).toBe(2);
+  });
+
+  it.each([
+    ['rejected', 'the ideas', { av_1: ['rejected'] as Code[] }, 0, 40],
+    ['passed', 'the marks', {}, 40, 0],
+  ] as const)(
+    'counts an ad %s elsewhere as one change, also when %s answer first',
+    async (state, _, held, ideasAfter, marksAfter) => {
+      const marksOf = (mark: Mark) =>
+        ok(
+          qcOf({ av_1: mark, av_2: 'passed', av_3: 'passed', av_4: 'passed' })
+        );
+      const later = <T,>(ms: number, value: T) =>
+        new Promise<T>((resolve) => setTimeout(resolve, ms, value));
+      serveHeld(state === 'passed' ? { av_1: ['not_passed'] } : {});
+      mockGateway.getMarketingLadderQuote.mockResolvedValue(ok(ladderQuote()));
+      mockGateway.listMarketingIdeasQc.mockResolvedValue(
+        marksOf(state === 'passed' ? 'unchecked' : 'passed')
+      );
+      await openAndAnswer();
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      expect(quotes()).toBe(1);
+
+      mockGateway.getMarketingIdeas.mockImplementation(() =>
+        later(ideasAfter, ok(ideasWith(held)))
+      );
+      mockGateway.listMarketingIdeasQc.mockImplementation(() =>
+        later(marksAfter, marksOf(state))
+      );
+      fireEvent.focus(window);
+      await waitFor(() => expect(quotes()).toBe(2));
+      await settle();
+      await settle();
+      expect(quotes()).toBe(2);
+    }
+  );
+
+  it('asks for no new quote when a reading finds the ads as they were', async () => {
+    serveHeld({ av_1: ['pass_outdated'] });
+    await openAndAnswer();
+    await theList();
+    await settle();
+    const reads = mockGateway.getMarketingIdeas.mock.calls.length;
+    for (let times = 1; times <= 3; times += 1) {
+      // Something else of the ideas is new each time.
+      mockGateway.getMarketingIdeas.mockResolvedValue(
+        ok(
+          ideasWith(
+            { av_1: ['pass_outdated'] },
+            { market: `United States ${times}` }
+          )
+        )
+      );
+      fireEvent.focus(window);
+      await settle();
+    }
+    expect(mockGateway.getMarketingIdeas.mock.calls.length).toBe(reads + 3);
+    expect(quotes()).toBe(1);
+  });
+
+  describe('when the ideas cannot be read', () => {
+    it('offers a retry when it is the first reading', async () => {
+      mockGateway.getMarketingIdeas.mockResolvedValue(
+        refused('internal_error')
+      );
+      renderPage();
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        "This page didn't load."
+      );
+      mockGateway.getMarketingIdeas.mockResolvedValue(ok(ideasWith()));
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(await screen.findByTestId('ladder-start')).toBeInTheDocument();
+    });
+
+    it('keeps the page and what was typed later on, and reads again by itself', async () => {
+      serveHeld({ av_1: ['pass_outdated'] });
+      renderRetrying();
+      await answer();
+      await theList();
+      const reads = mockGateway.getMarketingIdeas.mock.calls.length;
+      mockGateway.getMarketingIdeas.mockResolvedValue(
+        refused('internal_error')
+      );
+      fireEvent.focus(window);
+      await waitFor(() =>
+        expect(mockGateway.getMarketingIdeas.mock.calls.length).toBeGreaterThan(
+          reads
+        )
+      );
+      await settle();
+      expect(screen.queryByText("This page didn't load.")).toBeNull();
+      expect(
+        screen.getByLabelText('Up to what cost per order is it a success?')
+      ).toHaveValue('40');
+      expect(rowsOf(await theList())).toHaveLength(1);
+
+      serveHeld({});
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      expect(screen.queryByTestId('ladder-left-out')).toBeNull();
+    });
   });
 });
 

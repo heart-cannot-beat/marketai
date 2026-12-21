@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'next-i18next';
 import classNames from 'classnames';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
@@ -8,7 +15,7 @@ import { useIdeasProject } from '@/hooks/ideas/useIdeasProject';
 import { useIdeasQc } from '@/hooks/ideas/useIdeasQc';
 import { useLadderQuote } from '@/hooks/tests/useTestQuote';
 import { problemParams, useLadderStart } from '@/hooks/tests/useTestStart';
-import type { ProblemDetails } from '@/lib/domain-client/result-types';
+import env from '@/lib/env';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
 import { passedIds } from '@/lib/ideas/qc';
 import {
@@ -19,6 +26,7 @@ import {
   type LadderQuote,
 } from '@/lib/tests/ladder-start';
 import { type FieldProblem, type FormProblems } from '@/lib/tests/take-to-test';
+import { useStartProblem, type LeftOutPlace } from './LadderLeftOut';
 import { LadderQuotePanel } from './LadderQuote';
 import { LadderRounds } from './LadderRounds';
 import {
@@ -39,6 +47,24 @@ const LADDER_CHANGED = {
 };
 
 /**
+ * What keeps each passed ad from being used, or nothing, as one string.
+ * Confirming a pass or a photo changes this alone, neither the ideas'
+ * revision nor which ads passed (#383).
+ */
+function standing(detail: IdeasDetail | undefined, passed: string[]): string {
+  const ids = new Set(passed);
+  return JSON.stringify(
+    (detail?.ads ?? [])
+      .filter((item) => ids.has(item.asset_version_id))
+      .map((item) => [
+        item.asset_version_id,
+        item.status,
+        ...(item.reasons ?? []).map((reason) => reason.code),
+      ])
+  );
+}
+
+/**
  * The ladder's "take to test" (test ladder design §5.3, §5.9, §5.11, #323):
  * the ads that passed review become round 1, which compares claims. Four
  * questions (and the landing page when the product has no link), the three
@@ -56,7 +82,7 @@ export function LadderStart({
   onStarted: (testId: string) => void;
 }) {
   const { t } = useTranslation('tests');
-  const ideas = useIdeasProject(projectId);
+  const ideas = useIdeasProject(projectId, env.passIsCheckEnabled);
   const { detail } = ideas;
   const qc = useIdeasQc(projectId, detail, true);
   const [form, setForm] = useState<LadderForm>(() => emptyLadderForm());
@@ -67,9 +93,6 @@ export function LadderStart({
   const [starting, setStarting] = useState(false);
   // A second click before the first has been answered starts nothing more.
   const busy = useRef(false);
-  const [startProblem, setStartProblem] = useState<
-    ProblemDetails | null | undefined
-  >(undefined);
   // Learned from the quotes: whether the product has a link of its own.
   const [landingAsked, setLandingAsked] = useState(false);
   const [productLinked, setProductLinked] = useState(false);
@@ -82,10 +105,18 @@ export function LadderStart({
   const missing = qc.counts.passed === 0 || qc.counts.claims < 2;
   const blocked = !detail || qc.isLoading || qc.failed || missing;
   const query = useMemo(() => ladderQuoteQuery(form), [form]);
+  // While passing is checking, one return to the page is one change for the
+  // quote, though the ideas and the marks are two readings (#383).
+  const [rereading, setRereading] = useState(false);
+  const live =
+    `${detail?.revision ?? '-'}:${passed.join(',')}` +
+    (env.passIsCheckEnabled ? `:${standing(detail, passed)}` : '');
+  const signature = useRef(live);
+  if (!rereading) signature.current = live;
   const quote = useLadderQuote(
     projectId,
     blocked ? null : query,
-    `${detail?.revision ?? '-'}:${passed.join(',')}`
+    signature.current
   );
   const { start } = useLadderStart(projectId);
 
@@ -96,25 +127,28 @@ export function LadderStart({
   // asked.
   const refreshers = useRef({ ideas: ideas.refresh, qc: qc.refresh });
   refreshers.current = { ideas: ideas.refresh, qc: qc.refresh };
+  const reading = useRef(false);
+  const reread = useCallback(() => {
+    if (reading.current || document.visibilityState === 'hidden') return;
+    reading.current = true;
+    setRereading(env.passIsCheckEnabled);
+    void Promise.all([refreshers.current.ideas(), refreshers.current.qc()])
+      .catch(() => undefined)
+      .finally(() => {
+        reading.current = false;
+        setRereading(false);
+      });
+  }, []);
   useEffect(() => {
-    let reading = false;
-    const reread = () => {
-      if (reading || document.visibilityState === 'hidden') return;
-      reading = true;
-      void Promise.all([refreshers.current.ideas(), refreshers.current.qc()])
-        .catch(() => undefined)
-        .finally(() => {
-          reading = false;
-        });
-    };
     window.addEventListener('focus', reread);
     document.addEventListener('visibilitychange', reread);
     return () => {
       window.removeEventListener('focus', reread);
       document.removeEventListener('visibilitychange', reread);
     };
-  }, []);
+  }, [reread]);
   const data = quote.kind === 'ok' ? quote.data : null;
+  const [startProblem, setStartProblem] = useStartProblem(data);
   const current = quote.kind === 'ok' && quote.current;
   // Once quoted, the title counts what round 1 carries: each way of telling's
   // original, not a version made to compare elements (#334).
@@ -146,7 +180,9 @@ export function LadderStart({
         <span className="text-sm">{t('take-loading')}</span>
       </div>
     );
-  if (ideas.failed || !detail)
+  // While passing is checking, a reading that fails later leaves the last good
+  // one and what is typed where they are (#383).
+  if (!detail || (ideas.failed && !env.passIsCheckEnabled))
     return (
       <div className="space-y-3">
         <p className="text-sm" role="alert">
@@ -190,6 +226,14 @@ export function LadderStart({
       ? (problems as FormProblems)[field as keyof FormProblems]
       : undefined;
   const currency = data?.currency ?? (form.currency || 'USD');
+  const leftOut: LeftOutPlace | undefined = env.passIsCheckEnabled
+    ? {
+        projectId,
+        productId: detail.product_id,
+        ideasHref,
+        canReject: true,
+      }
+    : undefined;
 
   async function onStart() {
     if (
@@ -211,7 +255,13 @@ export function LadderStart({
         const running = problemParams<{ test_id?: string }>(outcome.problem);
         if (outcome.problem.code === 'test_in_progress' && running?.test_id)
           onStarted(running.test_id);
-        else setStartProblem(outcome.problem);
+        else {
+          setStartProblem(outcome.problem);
+          // The ideas that let it start are older than this refusal; the
+          // quote follows them.
+          if (leftOut && outcome.problem.code === 'ads_not_exportable')
+            reread();
+        }
       }
     } finally {
       busy.current = false;
@@ -327,6 +377,7 @@ export function LadderStart({
           starting={starting}
           onStart={() => void onStart()}
           checkHref={checkHref}
+          leftOut={leftOut}
           ideasHref={ideasHref}
           idle={
             missing
@@ -342,6 +393,7 @@ export function LadderStart({
               <StartNotice
                 problem={startProblem}
                 checkHref={checkHref}
+                leftOut={leftOut}
                 onRefresh={() => void refreshAll()}
                 changed={LADDER_CHANGED}
               />
