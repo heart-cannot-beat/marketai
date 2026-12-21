@@ -43,6 +43,12 @@ export interface ImageSettings {
   variants: number;
 }
 
+/** The one ad a check is for (#382), and the mode its image was made in. */
+export interface OneCheck {
+  assetVersionId: string;
+  executionMode: 'byok' | 'mock';
+}
+
 /** How one command ended. */
 export type CommandOutcome<T> =
   | { kind: 'done'; data: T }
@@ -70,8 +76,16 @@ export interface IdeasCommands {
   verify: (body: VerifyBody) => Promise<CommandOutcome<IdeasDetail>>;
   /** Exactly these ads, one short-lived link each (#198). */
   download: (ids: string[]) => Promise<CommandOutcome<IdeasDownload>>;
-  /** Checks the ads the quote counted, confirming its maximum (#197). */
-  startChecks: (quoteHash: string) => Promise<CommandOutcome<IdeasDetail>>;
+  /** What checking one ad costs at most now; nothing is spent (#382). */
+  quoteCheck: (one: OneCheck) => Promise<CommandOutcome<ChecksQuote>>;
+  /**
+   * Checks the ads the quote counted, confirming its maximum (#197); with
+   * `one`, the ad the quote was asked for (#382).
+   */
+  startChecks: (
+    quoteHash: string,
+    one?: OneCheck
+  ) => Promise<CommandOutcome<IdeasDetail>>;
   /** One more claim, or one more way of telling a claim (#200). */
   addIdeas: (
     addition: IdeasAddition,
@@ -224,18 +238,48 @@ export function useIdeasCommands(
     [gateway, projectId, run, slug]
   );
 
+  const quoteCheck = useCallback(
+    async (one: OneCheck): Promise<CommandOutcome<ChecksQuote>> => {
+      try {
+        const quote = await gateway.getMarketingIdeasChecksQuote({
+          workspaceSlug: slug,
+          projectId,
+          executionMode: one.executionMode,
+          assetVersionId: one.assetVersionId,
+        });
+        if (quote.kind === 'ok') return { kind: 'done', data: quote.data };
+        if (quote.kind === 'problem')
+          return { kind: 'refused', problem: quote.problem };
+      } catch {
+        /* no answer arrived */
+      }
+      return { kind: 'uncertain' };
+    },
+    [gateway, projectId, slug]
+  );
+
   const startChecks = useCallback(
-    async (quoteHash: string) =>
-      store(
-        await run<IdeasDetail>(`checks:${quoteHash}`, (action) =>
+    async (quoteHash: string, one?: OneCheck) => {
+      // The quote of the only unchecked ad has the hash of the quote of them
+      // all: the ad makes it another command.
+      const identity = one
+        ? `checks:${quoteHash}:${one.assetVersionId}`
+        : `checks:${quoteHash}`;
+      return store(
+        await run<IdeasDetail>(identity, (action) =>
           gateway.startMarketingIdeasChecks({
             workspaceSlug: slug,
             actionInstanceId: action,
             projectId,
-            body: { execution_mode: 'byok', quote_hash: quoteHash },
+            body: {
+              execution_mode: one?.executionMode ?? 'byok',
+              quote_hash: quoteHash,
+              ...(one ? { asset_version_id: one.assetVersionId } : {}),
+            },
           })
         )
-      ),
+      );
+    },
     [gateway, projectId, run, slug, store]
   );
 
@@ -484,6 +528,7 @@ export function useIdeasCommands(
   return {
     verify,
     download,
+    quoteCheck,
     startChecks,
     addIdeas,
     prepareFeedback,

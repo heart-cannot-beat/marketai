@@ -1,6 +1,7 @@
 import type { useTranslation } from 'next-i18next';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import { strategyLanguageFor } from '@/lib/i18n/locales';
+import { checkOnItsWay, type IdeasAd, type IdeasDetail } from './ideas-view';
 import type { QcMark } from './qc';
 
 /**
@@ -102,6 +103,49 @@ export function unsureLine(
       ? t(`finding-check-${finding.check_id}`)
       : description?.trim() || t('review-unsure-fallback'))
   );
+}
+
+/**
+ * An ad that only making it again helps: neither its check nor an unconfirmed
+ * photo of it matters any more, so its card says nothing of them. An outdated
+ * check is looked for among the reasons: `blocked_by` names the first obstacle
+ * only, and an image check still on its way comes before it.
+ */
+export function toMakeAgain(review: ReviewAd): boolean {
+  return (
+    review.blocked_by === 'needs_redo' ||
+    review.reasons.some((reason) => reason.code === 'check_outdated')
+  );
+}
+
+/** States of a first batch that will not check its images by itself. */
+const BATCH_STOPPED: ReadonlySet<string> = new Set([
+  'done',
+  'needs_attention',
+  'failed',
+]);
+
+/**
+ * An ad's review as its card shows it now: one without a finished check reads
+ * as being checked when the ideas, which hear of it first, say that a check is
+ * on its way, or while the first batch is still to check the images it made.
+ */
+export function besideIdeas(
+  review: ReviewAd,
+  ad: IdeasAd,
+  detail: IdeasDetail
+): ReviewAd {
+  const missing = review.blocked_by === 'check_missing';
+  if (!missing && review.blocked_by !== 'check_failed') return review;
+  const batch = detail.first_batch;
+  const byTheBatch =
+    missing &&
+    ad.origin === 'generated' &&
+    !!batch &&
+    !BATCH_STOPPED.has(batch.state);
+  return checkOnItsWay(ad) || byTheBatch
+    ? { ...review, blocked_by: 'check_in_progress' }
+    : review;
 }
 
 /** An ad's mark as the card shows it. */

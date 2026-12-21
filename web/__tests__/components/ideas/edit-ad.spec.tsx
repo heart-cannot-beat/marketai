@@ -22,6 +22,8 @@ import {
   plannerCapabilities,
   product,
   qcState,
+  reviewAd,
+  reviewState,
 } from './fixtures';
 
 /**
@@ -54,6 +56,8 @@ const mockGateway = {
   startMarketingIdeasPlanning: jest.fn(),
   listMarketingIdeasQc: jest.fn(),
   recordMarketingAdQc: jest.fn(),
+  getMarketingIdeasReview: jest.fn(),
+  passMarketingAd: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -709,5 +713,210 @@ describe('EditAd: the quality check (test ladder)', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Edit this ad' })
     ).toBeInTheDocument();
+  });
+});
+
+describe('EditAd: passing is checking (#382)', () => {
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+    env.passIsCheckEnabled = false;
+  });
+
+  const found = (checkId: string) => ({
+    check_id: checkId,
+    gate_reason: null,
+    text: null,
+    language: 'en-US',
+  });
+
+  async function openReviewed(
+    index: number,
+    ads: ReturnType<typeof reviewAd>[],
+    detail = editDetail(),
+    marks: Parameters<typeof qcState>[1] = {}
+  ) {
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(detail, marks))
+    );
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(reviewState(ads)));
+    await openEdit(index, detail);
+    return screen.getByTestId('edit-ad');
+  }
+
+  it('shows what the card shows, without the copy beside it or the old list of findings', async () => {
+    const edit = await openReviewed(0, [
+      reviewAd('av_1', {
+        headline: 'Only on the card.',
+        problems: [found('copy_consistent')],
+        unsure: [found('facts_supported')],
+        reasons: [{ code: 'photo_unverified' }],
+      }),
+    ]);
+    expect(
+      await within(edit).findByText(
+        'The words in the image differ from the copy'
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(edit).getByText(
+        "The check wasn't sure about 1 thing, so have a look"
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(edit).getByText('Facts this ad uses (1)')
+    ).toBeInTheDocument();
+    expect(
+      within(edit).getByRole('link', { name: 'Confirm the photo' })
+    ).toHaveAttribute('href', '/w/acme/p/prod_home/profile#product-photos');
+    expect(within(edit).queryByText('Only on the card.')).toBeNull();
+    expect(within(edit).queryByRole('region', { name: 'Check' })).toBeNull();
+    expect(within(edit).queryAllByTestId('finding')).toEqual([]);
+  });
+
+  it('passes from here, and each version says what its pass is worth', async () => {
+    const ads = [
+      // An old pass: its version is not called passed.
+      reviewAd('av_1', { pass_state: 'confirm_again' }),
+      reviewAd('av_2', { pass_state: 'counts' }),
+    ];
+    const edit = await openReviewed(0, ads, editDetail(), {
+      av_1: { state: 'passed' },
+      av_2: { state: 'passed' },
+    });
+    const confirm = await within(edit).findByRole('button', {
+      name: 'Confirm pass',
+    });
+    expect(within(edit).getAllByText(/Draft · Passed/)).toHaveLength(1);
+    mockGateway.passMarketingAd.mockResolvedValue(
+      ok(reviewState([reviewAd('av_1', { pass_state: 'counts' }), ads[1]]))
+    );
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(mockGateway.passMarketingAd).toHaveBeenCalledWith(
+        expect.objectContaining({ assetVersionId: 'av_1' })
+      )
+    );
+    expect(
+      await within(edit).findByRole('button', { name: 'Passed' })
+    ).toBeInTheDocument();
+    expect(mockGateway.recordMarketingAdQc).not.toHaveBeenCalled();
+  });
+
+  it('offers the check of this one ad beside Pass', async () => {
+    const edit = await openReviewed(1, [
+      reviewAd('av_2', { blocked_by: 'check_missing', check_id: null }),
+    ]);
+    expect(
+      await within(edit).findByRole('button', { name: 'Check · up to $0.02' })
+    ).toBeEnabled();
+    // Not of all of them, which the ideas page offers.
+    expect(
+      within(edit).queryByRole('button', { name: /^Check 2 ads/ })
+    ).toBeNull();
+    expect(
+      within(edit).queryByText("This image isn't checked yet.")
+    ).toBeNull();
+  });
+
+  it("does not carry one version's price over to another", async () => {
+    const missing = { blocked_by: 'check_missing' as const, check_id: null };
+    const edit = await openReviewed(1, [
+      reviewAd('av_1', missing),
+      reviewAd('av_2', missing),
+    ]);
+    mockGateway.getMarketingIdeasChecksQuote.mockResolvedValue(
+      ok(checksQuote({ quantity: 1, maximum_cost: '0.05' }))
+    );
+    fireEvent.click(
+      await within(edit).findByRole('button', { name: 'Check · up to $0.02' })
+    );
+    await within(edit).findByRole('button', { name: 'Check · up to $0.05' });
+    fireEvent.click(
+      within(edit).getAllByRole('button', { name: 'Show this version' })[0]
+    );
+    expect(
+      await screen.findByRole('button', { name: 'Check · up to $0.02' })
+    ).toBeInTheDocument();
+  });
+
+  it('keeps saying why an ad has to be made again', async () => {
+    const edit = await openReviewed(3, [
+      reviewAd('av_4', {
+        blocked_by: 'needs_redo',
+        reasons: [{ code: 'facts_removed' }],
+      }),
+    ]);
+    const why = within(edit).getByRole('region', {
+      name: 'This ad needs redoing:',
+    });
+    expect(
+      within(why).getByText('A fact it uses was deleted.')
+    ).toBeInTheDocument();
+    const pass = within(edit).getByRole('button', { name: 'Pass' });
+    await waitFor(() =>
+      expect(pass).toHaveAccessibleDescription(
+        'This one has to be made again before it can pass'
+      )
+    );
+  });
+
+  it("still redoes from the check's findings after a pass accepted them (U18)", async () => {
+    // Passed: nothing is open in the ideas, but a redo still fixes them.
+    const passed = ideasDetail({
+      ads: [
+        ad('av_1', 'c1', {
+          status: 'exportable',
+          check: check('qc_1', [finding('text_readable')]),
+          reasons: [],
+        }),
+      ],
+      pending: [],
+    });
+    const edit = await openReviewed(
+      0,
+      [
+        reviewAd('av_1', {
+          pass_state: 'counts',
+          unsure: [found('text_readable')],
+          reasons: [],
+        }),
+      ],
+      passed
+    );
+    expect(
+      await within(edit).findByText(/Redoing also fixes what the check found/)
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        within(edit).getByRole('button', { name: 'Redo this one' })
+      ).toBeEnabled()
+    );
+  });
+
+  it('says beside Pass that the review could not be read (U34)', async () => {
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(editDetail()))
+    );
+    mockGateway.getMarketingIdeasReview.mockResolvedValue({
+      kind: 'problem',
+      status: 503,
+      problem: { status: 503, title: 'x', code: 'workspace_unavailable' },
+      meta: {},
+    });
+    await openEdit(0);
+    const edit = screen.getByTestId('edit-ad');
+    await within(edit).findByText(/We couldn't load what the check found/);
+    expect(within(edit).getByRole('button', { name: 'Pass' })).toBeDisabled();
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      ok(reviewState([reviewAd('av_1')]))
+    );
+    fireEvent.click(within(edit).getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(within(edit).getByRole('button', { name: 'Pass' })).toBeEnabled()
+    );
   });
 });

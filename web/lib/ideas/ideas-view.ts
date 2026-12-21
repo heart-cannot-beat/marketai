@@ -245,7 +245,7 @@ export type IdeasFinding = components['schemas']['IdeasCheckFinding'];
  * not been started yet (#381, #382): the ad then has no `check` to show, only
  * the reason that says one is coming.
  */
-const checkOnItsWay = (ad: IdeasAd): boolean =>
+export const checkOnItsWay = (ad: IdeasAd): boolean =>
   ad.check?.state === 'queued' ||
   ad.check?.state === 'running' ||
   (ad.reasons ?? []).some((reason) => reason.code === 'check_in_progress');
@@ -384,6 +384,24 @@ export function fromUpload(detail: IdeasDetail, ad: IdeasAd): boolean {
     item = byId.get(item.source_asset_version_id);
   }
   return false;
+}
+
+/**
+ * How an ad's check is asked for (#382): a check runs in the mode its image
+ * was made in, and an example (Mock) image gets the example check. An ad does
+ * not say its mode itself; its own check does, or that of a version it was
+ * made from. Every other ad is a real image.
+ */
+export function checkModeOf(detail: IdeasDetail, ad: IdeasAd): 'byok' | 'mock' {
+  const byId = new Map(detail.ads.map((item) => [item.asset_version_id, item]));
+  const seen = new Set<string>();
+  let item: IdeasAd | undefined = ad;
+  while (item && !seen.has(item.asset_version_id)) {
+    if (item.check?.execution_mode === 'mock') return 'mock';
+    seen.add(item.asset_version_id);
+    item = byId.get(item.source_asset_version_id ?? '');
+  }
+  return 'byok';
 }
 
 /**

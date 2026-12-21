@@ -24,6 +24,8 @@ import {
   plannerCapabilities,
   product,
   qcState,
+  reviewAd,
+  reviewState,
 } from './fixtures';
 
 /**
@@ -48,6 +50,7 @@ const mockGateway = {
   listMarketingIdeasQc: jest.fn(),
   listMarketingClaimResults: jest.fn(),
   recordMarketingAdQc: jest.fn(),
+  getMarketingIdeasReview: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -1479,6 +1482,71 @@ describe('IdeasPage: switch off', () => {
     expect(screen.queryByRole('button', { name: 'Pass' })).toBeNull();
     expect(mockGateway.listMarketingIdeasQc).not.toHaveBeenCalled();
     expect(mockGateway.recordMarketingAdQc).not.toHaveBeenCalled();
+    expect(mockGateway.getMarketingIdeasReview).not.toHaveBeenCalled();
+  });
+});
+
+describe('IdeasPage: passing is checking, switch on (#382)', () => {
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+    env.passIsCheckEnabled = false;
+  });
+
+  async function renderReviewed(detail = ideasDetail()) {
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      ok(
+        reviewState(
+          detail.ads.map((item) =>
+            reviewAd(item.asset_version_id, {
+              blocked_by: 'check_missing',
+              check_id: null,
+            })
+          )
+        )
+      )
+    );
+    await renderPage(detail);
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(
+          'Not checked yet. It can pass once it has been checked'
+        )
+      ).toHaveLength(4)
+    );
+  }
+
+  it('shows the notice once, above the cards', async () => {
+    await renderReviewed();
+    const notice = screen.getByText(
+      'Passing an ad means what it says is true and the product looks right. The facts it uses are marked as checked.'
+    );
+    const [first] = screen.getAllByTestId('ad-card');
+    expect(
+      notice.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    // In place of the line that speaks of a check before downloading (U19).
+    expect(screen.queryByText(/^Review each image: pass it or/)).toBeNull();
+  });
+
+  it('still checks every unchecked ad at once, and says one at a time is possible (U20)', async () => {
+    await renderReviewed();
+    expect(
+      screen.getByText(
+        "Some images haven't been checked, and can't pass until they are. Check them all at once, or one by one on their cards."
+      )
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Check 2 ads · up to $0.04' })
+    ).toBeEnabled();
+    expect(screen.queryByText(/New images are checked only/)).toBeNull();
+    expect(
+      screen.getAllByRole('button', { name: 'Check · up to $0.02' })
+    ).toHaveLength(4);
   });
 });
 

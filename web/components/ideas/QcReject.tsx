@@ -27,6 +27,8 @@ export interface QcRejectProps {
   image: UseImageSettings;
   /** Records the mark (`useIdeasQc`); throws `QcFailed` when it is not saved. */
   record: (assetVersionId: string, body: QcBody) => Promise<void>;
+  /** A mark of this ad is still on its way: a reject waits for it (#382). */
+  busy?: boolean;
   /** Where the user came from, for the way back's label. */
   from?: 'ideas' | 'check' | 'edit';
   /** Back to where the user came from. */
@@ -45,6 +47,7 @@ export function QcReject({
   commands,
   image,
   record,
+  busy = false,
   from = 'ideas',
   onClose,
 }: QcRejectProps) {
@@ -208,7 +211,7 @@ export function QcReject({
                 startLabel={t('qc-reject-redo')}
                 confirmLabel={(cost) => t('qc-reject-redo-confirm', { cost })}
                 disabled={!ready || saving}
-                confirmDisabled={saving}
+                confirmDisabled={saving || busy}
                 onStart={() =>
                   void paid.quote(async () => {
                     const prepared = await commands.prepareFeedback({
@@ -234,7 +237,7 @@ export function QcReject({
               <button
                 type="button"
                 className={BUTTON}
-                disabled={!ready || saving || redoing}
+                disabled={!ready || saving || redoing || busy}
                 onClick={() => void rejectOnly()}
               >
                 {t('qc-reject-only')}
