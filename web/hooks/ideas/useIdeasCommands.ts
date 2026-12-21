@@ -1,11 +1,13 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import type { ReconciliationRequired } from '@/lib/domain-client/intent';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
-import type { IdeasDetail } from '@/lib/ideas/ideas-view';
+import env from '@/lib/env';
+import { DomainProblemError } from '@/lib/i18n/domain-errors';
+import { checkModeOf, type IdeasDetail } from '@/lib/ideas/ideas-view';
 import { ideasProjectKey, type Loaded } from './useIdeasProject';
 import { usePaidStarts, type PaidStart } from './usePaidStarts';
 
@@ -46,6 +48,12 @@ export interface ImageSettings {
     components['schemas']['PrepareIdeasGeneration']['image_size']
   >;
   variants: number;
+}
+
+/** The one ad a check is for (#382), and the mode its image was made in. */
+export interface OneCheck {
+  assetVersionId: string;
+  executionMode: 'byok' | 'mock';
 }
 
 /** How one command ended. */
@@ -92,8 +100,17 @@ export interface IdeasCommands {
   verify: (body: VerifyBody) => Promise<CommandOutcome<IdeasDetail>>;
   /** Exactly these ads, one short-lived link each (#198). */
   download: (ids: string[]) => Promise<CommandOutcome<IdeasDownload>>;
-  /** Checks the ads the quote counted, confirming its maximum (#197). */
-  startChecks: (quoteHash: string) => Promise<CommandOutcome<IdeasDetail>>;
+  /** What checking one ad costs at most now; nothing is spent (#382). */
+  quoteCheck: (one: OneCheck) => Promise<CommandOutcome<ChecksQuote>>;
+  /**
+   * Checks the ads the quote counted, confirming its maximum (#197); with
+   * `one`, the ad the quote was asked for (#382), and the caller reads the
+   * ideas again when no answer came (`uncertain`).
+   */
+  startChecks: (
+    quoteHash: string,
+    one?: OneCheck
+  ) => Promise<CommandOutcome<IdeasDetail>>;
   /** One more claim, or one more way of telling a claim (#200). */
   addIdeas: (
     addition: IdeasAddition,
@@ -151,11 +168,18 @@ export interface IdeasCommands {
   ) => Promise<CommandOutcome<IdeasDetail>>;
   /** Asks the server for the ideas again. */
   refresh: () => Promise<void>;
+  /**
+   * The ideas could not be read again (#382), so the page may not show an
+   * image or a check already asked for: nothing that is paid for is started
+   * from it. The server does not know a second image from a wanted one.
+   */
+  held?: boolean;
 }
 
 export function useIdeasCommands(
   projectId: string,
-  detail: IdeasDetail | undefined
+  detail: IdeasDetail | undefined,
+  held = false
 ): IdeasCommands {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
@@ -171,6 +195,13 @@ export function useIdeasCommands(
   );
   const slug = current.slug;
   const paid = usePaidStarts(projectId);
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   const run = useCallback(
     async <T>(
@@ -223,30 +254,35 @@ export function useIdeasCommands(
   /**
    * Reads the ideas after a paid start whose answer was lost: the server may
    * have taken it. A read that fails as well leaves the page as it is, with
-   * what the user has typed, and answers nothing.
+   * what the user has typed, and answers nothing. While passing is checking
+   * the page says that it could not be read (`held`): it is then read once
+   * more the usual way, which keeps what is shown, says so and tries again
+   * by itself. That also makes up for a read this one took the place of. Not
+   * once the page is left: the next one may not keep what it shows.
    */
   const lookAgain = useCallback(async () => {
-    let seen: IdeasDetail | undefined;
-    await mutate<Loaded>(
-      key,
-      async (shown) => {
-        const read = paid.reading();
-        try {
+    try {
+      const loaded = await mutate<Loaded>(
+        key,
+        async () => {
+          const read = paid.reading();
           const result = await gateway.getMarketingIdeas({
             workspaceSlug: slug,
             projectId,
           });
-          if (result.kind !== 'ok') return shown;
+          // Thrown, for SWR would take whatever is answered for a good read.
+          if (result.kind !== 'ok')
+            throw new DomainProblemError(result.problem);
           read();
-          seen = result.data;
-          return { detail: seen };
-        } catch {
-          return shown;
-        }
-      },
-      { revalidate: false }
-    );
-    return seen;
+          return { detail: result.data };
+        },
+        { revalidate: false }
+      );
+      return loaded?.detail;
+    } catch {
+      if (env.passIsCheckEnabled && here.current) await mutate(key);
+      return undefined;
+    }
   }, [gateway, key, mutate, paid, projectId, slug]);
 
   const verify = useCallback(
@@ -280,24 +316,70 @@ export function useIdeasCommands(
     [gateway, projectId, run, slug]
   );
 
+  const quoteCheck = useCallback(
+    async (one: OneCheck): Promise<CommandOutcome<ChecksQuote>> => {
+      try {
+        const quote = await gateway.getMarketingIdeasChecksQuote({
+          workspaceSlug: slug,
+          projectId,
+          executionMode: one.executionMode,
+          assetVersionId: one.assetVersionId,
+        });
+        if (quote.kind === 'ok') return { kind: 'done', data: quote.data };
+        if (quote.kind === 'problem')
+          return { kind: 'refused', problem: quote.problem };
+      } catch {
+        /* no answer arrived */
+      }
+      return { kind: 'uncertain' };
+    },
+    [gateway, projectId, slug]
+  );
+
   const startChecks = useCallback(
-    async (quoteHash: string) => {
-      const again = paid.get('checks') !== undefined;
-      const outcome = await paid.start<IdeasDetail>('checks', (action) =>
+    async (quoteHash: string, one?: OneCheck) => {
+      // The quote of the only unchecked ad has the hash of the quote of them
+      // all: the ad makes it another command. Its hash stays in the name: it
+      // holds the ad's last check, so a check asked for again once the lost
+      // one has shown up as failed is another one, and the server takes only
+      // one of two quotes.
+      const identity = one
+        ? `checks:${quoteHash}:${one.assetVersionId}`
+        : 'checks';
+      const again = paid.get(identity) !== undefined;
+      const outcome = await paid.start<IdeasDetail>(identity, (action) =>
         gateway.startMarketingIdeasChecks({
           workspaceSlug: slug,
           actionInstanceId: action,
           projectId,
-          body: { execution_mode: 'byok', quote_hash: quoteHash },
+          body: {
+            execution_mode: one?.executionMode ?? 'byok',
+            quote_hash: quoteHash,
+            ...(one ? { asset_version_id: one.assetVersionId } : {}),
+          },
         })
       );
-      if (outcome.kind === 'uncertain') void lookAgain();
+      if (outcome.kind === 'uncertain') {
+        for (const item of detail?.ads ?? [])
+          if (
+            one
+              ? item.asset_version_id === one.assetVersionId
+              : checkModeOf(detail!, item) === 'byok'
+          )
+            paid.lostChecks.set(item.asset_version_id, {
+              hash: quoteHash,
+              after: item.check?.id ?? null,
+              withOthers: !one,
+            });
+        // The card of one ad reads the ideas itself, with the review.
+        if (!one) void lookAgain();
+      }
       // Sent again, it may get the first answer: the ideas as they were then.
       else if (outcome.kind === 'done' && again) await lookAgain();
       else await store(outcome);
       return outcome;
     },
-    [gateway, lookAgain, paid, projectId, slug, store]
+    [detail, gateway, lookAgain, paid, projectId, slug, store]
   );
 
   const strategy = detail?.ideas?.strategy_language ?? 'en-US';
@@ -595,6 +677,7 @@ export function useIdeasCommands(
   return {
     verify,
     download,
+    quoteCheck,
     startChecks,
     addIdeas,
     prepareFeedback,
@@ -607,6 +690,7 @@ export function useIdeasCommands(
     deleteClaim,
     editCopy,
     refresh,
+    held,
   };
 }
 

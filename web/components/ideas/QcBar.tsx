@@ -1,6 +1,8 @@
 import { useTranslation } from 'next-i18next';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
+import type { Unread } from '@/hooks/ideas/usePassIsCheck';
 import type { QcCounts } from '@/lib/ideas/qc';
+import { UnreadNote } from './AdReview';
 
 /**
  * The bottom bar while the test ladder is on (design §5.2): how many pictures
@@ -15,6 +17,7 @@ export function QcBar({
   loading = false,
   failed = false,
   onRetry,
+  unread,
   onCheck,
   testHref,
 }: {
@@ -25,6 +28,8 @@ export function QcBar({
   /** The marks could not be read: counts would be wrong, so none are shown. */
   failed?: boolean;
   onRetry?: () => void;
+  /** The ads' review or the ideas could not be read (#382). */
+  unread?: Unread;
   onCheck: () => void;
   testHref: string;
 }) {
@@ -34,6 +39,7 @@ export function QcBar({
       className="sticky bottom-0 z-10 -mx-4 space-y-2 border-t border-gray-800 bg-gray-900 px-4 py-3 text-white sm:mx-0 sm:rounded-xl sm:border sm:px-5"
       data-testid="ideas-qc-bar"
     >
+      {unread && <UnreadNote unread={unread} onDark />}
       {problem && (
         <p className="text-sm text-red-200" role="alert">
           {problem}

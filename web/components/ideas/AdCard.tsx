@@ -9,8 +9,11 @@ import type {
   IdeasFinding,
 } from '@/lib/ideas/ideas-view';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
+import type { AdPass } from '@/hooks/ideas/usePassIsCheck';
 import { photoGone } from '@/lib/ideas/photos';
 import type { QcMark } from '@/lib/ideas/qc';
+import { qcProblemCopy } from '@/lib/ideas/qc-problem';
+import { AdCopy, AdReview } from './AdReview';
 import { useFindingTitle } from './FindingList';
 import { QcButtons } from './QcButtons';
 
@@ -36,6 +39,8 @@ interface AdCardProps {
     mark: QcMark;
     /** The marks are not known yet: Pass and Reject wait. */
     disabled?: boolean;
+    /** Passing is checking (#382): the ad's review, in place of `check` and `findings`. */
+    pass?: AdPass;
     onPass: (item: IdeasAd) => void;
     onReject: (item: IdeasAd) => void;
   };
@@ -108,6 +113,7 @@ export function AdCard({
 }: AdCardProps) {
   const { t } = useTranslation('ideas');
   const title = useFindingTitle();
+  const review = qc?.pass?.review;
   return (
     <article className="flex min-w-0 flex-col gap-2" data-testid="ad-card">
       {slot.kind === 'ad' ? (
@@ -165,6 +171,7 @@ export function AdCard({
         slot.kind !== 'uncertain' &&
         !onRetry &&
         makeAction}
+      {review && <AdCopy review={review} language={language} />}
       <div className="min-w-0 space-y-1">
         <p className="text-sm font-semibold">
           {slot.kind === 'ad' && (
@@ -252,6 +259,9 @@ export function AdCard({
           </div>
         )}
       </div>
+      {slot.kind === 'ad' && qc?.pass && review && (
+        <AdReview ad={slot.ad} review={review} photoHref={qc.pass.photoHref} />
+      )}
       {slot.kind === 'ad' && (onToggleKept || qc || onEdit) && (
         <div className="mt-auto flex flex-col gap-2">
           {qc && (
@@ -261,6 +271,10 @@ export function AdCard({
               blocked={slot.ad.status === 'needs_redo'}
               busy={busy}
               disabled={qc.disabled}
+              pass={qc.pass}
+              // The bar says it too, and is the one that is announced (#382).
+              problem={qc.pass?.refused && qcProblemCopy(t, qc.pass.refused)}
+              quiet
               onPass={() => qc.onPass(slot.ad)}
               onReject={() => qc.onReject(slot.ad)}
             />

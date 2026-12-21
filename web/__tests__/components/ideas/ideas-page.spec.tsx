@@ -24,6 +24,8 @@ import {
   plannerCapabilities,
   product,
   qcState,
+  reviewAd,
+  reviewState,
 } from './fixtures';
 
 /**
@@ -48,6 +50,7 @@ const mockGateway = {
   listMarketingIdeasQc: jest.fn(),
   listMarketingClaimResults: jest.fn(),
   recordMarketingAdQc: jest.fn(),
+  getMarketingIdeasReview: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -1479,6 +1482,181 @@ describe('IdeasPage: switch off', () => {
     expect(screen.queryByRole('button', { name: 'Pass' })).toBeNull();
     expect(mockGateway.listMarketingIdeasQc).not.toHaveBeenCalled();
     expect(mockGateway.recordMarketingAdQc).not.toHaveBeenCalled();
+    expect(mockGateway.getMarketingIdeasReview).not.toHaveBeenCalled();
+  });
+});
+
+describe('IdeasPage: passing is checking, switch on (#382)', () => {
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+    env.passIsCheckEnabled = false;
+  });
+
+  async function renderReviewed(detail = ideasDetail()) {
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      ok(
+        reviewState(
+          detail.ads.map((item) =>
+            reviewAd(item.asset_version_id, {
+              blocked_by: 'check_missing',
+              check_id: null,
+            })
+          )
+        )
+      )
+    );
+    await renderPage(detail);
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(
+          'Not checked yet. It can pass once it has been checked'
+        )
+      ).toHaveLength(4)
+    );
+  }
+
+  it('shows the notice once, above the cards', async () => {
+    await renderReviewed();
+    const notice = screen.getByText(
+      'Passing an ad means what it says is true and the product looks right. The facts it uses are marked as checked.'
+    );
+    const [first] = screen.getAllByTestId('ad-card');
+    expect(
+      notice.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    // In place of the line that speaks of a check before downloading (U19).
+    expect(screen.queryByText(/^Review each image: pass it or/)).toBeNull();
+  });
+
+  it('still checks every unchecked ad at once, and says one at a time is possible (U20)', async () => {
+    await renderReviewed();
+    expect(
+      screen.getByText(
+        "Some images haven't been checked, and can't pass until they are. Check them all at once, or one by one on their cards."
+      )
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Check 2 ads · up to $0.04' })
+    ).toBeEnabled();
+    expect(screen.queryByText(/New images are checked only/)).toBeNull();
+    expect(
+      screen.getAllByRole('button', { name: 'Check · up to $0.02' })
+    ).toHaveLength(4);
+  });
+
+  const panel = () =>
+    within(
+      screen.getByRole('complementary', {
+        name: 'What the AI read about the product',
+      })
+    );
+  const factsOf = () =>
+    panel()
+      .getAllByRole('listitem')
+      .map((fact) => fact.textContent);
+  const TICKED = 'Checked when you passed an ad';
+  const NOTE =
+    'A fact is marked as checked when you pass an ad that uses it. Leave the others alone.';
+
+  it('asks nobody to check the facts beside the ads (U27, U28)', async () => {
+    await renderReviewed();
+    expect(panel().queryByText(/not checked yet/i)).toBeNull();
+    expect(panel().queryByText('Checked')).toBeNull();
+    expect(factsOf()).toEqual([
+      expect.not.stringContaining(TICKED),
+      expect.not.stringContaining(TICKED),
+      expect.stringContaining(TICKED),
+    ]);
+    const line = panel().getByText(TICKED);
+    expect(line).toHaveClass('text-xs');
+    expect(line).not.toHaveClass('rounded-full');
+    expect(panel().getByText(NOTE)).toBeInTheDocument();
+    expect(panel().queryByText(/Before downloading/)).toBeNull();
+    // On a phone, the way down to it names no fact still to check.
+    expect(
+      screen.getByRole('link', {
+        name: 'See what the AI read about the product.',
+      })
+    ).toHaveAttribute('href', '#ideas-product-panel');
+  });
+
+  it('gives none of it the look of a warning (U45, U46)', async () => {
+    await renderReviewed();
+    const note = panel().getByText(NOTE);
+    expect(note).toHaveClass('text-gray-600', 'dark:text-gray-400');
+    expect(note.className).not.toMatch(/amber/);
+    expect(panel().getByText(TICKED)).toHaveClass(
+      'text-gray-600',
+      'dark:text-gray-400'
+    );
+    // Still plainly a link, and as easy to tap.
+    const jump = screen.getByRole('link', {
+      name: 'See what the AI read about the product.',
+    });
+    expect(jump).toHaveClass('min-h-11', 'underline', 'border-gray-200');
+    expect(jump.className).not.toMatch(/amber/);
+  });
+
+  it('says nothing of checking facts once every one is checked', async () => {
+    const base = ideasDetail();
+    await renderReviewed({
+      ...base,
+      understanding: {
+        ...base.understanding!,
+        facts: base.understanding!.facts!.map((fact) => ({
+          ...fact,
+          confirmation: 'confirmed' as const,
+        })),
+      },
+    });
+    expect(panel().getAllByText(TICKED)).toHaveLength(3);
+    expect(panel().queryByText(NOTE)).toBeNull();
+  });
+
+  it('shows the facts the same way before there are ideas (U28)', async () => {
+    const detail = ideasDetail({
+      state: 'understanding_draft',
+      ideas: null,
+      ads: [],
+      pending: [],
+    });
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(detail));
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(reviewState([])));
+    render(
+      <Fresh>
+        <IdeasPage product={product()} />
+      </Fresh>
+    );
+    await screen.findByText(/The ad ideas are still being prepared/);
+    expect(panel().getByText(TICKED)).toBeInTheDocument();
+    expect(panel().queryByText(/not checked yet/i)).toBeNull();
+  });
+
+  it('keeps the old panel while the switch is off', async () => {
+    env.passIsCheckEnabled = false;
+    const detail = ideasDetail();
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    await renderPage(detail);
+    expect(panel().getAllByText('Not checked yet')).toHaveLength(2);
+    expect(panel().getByText('Checked')).toBeInTheDocument();
+    expect(
+      panel().getByText(
+        'Before downloading, you check once the facts the ads that passed review use.'
+      )
+    ).toHaveClass('border-amber-200', 'bg-amber-50', 'text-amber-900');
+    expect(panel().queryByText(TICKED)).toBeNull();
+    expect(panel().queryByText(NOTE)).toBeNull();
+    const jump = screen.getByRole('link', {
+      name: 'See what the AI read about the product, and which facts are still to check.',
+    });
+    expect(jump).toHaveClass('min-h-11', 'border-amber-200', 'bg-amber-50');
+    expect(jump).not.toHaveClass('underline');
   });
 });
 

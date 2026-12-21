@@ -1,5 +1,10 @@
-import { ideasView, stillWorking, withKept } from '@/lib/ideas/ideas-view';
-import { ad, ideasDetail } from './fixtures';
+import {
+  checkView,
+  ideasView,
+  stillWorking,
+  withKept,
+} from '@/lib/ideas/ideas-view';
+import { ad, check, ideasDetail } from './fixtures';
 
 /** How the ideas page reads `get_marketing_ideas` (#196). */
 describe('ideasView', () => {
@@ -106,6 +111,26 @@ describe('ideasView', () => {
     drafting.latest_call = { ...drafting.latest_call!, state: 'running' };
     expect(stillWorking(drafting)).toBe(true);
     expect(stillWorking(undefined)).toBe(false);
+  });
+
+  it('waits for a check ordered with the image before the check itself is there (#382)', () => {
+    const ordered = ad('av_1', 'c1', {
+      reasons: [{ code: 'check_in_progress' }],
+    });
+    const detail = ideasDetail({ ads: [ordered], pending: [] });
+    expect(stillWorking(detail)).toBe(true);
+    expect(checkView(ordered, detail)).toBe('checking');
+
+    // Without that reason nobody is on the way to it: the user starts one.
+    const missing = ad('av_1', 'c1', { reasons: [{ code: 'check_missing' }] });
+    const still = ideasDetail({ ads: [missing], pending: [] });
+    expect(stillWorking(still)).toBe(false);
+    expect(checkView(missing, still)).toBe('unchecked');
+
+    const done = ad('av_1', 'c1', { check: check('maqc_1') });
+    expect(checkView(done, ideasDetail({ ads: [done], pending: [] }))).toBe(
+      'clear'
+    );
   });
 
   it('sets one keep mark and leaves the others', () => {

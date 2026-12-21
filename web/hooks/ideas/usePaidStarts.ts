@@ -26,6 +26,16 @@ export interface PaidStart {
   answer?: { data: unknown };
 }
 
+/** The check of one ad nobody answered for (#382). */
+export interface LostCheck {
+  /** The quote it was sent under, or the one its card has shown since. */
+  hash: string;
+  /** The newest check the ad had then: with another one, this is over. */
+  after: string | null;
+  /** Sent with the others, under a quote this ad's own never has. */
+  withOthers: boolean;
+}
+
 /**
  * The paid starts of one product's ideas nobody has answered yet (#393). The
  * server may have taken them: sent again they go exactly as they were, under
@@ -38,6 +48,12 @@ export interface PaidStart {
  */
 export class PaidStarts {
   private readonly open = new Map<string, PaidStart>();
+  /**
+   * The ads whose check may have been started, alone or with the others. The
+   * check may have failed by the time its button is pressed again, and that
+   * one is then paid for again: its button says so first (`CheckOne`).
+   */
+  readonly lostChecks = new Map<string, LostCheck>();
 
   get(identity: string): PaidStart | undefined {
     return this.open.get(identity);

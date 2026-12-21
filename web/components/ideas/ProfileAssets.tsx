@@ -14,6 +14,7 @@ import {
 } from '@/hooks/products/useProductDirectory';
 import { ReferenceThumbnail } from '@/components/library/references/ReferenceThumbnail';
 import { ProductBrandKitSettings } from '@/components/products/ProductBrandKitSettings';
+import env from '@/lib/env';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
 import {
   adsWithPhoto,
@@ -467,7 +468,13 @@ function PublishedPhotos({
           </button>
         </div>
       ) : items.length === 0 ? (
-        <p className="text-sm">{t('profile-photos-none')}</p>
+        <p className="text-sm">
+          {t(
+            env.passIsCheckEnabled
+              ? 'profile-photos-none-pass'
+              : 'profile-photos-none'
+          )}
+        </p>
       ) : (
         <ul role="list" className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {items.map((item) => {

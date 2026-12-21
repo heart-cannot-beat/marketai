@@ -10,6 +10,7 @@ import {
   within,
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
+import env from '@/lib/env';
 import { ProductProfile } from '@/components/ideas/ProductProfile';
 import { getWorkspacePageProps } from '@/lib/workspace-bootstrap';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
@@ -846,6 +847,240 @@ describe('ProductProfile: audience and claims without a source (#224)', () => {
       unsupported_claims: [unsourced[0]],
     });
     expect(call.body.source_addition).toBeUndefined();
+  });
+});
+
+describe('ProductProfile: passing is checking (#382)', () => {
+  const SCHEDULE = 'Schedule charging in the Acme Charge app';
+  const BALANCING = 'Load balancing with the home';
+  const BY_PASS = 'Checked when you passed an ad';
+  const unsourced = [
+    { id: 'u1', text: 'Charges 3x faster than a wall socket' },
+  ];
+
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+    env.passIsCheckEnabled = false;
+  });
+
+  /** Two ads stand on the checked fact, one on an unchecked one. */
+  function detailWithCheckedUse(): Detail {
+    const base = detailWithUses({
+      ads: [
+        ad('av_1', 'c1', { cited_fact_ids: ['f1'] }),
+        ad('av_2', 'c5', { cited_fact_ids: ['f3'] }),
+        ad('av_3', 'c6', { cited_fact_ids: ['f3'] }),
+      ],
+    });
+    return {
+      ...base,
+      understanding: { ...base.understanding!, unsupported_claims: unsourced },
+    };
+  }
+  const open = (name: string) =>
+    fireEvent.click(screen.getByRole('button', { name }));
+  const cancel = () => open('Cancel');
+
+  it('a fact has no unchecked mark and no confirm button', async () => {
+    await renderProfile();
+    expect(within(facts()).getAllByTestId('profile-fact')).toHaveLength(3);
+    expect(within(facts()).queryByText(/not checked yet/i)).toBeNull();
+    expect(
+      within(facts()).queryByRole('button', { name: 'This is right' })
+    ).toBeNull();
+    // Nothing on the page asks for the facts to be gone through (U27).
+    expect(
+      screen.getByText(
+        'This is what the AI read about the product. Ads only use the facts below, each with where it was read.'
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(facts()).getByText(
+        'A fact is marked as checked when you pass an ad that uses it. Leave the others alone.'
+      )
+    ).toBeInTheDocument();
+    // The rest of a fact stays: its source, its ads, changing and deleting it.
+    const row = within(factRow(SCHEDULE));
+    expect(
+      row.getByText('Source: “Schedule charging from the Acme Charge app.”')
+    ).toBeInTheDocument();
+    expect(row.getByText('Used in 2 ads')).toBeInTheDocument();
+    expect(row.getAllByRole('button').map((item) => item.textContent)).toEqual([
+      'Edit',
+      'Delete',
+    ]);
+  });
+
+  it('a checked fact says so in small print', async () => {
+    await renderProfile();
+    const line = within(facts()).getByText(BY_PASS);
+    expect(factRow(BALANCING)).toContainElement(line);
+    expect(line).toHaveClass('text-xs');
+    expect(line).not.toHaveClass('rounded-full');
+    expect(within(facts()).queryByText('Checked')).toBeNull();
+  });
+
+  it('the audience keeps its mark and button', async () => {
+    const detail = detailWithUses({ audience_confirmed: false });
+    await renderProfile(detail);
+    const audience = within(screen.getByTestId('profile-audience'));
+    expect(audience.getByText('Not checked yet')).toBeInTheDocument();
+    expect(
+      audience.getByText(/^Until you check it, the product's published details/)
+    ).toBeInTheDocument();
+    mockGateway.verifyMarketingIdeas.mockResolvedValue(
+      ok({ ...detail, revision: 4, audience_confirmed: true })
+    );
+    fireEvent.click(audience.getByRole('button', { name: 'This is right' }));
+    expect(await audience.findByText('Checked')).toBeInTheDocument();
+    expect(audience.queryByText(BY_PASS)).toBeNull();
+    // Nobody checks a fact by hand any more: passing an ad publishes (U52).
+    expect(
+      audience.getByText(
+        "A checked audience goes into the product's published details; those are published once you have passed an ad or checked a photo. Change the words and it needs checking again."
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('changing a checked fact drops the line and says which ads need making again', async () => {
+    const detail = detailWithCheckedUse();
+    await renderProfile(detail);
+    open(`Edit “${BALANCING}”`);
+    const row = within(factRow(BALANCING));
+    expect(row.getByRole('note')).toHaveTextContent(
+      "2 ads use this fact. Once you change it, they need to be made again, and can't be downloaded until then."
+    );
+    expect(
+      row.getByText(
+        'Once saved, this fact counts as checked again when you pass an ad that uses it.'
+      )
+    ).toBeInTheDocument();
+
+    const changed = 'Load balancing with the whole home';
+    fireEvent.change(row.getByLabelText(/^Fact/), {
+      target: { value: changed },
+    });
+    // The server takes the checking off a fact that was changed.
+    mockGateway.editMarketingIdeasUnderstanding.mockImplementation(
+      async ({ body }: { body: { understanding: Understanding } }) =>
+        ok(
+          answered(detail, {
+            ...body.understanding,
+            facts: body.understanding.facts!.map((fact) =>
+              fact.id === 'f3'
+                ? { ...fact, confirmation: 'unconfirmed' as const }
+                : fact
+            ),
+          })
+        )
+    );
+    fireEvent.click(row.getByRole('button', { name: 'Save' }));
+
+    await within(facts()).findByText(changed);
+    expect(within(facts()).queryByText(BY_PASS)).toBeNull();
+    expect(within(facts()).queryByText(/not checked yet/i)).toBeNull();
+    expect(
+      within(factRow(changed)).getByText('Used in 2 ads')
+    ).toBeInTheDocument();
+  });
+
+  it('a new fact, and an answer, is checked by passing an ad too (U27, U43)', async () => {
+    await renderProfile(detailWithCheckedUse());
+    open('Add a fact');
+    expect(
+      within(facts()).getByText(
+        'A new fact is marked as checked when you pass an ad that uses it.'
+      )
+    ).toBeInTheDocument();
+    cancel();
+
+    const answer =
+      "Once saved, this becomes a fact and leaves this list. It's marked as checked when you pass an ad that uses it.";
+    open('Add a source for “How long is the warranty?”');
+    expect(within(guesses()).getByText(answer)).toBeInTheDocument();
+    cancel();
+    open('Add a source for “Charges 3x faster than a wall socket”');
+    expect(
+      within(screen.getByTestId('profile-unsourced')).getByText(answer)
+    ).toBeInTheDocument();
+  });
+
+  it('a claim without a source asks for a source, not for a check (U44)', async () => {
+    await renderProfile(detailWithCheckedUse());
+    const block = screen.getByTestId('profile-unsourced');
+    expect(
+      within(block).getByText(
+        'The AI read these, but the material has no source for them, so no claim or ad uses them. Add a source and one becomes a fact.'
+      )
+    ).toBeInTheDocument();
+    expect(block).not.toHaveTextContent(/check/i);
+  });
+
+  it('without a product photo, says to look closely before passing (U43)', async () => {
+    await renderProfile();
+    expect(
+      screen.getByRole('region', { name: 'Product photos' })
+    ).toHaveTextContent(
+      'No product photo was found when the product was read, so its ads were made without one. Look closely at the product in each image before you pass it.'
+    );
+  });
+
+  it('keeps the old page while the switch is off', async () => {
+    env.passIsCheckEnabled = false;
+    await renderProfile(detailWithCheckedUse());
+    expect(
+      screen.getByText(
+        /Only facts you've checked can appear in ads you download/
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(facts()).getByText(
+        'Each one says where it was read. Only checked facts can appear in ads you download.'
+      )
+    ).toBeInTheDocument();
+    expect(within(facts()).getAllByText('Not checked yet')).toHaveLength(2);
+    expect(
+      within(facts()).getAllByRole('button', { name: 'This is right' })
+    ).toHaveLength(2);
+    expect(within(factRow(BALANCING)).getByText('Checked')).toBeInTheDocument();
+    expect(screen.queryByText(BY_PASS)).toBeNull();
+    expect(screen.getByTestId('profile-unsourced')).toHaveTextContent(
+      'Add a source and one becomes a fact, still for you to check.'
+    );
+    expect(
+      screen.getByRole('region', { name: 'Product photos' })
+    ).toHaveTextContent(
+      'Before downloading, you confirm the product in each image looks right.'
+    );
+
+    open(`Edit “${BALANCING}”`);
+    expect(
+      screen.getByText('Once saved, this fact is “not checked yet” again.')
+    ).toBeInTheDocument();
+    cancel();
+    open('Add a fact');
+    expect(
+      screen.getByText(
+        'A new fact starts as “not checked yet”. Once you check it, it can appear in ads you download.'
+      )
+    ).toBeInTheDocument();
+    cancel();
+    for (const source of [
+      'How long is the warranty?',
+      'Charges 3x faster than a wall socket',
+    ]) {
+      open(`Add a source for “${source}”`);
+      expect(
+        screen.getByText(
+          "Once saved, this becomes a fact that's not checked yet, and leaves this list."
+        )
+      ).toBeInTheDocument();
+      cancel();
+    }
   });
 });
 

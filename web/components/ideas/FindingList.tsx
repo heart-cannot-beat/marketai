@@ -1,35 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'next-i18next';
 import type { IdeasFinding } from '@/lib/ideas/ideas-view';
-
-/** Checks the page names in its own words; an ad's own checklist items read as written. */
-const KNOWN_CHECKS = new Set([
-  'file_valid',
-  'product_fidelity',
-  'facts_supported',
-  'proposition_clear',
-  'expression_realized',
-  'copy_consistent',
-  'language_correct',
-  'brand_style',
-  'text_readable',
-]);
-/**
- * Reasons that say what is wrong on their own. "The check wasn't sure"
- * (`low_confidence`) does not: such a finding is named by what was checked,
- * with its "needs you to look" mark.
- */
-const KNOWN_GATES = new Set([
-  'rendered_text_mismatch',
-  'rendered_text_missing',
-  'claim_evidence_missing',
-  'product_reference_missing',
-  'supporting_facts_missing',
-  'brand_logo_missing',
-  // #265: the image shows words besides its copy.
-  'extra_text',
-  'extra_text_unsupported',
-]);
+import { KNOWN_CHECKS, KNOWN_GATES } from '@/lib/ideas/review';
 
 /** A finding's one-line name: what went wrong, else what the check asks. */
 export function useFindingTitle() {

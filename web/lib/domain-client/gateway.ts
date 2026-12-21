@@ -1133,6 +1133,19 @@ export interface DomainGateway {
   }): Promise<
     DomainResultFor<'record_marketing_ad_qc'> | ReconciliationRequired
   >;
+  /** What the QC card of each ad shows before the user passes it, and what checking one costs at most (#380, #381). */
+  getMarketingIdeasReview(params: {
+    workspaceSlug: string;
+    projectId: string;
+  }): Promise<DomainResultFor<'get_marketing_ideas_review'>>;
+  /** Pass an ad on the copy and the check the card showed, which also checks it (#380). */
+  passMarketingAd(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    projectId: string;
+    assetVersionId: string;
+    body: DomainOperationMap['pass_marketing_ad']['requestBody'];
+  }): Promise<DomainResultFor<'pass_marketing_ad'> | ReconciliationRequired>;
   /** Draft the understanding, or the ideas from it, with no fact checked yet (ADR 0018, #190). */
   startMarketingIdeasPlanning(params: {
     workspaceSlug: string;
@@ -1154,11 +1167,12 @@ export interface DomainGateway {
     | DomainResultFor<'prepare_marketing_ideas_generation'>
     | ReconciliationRequired
   >;
-  /** What checking the unchecked ads of these ideas costs at most (#197). */
+  /** What checking the unchecked ads of these ideas, or the one named (#381), costs at most (#197). */
   getMarketingIdeasChecksQuote(params: {
     workspaceSlug: string;
     projectId: string;
     executionMode?: 'byok' | 'mock';
+    assetVersionId?: string;
   }): Promise<DomainResultFor<'get_marketing_ideas_checks_quote'>>;
   /** What taking the kept ads to a test compares, whether the budget is enough and what starting costs at most (#248). */
   getMarketingTestQuote(params: {
@@ -5464,6 +5478,40 @@ export class DefaultDomainGateway implements DomainGateway {
     );
   }
 
+  async getMarketingIdeasReview(params: {
+    workspaceSlug: string;
+    projectId: string;
+  }): Promise<DomainResultFor<'get_marketing_ideas_review'>> {
+    return this.sendSafe<'get_marketing_ideas_review'>(
+      buildBffPath('get_marketing_ideas_review', {
+        slug: params.workspaceSlug,
+        project_id: params.projectId,
+      })
+    );
+  }
+
+  async passMarketingAd(params: {
+    workspaceSlug: string;
+    actionInstanceId: string;
+    projectId: string;
+    assetVersionId: string;
+    body: DomainOperationMap['pass_marketing_ad']['requestBody'];
+  }): Promise<DomainResultFor<'pass_marketing_ad'> | ReconciliationRequired> {
+    return this.runCommand(
+      'pass_marketing_ad',
+      params.actionInstanceId,
+      buildBffPath('pass_marketing_ad', {
+        slug: params.workspaceSlug,
+        project_id: params.projectId,
+        asset_version_id: params.assetVersionId,
+      }),
+      'POST',
+      params.body,
+      200,
+      'ok'
+    );
+  }
+
   async startMarketingIdeasPlanning(params: {
     workspaceSlug: string;
     actionInstanceId: string;
@@ -5517,12 +5565,17 @@ export class DefaultDomainGateway implements DomainGateway {
     workspaceSlug: string;
     projectId: string;
     executionMode?: 'byok' | 'mock';
+    assetVersionId?: string;
   }): Promise<DomainResultFor<'get_marketing_ideas_checks_quote'>> {
     return this.sendSafe<'get_marketing_ideas_checks_quote'>(
       buildBffPath('get_marketing_ideas_checks_quote', {
         slug: params.workspaceSlug,
         project_id: params.projectId,
-      }) + this.buildQuery({ execution_mode: params.executionMode })
+      }) +
+        this.buildQuery({
+          execution_mode: params.executionMode,
+          asset_version_id: params.assetVersionId,
+        })
     );
   }
 

@@ -231,7 +231,7 @@ export function stillWorking(detail: IdeasDetail | undefined): boolean {
   if (detail.pending.some(onItsWay)) return true;
   const call = detail.latest_call?.state;
   if (call === 'queued' || call === 'running') return true;
-  if (detail.ads.some((item) => checkRunning(item.check))) return true;
+  if (detail.ads.some(checkOnItsWay)) return true;
   if ((detail.image_edits ?? []).some((edit) => edit.state === 'queued'))
     return true;
   return firstBatchChecking(detail);
@@ -240,8 +240,15 @@ export function stillWorking(detail: IdeasDetail | undefined): boolean {
 export type IdeasCheck = components['schemas']['IdeasAdCheck'];
 export type IdeasFinding = components['schemas']['IdeasCheckFinding'];
 
-const checkRunning = (check: IdeasCheck | null | undefined) =>
-  check?.state === 'queued' || check?.state === 'running';
+/**
+ * An ad's check is queued or running, or was ordered with its image and has
+ * not been started yet (#381, #382): the ad then has no `check` to show, only
+ * the reason that says one is coming.
+ */
+export const checkOnItsWay = (ad: IdeasAd): boolean =>
+  ad.check?.state === 'queued' ||
+  ad.check?.state === 'running' ||
+  (ad.reasons ?? []).some((reason) => reason.code === 'check_in_progress');
 
 /**
  * The first batch has made every image and is checking them (#197): the
@@ -253,7 +260,8 @@ export function firstBatchChecking(detail: IdeasDetail): boolean {
 
 /**
  * Where an ad's automatic check stands, as the page shows it (#197):
- * - `checking`: queued or running, or the first batch is still on its way to it;
+ * - `checking`: queued, running or ordered with the image, or the first batch
+ *   is still on its way to it;
  * - `findings`: finished, and some findings are not handled yet;
  * - `clear`: finished, nothing left to handle;
  * - `unchecked`: no check yet (a new version, #200), or it failed.
@@ -262,7 +270,7 @@ export type CheckView = 'checking' | 'findings' | 'clear' | 'unchecked';
 
 export function checkView(ad: IdeasAd, detail: IdeasDetail): CheckView {
   const check = ad.check;
-  if (checkRunning(check) || check?.state === 'uncertain') return 'checking';
+  if (checkOnItsWay(ad) || check?.state === 'uncertain') return 'checking';
   if (!check || check.state === 'failed')
     return firstBatchChecking(detail) && ad.origin === 'generated'
       ? 'checking'
@@ -376,6 +384,24 @@ export function fromUpload(detail: IdeasDetail, ad: IdeasAd): boolean {
     item = byId.get(item.source_asset_version_id);
   }
   return false;
+}
+
+/**
+ * How an ad's check is asked for (#382): a check runs in the mode its image
+ * was made in, and an example (Mock) image gets the example check. An ad does
+ * not say its mode itself; its own check does, or that of a version it was
+ * made from. Every other ad is a real image.
+ */
+export function checkModeOf(detail: IdeasDetail, ad: IdeasAd): 'byok' | 'mock' {
+  const byId = new Map(detail.ads.map((item) => [item.asset_version_id, item]));
+  const seen = new Set<string>();
+  let item: IdeasAd | undefined = ad;
+  while (item && !seen.has(item.asset_version_id)) {
+    if (item.check?.execution_mode === 'mock') return 'mock';
+    seen.add(item.asset_version_id);
+    item = byId.get(item.source_asset_version_id ?? '');
+  }
+  return 'byok';
 }
 
 /**

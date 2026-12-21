@@ -9,11 +9,17 @@ export const KEEP_PROBLEM_COPY: Record<string, string> = {
   marketing_project_not_found: 'ideas-keep-ad-gone',
 };
 
+/** The same for a quality mark; the page has read an ad that changed again by the time it says so (#382). */
+const QC_PROBLEM_COPY: Record<string, string> = {
+  ...KEEP_PROBLEM_COPY,
+  ad_changed: 'review-changed',
+};
+
 /** What a quality mark that did not go through says, on the ideas page and the reject screen. */
 export function qcProblemCopy(t: Translate, error: unknown): string {
   if (error instanceof QcFailed && error.problem)
-    return KEEP_PROBLEM_COPY[error.problem.code]
-      ? t(KEEP_PROBLEM_COPY[error.problem.code])
+    return QC_PROBLEM_COPY[error.problem.code]
+      ? t(QC_PROBLEM_COPY[error.problem.code])
       : errorMessage(t, error.problem);
   return error instanceof QcFailed && error.uncertain
     ? t('qc-uncertain')
