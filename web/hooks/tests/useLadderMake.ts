@@ -228,7 +228,7 @@ export function useLadderMake(
   const projectId = ladder.source_project_id;
   const paid = usePaidStarts(projectId);
   const slug = current.slug;
-  const ideas = useIdeasProject(projectId);
+  const ideas = useIdeasProject(projectId, env.passIsCheckEnabled);
   const detail = ideas.detail;
   const live = useMemo(() => signatureOf(detail), [detail]);
 

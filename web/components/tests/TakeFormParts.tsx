@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'next-i18next';
 import classNames from 'classnames';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
@@ -59,6 +59,11 @@ export function StartNotice({
   changed?: { codes: ReadonlySet<string>; copy: string };
 }) {
   const { t } = useTranslation('tests');
+  const notExportable = problem?.code === 'ads_not_exportable';
+  const ads = useMemo(
+    () => (notExportable ? refusedAds(problemParams(problem)) : []),
+    [notExportable, problem]
+  );
   if (problem === null)
     return (
       <p className="text-sm text-gray-700 dark:text-gray-300" role="status">
@@ -82,8 +87,6 @@ export function StartNotice({
         </button>
       </div>
     );
-  const notExportable = problem.code === 'ads_not_exportable';
-  const ads = notExportable ? refusedAds(problemParams(problem)) : [];
   if (leftOut && ads.length > 0)
     return <LadderLeftOut ads={ads} role="alert" {...leftOut} />;
   return (
@@ -98,7 +101,7 @@ export function StartNotice({
           href={leftOut ? leftOut.ideasHref : checkHref}
           className="btn btn-sm min-h-11"
         >
-          {t(leftOut ? 'take-back-to-ideas' : 'take-go-check')}
+          {t(leftOut ? 'ladder-left-out-go' : 'take-go-check')}
         </GuardedLink>
       )}
     </div>

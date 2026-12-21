@@ -5,6 +5,7 @@ import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { useIdeasProject } from '@/hooks/ideas/useIdeasProject';
 import type { TestInProgress } from '@/hooks/tests/useTestInProgress';
 import type { MarketingLadder } from '@/hooks/tests/useLadder';
+import env from '@/lib/env';
 import {
   addBackCandidates,
   LADDER_ELEMENTS,
@@ -121,7 +122,10 @@ function NewClaims({
   const { t } = useTranslation('tests');
   const id = useId();
   const latest = ladder.rounds[ladder.rounds.length - 1];
-  const ideas = useIdeasProject(ladder.source_project_id);
+  const ideas = useIdeasProject(
+    ladder.source_project_id,
+    env.passIsCheckEnabled
+  );
   const [checked, setChecked] = useState<string[]>([]);
 
   // While the ideas are loading or unreadable nothing can be added back.

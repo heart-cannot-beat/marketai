@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useRouter } from 'next/router';
 import { useTranslation } from 'next-i18next';
 import { useSWRConfig } from 'swr';
@@ -10,6 +17,7 @@ import {
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { ladderKey, type MarketingLadder } from '@/hooks/tests/useLadder';
 import { useLadderRoundStart } from '@/hooks/tests/useLadderNext';
+import { useStartProblem } from '@/hooks/tests/useStartProblem';
 import type { TestInProgress } from '@/hooks/tests/useTestInProgress';
 import { useLadderRoundQuote } from '@/hooks/tests/useTestQuote';
 import env from '@/lib/env';
@@ -17,6 +25,7 @@ import { errorCodeMessage } from '@/lib/i18n/domain-errors';
 import { quoteReason } from '@/lib/ideas/ideas-problems';
 import { LADDER_WINDOWS } from '@/lib/tests/ladder-start';
 import {
+  carriedOver,
   ROUND_DEFAULT_DAYS,
   roundAnswersOf,
   roundFormProblems,
@@ -26,11 +35,7 @@ import {
 } from '@/lib/tests/ladder-next';
 import { dayLabel, moneyLabel } from '@/lib/tests/take-to-test';
 import { LadderCap } from './LadderCap';
-import {
-  AdsNotExportable,
-  useStartProblem,
-  type LeftOutPlace,
-} from './LadderLeftOut';
+import { AdsNotExportable, type LeftOutPlace } from './LadderLeftOut';
 import {
   DaysQuestion,
   MoneyInput,
@@ -55,12 +60,6 @@ const TO_IDEAS = new Set([
   'ideas_not_ready',
   'ladder_groups_too_few',
 ]);
-/**
- * Rounds that carry pictures as an earlier round was frozen with them: the
- * same step is refused once one of those is rejected (`ads_not_passed`), so
- * rejecting is no way on there. A round that compares elements is one of them.
- */
-const CARRIES_OVER = new Set<NextKind>(['elements', 'rerun_top_two']);
 
 /** What a quote that cannot start asks for: more money or more rounds. */
 export function needsCap(quote: RoundQuote): boolean {
@@ -115,12 +114,14 @@ export function LadderRoundStart({
 
   // Workspace pages turn SWR's focus revalidation off, so coming back to the
   // page (after reviewing ads elsewhere) changes the quote's signature and it
-  // is asked again, as `LadderStart` does for round 1.
+  // is asked again, as `LadderStart` does for round 1. So does an ad the quote
+  // names once the ideas say something else of it (`LeftOutPlace`, #383).
   const [back, setBack] = useState(0);
+  const askAgain = useCallback(() => setBack((count) => count + 1), []);
   useEffect(() => {
     const bump = () => {
       if (document.visibilityState === 'hidden') return;
-      setBack((count) => count + 1);
+      askAgain();
     };
     window.addEventListener('focus', bump);
     document.addEventListener('visibilitychange', bump);
@@ -128,7 +129,7 @@ export function LadderRoundStart({
       window.removeEventListener('focus', bump);
       document.removeEventListener('visibilitychange', bump);
     };
-  }, []);
+  }, [askAgain]);
 
   const form = useMemo(
     () => ({ budget, days, claimIds }),
@@ -150,7 +151,8 @@ export function LadderRoundStart({
         projectId: ladder.source_project_id,
         productId: ladder.product_id,
         ideasHref,
-        canReject: !CARRIES_OVER.has(kind),
+        carried: carriedOver(kind, data),
+        onChanged: 'current' in quote && quote.current ? askAgain : undefined,
       }
     : undefined;
 

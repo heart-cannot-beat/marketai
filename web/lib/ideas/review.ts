@@ -281,6 +281,66 @@ export function whyLeftOut(
   return LEFT_OUT_ORDER.find((why) => found.has(why)) ?? 'confirm_again';
 }
 
+/** Check reasons that ask something of the user, or of an administrator. */
+const CHECK_TO_SETTLE: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
+  'check_missing',
+  'check_failed',
+  'check_uncertain',
+]);
+
+/** Whether all an ad's check needs is time: it is running, and nobody has to do anything about it. */
+export function onlyCheckRunning(
+  reasons: readonly { code: ReasonCode }[]
+): boolean {
+  const codes = reasons.map((reason) => reason.code);
+  return (
+    codes.some(
+      (code) =>
+        code === 'check_in_progress' || code === 'image_check_in_progress'
+    ) && !codes.some((code) => CHECK_TO_SETTLE.has(code))
+  );
+}
+
+/** Reasons to make an ad again that go when its words, or its facts, are as they were. */
+const UNDONE_BY_WORDS: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
+  'ideas_changed',
+  'facts_changed',
+  'check_outdated',
+]);
+
+/** Whether an ad that needs making again would be right as it is once its words and facts are changed back. */
+export function undoneByWords(
+  reasons: readonly { code: ReasonCode }[]
+): boolean {
+  const redo = reasons.filter(
+    (reason) => SETTLED_BY[reason.code] === 'needs_redo'
+  );
+  return (
+    redo.length > 0 && redo.every((reason) => UNDONE_BY_WORDS.has(reason.code))
+  );
+}
+
+/**
+ * What keeps each of these ads from leaving, or nothing, as one string: the
+ * ideas and a quote that names ads say the same of an ad unless one of them
+ * is older (#383).
+ */
+export function standingOf(
+  ads: readonly {
+    asset_version_id: string;
+    status: string;
+    reasons?: readonly { code: string }[] | null;
+  }[]
+): string {
+  return JSON.stringify(
+    ads.map((ad) => [
+      ad.asset_version_id,
+      ad.status,
+      ...(ad.reasons ?? []).map((reason) => reason.code),
+    ])
+  );
+}
+
 /**
  * What a download takes now and what stays behind (design 2026-12-18 §5.4,
  * #383), of the ads whose last mark is a pass; the others are in neither

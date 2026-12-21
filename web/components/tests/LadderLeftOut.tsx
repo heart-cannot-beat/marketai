@@ -1,17 +1,21 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId } from 'react';
 import { useTranslation } from 'next-i18next';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { AdThumbnail } from '@/components/ideas/AdCard';
 import { PRODUCT_PHOTOS_ANCHOR } from '@/components/ideas/PhotoParts';
-import { useIdeasProject } from '@/hooks/ideas/useIdeasProject';
-import type { ProblemDetails } from '@/lib/domain-client/result-types';
-import env from '@/lib/env';
+import { useNamedAds } from '@/hooks/tests/useNamedAds';
 import { errorCodeMessage } from '@/lib/i18n/domain-errors';
 import type { RefusedAd } from '@/lib/ideas/check-sheet';
 import { placeOf } from '@/lib/ideas/ideas-view';
 import { renewRestores } from '@/lib/ideas/photos';
-import { LEFT_OUT_ORDER, whyLeftOut } from '@/lib/ideas/review';
+import {
+  LEFT_OUT_ORDER,
+  onlyCheckRunning,
+  undoneByWords,
+  whyLeftOut,
+  type LeftOut,
+} from '@/lib/ideas/review';
 import { productViewHref } from '@/lib/products/workspace-products';
 import { UnavailableNote } from './TestQuotePanel';
 
@@ -21,35 +25,28 @@ export interface LeftOutPlace {
   projectId: string;
   productId: string;
   ideasHref: string;
-  /** Whether the round can go on without an ad that is rejected. */
-  canReject: boolean;
-}
-
-/**
- * What the start command last said: a refusal, `null` for no answer, or
- * nothing. While passing is checking, a refusal over ads that cannot be used
- * lasts until the next quote, which names them itself or finds them put right.
- */
-export function useStartProblem(
-  quote: { unavailable_reason: string | null } | null
-) {
-  const [problem, setProblem] = useState<ProblemDetails | null | undefined>(
-    undefined
-  );
-  const overAds =
-    env.passIsCheckEnabled && problem?.code === 'ads_not_exportable';
-  useEffect(() => {
-    if (quote && env.passIsCheckEnabled)
-      setProblem((now) =>
-        now?.code === 'ads_not_exportable' ? undefined : now
-      );
-  }, [quote]);
-  // The refusal may also arrive after the quote that names the same ads.
-  const said = quote?.unavailable_reason === 'ads_not_exportable';
-  return [overAds && said ? undefined : problem, setProblem] as const;
+  /** Whether the round carries this ad as an earlier round was frozen with it (`carriedOver`); in round 1 none is. */
+  carried?: (assetVersionId: string) => boolean;
+  /** Asks for a new quote once the ideas say something else of a named ad; round 1's follows the ideas by itself. */
+  onChanged?: () => void;
 }
 
 const LINK = 'btn btn-sm min-h-11 bg-white';
+
+/**
+ * What an ad lacks and what to do, as the end of its key. An ad an earlier
+ * round was frozen with can be neither rejected, which ends the round's way
+ * on, nor replaced by a new image (`-only`).
+ */
+function saidOf(
+  { reasons }: RefusedAd,
+  why: LeftOut['why'],
+  carried: boolean
+): string {
+  if (why === 'check' && onlyCheckRunning(reasons)) return 'checking';
+  if (!carried) return why;
+  return undoneByWords(reasons) ? 'changed-only' : `${why}-only`;
+}
 
 /**
  * The passed ads that keep a round from starting (design 2026-12-18 §5.4,
@@ -63,8 +60,10 @@ export function LadderLeftOut({
   projectId,
   productId,
   ideasHref,
-  canReject,
+  carried,
+  onChanged,
 }: LeftOutPlace & {
+  /** Keep the same array while the quote or the refusal is the same (`useNamedAds`). */
   ads: readonly RefusedAd[];
   /** A note in the quote, an alert for a start that was refused. */
   role: 'note' | 'alert';
@@ -72,27 +71,25 @@ export function LadderLeftOut({
   const { t } = useTranslation('tests');
   const { current } = useWorkspace();
   const title = useId();
-  const { detail, isLoading, refresh } = useIdeasProject(projectId, true);
+  const { detail, isLoading } = useNamedAds(projectId, ads, onChanged);
 
-  // The ideas tell a photo that only ran out from one that is gone. SWR reads
-  // them as the list opens; a list that changes is newer than that.
-  const named = JSON.stringify(ads);
-  const read = useRef(named);
-  useEffect(() => {
-    if (read.current === named) return;
-    read.current = named;
-    void refresh();
-  }, [named, refresh]);
-
-  const rows = ads.map(({ asset_version_id: id, reasons }) => {
+  const rows = ads.map((named) => {
+    const id = named.asset_version_id;
     const item = detail?.ads.find((other) => other.asset_version_id === id);
     const known = detail && item;
+    // Only the ideas say whether a photo merely ran out. Without them the ad
+    // is taken for one of those: the photo's page tells, at no cost.
+    const why = whyLeftOut(
+      named.reasons,
+      known ? renewRestores(detail, item) : true
+    );
     return {
       id,
       name:
         (known && placeOf(detail, item).headline) ??
         t('ideas-ad-image', { ns: 'ideas' }),
-      why: whyLeftOut(reasons, known && renewRestores(detail, item)),
+      why,
+      says: saidOf(named, why, carried?.(id) ?? false),
     };
   });
   return (
@@ -116,24 +113,22 @@ export function LadderLeftOut({
         <ul role="list" className="space-y-3" aria-labelledby={title}>
           {LEFT_OUT_ORDER.flatMap((why) =>
             rows.filter((row) => row.why === why)
-          ).map(({ id, name, why }) => (
+          ).map(({ id, name, says }) => (
             <li key={id} className="flex items-center gap-3">
               {/* The name stays when the picture does not load. */}
               <div role="img" aria-label={name} className="shrink-0">
                 <AdThumbnail versionId={id} alt="" size="xs" />
               </div>
-              <p className="min-w-0 flex-1">
-                {t(`ladder-left-out-${why}${canReject ? '' : '-only'}`)}
-              </p>
+              <p className="min-w-0 flex-1">{t(`ladder-left-out-${says}`)}</p>
             </li>
           ))}
         </ul>
       )}
       <div className="flex flex-wrap gap-2">
         <GuardedLink href={ideasHref} className={LINK}>
-          {t('take-back-to-ideas')}
+          {t('ladder-left-out-go')}
         </GuardedLink>
-        {rows.some((row) => row.why === 'photo') && (
+        {!isLoading && rows.some((row) => row.why === 'photo') && (
           <GuardedLink
             href={`${productViewHref(current.slug, productId, 'profile')}#${PRODUCT_PHOTOS_ANCHOR}`}
             className={LINK}
@@ -175,7 +170,7 @@ export function AdsNotExportable({
           href={leftOut ? leftOut.ideasHref : checkHref}
           className={LINK}
         >
-          {t(leftOut ? 'take-back-to-ideas' : 'take-go-check')}
+          {t(leftOut ? 'ladder-left-out-go' : 'take-go-check')}
         </GuardedLink>
       }
     />

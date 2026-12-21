@@ -13,11 +13,13 @@ import { AdThumbnail } from '@/components/ideas/AdCard';
 import { BUTTON } from '@/components/ideas/PaidImageAction';
 import { useIdeasProject } from '@/hooks/ideas/useIdeasProject';
 import { useIdeasQc } from '@/hooks/ideas/useIdeasQc';
+import { useStartProblem } from '@/hooks/tests/useStartProblem';
 import { useLadderQuote } from '@/hooks/tests/useTestQuote';
 import { problemParams, useLadderStart } from '@/hooks/tests/useTestStart';
 import env from '@/lib/env';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
 import { passedIds } from '@/lib/ideas/qc';
+import { standingOf } from '@/lib/ideas/review';
 import {
   emptyLadderForm,
   ladderFormProblems,
@@ -26,7 +28,7 @@ import {
   type LadderQuote,
 } from '@/lib/tests/ladder-start';
 import { type FieldProblem, type FormProblems } from '@/lib/tests/take-to-test';
-import { useStartProblem, type LeftOutPlace } from './LadderLeftOut';
+import type { LeftOutPlace } from './LadderLeftOut';
 import { LadderQuotePanel } from './LadderQuote';
 import { LadderRounds } from './LadderRounds';
 import {
@@ -45,24 +47,6 @@ const LADDER_CHANGED = {
   codes: new Set(['ladder_quote_changed', 'stale_marketing_revision']),
   copy: 'ladder-changed',
 };
-
-/**
- * What keeps each passed ad from being used, or nothing, as one string.
- * Confirming a pass or a photo changes this alone, neither the ideas'
- * revision nor which ads passed (#383).
- */
-function standing(detail: IdeasDetail | undefined, passed: string[]): string {
-  const ids = new Set(passed);
-  return JSON.stringify(
-    (detail?.ads ?? [])
-      .filter((item) => ids.has(item.asset_version_id))
-      .map((item) => [
-        item.asset_version_id,
-        item.status,
-        ...(item.reasons ?? []).map((reason) => reason.code),
-      ])
-  );
-}
 
 /**
  * The ladder's "take to test" (test ladder design §5.3, §5.9, §5.11, #323):
@@ -108,9 +92,14 @@ export function LadderStart({
   // While passing is checking, one return to the page is one change for the
   // quote, though the ideas and the marks are two readings (#383).
   const [rereading, setRereading] = useState(false);
+  // Confirming a pass or a photo changes what keeps an ad from leaving, and
+  // neither the ideas' revision nor which ads passed.
+  const standing = standingOf(
+    (detail?.ads ?? []).filter((item) => passed.includes(item.asset_version_id))
+  );
   const live =
     `${detail?.revision ?? '-'}:${passed.join(',')}` +
-    (env.passIsCheckEnabled ? `:${standing(detail, passed)}` : '');
+    (env.passIsCheckEnabled ? `:${standing}` : '');
   const signature = useRef(live);
   if (!rereading) signature.current = live;
   const quote = useLadderQuote(
@@ -231,7 +220,6 @@ export function LadderStart({
         projectId,
         productId: detail.product_id,
         ideasHref,
-        canReject: true,
       }
     : undefined;
 

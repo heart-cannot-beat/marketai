@@ -12,6 +12,8 @@ import {
   reviewMark,
   toMakeAgain,
   unsureLine,
+  onlyCheckRunning,
+  undoneByWords,
   whyLeftOut,
   type ReviewAd,
   type ReviewFinding,
@@ -429,6 +431,31 @@ describe('whyLeftOut (U65, U66)', () => {
     ).toBe('needs_redo');
     expect(whyLeftOut(because('photo_unavailable'), false)).toBe('needs_redo');
     expect(whyLeftOut(because('check_missing'), true)).toBe('check');
+  });
+});
+
+describe('what a passed ad that stays behind can still wait for', () => {
+  it.each<[boolean, Code[]]>([
+    [true, ['check_in_progress']],
+    [true, ['image_check_in_progress', 'pass_outdated']],
+    [false, ['image_check_in_progress', 'check_missing']],
+    [false, ['check_in_progress', 'check_failed']],
+    [false, ['image_check_in_progress', 'check_uncertain']],
+    [false, ['check_missing']],
+    [false, ['pass_outdated']],
+  ])('is only a check that is running: %s for %j', (waits, codes) => {
+    expect(onlyCheckRunning(because(...codes))).toBe(waits);
+  });
+
+  it.each<[boolean, Code[]]>([
+    [true, ['ideas_changed']],
+    [true, ['facts_changed', 'check_outdated', 'photo_unverified']],
+    [false, ['facts_changed', 'facts_removed']],
+    [false, ['ideas_changed', 'photo_unavailable']],
+    [false, ['image_blocked']],
+    [false, ['check_missing']],
+  ])('is words put back as they were: %s for %j', (undone, codes) => {
+    expect(undoneByWords(because(...codes))).toBe(undone);
   });
 });
 

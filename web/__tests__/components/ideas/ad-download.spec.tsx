@@ -172,7 +172,7 @@ function Fresh({ children }: { children: ReactNode }) {
 }
 
 const REDO_ROW =
-  '1 ad you passed before needs making again, or rejecting if you no longer want it';
+  "1 ad you passed before can't be used any more. Reject it, and make a new one if you still want it";
 const CHECK_ROW = '1 ad you passed before has no check result yet';
 const CHANGED_ROW =
   '1 ad has changed since you passed it and needs confirming again';
@@ -367,7 +367,7 @@ describe('downloading from the bar (#383)', () => {
       { av_1: LEAVES, av_3: LEAVES, av_4: REDO },
       { marks: { av_3: { state: 'rejected' }, av_4: { state: 'rejected' } } }
     );
-    expect(within(bar()).queryByText(/making again/)).toBeNull();
+    expect(within(bar()).queryByText(/can't be used any more/)).toBeNull();
     mockGateway.downloadMarketingIdeas.mockResolvedValue(files(['av_1']));
     fireEvent.click(downloadButton());
     await within(bar()).findByText('Downloaded 1 image');
@@ -469,7 +469,7 @@ describe('what stays behind (#383)', () => {
     });
     const pictures = within(
       row(
-        '6 ads you passed before need making again, or rejecting if you no longer want them'
+        "6 ads you passed before can't be used any more. Reject them, and make new ones if you still want them"
       )
     ).getAllByRole('button');
     expect(pictures).toHaveLength(5);
@@ -762,10 +762,12 @@ describe('a download that did not go through (#383)', () => {
     const area = file.closest('.overflow-y-auto') as HTMLElement;
     // One height for both, or the bar takes half the screen.
     expect(area).toHaveClass('max-h-40', 'sm:max-h-none');
-    expect(area).toContainElement(within(bar()).getByText(/making again/));
+    expect(area).toContainElement(
+      within(bar()).getByText(/can't be used any more/)
+    );
     expect(bar().querySelectorAll('.overflow-y-auto')).toHaveLength(1);
     // What was just asked for comes first.
-    expect(area.textContent).toMatch(/didn't download.*making again/);
+    expect(area.textContent).toMatch(/didn't download.*can't be used any more/);
   });
 
   it('reads the ads again when that one is refused', async () => {

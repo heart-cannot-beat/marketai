@@ -1280,6 +1280,8 @@ describe('passed ads that cannot be used, while the switch is off', () => {
 describe('passed ads that cannot be used, while passing is checking (#383)', () => {
   const IDEAS = '/w/acme/p/prod_home/ideas';
   const PHOTOS = '/w/acme/p/prod_home/profile#product-photos';
+  const REDO =
+    "It can't be used any more: reject it, and make a new one if you still want this ad";
   const allPassed = qcOf({
     av_1: 'passed',
     av_2: 'passed',
@@ -1353,7 +1355,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
       "4 ads that passed review can't be used yet. Sort these out first:"
     );
     expect(rowsOf(list)).toEqual([
-      ['Can it live outside?', 'Make it again, or reject it'],
+      ['Can it live outside?', REDO],
       ['Rain or shine.', 'No check result yet: check it, or reject it'],
       [
         'Set it once.',
@@ -1366,7 +1368,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
     ]);
     const links = within(list).getAllByRole('link');
     expect(links.map((link) => [link.textContent, link])).toEqual([
-      ['Back to the ad ideas', expect.anything()],
+      ['Sort them out on the ideas page', expect.anything()],
       ['Confirm the photo', expect.anything()],
     ]);
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
@@ -1431,9 +1433,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
   it('names a picture whose words the ideas no longer hold', async () => {
     serveHeld({ av_1: ['ideas_changed'] });
     await openAndAnswer();
-    expect(rowsOf(await theList())).toEqual([
-      ['Ad image', 'Make it again, or reject it'],
-    ]);
+    expect(rowsOf(await theList())).toEqual([['Ad image', REDO]]);
   });
 
   describe('when the start is refused', () => {
@@ -1526,18 +1526,32 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
       expect(alert).toHaveTextContent("These ads can't be downloaded yet.");
       expect(within(alert).queryByRole('list')).toBeNull();
       expect(
-        within(alert).getByRole('link', { name: 'Back to the ad ideas' })
+        within(alert).getByRole('link', {
+          name: 'Sort them out on the ideas page',
+        })
       ).toHaveAttribute('href', IDEAS);
       expect(screen.queryByTestId('ladder-left-out')).toBeNull();
     });
 
-    it('still says any other refusal in its own words', async () => {
-      mockGateway.startMarketingLadder.mockResolvedValue(
-        refused('ladder_quote_changed')
-      );
+    it('leads from a quote that changed to the list, by the way of Refresh', async () => {
+      // What the server really says when an ad stops being usable between the
+      // quote and the start: it compares the quote before it looks at the ads.
+      mockGateway.startMarketingLadder.mockImplementation(async () => {
+        serveHeld({ av_1: ['check_in_progress'] });
+        return refused('ladder_quote_changed');
+      });
       await clickStart();
-      expect(await screen.findByTestId('ladder-changed')).toBeInTheDocument();
+      const changed = await screen.findByTestId('ladder-changed');
       expect(screen.queryByTestId('ladder-left-out')).toBeNull();
+      fireEvent.click(within(changed).getByRole('button', { name: 'Refresh' }));
+      expect(rowsOf(await theList())).toEqual([
+        [
+          'Plug in. Go to bed.',
+          'Its check is still running: wait for the result',
+        ],
+      ]);
+      expect(screen.queryByTestId('ladder-changed')).toBeNull();
+      expect(startButton()).toBeDisabled();
     });
   });
 
@@ -1573,7 +1587,9 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
   it('asks again when only the reason changed, and the row follows', async () => {
     serveHeld({ av_1: ['check_in_progress'] });
     await openAndAnswer();
-    expect(rowsOf(await theList())[0][1]).toMatch(/^No check result yet/);
+    expect(rowsOf(await theList())[0][1]).toMatch(
+      /^Its check is still running/
+    );
     serveHeld({ av_1: ['findings_open'] });
     fireEvent.focus(window);
     await waitFor(async () =>
