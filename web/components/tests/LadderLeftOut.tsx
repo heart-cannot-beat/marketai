@@ -75,6 +75,7 @@ export function LadderLeftOut({
   role: 'note' | 'alert';
 }) {
   const { t } = useTranslation('tests');
+  const { t: tIdeas } = useTranslation('ideas');
   const { current } = useWorkspace();
   const title = useId();
   const { detail, isLoading } = useNamedAds(projectId, ads, onChanged);
@@ -92,8 +93,7 @@ export function LadderLeftOut({
     return {
       id,
       name:
-        (known && placeOf(detail, item).headline) ??
-        t('ideas-ad-image', { ns: 'ideas' }),
+        (known && placeOf(detail, item).headline) ?? tIdeas('ideas-ad-image'),
       why,
       says: saidOf(named, why, carried?.(id) ?? false),
     };
@@ -113,7 +113,7 @@ export function LadderLeftOut({
             className="loading loading-spinner loading-sm"
             aria-hidden="true"
           />
-          {t('ideas-loading', { ns: 'ideas' })}
+          {tIdeas('ideas-loading')}
         </p>
       ) : (
         <ul role="list" className="space-y-3" aria-labelledby={title}>
@@ -139,7 +139,7 @@ export function LadderLeftOut({
             href={`${productViewHref(current.slug, productId, 'profile')}#${PRODUCT_PHOTOS_ANCHOR}`}
             className={LEFT_OUT_LINK}
           >
-            {t('review-photo-link', { ns: 'ideas' })}
+            {tIdeas('review-photo-link')}
           </GuardedLink>
         )}
       </div>

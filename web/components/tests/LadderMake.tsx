@@ -17,7 +17,11 @@ import {
   hasErrorMessage,
 } from '@/lib/i18n/domain-errors';
 import { costLabel } from '@/lib/ideas/first-batch-view';
-import { QUOTE_REASON_COPY, quoteReason } from '@/lib/ideas/ideas-problems';
+import {
+  ideasProblem,
+  QUOTE_REASON_COPY,
+  quoteReason,
+} from '@/lib/ideas/ideas-problems';
 import {
   LADDER_ELEMENTS,
   workOf,
@@ -126,8 +130,7 @@ function stopText(
     if (problem.code === 'nothing_to_check')
       return t('ladder-make-nothing-to-check');
     // The shared sentence speaks of a configuration to refresh.
-    if (problem.code === 'planner_unavailable')
-      return t('ideas-refusal-planner_unavailable', { ns: 'ideas' });
+    if (problem.code === 'planner_unavailable') return ideasProblem(t, problem);
   }
   return ownText(t, problem.code) ?? errorMessage(t, problem);
 }
