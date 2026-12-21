@@ -43,6 +43,22 @@ export type OperationPolicy = {
   localRetentionMs: number;
 };
 
+/**
+ * Refusals given before the server looks a command up by its key: who is
+ * asking, the Workspace's state, a limit on requests.
+ */
+const REFUSED_BEFORE_LOOKUP = new Set([401, 403, 408, 423, 425, 429]);
+
+/**
+ * Whether an answer says what became of a command that must not be done twice
+ * (#393). A 5xx does not: the BFF gives one when it lost the server's own
+ * answer. For a command `sentBefore` whose answer was lost, neither does a
+ * refusal given before the server looked for that earlier one.
+ */
+export function settlesCommand(status: number, sentBefore: boolean): boolean {
+  return status < 500 && !(sentBefore && REFUSED_BEFORE_LOOKUP.has(status));
+}
+
 // Matches MARKETAI_IDEMPOTENCY_RETENTION_SECONDS' default (24h) — the browser
 // must never retry past the point the server has forgotten the idempotency
 // record.
@@ -152,6 +168,12 @@ export class IntentTracker {
       this.storage.setItem(key, JSON.stringify(stored));
     }
     this.inflightPromises.delete(intent.actionInstanceId);
+  }
+
+  /** Whether an earlier send of this action is still without an answer. */
+  isRetained(actionInstanceId: string): boolean {
+    const raw = this.storage.getItem(this.storageKey(actionInstanceId));
+    return raw !== null && JSON.parse(raw).status === 'retained';
   }
 
   /** Clears a retained intent once the user has acknowledged the reconciliation warning, allowing a new action. */

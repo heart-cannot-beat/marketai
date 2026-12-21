@@ -382,8 +382,8 @@ class MageKeyCheckTests(unittest.IsolatedAsyncioTestCase):
     def test_mage_is_checked_and_always_checked(self):
         self.assertTrue(checks_key("mage"))
         self.assertTrue(provider_key_check.always_checked("mage"))
-        self.assertEqual(provider_key_check.CHECKED_PROVIDERS, frozenset({"openai", "mage"}))
-        self.assertEqual(provider_key_check.ALWAYS_CHECKED, frozenset({"mage"}))
+        self.assertEqual(provider_key_check.CHECKED_PROVIDERS, frozenset({"openai", "mage", "krea"}))
+        self.assertEqual(provider_key_check.ALWAYS_CHECKED, frozenset({"mage", "krea"}))
         for provider in ("openai", "gemini", "seedream", ""):
             self.assertFalse(provider_key_check.always_checked(provider))
 
@@ -536,6 +536,167 @@ class MageKeyVerifyApiTests(_KeyApiCase):
         self.assertEqual(mage.requests, [])
         self._assert_problem(self._create(provider="seedream", key="seedream_two", verify=True),
                              422, "provider_key_check_unsupported")
+
+
+KREA_URL = "https://api.krea.example"
+KREA_KEY = b"fixture-krea-key"
+KREA_JOBS = {"items": [], "next_cursor": None}
+# Krea's own wording must never be kept; only the short code may be.
+KREA_MESSAGE = "Fixture: this token belongs to a workspace you have left."
+
+
+def _krea_error(status: int, code: str | None) -> httpx.Response:
+    return httpx.Response(status, json={"status": status, "code": code, "message": KREA_MESSAGE,
+                                        "error": {"code": code, "message": KREA_MESSAGE}})
+
+
+class KreaKeyCheckTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        base_url = patch.object(config, "KREA_BASE_URL", KREA_URL)
+        base_url.start()
+        self.addCleanup(base_url.stop)
+
+    async def _check(self, krea: _OpenAI, key: bytes = KREA_KEY):
+        return await check_key("krea", key, transport=krea.transport())
+
+    def test_krea_is_checked_and_always_checked(self):
+        self.assertTrue(checks_key("krea"))
+        self.assertTrue(provider_key_check.always_checked("krea"))
+        self.assertEqual(provider_key_check.CHECKED_PROVIDERS, frozenset({"openai", "mage", "krea"}))
+        self.assertEqual(provider_key_check.ALWAYS_CHECKED, frozenset({"mage", "krea"}))
+
+    async def test_a_job_list_answer_means_the_key_is_valid(self):
+        krea = _OpenAI(KREA_JOBS)
+        check = await self._check(krea)
+        self.assertEqual((check.provider, check.outcome, check.reason, check.http_status), ("krea", "valid", None, 200))
+        (request,) = krea.requests
+        self.assertEqual((request.method, str(request.url)), ("GET", f"{KREA_URL}/jobs?limit=1"))
+        self.assertEqual(request.headers["authorization"], f"Bearer {KREA_KEY.decode()}")
+        self.assertEqual(request.content, b"")
+        self.assertNotIn(KREA_KEY.decode(), repr(check))
+
+    async def test_each_refusal_has_its_reason(self):
+        cases = {"key_invalid": _krea_error(401, "unauthorized"), "access_denied": _krea_error(403, "forbidden")}
+        for reason, reply in cases.items():
+            with self.subTest(reason=reason):
+                check = await self._check(_OpenAI(reply))
+                self.assertEqual((check.provider, check.outcome, check.reason), ("krea", "rejected", reason))
+
+    async def test_anything_else_is_unavailable(self):
+        # 402 is not a refusal here: the check cannot see the balance, and a read does not ask for it.
+        replies = [httpx.Response(200, text="not json"), _krea_error(402, "payment_required"), httpx.Response(404),
+                   _krea_error(429, "rate_limited"), httpx.Response(500), httpx.Response(503, text="maintenance"),
+                   httpx.ReadTimeout("slow"), httpx.ConnectError("down")]
+        for reply in replies:
+            with self.subTest(reply=repr(reply)):
+                check = await self._check(_OpenAI(reply))
+                self.assertEqual((check.provider, check.outcome, check.reason), ("krea", "unavailable", None))
+
+    async def test_a_key_a_header_cannot_carry_is_rejected_without_a_request(self):
+        for key in (b"", b"  \n", "fixture-密钥".encode(), b"fixture key", b"fixture\x07key"):
+            with self.subTest(key=key):
+                krea = _OpenAI(KREA_JOBS)
+                check = await self._check(krea, key)
+                self.assertEqual((check.provider, check.outcome, check.reason), ("krea", "rejected", "key_invalid"))
+                self.assertEqual(krea.requests, [])
+
+    async def test_the_key_and_kreas_words_are_not_kept(self):
+        logger = provider_key_check.logger
+        self.addCleanup(setattr, logger, "disabled", logger.disabled)
+        logger.disabled = False
+        cases = ((_krea_error(403, "forbidden"), "jobs answered 403"),
+                 (_krea_error(401, "Bad key fixture-krea-key!"), "jobs answered 401"))
+        for reply, diagnostic in cases:
+            with self.subTest(diagnostic=diagnostic), self.assertLogs(logger, "INFO") as logs:
+                check = await self._check(_OpenAI(reply))
+            self.assertEqual(check.diagnostic, diagnostic)
+            kept = repr(check) + "\n".join(logs.output) + json.dumps(provider_key_check._details(check))
+            self.assertNotIn(KREA_KEY.decode(), kept)
+            self.assertNotIn("workspace you have left", kept)
+            self.assertIn("'krea'", repr(check))
+
+
+class KreaKeyVerifyApiTests(_KeyApiCase):
+    """Krea keys are checked on every save, whatever the request says."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        base_url = patch.object(config, "KREA_BASE_URL", KREA_URL)
+        base_url.start()
+        self.addCleanup(base_url.stop)
+
+    def _krea_create(self, plaintext: bytes = KREA_KEY, **extra):
+        return self._create(plaintext, provider="krea", key="krea_api_key", **extra)
+
+    def _krea_rotate(self, plaintext: bytes, **extra):
+        return self._rotate(plaintext, key="krea_api_key", **extra)
+
+    def test_a_krea_key_is_checked_with_verify_false_true_or_absent(self):
+        krea = self._with_openai(KREA_JOBS)
+        for extra in ({}, {"verify": False}, {"verify": True}):
+            with self.subTest(extra=extra):
+                created = self._create(KREA_KEY, provider="krea", key=f"krea_{len(krea.requests)}", **extra)
+                self.assertEqual(created.status_code, 200, created.text)
+                self.assertEqual(created.json()["provider"], "krea")
+                self._assert_no_secret(created.text, KREA_KEY)
+        self.assertEqual([str(r.url) for r in krea.requests], [f"{KREA_URL}/jobs?limit=1"] * 3)
+        self.assertEqual({r.headers["authorization"] for r in krea.requests}, {f"Bearer {KREA_KEY.decode()}"})
+        self.assertEqual([e.details_json["provider"] for e in self._check_events()], ["krea"] * 3)
+
+    def test_a_refused_key_is_refused_with_its_reason_and_nothing_is_stored(self):
+        cases = ((401, "unauthorized", "key_invalid"), (403, "forbidden", "access_denied"))
+        # One stand-in answers in order: three saves per case (the last answer repeats).
+        self._with_openai(*[_krea_error(status, code) for status, code, _ in cases for _ in range(3)])
+        for _status, _code, reason in cases:
+            for extra in ({}, {"verify": False}, {"verify": True}):
+                with self.subTest(reason=reason, extra=extra):
+                    refused = self._krea_create(**extra)
+                    problem = self._assert_problem(refused, 422, "provider_key_rejected")
+                    self.assertEqual(problem["params"], {"provider": "krea", "reason": reason})
+                    self._assert_no_secret(refused.text, KREA_KEY)
+                    self.assertNotIn("workspace you have left", refused.text)
+        self.assertEqual(self._listed(), [])
+        events = self._check_events()
+        self.assertEqual(len(events), 6)
+        for event in events:
+            self.assertEqual((event.resource_type, event.resource_id), ("credential_key", "krea_api_key"))
+            self.assertEqual((event.details_json["provider"], event.details_json["outcome"]), ("krea", "rejected"))
+            self._assert_no_secret(json.dumps(event.details_json), KREA_KEY)
+            self.assertNotIn("workspace you have left", json.dumps(event.details_json))
+
+    def test_a_check_that_could_not_run_stores_nothing(self):
+        self._with_openai(httpx.Response(503, text="maintenance"))
+        problem = self._assert_problem(self._krea_create(), 503, "provider_key_check_unavailable")
+        self.assertTrue(problem["retryable"])
+        self.assertEqual(problem["params"], {"provider": "krea"})
+        self.assertEqual(self._listed(), [])
+
+    def test_replacing_a_krea_key_is_checked_and_a_refusal_keeps_the_current_one(self):
+        krea = self._with_openai(KREA_JOBS, _krea_error(401, "unauthorized"), KREA_JOBS)
+        first = self._krea_create().json()["credential_version_id"]
+        refused = self._krea_rotate(b"fixture-krea-wrong")
+        problem = self._assert_problem(refused, 422, "provider_key_rejected")
+        self.assertEqual(problem["params"], {"provider": "krea", "reason": "key_invalid"})
+        self._assert_no_secret(refused.text, b"fixture-krea-wrong")
+        (still,) = self._listed()
+        self.assertEqual((still["credential_version_id"], still["version_no"]), (first, 1))
+        rotated = self._krea_rotate(b"fixture-krea-right", verify=False)
+        self.assertEqual(rotated.status_code, 200, rotated.text)
+        self.assertEqual(rotated.json()["version_no"], 2)
+        self.assertEqual([r.headers["authorization"] for r in krea.requests],
+                         ["Bearer fixture-krea-key", "Bearer fixture-krea-wrong", "Bearer fixture-krea-right"])
+
+    def test_members_are_refused_before_any_krea_request(self):
+        krea = self._with_openai(KREA_JOBS)
+        version_id = self._krea_create().json()["credential_version_id"]
+        owner = self.ctx
+        self.ctx = self._make_context(owner.workspace_id, role="member", actor="member_b")
+        self._assert_problem(self._create(KREA_KEY, provider="krea", key="member_krea"), 403, "owner_role_required")
+        self._assert_problem(self._krea_rotate(b"fixture-member-key"), 403, "owner_role_required")
+        self.assertEqual(len(krea.requests), 1)
+        self.ctx = owner
+        (listed,) = self._listed()
+        self.assertEqual(listed["credential_version_id"], version_id)
 
 
 if __name__ == "__main__":

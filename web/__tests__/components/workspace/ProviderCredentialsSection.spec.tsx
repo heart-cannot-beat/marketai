@@ -1247,3 +1247,162 @@ describe('ProviderCredentialsSection — Mage', () => {
     expect(note).not.toHaveTextContent('Mage');
   });
 });
+
+describe('ProviderCredentialsSection — Krea', () => {
+  const section = () => screen.getByTestId('krea-credential-section');
+  const OFFERED = ['gemini', 'openai', 'seedream', 'krea', 'mock'];
+  const KREA_KEY: CredentialMetadata = {
+    ...OPENAI_KEY,
+    provider: 'krea',
+    credential_key: 'krea_api_key',
+    credential_version_id: 'cv_krea_1',
+  };
+  const OTHERS = ['openai', 'gemini', 'seedream', 'scrapecreators'];
+
+  beforeEach(() => {
+    mockWorkspace = { workspaceId: 'ws_test', slug: 'test-ws' };
+    jest.clearAllMocks();
+    for (const mock of Object.values(executeByOperation)) mock.mockReset();
+    mockRefreshList.mockResolvedValue(undefined);
+    mockRefreshCapabilities.mockResolvedValue(undefined);
+  });
+
+  async function saveRefused(
+    code: string,
+    status: number,
+    params?: Record<string, unknown>
+  ) {
+    arrangeReads({ offered: OFFERED });
+    arrangeFetch();
+    executeByOperation.create_credential.mockResolvedValue(
+      problem(code, status, params)
+    );
+    render(<ProviderCredentialsSection />);
+    fireEvent.click(screen.getByTestId('add-krea-credential'));
+    fireEvent.change(screen.getByTestId('krea-credential-key'), {
+      target: { value: 'fixture-krea-key' },
+    });
+    fireEvent.click(screen.getByTestId('save-krea-credential'));
+    return waitFor(() => screen.getByTestId('krea-credential-problem'));
+  }
+
+  test('is not shown where the deployment does not offer it and no Krea key exists', () => {
+    arrangeReads();
+    render(<ProviderCredentialsSection />);
+    expect(
+      screen.queryByTestId('krea-credential-section')
+    ).not.toBeInTheDocument();
+    for (const provider of OTHERS)
+      expect(
+        screen.getByTestId(`add-${provider}-credential`)
+      ).toBeInTheDocument();
+  });
+
+  test('a Krea key bound earlier can still be replaced or removed once Krea is no longer offered', () => {
+    arrangeReads({
+      credentials: [KREA_KEY],
+      readiness: {
+        krea: {
+          has_active_credential: true,
+          credential_version_id: 'cv_krea_1',
+        },
+      },
+    });
+    render(<ProviderCredentialsSection />);
+    expect(screen.getByTestId('krea-credential-status')).toHaveAttribute(
+      'data-bound',
+      'true'
+    );
+    expect(screen.getByTestId('replace-krea-credential')).toBeEnabled();
+    expect(screen.getByTestId('remove-krea-credential')).toBeEnabled();
+    expect(screen.queryByTestId('krea-credential-key')).not.toBeInTheDocument();
+  });
+
+  test('stands beside the other suppliers with its terms link and its own hint', () => {
+    arrangeReads({ offered: OFFERED });
+    render(<ProviderCredentialsSection />);
+    expect(section()).toHaveTextContent(
+      'Make images with your own Krea account.'
+    );
+    const link = within(section()).getByRole('link', { name: 'terms' });
+    expect(link).toHaveAttribute('href', 'https://www.krea.ai/terms');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noreferrer noopener');
+    expect(section()).toHaveTextContent('separate API balance');
+    expect(section()).toHaveTextContent(
+      'Saving checks the token with Krea once (free)'
+    );
+    expect(screen.getByTestId('add-krea-credential')).toHaveTextContent(
+      'Add Krea key'
+    );
+  });
+
+  test('a key saved for Krea is bound to generation', async () => {
+    arrangeReads({ offered: OFFERED });
+    arrangeFetch();
+    executeByOperation.create_credential.mockResolvedValue(
+      success({
+        ...OPENAI_KEY,
+        provider: 'krea',
+        credential_key: 'krea_api_key',
+        credential_version_id: 'cv_krea_1',
+      })
+    );
+    executeByOperation.bind_credential.mockResolvedValue(
+      success({ binding_id: 'cb_krea' })
+    );
+    render(<ProviderCredentialsSection />);
+    fireEvent.click(screen.getByTestId('add-krea-credential'));
+    fireEvent.change(screen.getByTestId('krea-credential-key'), {
+      target: { value: 'fixture-krea-key' },
+    });
+    fireEvent.click(screen.getByTestId('save-krea-credential'));
+    await waitFor(() =>
+      expect(executeByOperation.bind_credential).toHaveBeenCalledTimes(1)
+    );
+    expect(
+      executeByOperation.create_credential.mock.calls[0][0].body
+    ).toMatchObject({ credential_key: 'krea_api_key', provider: 'krea' });
+    expect(executeByOperation.bind_credential.mock.calls[0][0]).toMatchObject({
+      pathParams: { credential_version_id: 'cv_krea_1', scope: 'generation' },
+      body: { provider: 'krea' },
+    });
+  });
+
+  test.each([
+    [
+      'key_invalid',
+      'Krea does not recognise this key, so it was not saved. Check that you pasted the whole token.',
+    ],
+    [
+      'access_denied',
+      'Krea refused access for this account, so the key was not saved. Check that API access is switched on for this Krea workspace.',
+    ],
+  ])('a refused key says why: %s', async (reason, sentence) => {
+    const note = await saveRefused('provider_key_rejected', 422, {
+      provider: 'krea',
+      reason,
+    });
+    expect(note).toHaveTextContent(sentence);
+    expect(note).not.toHaveTextContent('The provider did not accept this key');
+    expect(note).not.toHaveTextContent('Mage');
+    expect(executeByOperation.bind_credential).not.toHaveBeenCalled();
+  });
+
+  test('a reason only Mage gives keeps the generic wording for Krea', async () => {
+    const note = await saveRefused('provider_key_rejected', 422, {
+      provider: 'krea',
+      reason: 'payment_required',
+    });
+    expect(note).toHaveTextContent('The provider did not accept this key');
+  });
+
+  test('a check that could not run says the key was not saved', async () => {
+    const note = await saveRefused('provider_key_check_unavailable', 503, {
+      provider: 'krea',
+    });
+    expect(note).toHaveTextContent(
+      'The key could not be checked right now, so it was not saved. Try again in a moment.'
+    );
+  });
+});

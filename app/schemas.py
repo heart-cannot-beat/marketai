@@ -99,7 +99,7 @@ class Plan(BaseModel):
 # ---------- 生成 ----------
 class GenRequest(BaseModel):
     product_id: str
-    provider: str                    # gemini / openai / seedream / mock（mage 只在主出图路径上）
+    provider: str                    # gemini / openai / seedream / mock（mage 和 krea 只在主出图路径上）
     model: Optional[str] = None
     aspect_ratio: str = "1:1"        # 1:1 / 4:5 / 9:16 / 16:9
     image_size: str = "1K"           # 1K / 2K（provider 内部映射）

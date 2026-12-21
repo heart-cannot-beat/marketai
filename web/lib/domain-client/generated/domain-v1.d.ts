@@ -12649,14 +12649,14 @@ export interface components {
       /** @default  */
       note: string;
       /** @enum {string} */
-      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'mock';
+      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'krea' | 'mock';
       model: string;
       image_tool?: components['schemas']['ImageToolSpec'] | null;
     };
     PrepareGeneration: {
       product_references?: components['schemas']['ProductReferenceSelection'];
       /** @enum {string} */
-      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'mock';
+      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'krea' | 'mock';
       model: string;
       /**
        * @default 4:5
@@ -12681,7 +12681,7 @@ export interface components {
       /** @default  */
       note: string;
       /** @enum {string} */
-      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'mock';
+      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'krea' | 'mock';
       model: string;
       image_tool?: components['schemas']['ImageToolSpec'] | null;
     };
@@ -12692,7 +12692,7 @@ export interface components {
      */
     PrepareIdeasGeneration: {
       /** @enum {string} */
-      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'mock';
+      provider: 'gemini' | 'openai' | 'seedream' | 'mage' | 'krea' | 'mock';
       model: string;
       /**
        * @default 4:5
@@ -13844,7 +13844,7 @@ export interface components {
        */
       execution_mode: 'byok' | 'mock';
       image_provider?:
-        | ('gemini' | 'openai' | 'seedream' | 'mage' | 'mock')
+        | ('gemini' | 'openai' | 'seedream' | 'mage' | 'krea' | 'mock')
         | null;
       image_model?: string | null;
       quote_hash: string;
@@ -19876,7 +19876,7 @@ export interface operations {
       query?: {
         execution_mode?: 'byok' | 'mock';
         image_provider?:
-          | ('gemini' | 'openai' | 'seedream' | 'mage' | 'mock')
+          | ('gemini' | 'openai' | 'seedream' | 'mage' | 'krea' | 'mock')
           | null;
         image_model?: string | null;
       };

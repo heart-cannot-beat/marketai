@@ -51,6 +51,7 @@ GEMINI_BASE_URL = os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googl
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 ARK_BASE_URL = os.getenv("ARK_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3").rstrip("/")
 MAGE_BASE_URL = os.getenv("MAGE_BASE_URL", "https://api.mage.space/v1").rstrip("/")
+KREA_BASE_URL = os.getenv("KREA_BASE_URL", "https://api.krea.ai").rstrip("/")
 
 # ---- 图片模型默认值（2026-08 核实的现役模型，可在 .env 覆盖）----
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")

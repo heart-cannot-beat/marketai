@@ -403,7 +403,7 @@ class TestMageImagePath(LibraryFixtures):
         from app.generation import paid_execution
         from app.generation.selection import has_prompt_rule
         assert has_prompt_rule("mage") is True
-        assert not any(has_prompt_rule(name) for name in ("openai", "gemini", "seedream", "mock"))
+        assert not any(has_prompt_rule(name) for name in ("openai", "gemini", "seedream", "mock", "krea"))
         draft = self._same_prompt_on_openai("Acme Charge power bank, as seen on @acme at the airport")
         eligible(self.context)
 

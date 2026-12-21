@@ -16,10 +16,10 @@ import { utf8ToBase64 } from '@/lib/credentials/plaintext';
 /**
  * Settings → Provider credentials: the Owner's BYOK keys.
  *
- * OpenAI, Gemini, Seedream and Mage pay for Generate
+ * OpenAI, Gemini, Seedream, Mage and Krea pay for Generate
  * (`binding_scope=generation`); ScrapeCreators pays for competitor ad scans
  * (`binding_scope=market_data`). Mage is shown only where the deployment
- * offers it (see `onlyWhenOffered`). Every supplier shares the existing
+ * offers it, and so is Krea (see `onlyWhenOffered`). Every supplier shares the existing
  * protected credential commands. The Workspace
  * keeps one credential lineage per provider (`credential_key` below).
  * A generation key is "ready" when its active version is what the Domain's
@@ -100,6 +100,18 @@ const PROVIDERS: ReadonlyArray<ProviderDefinition> = [
     terms: {
       copyKey: 'provider-mage-terms',
       url: 'https://www.mage.space/terms-and-conditions',
+    },
+  },
+  {
+    provider: 'krea',
+    credentialKey: 'krea_api_key',
+    copyKey: 'provider-krea',
+    bindingScope: 'generation',
+    onlyWhenOffered: true,
+    hintKey: 'provider-krea-hint',
+    terms: {
+      copyKey: 'provider-krea-terms',
+      url: 'https://www.krea.ai/terms',
     },
   },
   {
@@ -199,12 +211,30 @@ function formatDate(iso: string, locale: string): string {
   return Number.isNaN(parsed) ? iso : formatLocaleDate(locale, parsed);
 }
 
-/** Mage's key check answers by reason; the other suppliers keep the generic
+/** How a supplier's key check words a refusal: by the reason it gave, and
+ * when the check could not be run. A supplier not listed keeps the generic
  * wording of `error-provider_key_rejected`. */
-const MAGE_REJECTION_COPY: Record<string, string> = {
-  payment_required: 'mage-key-payment-required',
-  key_invalid: 'mage-key-invalid',
-  access_denied: 'mage-key-access-denied',
+const KEY_REFUSAL_COPY: Record<
+  string,
+  { reasons: Record<string, string>; unavailable: string }
+> = {
+  mage: {
+    reasons: {
+      payment_required: 'mage-key-payment-required',
+      key_invalid: 'mage-key-invalid',
+      access_denied: 'mage-key-access-denied',
+    },
+    unavailable: 'mage-key-check-unavailable',
+  },
+  // Krea has no payment gate on the key: its API balance is separate and
+  // the check cannot read it.
+  krea: {
+    reasons: {
+      key_invalid: 'krea-key-invalid',
+      access_denied: 'krea-key-access-denied',
+    },
+    unavailable: 'krea-key-check-unavailable',
+  },
 };
 
 /** The `settings:provider-credentials.<key>` that words a refused key for
@@ -213,14 +243,13 @@ function keyRefusalCopy(
   provider: string,
   problem: DomainProblem
 ): string | null {
-  if (provider !== 'mage') return null;
+  if (!Object.hasOwn(KEY_REFUSAL_COPY, provider)) return null;
+  const copy = KEY_REFUSAL_COPY[provider];
   if (problem.code === 'provider_key_check_unavailable')
-    return 'mage-key-check-unavailable';
+    return copy.unavailable;
   if (problem.code !== 'provider_key_rejected') return null;
   const reason = String(problem.params?.reason ?? '');
-  return Object.hasOwn(MAGE_REJECTION_COPY, reason)
-    ? MAGE_REJECTION_COPY[reason]
-    : null;
+  return Object.hasOwn(copy.reasons, reason) ? copy.reasons[reason] : null;
 }
 
 // Code and trace id make a refused request traceable in the web/api logs.
@@ -487,8 +516,8 @@ function ProviderCredentialEditor({
             actionInstanceId: newActionId(),
             pathParams: { credential_key: credential.credential_key },
             // Settings saves without asking the provider first, as before;
-            // a market-data key and a Mage key are always checked by the
-            // server.
+            // a market-data key, a Mage key and a Krea key are always checked
+            // by the server.
             body: { new_plaintext_b64: utf8ToBase64(plaintext), verify: false },
           })
           .catch(() => null)

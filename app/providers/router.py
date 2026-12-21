@@ -4,13 +4,14 @@ from __future__ import annotations
 from .. import config
 from .base import ImageProvider
 from .gemini import GeminiProvider
+from .krea import KreaProvider
 from .mage import MageProvider
 from .mock import MockProvider
 from .openai_img import OpenAIImageProvider
 from .seedream import SeedreamProvider
 
 _PROVIDERS: dict[str, ImageProvider] = {
-    p.name: p for p in [GeminiProvider(), OpenAIImageProvider(), SeedreamProvider(), MageProvider(), MockProvider()]
+    p.name: p for p in [GeminiProvider(), OpenAIImageProvider(), SeedreamProvider(), MageProvider(), KreaProvider(), MockProvider()]
 }
 
 

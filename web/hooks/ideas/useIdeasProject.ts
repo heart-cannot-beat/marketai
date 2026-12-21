@@ -9,6 +9,7 @@ import {
   withKept,
   type IdeasDetail,
 } from '@/lib/ideas/ideas-view';
+import { usePaidStarts } from './usePaidStarts';
 
 /** How often the page asks again while images are being made. */
 export const IDEAS_POLL_MS = 3_000;
@@ -67,14 +68,19 @@ export function useIdeasProject(
 ): UseIdeasProjectResult {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
+  const paid = usePaidStarts(projectId);
   const query = useSWR<Loaded>(
     ideasProjectKey(current.workspaceId, projectId),
     async () => {
+      const read = paid.reading();
       const result = await gateway.getMarketingIdeas({
         workspaceSlug: current.slug,
         projectId,
       });
-      if (result.kind === 'ok') return { detail: result.data };
+      if (result.kind === 'ok') {
+        read();
+        return { detail: result.data };
+      }
       if (keepsLast) throw new DomainProblemError(result.problem);
       return { problem: result.problem };
     },
