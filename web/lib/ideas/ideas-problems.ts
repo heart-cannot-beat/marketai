@@ -23,6 +23,7 @@ const OWN = new Set([
   'stale_marketing_revision',
   'checks_quote_changed',
   'check_changed',
+  'image_quote_changed',
   'planner_unavailable',
   'preview_expired',
   'stale_draft_revision',

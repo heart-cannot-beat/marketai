@@ -145,6 +145,7 @@ export function usePaidImage(
           return;
         }
       }
+      // Off there is no quote, and the call stays the one it was (#383).
       const outcome = await (quote
         ? commands.submitPreview(preview, quote)
         : commands.submitPreview(preview));
@@ -160,7 +161,9 @@ export function usePaidImage(
         mine.confirmed = false;
         const now = await commands.quoteImage(preview);
         if (turn.current !== mine) return;
-        if (now.kind !== 'done') return fail(now);
+        // Without a new number the refusal says why nothing was started.
+        if (now.kind !== 'done')
+          return fail(now.kind === 'refused' ? now : outcome);
         setPhase({ kind: 'quoted', preview, quote: now.data, changed: true });
       } else fail(outcome);
     } finally {

@@ -774,7 +774,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
     await open();
     expect(theList()).toHaveAttribute('role', 'note');
     expect(theList()).toHaveTextContent(
-      "4 ads that passed review can't be used yet. Sort these out first:"
+      "4 ads that passed review can't be used yet:"
     );
     // The last ad is not in the ideas any more: its picture still has a name.
     expect(rowsOf(theList())).toEqual([
@@ -793,7 +793,9 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
       ['Sort them out on the ideas page', IDEAS],
       ['Confirm the photo', PHOTOS],
     ]);
-    for (const link of links) expect(link).toHaveClass('min-h-11');
+    // On white in the dark theme too, so dark in both (U117).
+    for (const link of links)
+      expect(link).toHaveClass('min-h-11', 'bg-white', 'text-gray-900');
     expect(screen.getByTestId('take-start')).toBeDisabled();
     expect(screen.queryByTestId('test-unavailable')).toBeNull();
     expect(screen.getByTestId('ladder-round-start').textContent).not.toMatch(
@@ -803,11 +805,38 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
     expect(mockIdeas).toHaveBeenLastCalledWith('mp_ideas', true);
   });
 
+  it('asks nobody to check an ad again whose check has no certain result (U120)', async () => {
+    const ads = [
+      refusedAd('av_1', 'check_uncertain', 'pass_outdated'),
+      refusedAd('av_2', 'check_uncertain', 'image_blocked'),
+      refusedAd('av_3', 'check_uncertain', 'check_failed'),
+    ];
+    const UNCERTAIN =
+      "Its check result isn't certain yet: look again in a little while";
+    serve(heldBack(ads));
+    const view = await open();
+    expect(rowsOf(theList())).toEqual([
+      ['Set it once.', REDO],
+      ['Plug in. Go to bed.', `${UNCERTAIN}, or reject it`],
+      ['Rain or shine.', `${UNCERTAIN}, or reject it`],
+    ]);
+    view.unmount();
+
+    const kind = 'rerun_top_two';
+    serve(heldBack(ads, { kind }));
+    await open({ kind });
+    expect(
+      rowsOf(theList())
+        .slice(1)
+        .map(([, sentence]) => sentence)
+    ).toEqual([UNCERTAIN, UNCERTAIN]);
+  });
+
   describe('of pictures the round carries as they were frozen (U109)', () => {
     const CANNOT =
       "This round carries this very image, but it can't be used any more, and a new one can't take its place. Choose another next step; if there is none, end this test and start a new one with new images.";
     const CHANGED_BACK =
-      "This round carries this very image, but its copy or product facts have changed since, and a new image can't take its place. Change them back to go on, or end this test.";
+      "This round carries this very image, but the product facts it uses have changed since, and a new image can't take its place. Change them back in the product profile to go on, or end this test.";
     const FROZEN = [
       CANNOT,
       'No check result yet: check it',
@@ -878,7 +907,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
       expect(rowsOf(theList())).toEqual(expected);
     });
 
-    it('says to change the words back only where that is all it takes', async () => {
+    it('says to change the facts back only where that is all it takes (U123)', async () => {
       const kind = 'rerun_top_two';
       serve(
         heldBack(
@@ -893,7 +922,8 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
       await open({ kind });
       expect(rowsOf(theList())).toEqual([
         ['Plug in. Go to bed.', CHANGED_BACK],
-        ['Set it once.', CHANGED_BACK],
+        // No page offers its earlier copy to be changed back.
+        ['Set it once.', CANNOT],
         ['Rain or shine.', CANNOT],
       ]);
     });
@@ -1132,6 +1162,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
         name: 'Sort them out on the ideas page',
       })
     ).toHaveAttribute('href', IDEAS);
+    expect(within(note).getByRole('link')).toHaveClass('text-gray-900');
   });
 
   it('asks for no ideas while no ad is held back', async () => {

@@ -12,7 +12,7 @@ import { renewRestores } from '@/lib/ideas/photos';
 import {
   LEFT_OUT_ORDER,
   onlyCheckRunning,
-  undoneByWords,
+  undoneByFacts,
   whyLeftOut,
   type LeftOut,
 } from '@/lib/ideas/review';
@@ -32,11 +32,14 @@ export interface LeftOutPlace {
 }
 
 const LINK = 'btn btn-sm min-h-11 bg-white';
+/** White in the dark theme too, whose own text is light. */
+const LEFT_OUT_LINK = `${LINK} text-gray-900`;
 
 /**
  * What an ad lacks and what to do, as the end of its key. An ad an earlier
  * round was frozen with can be neither rejected, which ends the round's way
- * on, nor replaced by a new image (`-only`).
+ * on, nor replaced by a new image (`-only`). A check without a certain result
+ * is settled by the server: nobody is asked to check that ad again.
  */
 function saidOf(
   { reasons }: RefusedAd,
@@ -44,8 +47,11 @@ function saidOf(
   carried: boolean
 ): string {
   if (why === 'check' && onlyCheckRunning(reasons)) return 'checking';
-  if (!carried) return why;
-  return undoneByWords(reasons) ? 'changed-only' : `${why}-only`;
+  const uncertain =
+    why === 'check' && reasons.some(({ code }) => code === 'check_uncertain');
+  const says = uncertain ? 'uncertain' : why;
+  if (!carried) return says;
+  return undoneByFacts(reasons) ? 'changed-only' : `${says}-only`;
 }
 
 /**
@@ -125,13 +131,13 @@ export function LadderLeftOut({
         </ul>
       )}
       <div className="flex flex-wrap gap-2">
-        <GuardedLink href={ideasHref} className={LINK}>
+        <GuardedLink href={ideasHref} className={LEFT_OUT_LINK}>
           {t('ladder-left-out-go')}
         </GuardedLink>
         {!isLoading && rows.some((row) => row.why === 'photo') && (
           <GuardedLink
             href={`${productViewHref(current.slug, productId, 'profile')}#${PRODUCT_PHOTOS_ANCHOR}`}
-            className={LINK}
+            className={LEFT_OUT_LINK}
           >
             {t('review-photo-link', { ns: 'ideas' })}
           </GuardedLink>
@@ -168,7 +174,7 @@ export function AdsNotExportable({
       action={
         <GuardedLink
           href={leftOut ? leftOut.ideasHref : checkHref}
-          className={LINK}
+          className={leftOut ? LEFT_OUT_LINK : LINK}
         >
           {t(leftOut ? 'ladder-left-out-go' : 'take-go-check')}
         </GuardedLink>

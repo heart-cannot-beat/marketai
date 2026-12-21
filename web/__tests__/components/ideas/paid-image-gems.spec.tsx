@@ -214,7 +214,7 @@ describe('PaidImageAction with the check in its number', () => {
     show(withQuote(uncheckedQuote('budget_exceeded')));
     expect(
       screen.getByText(
-        `${NO_CHECK}This generation would exceed the Workspace's spending limit or the platform's per-request cost limit.`
+        "This image can't be checked automatically: with the check it would go over your spending limit."
       )
     ).toBeInTheDocument();
     expect(screen.queryAllByTestId('spend-limit-link')).toHaveLength(links);
@@ -269,6 +269,9 @@ describe('PaidImageAction with the check in its number', () => {
       '{{cost}}（含检查，出图{{units}}）'
     );
     expect(zh['paid-no-check']).toBe('这张图出来后不能自动检查：{{reason}}');
+    expect(zh['paid-no-check-budget_exceeded']).toBe(
+      '这张图出来后不能自动检查：连检查一起会超过花费上限。'
+    );
     expect(zh['paid-note-with-check']).toBe(
       '点之前不会花钱，最多花这个数。没出图就不检查，也不收检查的钱。'
     );

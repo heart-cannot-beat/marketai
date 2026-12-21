@@ -64,9 +64,9 @@ export function DownloadState({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waitsFor]);
 
-  const why = (problem: ProblemDetails | null) =>
+  const why = (problem: ProblemDetails | null, changed: string) =>
     problem && ADS_CHANGED.has(problem.code)
-      ? t('download-changed')
+      ? t(changed)
       : ideasProblem(t, problem);
   const refusals =
     phase.kind === 'done' ? Object.values(phase.refusals ?? {}) : [];
@@ -76,11 +76,14 @@ export function DownloadState({
       phase.kind === 'refused'
         ? [t('download-changed')]
         : phase.kind === 'problem'
-          ? [why(phase.problem)]
-          : refusals.map((refusal) => why(refusal.problem))
+          ? [why(phase.problem, 'download-changed')]
+          : // Of its own file: others may have been saved.
+            refusals.map(({ problem }) =>
+              why(problem, 'download-again-changed')
+            )
     )
   );
-  // "Nothing was downloaded" is not said beside what was saved before it.
+  // What was saved before a refusal is not what the last click came to.
   const savedBefore = Math.max(0, ...refusals.map((refusal) => refusal.saved));
 
   return (

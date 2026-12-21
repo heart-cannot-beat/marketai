@@ -13,7 +13,7 @@ import {
   toMakeAgain,
   unsureLine,
   onlyCheckRunning,
-  undoneByWords,
+  undoneByFacts,
   whyLeftOut,
   type ReviewAd,
   type ReviewFinding,
@@ -448,14 +448,16 @@ describe('what a passed ad that stays behind can still wait for', () => {
   });
 
   it.each<[boolean, Code[]]>([
-    [true, ['ideas_changed']],
     [true, ['facts_changed', 'check_outdated', 'photo_unverified']],
+    // No page offers the copy of an earlier image to be changed back (U123).
+    [false, ['ideas_changed']],
+    [false, ['ideas_changed', 'facts_changed']],
     [false, ['facts_changed', 'facts_removed']],
-    [false, ['ideas_changed', 'photo_unavailable']],
+    [false, ['facts_changed', 'photo_unavailable']],
     [false, ['image_blocked']],
     [false, ['check_missing']],
-  ])('is words put back as they were: %s for %j', (undone, codes) => {
-    expect(undoneByWords(because(...codes))).toBe(undone);
+  ])('is facts put back as they were: %s for %j', (undone, codes) => {
+    expect(undoneByFacts(because(...codes))).toBe(undone);
   });
 });
 

@@ -1726,6 +1726,40 @@ describe('while passing is checking (#383)', () => {
       expect(started('checks')).toHaveLength(2);
     });
 
+    it('are followed by the page after the pass', async () => {
+      const counted = server.addUnchecked('c1');
+      const { result } = await open();
+      server.checkTakes = 1000;
+      await click(result, 0);
+      expect(result.current).toMatchObject({ stage: 'done', problem: null });
+      expect(started('checks')).toHaveLength(1);
+
+      // Nobody has to come back to the page for it to hear that this failed.
+      server.works = false;
+      server.failChecks();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(IDEAS_POLL_MS * 2);
+      });
+      await settle(result);
+      expect(adOf(counted).check?.state).toBe('failed');
+      expect(result.current.work).toEqual({ images: 0, checks: 1 });
+    });
+
+    it('are started, whether or not the ideas can be read once more', async () => {
+      server.addUnchecked('c1');
+      const { result } = await open();
+      beforeEachStart('startMarketingIdeasChecks', () => {
+        server.readFails = 1;
+      });
+      await click(result, 0);
+      expect(server.readFails).toBe(0);
+      expect(result.current).toMatchObject({
+        stage: 'done',
+        problem: null,
+        uncertain: false,
+      });
+    });
+
     it('are counted by the button once an ordered one fails after the pass', async () => {
       server.orders.push('failed');
       const { result } = await open();

@@ -5,12 +5,14 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
 } from '@testing-library/react';
 import { SWRConfig, useSWRConfig } from 'swr';
 import { LadderNextRound } from '@/components/tests/LadderNextRound';
+import { useNamedAds } from '@/hooks/tests/useNamedAds';
 import { IDEAS_POLL_MS, ideasProjectKey } from '@/hooks/ideas/useIdeasProject';
 import type { MarketingLadder } from '@/hooks/tests/useLadder';
 import type { TestInProgress } from '@/hooks/tests/useTestInProgress';
@@ -413,4 +415,43 @@ it('reads the ideas again with a new quote that names the same ads for the same 
   await comeBack();
   expect(rows()).toEqual([['Plug in. Go to bed.', REDO]]);
   expect(quotes()).toBe(2);
+});
+
+it('goes by the newest list, though the ideas read for an older one come last', async () => {
+  const named = (held: Held) => quoteWith(held).not_exportable;
+  const onChanged = jest.fn();
+  serveIdeas({ av_1: ['check_missing'] });
+  const { rerender } = renderHook(
+    ({ ads }) => useNamedAds('mp_ideas', ads, onChanged),
+    {
+      initialProps: { ads: named({ av_1: ['check_missing'] }) },
+      wrapper: ({ children }) => (
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <Reader />
+          {children}
+        </SWRConfig>
+      ),
+    }
+  );
+  await settle();
+
+  let arrives: () => void = () => undefined;
+  mockGateway.getMarketingIdeas.mockReturnValueOnce(
+    new Promise((resolve) => {
+      arrives = () => resolve(ok(ideasWith({ av_2: ['check_in_progress'] })));
+    })
+  );
+  rerender({ ads: named({ av_2: ['check_in_progress'] }) });
+  await settle();
+  serveIdeas({ av_3: ['check_in_progress'] });
+  rerender({ ads: named({ av_3: ['check_in_progress'] }) });
+  await settle();
+  await act(async () => arrives());
+  await settle();
+  expect(onChanged).not.toHaveBeenCalled();
+
+  // The check of the ad it names now is over, which it has to hear.
+  serveIdeas({});
+  await again();
+  expect(onChanged).toHaveBeenCalledTimes(1);
 });

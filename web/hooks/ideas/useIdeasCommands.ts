@@ -7,7 +7,11 @@ import type { ReconciliationRequired } from '@/lib/domain-client/intent';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import env from '@/lib/env';
 import { DomainProblemError } from '@/lib/i18n/domain-errors';
-import { checkModeOf, type IdeasDetail } from '@/lib/ideas/ideas-view';
+import {
+  checkModeOf,
+  leftToCheck,
+  type IdeasDetail,
+} from '@/lib/ideas/ideas-view';
 import { ideasProjectKey, type Loaded } from './useIdeasProject';
 import {
   CHECKS,
@@ -103,6 +107,22 @@ const NOT_MADE = new Set(['failed', 'cancelled']);
 /** The name of an image's paid start: one per draft, whatever preview confirms it. */
 const imageOf = (draftId: string) => `image:${draftId}`;
 
+/** A refusal of the page's own, without asking the server. */
+const refusedHere = (code: string, status: number) => ({
+  kind: 'refused' as const,
+  problem: {
+    type: 'about:blank',
+    title: '',
+    status,
+    detail: '',
+    instance: '',
+    code,
+    trace_id: '',
+    retryable: false,
+    field_errors: [],
+  },
+});
+
 /** The largest amount a preview may cost (#200: the confirmed number). */
 export function previewCost(preview: GenerationPreview): string {
   return preview.maximum_cost?.amount ?? preview.selection_maximum_cost ?? '0';
@@ -165,7 +185,7 @@ export interface IdeasCommands {
   /**
    * Confirms a preview's maximum and makes the image; with `quote`, that
    * quote's maximum, and the image is checked once it is made when the quote
-   * included it (#383).
+   * included it (#383). While passing is checking nothing starts without one.
    */
   submitPreview: (
     preview: GenerationPreview,
@@ -480,20 +500,7 @@ export function useIdeasCommands(
       );
       return draft
         ? { kind: 'done', data: draft.draft_id }
-        : {
-            kind: 'refused',
-            problem: {
-              type: 'about:blank',
-              title: '',
-              status: 404,
-              detail: '',
-              instance: '',
-              code: 'combination_not_found',
-              trace_id: '',
-              retryable: false,
-              field_errors: [],
-            },
-          };
+        : refusedHere('combination_not_found', 404);
     },
     [gateway, projectId, revision, run, slug]
   );
@@ -611,6 +618,10 @@ export function useIdeasCommands(
 
   const submitPreview = useCallback(
     async (preview: GenerationPreview, quote?: ImageQuote | null) => {
+      // Never the start of an image alone, whose check nobody has ordered: the
+      // user is told to ask for the cost again (#383).
+      if (env.passIsCheckEnabled && !quote)
+        return refusedHere('preview_expired', 409);
       const confirmed = {
         preview_id: preview.id,
         preview_hash: preview.preview_hash,
@@ -762,7 +773,8 @@ export type Quote<T> =
 /**
  * What checking these ideas' unchecked ads costs at most (#197). Asked again
  * whenever the ads or their checks change, so the button's number is the
- * one the server would accept now.
+ * one the server would accept now. While passing is checking that is also when
+ * a check ordered with its image could not start, and is left to ask for (#383).
  */
 export function useChecksQuote(
   projectId: string,
@@ -776,7 +788,13 @@ export function useChecksQuote(
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
   const signature = (detail?.ads ?? [])
-    .map((item) => `${item.asset_version_id}:${item.check?.state ?? '-'}`)
+    .map((item) =>
+      [
+        item.asset_version_id,
+        item.check?.state ?? '-',
+        ...(env.passIsCheckEnabled ? [leftToCheck(item)] : []),
+      ].join(':')
+    )
     .join(',');
   const read = useCallback(async () => {
     const result = await gateway.getMarketingIdeasChecksQuote({

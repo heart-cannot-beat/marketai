@@ -138,7 +138,11 @@ export function PaidImageAction({
           {maker && <p data-testid="paid-maker">{maker}</p>}
           {noCheck !== null && (
             <p className="text-sm text-gray-700 dark:text-gray-300">
-              {t('paid-no-check', { reason: checksReason(t, noCheck).text })}
+              {/* The image alone is within the limit: the shared sentence
+                  says that it is not. */}
+              {noCheck === 'budget_exceeded'
+                ? t('paid-no-check-budget_exceeded')
+                : t('paid-no-check', { reason: checksReason(t, noCheck).text })}
             </p>
           )}
           {isSpendLimit(noCheck) && <SpendLimitLink />}

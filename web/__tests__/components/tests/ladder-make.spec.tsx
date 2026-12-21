@@ -523,6 +523,12 @@ describe('while passing is checking', () => {
     expect(stopped('qc_not_configured')).toHaveTextContent(NOT_SET_UP);
   });
 
+  it('drafting that costs something else now reads as on the ideas page', () => {
+    expect(stopped('planner_unavailable')).toHaveTextContent(
+      "What drafting costs changed, or drafting isn't available right now. Look at the new maximum and try again."
+    );
+  });
+
   it('any other reason without a sentence reads as the general one', () => {
     expect(stopped('something_new')).toHaveTextContent(
       'The action could not be completed. Refresh and try again.'

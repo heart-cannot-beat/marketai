@@ -14,6 +14,7 @@ import { SWRConfig } from 'swr';
 import env from '@/lib/env';
 import { IdeasPage } from '@/components/ideas/IdeasPage';
 import type { ReviewAd } from '@/lib/ideas/review';
+import zh from '../../../locales/zh-CN/ideas.json';
 import {
   ad,
   checksQuote,
@@ -406,7 +407,7 @@ describe('what stays behind (#383)', () => {
     ).toEqual([REDO_ROW, CHECK_ROW, CHANGED_ROW, PHOTO_ROW]);
     // Each by its picture, and named by its headline: never by a number.
     const redo = within(row(REDO_ROW)).getByRole('button', {
-      name: 'Set it once.: make it again',
+      name: 'Set it once.: sort it out',
     });
     expect(redo.querySelector('img')).toHaveAttribute('src', 'blob:image-av_2');
     expect(redo).toHaveClass('min-h-11', 'min-w-11');
@@ -475,7 +476,7 @@ describe('what stays behind (#383)', () => {
     expect(pictures).toHaveLength(5);
     expect(pictures[4]).toHaveTextContent('+2');
     expect(pictures[4]).toHaveAccessibleName(
-      '+2 more. Next: Dryer on? It eases off.: make it again'
+      '+2 more. Next: Dryer on? It eases off.: sort it out'
     );
     fireEvent.click(pictures[4]);
     const edit = await screen.findByTestId('edit-ad');
@@ -633,6 +634,8 @@ describe('what stays behind (#383)', () => {
 describe('a download that did not go through (#383)', () => {
   const CHANGED_NOW =
     'Something about these ads just changed, so nothing was downloaded. See what it says above and click again.';
+  /** Of one file asked for again: nothing about the others (U97). */
+  const AGAIN_CHANGED = "This ad just changed, so it wasn't downloaded.";
   const reads = () => [
     mockGateway.getMarketingIdeas.mock.calls.length,
     mockGateway.getMarketingIdeasReview.mock.calls.length,
@@ -780,7 +783,7 @@ describe('a download that did not go through (#383)', () => {
       ok(reviews({ av_1: CHANGED, av_3: LEAVES }))
     );
     fireEvent.click(again);
-    expect(await within(bar()).findByText(CHANGED_NOW)).toBeInTheDocument();
+    expect(await within(bar()).findByText(AGAIN_CHANGED)).toBeInTheDocument();
     expect(reads()).toEqual([ideas + 1, review + 1]);
     // "Nothing was downloaded" is of this click: not beside the one before.
     expect(within(bar()).queryByText('Downloaded 1 image')).toBeNull();
@@ -933,12 +936,12 @@ describe('a download that did not go through (#383)', () => {
         ok(reviews({ av_1: CHANGED, av_3: LEAVES }))
       );
       fireEvent.click(again);
-      await within(bar()).findByText(CHANGED_NOW);
+      await within(bar()).findByText(AGAIN_CHANGED);
       await settle();
-      expect(within(bar()).getByText(CHANGED_NOW)).toBeInTheDocument();
+      expect(within(bar()).getByText(AGAIN_CHANGED)).toBeInTheDocument();
       held(mockGateway.passMarketingAd);
       fireEvent.click(screen.getByRole('button', { name: 'Confirm pass' }));
-      expect(within(bar()).queryByText(CHANGED_NOW)).toBeNull();
+      expect(within(bar()).queryByText(AGAIN_CHANGED)).toBeNull();
       // What was saved before still is.
       expect(within(bar()).getByText('Downloaded 1 image')).toBeInTheDocument();
     });
@@ -994,6 +997,37 @@ describe('a download that did not go through (#383)', () => {
     }
   );
 
+  it('says of the file alone that it was not downloaded, beside those that were', async () => {
+    await renderBar({ av_1: LEAVES, av_3: LEAVES });
+    mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(
+      files(['av_1', 'av_3'])
+    );
+    mockDownloadBlob
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.click(downloadButton());
+    await waitFor(() =>
+      expect(
+        within(bar()).getAllByRole('button', { name: /^Download again/ })
+      ).toHaveLength(2)
+    );
+    mockGateway.downloadMarketingIdeas
+      .mockResolvedValueOnce(refused('ads_not_exportable'))
+      .mockResolvedValueOnce(files(['av_3']));
+    const [first, second] = within(bar()).getAllByRole('button', {
+      name: /^Download again/,
+    });
+    fireEvent.click(first);
+    expect(await within(bar()).findByText(AGAIN_CHANGED)).toHaveAttribute(
+      'role',
+      'alert'
+    );
+    fireEvent.click(second);
+    await within(bar()).findByText('Downloaded 1 image');
+    expect(within(bar()).getByText(AGAIN_CHANGED)).toBeInTheDocument();
+    expect(within(bar()).queryByText(CHANGED_NOW)).toBeNull();
+  });
+
   it('says it once when two files are refused for the same reason', async () => {
     await renderBar({ av_1: LEAVES, av_3: LEAVES });
     mockGateway.downloadMarketingIdeas.mockResolvedValueOnce(
@@ -1021,7 +1055,7 @@ describe('a download that did not go through (#383)', () => {
       ).toHaveLength(2)
     );
     expect(within(bar()).getAllByRole('alert')).toHaveLength(1);
-    expect(within(bar()).getByText(CHANGED_NOW)).toBeInTheDocument();
+    expect(within(bar()).getByText(AGAIN_CHANGED)).toBeInTheDocument();
   });
 
   it('forgets the file of an ad that has left the list', async () => {
@@ -1043,9 +1077,24 @@ describe('a download that did not go through (#383)', () => {
     await waitFor(() =>
       expect(within(bar()).queryByText("This one didn't download.")).toBeNull()
     );
-    expect(await within(bar()).findByText(CHANGED_NOW)).toBeInTheDocument();
+    expect(await within(bar()).findByText(AGAIN_CHANGED)).toBeInTheDocument();
     expect(downloadButton()).toBeEnabled();
   });
+});
+
+it('has its Chinese copy, which knows no plural: every sentence reads right for one', () => {
+  expect(zh['left-out-needs_redo']).toBe(
+    '{{count}} 张之前通过的图不能用了：先打回，想留就再重出'
+  );
+  expect(zh['left-out-go-needs_redo']).toBe('{{ad}}：去处理');
+  expect(zh['download-again-changed']).toBe('这张图刚刚有变化，没有下载。');
+  const copy = zh as Record<string, string>;
+  for (const key of Object.keys(copy).filter((name) =>
+    /^left-out-.*_one$/.test(name)
+  ))
+    expect(copy[key].replace(/^1 /, '{{count}} ')).toBe(
+      copy[key.replace(/_one$/, '')]
+    );
 });
 
 describe('what the bar counts (U68, U75)', () => {

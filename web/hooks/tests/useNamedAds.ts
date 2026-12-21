@@ -30,8 +30,18 @@ export function useNamedAds(
   const [readFor, setReadFor] = useState<readonly RefusedAd[] | null>(null);
   useEffect(() => {
     // The first reading is on its way already.
-    if (loading.current) setReadFor(ads);
-    else void refresh().then(() => setReadFor(ads));
+    if (loading.current) {
+      setReadFor(ads);
+      return;
+    }
+    // One that comes late is not of the list that has taken this one's place.
+    let replaced = false;
+    void refresh().then(() => {
+      if (!replaced) setReadFor(ads);
+    });
+    return () => {
+      replaced = true;
+    };
   }, [ads, refresh]);
 
   const standing =

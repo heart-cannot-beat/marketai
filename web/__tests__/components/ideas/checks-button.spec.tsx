@@ -268,3 +268,55 @@ it('sends the lost one again at once while the switch is off', async () => {
   expect((await click())[0]).toBe(START);
   expect(checks()[1]).toEqual(checks()[0]);
 });
+
+describe('an ad whose check was ordered with its image', () => {
+  const NAME = 'Check 2 ads · up to $0.20';
+  /** The page has shown one on its way; then it could not start. */
+  async function couldNotStart() {
+    mockServer.addOrdered('c1');
+    await open();
+    expect(
+      screen.getByRole('button', { name: 'Check 1 ad · up to $0.10' })
+    ).toBeEnabled();
+    mockServer.orders.push('refused');
+    mockServer.finish();
+    await act(async () => {
+      await commands.refresh();
+    });
+    await settle();
+  }
+
+  it('is counted by the button once that check could not start', async () => {
+    await couldNotStart();
+    expect(screen.getByRole('button', { name: NAME })).toBeEnabled();
+  });
+
+  it('is asked about no more often while the switch is off', async () => {
+    env.passIsCheckEnabled = false;
+    await couldNotStart();
+    expect(screen.queryByRole('button', { name: NAME })).toBeNull();
+    expect(
+      mockServer.asked.filter((request) => request.includes('/checks/quote'))
+    ).toHaveLength(1);
+  });
+});
+
+it('shows the new number under the refusal, though the first reading of it is lost', async () => {
+  await open();
+  mockServer.addUnchecked('c1');
+  const { gateway } = mockServer;
+  const quote = gateway.getMarketingIdeasChecksQuote.bind(gateway);
+  let lost = 0;
+  gateway.getMarketingIdeasChecksQuote = async (params) => {
+    if (lost > 0) return quote(params);
+    lost += 1;
+    throw new TypeError('Failed to fetch');
+  };
+  await click();
+  expect(lost).toBe(1);
+  expect(screen.getByRole('alert')).toHaveTextContent(CHANGED);
+  expect(
+    screen.getByRole('button', { name: 'Check 2 ads · up to $0.20' })
+  ).toBeEnabled();
+  expect(mockServer.spent).toEqual([]);
+});

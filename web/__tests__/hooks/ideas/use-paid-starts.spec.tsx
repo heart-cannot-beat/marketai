@@ -342,6 +342,19 @@ describe('an image while passing is checking (#383)', () => {
     }
   );
 
+  it('is not started without a quote of both', async () => {
+    const { send } = mount();
+    const { data } = await cost(send);
+    for (const quote of [undefined, null])
+      expect(
+        await send((commands) => commands.submitPreview(data, quote))
+      ).toMatchObject({
+        kind: 'refused',
+        problem: { code: 'preview_expired' },
+      });
+    expect(mockServer.starts).toEqual([]);
+  });
+
   it('is quoted and submitted as before while the switch is off', async () => {
     env.passIsCheckEnabled = false;
     mockServer.quoteFails.push([500, 'internal_error']);

@@ -122,8 +122,13 @@ function stopText(
   t: ReturnType<typeof useTranslation>['t'],
   problem: ProblemDetails
 ): string {
-  if (env.passIsCheckEnabled && problem.code === 'nothing_to_check')
-    return t('ladder-make-nothing-to-check');
+  if (env.passIsCheckEnabled) {
+    if (problem.code === 'nothing_to_check')
+      return t('ladder-make-nothing-to-check');
+    // The shared sentence speaks of a configuration to refresh.
+    if (problem.code === 'planner_unavailable')
+      return t('ideas-refusal-planner_unavailable', { ns: 'ideas' });
+  }
   return ownText(t, problem.code) ?? errorMessage(t, problem);
 }
 

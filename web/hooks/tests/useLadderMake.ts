@@ -386,6 +386,14 @@ export function useLadderMake(
         read();
         return data;
       };
+      /** Reads them for the page; the pass goes on whether they come or not. */
+      const showIdeas = async () => {
+        try {
+          await readIdeas();
+        } catch (error) {
+          if (error instanceof Gone) throw error;
+        }
+      };
       /**
        * A command confirmed with the ideas' revision: a stale refusal reads
        * the ideas again before it stops the pass, so the next click has the
@@ -397,13 +405,8 @@ export function useLadderMake(
         if (
           outcome.kind === 'refused' &&
           outcome.problem.code === 'stale_marketing_revision'
-        ) {
-          try {
-            await readIdeas();
-          } catch (error) {
-            if (error instanceof Gone) throw error;
-          }
-        }
+        )
+          await showIdeas();
         return settle(outcome);
       };
       const askZero = () =>
@@ -741,6 +744,8 @@ export function useLadderMake(
         let idle = false;
         if (checking) {
           const { started, nothing } = await checking.checkWhatIsLeft();
+          // They go on without the pass, and the page follows what it shows.
+          if (started) await showIdeas();
           idle =
             nothing &&
             !started &&

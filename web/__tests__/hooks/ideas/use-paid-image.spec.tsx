@@ -195,7 +195,8 @@ describe('usePaidImage with the check in its number', () => {
 
   it.each([
     ['is refused', refused('pass_is_check_off'), { code: 'pass_is_check_off' }],
-    ['gets no answer', { kind: 'uncertain' }, null],
+    // Nothing was started, and nobody needs to wonder: the refusal stands.
+    ['gets no answer', { kind: 'uncertain' }, { code: 'image_quote_changed' }],
   ])('says so when the new number %s', async (_, answer, problem) => {
     const { commands, result, confirm } = await ready();
     commands.submitPreview.mockResolvedValue(refused('image_quote_changed'));

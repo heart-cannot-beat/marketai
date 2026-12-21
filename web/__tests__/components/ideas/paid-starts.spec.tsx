@@ -526,6 +526,21 @@ describe('an image while passing is checking (#383)', () => {
     expect(mockServer.starts).toHaveLength(3);
   });
 
+  it('says that nothing was started when the new number does not come', async () => {
+    await quote();
+    mockServer.checkMaximum = '0.09';
+    mockServer.quoteFails.push([0, '']);
+    await press(MAKE, failedAd);
+    expect(await within(failedAd()).findByRole('alert')).toHaveTextContent(
+      /^The cost or the automatic check changed, so nothing was started\. Try again\.$/
+    );
+    expect(screen.queryByText(UNSURE)).toBeNull();
+    expect(mockServer.spent).toEqual([]);
+    await press('Try again', failedAd);
+    await press(DEARER, failedAd);
+    await waitFor(() => expect(mockServer.spent).toEqual(['image']));
+  });
+
   it('is still made when its check became impossible, once the user has seen why', async () => {
     await quote();
     mockServer.noCheck = 'credential_required';

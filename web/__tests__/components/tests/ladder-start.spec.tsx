@@ -1352,7 +1352,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
     await openAndAnswer();
     const list = await theList();
     expect(list).toHaveTextContent(
-      "4 ads that passed review can't be used yet. Sort these out first:"
+      "4 ads that passed review can't be used yet:"
     );
     expect(rowsOf(list)).toEqual([
       ['Can it live outside?', REDO],
@@ -1391,7 +1391,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
     await openAndAnswer();
     const list = await theList();
     expect(list).toHaveTextContent(
-      "1 ad that passed review can't be used yet. Sort it out first:"
+      "1 ad that passed review can't be used yet:"
     );
     expect(rowsOf(list)).toEqual([
       [

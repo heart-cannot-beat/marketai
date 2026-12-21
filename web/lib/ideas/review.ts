@@ -301,22 +301,25 @@ export function onlyCheckRunning(
   );
 }
 
-/** Reasons to make an ad again that go when its words, or its facts, are as they were. */
-const UNDONE_BY_WORDS: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
-  'ideas_changed',
+/**
+ * Reasons to make an ad again that go when its product facts are as they were.
+ * Not `ideas_changed`: no page offers the copy an image was made with to be
+ * changed back before a new one was paid for.
+ */
+const UNDONE_BY_FACTS: ReadonlySet<ReasonCode> = new Set<ReasonCode>([
   'facts_changed',
   'check_outdated',
 ]);
 
-/** Whether an ad that needs making again would be right as it is once its words and facts are changed back. */
-export function undoneByWords(
+/** Whether an ad that needs making again would be right as it is once its facts are changed back, which costs nothing. */
+export function undoneByFacts(
   reasons: readonly { code: ReasonCode }[]
 ): boolean {
   const redo = reasons.filter(
     (reason) => SETTLED_BY[reason.code] === 'needs_redo'
   );
   return (
-    redo.length > 0 && redo.every((reason) => UNDONE_BY_WORDS.has(reason.code))
+    redo.length > 0 && redo.every((reason) => UNDONE_BY_FACTS.has(reason.code))
   );
 }
 

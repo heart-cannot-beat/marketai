@@ -114,7 +114,8 @@ export function ChecksButton({
           setChanged(now.data.available ? now.data.quote_hash : null);
         else {
           setProblem(outcome.problem);
-          if (other && !env.passIsCheckEnabled) await quote.refresh();
+          // Nothing came: once more, for the refusal speaks of a new number.
+          if (other && !now) await quote.refresh();
         }
       } else if (outcome.kind === 'uncertain') setProblem(null);
     } finally {
