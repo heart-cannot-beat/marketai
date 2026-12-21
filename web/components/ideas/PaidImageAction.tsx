@@ -12,6 +12,9 @@ export const BUTTON =
 /** A toggle that is on: a style of its own, never `BUTTON` plus overrides (they would clash). */
 export const PRESSED =
   'inline-flex min-h-11 items-center justify-center rounded-lg border border-gray-900 bg-gray-900 px-4 text-sm font-semibold text-white dark:border-gray-100 dark:bg-gray-100 dark:text-gray-900';
+/** A button that keeps the focus but does nothing now (`aria-disabled`), and looks it. */
+export const HELD =
+  'inline-flex min-h-11 cursor-not-allowed items-center justify-center rounded-lg border border-gray-200 bg-gray-50 px-4 text-sm font-semibold text-gray-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400';
 export const PRIMARY =
   'inline-flex min-h-11 items-center justify-center rounded-lg bg-gray-900 px-4 text-sm font-semibold text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-gray-100 dark:text-gray-900';
 

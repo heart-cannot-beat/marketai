@@ -21,6 +21,7 @@ import {
   type IdeasDetail,
 } from '@/lib/ideas/ideas-view';
 import type { IdeasCommands } from '@/hooks/ideas/useIdeasCommands';
+import { useCopySeen } from '@/hooks/ideas/useCopySeen';
 import type { AdPass } from '@/hooks/ideas/usePassIsCheck';
 import type { UseImageSettings } from '@/hooks/ideas/useImageSettings';
 import { usePaidImage } from '@/hooks/ideas/usePaidImage';
@@ -79,6 +80,8 @@ export interface EditAdProps {
     disabled?: boolean;
     /** Passing is checking (#382): this ad's review, in place of its findings. */
     pass?: AdPass;
+    /** Why the last pass of this ad did not go through, said beside the buttons. */
+    problem?: string | null;
     onPass: (ad: IdeasAd) => void;
     onReject: (ad: IdeasAd) => void;
   };
@@ -121,6 +124,9 @@ export function EditAd({
   // The image whose copy was just changed here: the copy offers one image
   // with the new copy, so "make it again" below would offer the same (#228).
   const [copySavedOn, setCopySavedOn] = useState<string | null>(null);
+  const pass = qc?.pass;
+  const review = pass?.review;
+  const copySeen = useCopySeen(detail, ad, review, commands.refresh);
   if (!ad)
     return (
       <div className="mx-auto max-w-5xl space-y-4" data-testid="edit-ad">
@@ -139,8 +145,6 @@ export function EditAd({
   // A crop of an uploaded image is still the user's own image (#200).
   const uploaded = fromUpload(detail, ad);
   const needsRedo = ad.status === 'needs_redo';
-  const pass = qc?.pass;
-  const review = pass?.review;
   const findings = openFindings(ad);
   // A pass accepts the check's findings so that the ad may leave, and a redo
   // still fixes them (#382): the review says how many there are either way.
@@ -213,7 +217,8 @@ export function EditAd({
                 blocked={needsRedo}
                 busy={pass?.busy}
                 disabled={qc.disabled}
-                pass={pass}
+                pass={pass && { ...pass, waiting: pass.waiting || !copySeen }}
+                problem={qc.problem}
                 onPass={() => qc.onPass(ad)}
                 onReject={() => qc.onReject(ad)}
               />

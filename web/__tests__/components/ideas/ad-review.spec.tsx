@@ -21,6 +21,7 @@ import {
   finding,
   generationCapabilities,
   ideasDetail,
+  photo,
   plannerCapabilities,
   product,
   qcState,
@@ -190,6 +191,8 @@ function held(request: jest.Mock) {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  // jsdom has none, and says so on every screen the page opens.
+  window.scrollTo = jest.fn();
   env.testLadderEnabled = true;
   env.passIsCheckEnabled = true;
   mockGateway.getMarketingCapabilities.mockResolvedValue(
@@ -428,7 +431,7 @@ describe('the card of an ad, passing is checking (#382)', () => {
     [
       'check_uncertain',
       'check_uncertain',
-      "The check's outcome is unclear. Reconcile it before passing",
+      "The check's result isn't known yet, so this can't pass for now. Look again in a little while",
       null,
     ],
     [
@@ -457,6 +460,9 @@ describe('the card of an ad, passing is checking (#382)', () => {
       expect(lineOf(pass)).toBe(why);
       expect(pass).toHaveAttribute('aria-disabled', 'true');
       expect(pass).toHaveAttribute('aria-pressed', 'false');
+      // It takes the focus but cannot be pressed, and looks it (U42).
+      expect(pass).toHaveClass('cursor-not-allowed');
+      expect(button(card, 'Reject')).not.toHaveClass('cursor-not-allowed');
       pass.focus();
       expect(pass).toHaveFocus();
       fireEvent.click(pass);
@@ -470,6 +476,35 @@ describe('the card of an ad, passing is checking (#382)', () => {
       );
     }
   );
+
+  it('says to renew the photo when that is all an ad needs (U41)', async () => {
+    const gone = {
+      status: 'needs_redo' as const,
+      photo_ids: ['ph_1'],
+      reasons: [{ code: 'photo_unavailable' as const }],
+    };
+    const photos = (reason: 'expired' | 'withdrawn') => ({
+      photos: [
+        photo('ph_1', { status: 'unavailable', unavailable_reason: reason }),
+      ],
+    });
+    const blocked: Partial<ReviewAd> = {
+      blocked_by: 'needs_redo',
+      reasons: [{ code: 'photo_unavailable' }],
+    };
+    const line =
+      'The product photo it uses has expired. Renew it before this one can pass';
+    const expired = await renderOne(blocked, one(gone, photos('expired')));
+    const why = await within(expired.card).findByText(line);
+    expect(lineOf(button(expired.card, PASS))).toBe(why);
+    expect(within(expired.card).queryByText(/made again/)).toBeNull();
+    expired.unmount();
+
+    // Any other photo that is gone: only making the ad again helps.
+    const withdrawn = await renderOne(blocked, one(gone, photos('withdrawn')));
+    await within(withdrawn.card).findByText(/has to be made again/);
+    expect(within(withdrawn.card).queryByText(line)).toBeNull();
+  });
 
   it('confirms an old pass in place', async () => {
     const { card } = await renderOne({ pass_state: 'confirm_again' });
@@ -524,7 +559,13 @@ describe('the card of an ad, passing is checking (#382)', () => {
   it('shows no internal ids', async () => {
     const detail = one({
       check: check('qc_1', [
-        finding('combination_check_1', { description: '' }),
+        // What the model wrote for MarketAI, which may name anything.
+        finding('combination_check_1', {
+          description: '',
+          rationale: 'combination_check_1 stands on f1 of mp_secret.',
+          visual_evidence: 'Cites f1 beside the plug.',
+          suggested_fix: 'Settle rendered_text_mismatch first.',
+        }),
       ]),
     });
     const { container, card } = await renderOne(
@@ -549,6 +590,11 @@ describe('the card of an ad, passing is checking (#382)', () => {
       'av_1',
       'f1',
       'mp_secret',
+      'rendered_text_mismatch',
+      // Not a word of the check's own reason, evidence or advice.
+      'stands on',
+      'beside the plug',
+      'Settle',
     ])
       expect(container.textContent).not.toContain(id);
   });
@@ -763,7 +809,7 @@ describe('the check of one ad (#382)', () => {
     expect(within(card).queryByRole('button', { name: CHECK })).toBeNull();
   });
 
-  it('says so when the start is refused or its answer is lost', async () => {
+  it('says so when the start is refused', async () => {
     const { card } = await renderOne(MISSING);
     mockGateway.startMarketingIdeasChecks.mockResolvedValue(
       refused('checks_unavailable', { reason: 'credential_required' })
@@ -772,13 +818,6 @@ describe('the check of one ad (#382)', () => {
     fireEvent.click(start);
     expect(
       await within(card).findByText(/Checking needs your OpenAI key/)
-    ).toBeInTheDocument();
-
-    mockGateway.startMarketingIdeasChecks.mockRejectedValue(new Error('gone'));
-    await waitFor(() => expect(start).toBeEnabled());
-    fireEvent.click(start);
-    expect(
-      await within(card).findByText(/Couldn't confirm whether that went/)
     ).toBeInTheDocument();
   });
 
@@ -828,38 +867,167 @@ describe('the check of one ad (#382)', () => {
     );
   });
 
-  it('leaves the checks to the first batch while it is on its way (U21)', async () => {
-    const batch = (state: 'generating' | 'needs_attention' | 'failed') =>
-      one(
-        {},
-        {
-          first_batch: {
-            id: 'mfb_1',
-            state,
-            needs_attention: state === 'needs_attention',
-            reason: null,
-          },
-        }
-      );
-    const running = await renderOne(MISSING, batch('generating'));
+  it('leaves to the first batch only the checks it still has to make (U21, U39)', async () => {
+    const batch = (
+      state: 'checking' | 'needs_attention' | 'failed',
+      extra: Parameters<typeof ad>[2] = {}
+    ) =>
+      one(extra, {
+        first_batch: {
+          id: 'mfb_1',
+          state,
+          needs_attention: state === 'needs_attention',
+          reason: null,
+        },
+      });
+    const running = await renderOne(MISSING, batch('checking'));
     await within(running.card).findByText(/^Being checked/);
     expect(
-      within(running.card).queryByRole('button', { name: CHECK })
+      within(running.card).queryByRole('button', { name: /^Check/ })
     ).toBeNull();
     running.unmount();
 
-    // It stopped: nothing is on its way, and it is continued on its own page.
-    const stopped = await renderOne(MISSING, batch('needs_attention'));
-    await within(stopped.card).findByText(/^Not checked yet/);
-    expect(
-      within(stopped.card).queryByRole('button', { name: CHECK })
-    ).toBeNull();
-    stopped.unmount();
+    // Not one of its images, one whose check has ended, and one of a batch
+    // that stopped: nobody else checks these.
+    for (const [review, detail, name] of [
+      [MISSING, batch('checking', { origin: 'uploaded' }), CHECK],
+      [MISSING, batch('checking', { origin: 'image_edit' }), CHECK],
+      [
+        { ...MISSING, blocked_by: 'check_failed' },
+        batch('checking', {
+          check: { ...check('maqc_1'), state: 'failed' },
+        }),
+        /^Check again · up to/,
+      ],
+      [MISSING, batch('needs_attention'), CHECK],
+      [MISSING, batch('failed'), CHECK],
+    ] as const) {
+      const view = await renderOne(review as Partial<ReviewAd>, detail);
+      expect(
+        await within(view.card).findByRole('button', { name })
+      ).toBeEnabled();
+      view.unmount();
+    }
+  });
 
-    const over = await renderOne(MISSING, batch('failed'));
-    expect(
-      await within(over.card).findByRole('button', { name: CHECK })
-    ).toBeEnabled();
+  describe('when the answer to a start is lost', () => {
+    const LOST = /Couldn't confirm whether that went/;
+    const failed = () =>
+      one({
+        check: { ...check('maqc_1'), state: 'failed' },
+        reasons: [{ code: 'check_failed' }],
+      });
+    const failedReview = () =>
+      reviewState([
+        reviewAd('av_1', {
+          blocked_by: 'check_failed',
+          check_id: null,
+          reasons: [{ code: 'check_failed' }],
+        }),
+      ]);
+    const quoted = (hash: string) =>
+      mockGateway.getMarketingIdeasChecksQuote.mockResolvedValue(
+        ok(checksQuote({ quantity: 1, maximum_cost: '0.02', quote_hash: hash }))
+      );
+    const starts = () => mockGateway.startMarketingIdeasChecks.mock.calls;
+
+    it('reads what became of it before the button can be pressed again', async () => {
+      const { card } = await renderOne(MISSING);
+      const start = await within(card).findByRole('button', { name: CHECK });
+      quoted('a'.repeat(64));
+      // It was admitted, and has failed since: another start is another check.
+      mockGateway.startMarketingIdeasChecks.mockRejectedValue(
+        new Error('gone')
+      );
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(failedReview()));
+      const answer = held(mockGateway.getMarketingIdeas);
+      fireEvent.click(start);
+      await waitFor(() => expect(starts()).toHaveLength(1));
+      await act(async () => undefined);
+      expect(start).toBeDisabled();
+      fireEvent.click(start);
+
+      quoted('b'.repeat(64));
+      await answer(ok(failed()));
+      const again = await within(card).findByRole('button', {
+        name: /^Check again · up to/,
+      });
+      expect(
+        within(card).getByText(/The check didn't finish/)
+      ).toBeInTheDocument();
+      // "It won't be done twice" is not true of this button.
+      expect(within(card).queryByText(LOST)).toBeNull();
+      expect(starts()).toHaveLength(1);
+
+      // Pressed knowing that, it is a second check.
+      await waitFor(() => expect(again).toBeEnabled());
+      mockGateway.startMarketingIdeasChecks.mockResolvedValue(ok(checking()));
+      fireEvent.click(again);
+      await waitFor(() => expect(starts()).toHaveLength(2));
+    });
+
+    it('sends the same start again, and no other one unseen', async () => {
+      const { card } = await renderOne(MISSING);
+      const start = await within(card).findByRole('button', { name: CHECK });
+      quoted('a'.repeat(64));
+      mockGateway.startMarketingIdeasChecks.mockRejectedValue(
+        new Error('gone')
+      );
+      fireEvent.click(start);
+      await within(card).findByText(LOST);
+      await waitFor(() => expect(start).toBeEnabled());
+      fireEvent.click(start);
+      await waitFor(() => expect(starts()).toHaveLength(2));
+      // One action: the server makes one check of the two.
+      expect(starts()[1][0]).toEqual(starts()[0][0]);
+      await within(card).findByText(LOST);
+
+      // Admitted only after the page had read, it has failed since.
+      quoted('b'.repeat(64));
+      mockGateway.getMarketingIdeas.mockResolvedValue(ok(failed()));
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(failedReview()));
+      await waitFor(() => expect(start).toBeEnabled());
+      fireEvent.click(start);
+      const again = await within(card).findByRole('button', {
+        name: /^Check again/,
+      });
+      await waitFor(() => expect(again).toBeEnabled());
+      expect(starts()).toHaveLength(2);
+      // It costs what it did: the line says that the check failed, no more.
+      expect(
+        within(card).queryByText(/What checking costs has changed/)
+      ).toBeNull();
+    });
+  });
+
+  describe('the focus, once a check has started (U42)', () => {
+    async function started(meanwhile: () => void) {
+      const { card } = await renderOne(MISSING);
+      const start = await within(card).findByRole('button', { name: CHECK });
+      const answer = held(mockGateway.startMarketingIdeasChecks);
+      mockGateway.getMarketingIdeas.mockResolvedValue(ok(checking()));
+      start.focus();
+      fireEvent.click(start);
+      await waitFor(() =>
+        expect(mockGateway.startMarketingIdeasChecks).toHaveBeenCalled()
+      );
+      meanwhile();
+      await answer(ok(checking()));
+      await within(card).findByText(/^Being checked/);
+      return card;
+    }
+
+    it('goes to Pass, which stands where the check button was', async () => {
+      const card = await started(() => undefined);
+      expect(button(card, PASS)).toHaveFocus();
+    });
+
+    it('stays where the user has gone meanwhile', async () => {
+      const card = await started(() =>
+        screen.getAllByRole('button', { name: 'Edit' })[0].focus()
+      );
+      expect(button(card, 'Edit')).toHaveFocus();
+    });
   });
 });
 
@@ -1110,5 +1278,17 @@ describe('the card while the switch is off (#382)', () => {
     );
     expect(mockGateway.getMarketingIdeasReview).not.toHaveBeenCalled();
     expect(mockGateway.passMarketingAd).not.toHaveBeenCalled();
+  });
+
+  it('leaves the look of a Pass button that waits for a redo', async () => {
+    env.passIsCheckEnabled = false;
+    await renderCards(
+      one({ status: 'needs_redo', reasons: [{ code: 'facts_changed' }] })
+    );
+    const [card] = screen.getAllByTestId('ad-card');
+    await waitFor(() => expect(button(card, 'Reject')).toBeEnabled());
+    const pass = button(card, PASS);
+    expect(pass).toHaveAttribute('aria-disabled', 'true');
+    expect(pass.className).toBe(button(card, 'Reject').className);
   });
 });

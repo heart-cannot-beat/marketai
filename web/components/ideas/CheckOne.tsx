@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'next-i18next';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import { costCents, costLabel } from '@/lib/ideas/first-batch-view';
@@ -9,15 +9,21 @@ import { ChecksUnavailable } from './ChecksButton';
 import { BUTTON } from './PaidImageAction';
 import { ProblemNote } from './ProblemNote';
 
-/** What the last click came to, when it did not start the check. */
+/**
+ * What the last click came to, when it did not start the check. `after`: the
+ * newest check the ad had then; once there is another the card speaks of that
+ * one, and what is said here is over.
+ */
 type Said =
   /** The button has a new number: the next click confirms that one. */
-  | { kind: 'dearer' }
+  | { kind: 'dearer'; after: string | null }
   /** The Workspace cannot check now. */
   | { kind: 'unavailable'; reason: string }
   /** This ad cannot be checked as it was made. */
   | { kind: 'skipped'; code: string }
-  /** `null`: no answer arrived. */
+  /** No answer to the start arrived; the same one can be sent again. */
+  | { kind: 'lost'; after: string | null }
+  /** `null`: no answer to the quote arrived. */
   | { kind: 'problem'; problem: ProblemDetails | null };
 
 /**
@@ -27,19 +33,31 @@ type Said =
  * asks for no quote; a click asks for this ad's, and starts the check when it
  * is not more than the button said. When it is, the button says the new
  * number and waits for another click.
+ *
+ * A start whose answer is lost may have gone through, and its check may even
+ * have failed since. What there is now is read before the button can be
+ * pressed again, and only that same start is sent again without saying more:
+ * under another quote it would be a second check, paid again.
  */
 export function CheckOne({
   one,
   again,
+  last,
   price,
   commands,
-  onNothingToCheck,
-}: CheckOffer) {
+  readNow,
+  onPress,
+}: CheckOffer & {
+  /** The button was pressed; it may be gone by the time that is answered. */
+  onPress?: () => void;
+}) {
   const { t, i18n } = useTranslation('ideas');
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   // A number a quote gave, in place of the price it was asked over.
   const [quoted, setQuoted] = useState<{ over: string; cost: string }>();
+  // The start nobody answered, and the newest check when it was sent.
+  const lost = useRef<{ hash: string; after: string | null } | null>(null);
   if (!price.available)
     return <ChecksUnavailable reason={price.unavailable_reason ?? ''} />;
   const cost =
@@ -61,7 +79,7 @@ export function CheckOne({
         (item) => item.asset_version_id === one.assetVersionId
       );
       if (skipped) setSaid({ kind: 'skipped', code: skipped.code });
-      else await onNothingToCheck();
+      else await readNow();
       return null;
     }
     if (!quote.available) {
@@ -73,21 +91,33 @@ export function CheckOne({
 
   function show(quote: ChecksQuote) {
     setQuoted({ over: price.maximum_cost, cost: quote.maximum_cost });
-    setSaid({ kind: 'dearer' });
+    setSaid({ kind: 'dearer', after: last });
   }
 
   async function start() {
+    onPress?.();
     setBusy(true);
     setSaid(null);
     try {
       const quote = await ask();
       if (!quote) return;
+      const sent = lost.current;
+      if (sent && sent.after === last && sent.hash !== quote.quote_hash) {
+        lost.current = null;
+        await readNow();
+        return show(quote);
+      }
       // Against what the button says, which is whole cents.
       if (costCents(quote.maximum_cost) > costCents(cost)) return show(quote);
       const outcome = await commands.startChecks(quote.quote_hash, one);
-      if (outcome.kind === 'uncertain')
-        setSaid({ kind: 'problem', problem: null });
-      else if (outcome.kind === 'refused') {
+      lost.current =
+        outcome.kind === 'uncertain'
+          ? { hash: quote.quote_hash, after: last }
+          : null;
+      if (outcome.kind === 'uncertain') {
+        await readNow();
+        setSaid({ kind: 'lost', after: last });
+      } else if (outcome.kind === 'refused') {
         if (outcome.problem.code !== 'checks_quote_changed')
           return setSaid({ kind: 'problem', problem: outcome.problem });
         const now = await ask();
@@ -111,7 +141,7 @@ export function CheckOne({
           cost: costLabel(i18n.language, cost),
         })}
       </button>
-      {said?.kind === 'dearer' && (
+      {said?.kind === 'dearer' && said.after === last && (
         <p className="text-sm" role="alert">
           {t('ideas-refusal-checks_quote_changed')}
         </p>
@@ -123,6 +153,9 @@ export function CheckOne({
         <p className="text-sm text-red-700 dark:text-red-300" role="alert">
           {quoteReason(t, said.code)}
         </p>
+      )}
+      {said?.kind === 'lost' && said.after === last && (
+        <ProblemNote problem={null} />
       )}
       {said?.kind === 'problem' && <ProblemNote problem={said.problem} />}
     </div>

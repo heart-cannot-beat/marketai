@@ -4,6 +4,7 @@ import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import type { QcMark } from '@/lib/ideas/qc';
 import { qcProblemCopy } from '@/lib/ideas/qc-problem';
 import {
+  besideIdeas,
   KNOWN_CHECKS,
   problemLine,
   reviewMark,
@@ -12,7 +13,7 @@ import {
 } from '@/lib/ideas/review';
 import en from '../../../locales/en/ideas.json';
 import zh from '../../../locales/zh-CN/ideas.json';
-import { reviewAd } from './fixtures';
+import { ad, check, ideasDetail, reviewAd } from './fixtures';
 
 /**
  * How the QC card reads the review of an ad (#382): one line for what the
@@ -263,6 +264,65 @@ describe('reviewMark (U3, U4)', () => {
       state: 'rejected',
       reasons: ['text_wrong', 'other'],
     });
+  });
+});
+
+describe('besideIdeas (U21, U39)', () => {
+  const missing = reviewAd('av_1', {
+    blocked_by: 'check_missing',
+    check_id: null,
+  });
+  const read = (
+    review = missing,
+    extra: Parameters<typeof ad>[2] = {},
+    state?: 'checking' | 'done'
+  ) => {
+    const item = ad('av_1', 'c1', extra);
+    return besideIdeas(
+      review,
+      item,
+      ideasDetail({
+        ads: [item],
+        ...(state && {
+          first_batch: {
+            id: 'mfb_1',
+            state,
+            needs_attention: false,
+            reason: null,
+          },
+        }),
+      })
+    ).blocked_by;
+  };
+
+  it('follows the ideas, which hear of a check first', () => {
+    const at = (state: 'queued' | 'running' | 'failed') => ({
+      check: { ...check('maqc_1'), state },
+    });
+    expect(read()).toBe('check_missing');
+    expect(read(missing, at('queued'))).toBe('check_in_progress');
+    expect(read(missing, at('running'))).toBe('check_in_progress');
+    // It ended without a result: the next one is another try.
+    expect(read(missing, at('failed'))).toBe('check_failed');
+  });
+
+  it('waits for the first batch only where it still has to check', () => {
+    expect(read(missing, {}, 'checking')).toBe('check_in_progress');
+    expect(read(missing, {}, 'done')).toBe('check_missing');
+    expect(read(missing, { origin: 'uploaded' }, 'checking')).toBe(
+      'check_missing'
+    );
+    expect(
+      read({ ...missing, blocked_by: 'check_failed' }, {}, 'checking')
+    ).toBe('check_failed');
+  });
+
+  it('leaves every other review as it is', () => {
+    const redo = reviewAd('av_1', { blocked_by: 'needs_redo' });
+    expect(read(redo, { check: { ...check('q'), state: 'running' } })).toBe(
+      'needs_redo'
+    );
+    expect(read(reviewAd('av_1'), {}, 'checking')).toBeNull();
   });
 });
 

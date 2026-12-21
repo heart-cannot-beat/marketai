@@ -859,14 +859,15 @@
   "review-photo-unconfirmed": "它用到的一张产品照片还没确认",
   "review-photo-link": "去确认照片",
   "review-blocked-needs_redo": "这张要重出，不能通过",
+  "review-blocked-renew": "它用到的产品照片过期了，续期以后才能通过",
   "review-blocked-check_missing": "还没检查，检查完才能通过",
   "review-blocked-check_in_progress": "正在检查，有结果就能通过",
   "review-blocked-check_failed": "检查没成功，再检查一次才能通过",
-  "review-blocked-check_uncertain": "检查的结果还不确定，核对之后才能通过",
+  "review-blocked-check_uncertain": "检查的结果还不确定，暂时不能通过。过一会儿再来看",
   "review-blocked-check_outdated": "检查之后它用到的事实变了，这张要重出",
   "review-blocked-planning_in_progress": "AI 正在写新的广告，写完再点通过",
   "review-unchecked-hint": "有图还没检查，检查完才能通过。可以一次都检查，也可以在卡片上一张一张来。",
-  "review-failed": "没能读到检查发现了什么，现在还不能点“通过”。之前的通过和打回都还在。",
+  "review-failed": "没能读到检查结果，现在还不能点“通过”。之前的通过和打回都还在。",
   "check-one": "检查 · 最多 {{cost}}",
   "check-again": "再检查一次 · 最多 {{cost}}"
 }

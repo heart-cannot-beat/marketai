@@ -1,9 +1,9 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'next-i18next';
 import type { AdPass } from '@/hooks/ideas/usePassIsCheck';
 import type { QcMark } from '@/lib/ideas/qc';
 import { CheckOne } from './CheckOne';
-import { BUTTON, PRESSED } from './PaidImageAction';
+import { BUTTON, HELD, PRESSED } from './PaidImageAction';
 
 /**
  * The quality check of one picture (test ladder, design §5.2): Pass records
@@ -22,6 +22,7 @@ export function QcButtons({
   busy = false,
   disabled = false,
   pass,
+  problem,
   onPass,
   onReject,
 }: {
@@ -35,6 +36,8 @@ export function QcButtons({
   disabled?: boolean;
   /** Passing is checking: its `mark` is the one shown, and `blocked` is not asked. */
   pass?: AdPass;
+  /** Why the last pass did not go through, where the page does not say it. */
+  problem?: string | null;
   onPass: () => void;
   onReject: () => void;
 }) {
@@ -47,24 +50,40 @@ export function QcButtons({
   const held = pass ? !!blockedBy : blocked;
   const checking = blockedBy === 'check_in_progress';
   const why = blockedBy
-    ? t(`review-blocked-${blockedBy}`)
+    ? t(`review-blocked-${pass?.renew ? 'renew' : blockedBy}`)
     : confirmAgain
       ? t('review-confirm-again')
       : held
         ? t('qc-cant-pass')
         : null;
+
+  // The check button goes once its check is on its way, and the focus with
+  // it: Pass, whose line now says so, takes it, unless the user went
+  // elsewhere meanwhile. (One "Edit this ad" serves every version in turn.)
+  const passButton = useRef<HTMLButtonElement>(null);
+  const checked = useRef<string | null>(null);
+  const offered = !!pass?.check;
+  useEffect(() => {
+    if (offered) return;
+    const here = checked.current !== null && checked.current === adId;
+    checked.current = null;
+    if (here && document.activeElement === document.body)
+      passButton.current?.focus({ preventScroll: true });
+  }, [offered, adId]);
+
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap gap-2 [&>button]:flex-1">
         {/* A passed picture's Pass stays reachable (aria-disabled, no-op) so a
             keyboard user lands on "Passed"; a blocked one is not clickable. */}
         <button
+          ref={passButton}
           type="button"
           aria-pressed={passed}
           aria-disabled={passed || held ? true : undefined}
           aria-describedby={why ? line : undefined}
           disabled={busy || disabled || pass?.waiting}
-          className={passed ? PRESSED : BUTTON}
+          className={passed ? PRESSED : pass && held ? HELD : BUTTON}
           onClick={passed || held ? undefined : onPass}
         >
           {passed
@@ -84,6 +103,11 @@ export function QcButtons({
           {rejected ? t('qc-rejected') : t('qc-reject')}
         </button>
       </div>
+      {problem && (
+        <p className="text-sm text-red-700 dark:text-red-300" role="alert">
+          {problem}
+        </p>
+      )}
       {why && (
         <p
           id={line}
@@ -101,7 +125,13 @@ export function QcButtons({
       )}
       {pass?.check && (
         // "Edit this ad" goes from one version to another in place.
-        <CheckOne key={pass.check.one.assetVersionId} {...pass.check} />
+        <CheckOne
+          key={pass.check.one.assetVersionId}
+          {...pass.check}
+          onPress={() => {
+            checked.current = adId ?? null;
+          }}
+        />
       )}
       {rejected && mark.reasons.length > 0 && (
         <p className="text-xs text-gray-700 dark:text-gray-300">

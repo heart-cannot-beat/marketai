@@ -126,9 +126,9 @@ const BATCH_STOPPED: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * An ad's review as its card shows it now: one without a finished check reads
- * as being checked when the ideas, which hear of it first, say that a check is
- * on its way, or while the first batch is still to check the images it made.
+ * An ad's review as its card shows it now: one without a finished check goes
+ * by the ideas, which hear first that a check is on its way or has failed,
+ * and reads as being checked while the first batch still has to check it.
  */
 export function besideIdeas(
   review: ReviewAd,
@@ -137,6 +137,8 @@ export function besideIdeas(
 ): ReviewAd {
   const missing = review.blocked_by === 'check_missing';
   if (!missing && review.blocked_by !== 'check_failed') return review;
+  if (missing && ad.check?.state === 'failed')
+    return { ...review, blocked_by: 'check_failed' };
   const batch = detail.first_batch;
   const byTheBatch =
     missing &&

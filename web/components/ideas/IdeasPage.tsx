@@ -10,7 +10,7 @@ import {
   useClaimResults,
   type MarketingClaimResult,
 } from '@/hooks/ideas/useClaimResults';
-import { useIdeasQc } from '@/hooks/ideas/useIdeasQc';
+import { QcFailed, useIdeasQc } from '@/hooks/ideas/useIdeasQc';
 import { usePassIsCheck } from '@/hooks/ideas/usePassIsCheck';
 import { KEEP_PROBLEM_COPY, qcProblemCopy } from '@/lib/ideas/qc-problem';
 import { useFirstBatch } from '@/hooks/ideas/useFirstBatch';
@@ -62,6 +62,15 @@ import { PRODUCT_PANEL_ID, ProductPanel } from './ProductPanel';
 import { UploadOwnImage } from './UploadOwnImage';
 
 const UNCHECKED: QcMark = { state: 'unchecked', reasons: [], note: '' };
+
+/** Why a pass did not go through, or trying the batch's images again. */
+interface QcProblem {
+  text: string;
+  /** The server's code for it, when it gave one. */
+  code?: string;
+  /** The ad whose pass it was. */
+  adId?: string;
+}
 
 type Screen =
   | { kind: 'ideas' }
@@ -134,9 +143,10 @@ function IdeasProject({
   const [keepProblem, setKeepProblem] = useState<string | null>(null);
   const qc = useIdeasQc(projectId, detail, ladder);
   const { claims: claimResults } = useClaimResults(projectId, ladder);
-  const [qcProblem, setQcProblem] = useState<string | null>(null);
+  const [qcProblem, setQcProblem] = useState<QcProblem | null>(null);
   // The page's one problem line: the quality check's while the ladder is on.
-  const setPageProblem = ladder ? setQcProblem : setKeepProblem;
+  const setPageProblem = (text: string | null) =>
+    ladder ? setQcProblem(text ? { text } : null) : setKeepProblem(text);
   // The picture whose Reject button gets the focus back after the reject screen.
   const [returnTo, setReturnTo] = useState<string | null>(null);
   const commands = useIdeasCommands(projectId, detail);
@@ -249,11 +259,10 @@ function IdeasProject({
     qc,
     commands,
     photoHref: renewHref,
-    batchEnded,
   });
   // "The latest version is shown" is not true while it could not be read.
   const markProblem =
-    passes?.onReadAgain && qcProblem === t('review-changed') ? null : qcProblem;
+    passes?.onReadAgain && qcProblem?.code === 'ad_changed' ? null : qcProblem;
   // Done, or (S9) every ad made and being checked: nothing to point back to.
   const notice = firstBatch && !adsMade(firstBatch) && (
     <FirstBatchNotice
@@ -339,7 +348,11 @@ function IdeasProject({
           note: '',
         });
     } catch (error) {
-      setQcProblem(qcProblemCopy(t, error));
+      setQcProblem({
+        text: qcProblemCopy(t, error),
+        code: error instanceof QcFailed ? error.problem?.code : undefined,
+        adId: item.asset_version_id,
+      });
     } finally {
       setBusyAd(null);
     }
@@ -407,6 +420,13 @@ function IdeasProject({
       (item) => item.asset_version_id === screen.assetVersionId
     );
     const angle = detail.ideas.angles.find((a) => a.id === editing?.angle_id);
+    // Beside the buttons of the ad it is about (#382): on a phone the bottom
+    // of this page is far below them.
+    const beside =
+      passes && editing && markProblem?.adId === editing.asset_version_id
+        ? markProblem.text
+        : null;
+    const below = ladder ? !beside && markProblem?.text : keepProblem;
     return (
       <div className="space-y-5">
         <EditAd
@@ -427,6 +447,7 @@ function IdeasProject({
                     passes?.markOf ?? ((id) => qc.states.get(id) ?? UNCHECKED),
                   disabled: qcWaiting,
                   pass: editing && passes?.of(editing),
+                  problem: beside,
                   onPass: (item) => void passAd(item),
                   onReject: (item) => rejectAd(item, 'edit'),
                 }
@@ -452,86 +473,89 @@ function IdeasProject({
             />
           </div>
         )}
-        {(ladder ? markProblem : keepProblem) && (
+        {below && (
           <p className="text-sm text-red-700" role="alert">
-            {ladder ? markProblem : keepProblem}
+            {below}
           </p>
         )}
       </div>
     );
   }
 
-  const passOf = (slot: IdeaSlot) =>
-    slot.kind === 'ad' ? passes?.of(slot.ad) : undefined;
-  const card = (slot: IdeaSlot) => (
-    <AdCard
-      key={slot.key}
-      slot={slot}
-      busy={
-        passOf(slot)?.busy ??
-        (slot.kind === 'ad' && busyAd === slot.ad.asset_version_id)
-      }
-      onToggleKept={(item) => void toggleKept(item)}
-      qc={
-        ladder && slot.kind === 'ad'
-          ? {
-              mark:
-                passOf(slot)?.mark ??
-                qc.states.get(slot.ad.asset_version_id) ??
-                UNCHECKED,
-              disabled: qcWaiting,
-              pass: passOf(slot),
-              onPass: (item) => void passAd(item),
-              onReject: (item) => rejectAd(item),
-            }
-          : undefined
-      }
-      onEdit={(item) => openEdit(item.asset_version_id)}
-      check={
-        slot.kind === 'ad' && !passes ? checkView(slot.ad, detail) : undefined
-      }
-      language={detail.ad_language}
-      renewHref={
-        slot.kind === 'ad' && renewRestores(detail, slot.ad)
-          ? renewHref
-          : undefined
-      }
-      findings={slot.kind === 'ad' ? openFindings(slot.ad) : undefined}
-      reconcileHref={
-        slot.kind === 'uncertain' && slot.runId
-          ? `/w/${current.slug}/generate/runs/${encodeURIComponent(slot.runId)}`
-          : undefined
-      }
-      onChangeSettings={changeSettings}
-      onRetry={retryOffer ? () => void retryImages() : undefined}
-      retrying={retrying}
-      retryHint={retryHint}
-      retryLabel={
-        retryOffer && costsMore(retryOffer.additional_cost)
-          ? t('ideas-ad-retry-cost', {
-              cost: costLabel(i18n.language, retryOffer.additional_cost),
-            })
-          : undefined
-      }
-      makeAction={
-        batchEnded &&
-        (slot.kind === 'failed' || slot.kind === 'not_made') &&
-        slot.combinationId && (
-          <MakeAd
-            combinationId={slot.combinationId}
-            failed={slot.kind === 'failed'}
-            commands={commands}
-            image={image}
-            revision={detail.revision}
-            // The card already offers it when it knows the reason.
-            onChangeSettings={
-              slot.kind === 'failed' && slot.reason ? undefined : changeSettings
-            }
-          />
-        )
-      }
-    />
-  );
+  const card = (slot: IdeaSlot) => {
+    const pass = slot.kind === 'ad' ? passes?.of(slot.ad) : undefined;
+    return (
+      <AdCard
+        key={slot.key}
+        slot={slot}
+        busy={
+          pass?.busy ??
+          (slot.kind === 'ad' && busyAd === slot.ad.asset_version_id)
+        }
+        onToggleKept={(item) => void toggleKept(item)}
+        qc={
+          ladder && slot.kind === 'ad'
+            ? {
+                mark:
+                  pass?.mark ??
+                  qc.states.get(slot.ad.asset_version_id) ??
+                  UNCHECKED,
+                disabled: qcWaiting,
+                pass,
+                onPass: (item) => void passAd(item),
+                onReject: (item) => rejectAd(item),
+              }
+            : undefined
+        }
+        onEdit={(item) => openEdit(item.asset_version_id)}
+        check={
+          slot.kind === 'ad' && !passes ? checkView(slot.ad, detail) : undefined
+        }
+        language={detail.ad_language}
+        renewHref={
+          slot.kind === 'ad' && renewRestores(detail, slot.ad)
+            ? renewHref
+            : undefined
+        }
+        findings={slot.kind === 'ad' ? openFindings(slot.ad) : undefined}
+        reconcileHref={
+          slot.kind === 'uncertain' && slot.runId
+            ? `/w/${current.slug}/generate/runs/${encodeURIComponent(slot.runId)}`
+            : undefined
+        }
+        onChangeSettings={changeSettings}
+        onRetry={retryOffer ? () => void retryImages() : undefined}
+        retrying={retrying}
+        retryHint={retryHint}
+        retryLabel={
+          retryOffer && costsMore(retryOffer.additional_cost)
+            ? t('ideas-ad-retry-cost', {
+                cost: costLabel(i18n.language, retryOffer.additional_cost),
+              })
+            : undefined
+        }
+        makeAction={
+          batchEnded &&
+          (slot.kind === 'failed' || slot.kind === 'not_made') &&
+          slot.combinationId && (
+            <MakeAd
+              combinationId={slot.combinationId}
+              failed={slot.kind === 'failed'}
+              commands={commands}
+              image={image}
+              revision={detail.revision}
+              // The card already offers it when it knows the reason.
+              onChangeSettings={
+                slot.kind === 'failed' && slot.reason
+                  ? undefined
+                  : changeSettings
+              }
+            />
+          )
+        }
+      />
+    );
+  };
 
   const unchecked = detail.ads.some(
     (item) => checkView(item, detail) === 'unchecked'
@@ -709,7 +733,7 @@ function IdeasProject({
       {ladder ? (
         <QcBar
           counts={qc.counts}
-          problem={markProblem}
+          problem={markProblem?.text ?? null}
           onReadReview={passes?.onReadAgain}
           loading={qc.isLoading}
           failed={qc.failed}

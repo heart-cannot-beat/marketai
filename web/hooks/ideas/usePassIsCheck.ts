@@ -5,6 +5,7 @@ import {
   type IdeasAd,
   type IdeasDetail,
 } from '@/lib/ideas/ideas-view';
+import { renewRestores } from '@/lib/ideas/photos';
 import {
   besideIdeas,
   reviewMark,
@@ -21,11 +22,13 @@ export interface CheckOffer {
   one: OneCheck;
   /** Its last check did not finish: this one is another try. */
   again: boolean;
+  /** The newest check the ideas know of; a new one shows that a start went through. */
+  last: string | null;
   /** What it costs at most, or why none can be started now. */
   price: IdeasReview['check'];
   commands: Pick<IdeasCommands, 'quoteCheck' | 'startChecks'>;
-  /** Nothing is left to check there: reads what there is now. */
-  onNothingToCheck: () => Promise<void>;
+  /** Reads the ideas and the review as they are now. */
+  readNow: () => Promise<void>;
 }
 
 /** What one ad's card and "Edit this ad" show while passing is checking (#382). */
@@ -39,6 +42,8 @@ export interface AdPass {
   waiting: boolean;
   /** Absent where no check can be asked for. */
   check?: CheckOffer;
+  /** It cannot be passed, and renewing its photo is all it needs (#233). */
+  renew: boolean;
   /** Where a product photo is confirmed. */
   photoHref: string;
   /** Only when the review could not be read: reads it again. */
@@ -75,15 +80,12 @@ export function usePassIsCheck({
   qc,
   commands,
   photoHref,
-  batchEnded,
 }: {
   projectId: string;
   detail: IdeasDetail | undefined;
   qc: Pick<UseIdeasQcResult, 'states' | 'record'>;
   commands: IdeasCommands;
   photoHref: string;
-  /** The first batch, if there was one, is over: it checks its own images. */
-  batchEnded: boolean;
 }): PassIsCheck | null {
   const review = useIdeasReview(projectId, detail, env.passIsCheckEnabled);
   // The ads whose mark is on its way. Two marks of one ad never wait together,
@@ -116,16 +118,17 @@ export function usePassIsCheck({
 
   function offer(item: IdeasAd, mark: ReviewMark): CheckOffer | undefined {
     const again = mark.blockedBy === 'check_failed';
-    if (!batchEnded || (!again && mark.blockedBy !== 'check_missing')) return;
+    if (!again && mark.blockedBy !== 'check_missing') return;
     const executionMode = checkModeOf(ideas, item);
     const price = executionMode === 'mock' ? EXAMPLE_PRICE : review.check;
     return (
       price && {
         one: { assetVersionId: item.asset_version_id, executionMode },
         again,
+        last: item.check?.id ?? null,
         price,
         commands,
-        onNothingToCheck: async () => {
+        readNow: async () => {
           await Promise.all([commands.refresh(), review.refresh()]);
         },
       }
@@ -141,6 +144,7 @@ export function usePassIsCheck({
         busy: isMarking(item.asset_version_id),
         waiting: review.failed || !shown,
         check: offer(item, mark),
+        renew: mark.blockedBy === 'needs_redo' && renewRestores(ideas, item),
         photoHref,
         onReadAgain,
       };

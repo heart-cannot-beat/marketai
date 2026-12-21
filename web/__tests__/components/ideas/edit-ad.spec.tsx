@@ -3,6 +3,7 @@
  */
 import { useEffect, type ReactNode } from 'react';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -895,6 +896,197 @@ describe('EditAd: passing is checking (#382)', () => {
         within(edit).getByRole('button', { name: 'Redo this one' })
       ).toBeEnabled()
     );
+  });
+
+  describe('copy changed elsewhere (U38)', () => {
+    // An uploaded image keeps standing when its words change: only the
+    // review, read by itself, has the new ones yet.
+    const upload = (headline: string) => {
+      const detail = ideasDetail({
+        ads: [ad('av_1', 'c1', { origin: 'uploaded', check: check('qc_1') })],
+        pending: [],
+      });
+      return {
+        ...detail,
+        ideas: {
+          ...detail.ideas!,
+          combinations: detail.ideas!.combinations.map((place) =>
+            place.id === 'c1' ? { ...place, headline } : place
+          ),
+        },
+      };
+    };
+    const OLD = 'Plug in. Go to bed.';
+    const NEW = 'Charge while you sleep.';
+    const now = reviewAd('av_1', {
+      headline: NEW,
+      copy_hash: 'd'.repeat(64),
+    });
+
+    /** The ad's page on the old ideas, with every later read of them this. */
+    async function openOld(next: Promise<unknown>) {
+      mockGateway.listMarketingIdeasQc.mockResolvedValue(
+        ok(qcState(upload(OLD)))
+      );
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(
+        ok(reviewState([now]))
+      );
+      mockGateway.getMarketingIdeas
+        .mockResolvedValueOnce(ok(upload(OLD)))
+        .mockReturnValue(next);
+      render(
+        <Fresh>
+          <IdeasPage product={product()} />
+        </Fresh>
+      );
+      await screen.findByRole('heading', { level: 2, name: /claims/ });
+      fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+      const edit = await screen.findByTestId('edit-ad');
+      await within(edit).findByText('The check found nothing wrong');
+      await waitFor(() =>
+        expect(
+          within(edit).getByRole('button', { name: 'Reject' })
+        ).toBeEnabled()
+      );
+      return edit;
+    }
+
+    it('passes only once the page shows it', async () => {
+      let answer: (value: unknown) => void = () => undefined;
+      const edit = await openOld(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+      const pass = within(edit).getByRole('button', { name: 'Pass' });
+      expect(within(edit).getByText(OLD)).toBeInTheDocument();
+      expect(pass).toBeDisabled();
+      fireEvent.click(pass);
+      expect(mockGateway.passMarketingAd).not.toHaveBeenCalled();
+      expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(2);
+
+      await act(async () => answer(ok(upload(NEW))));
+      expect(within(edit).getByText(NEW)).toBeInTheDocument();
+      expect(within(edit).queryByText(OLD)).toBeNull();
+      await waitFor(() => expect(pass).toBeEnabled());
+      mockGateway.passMarketingAd.mockResolvedValue(
+        ok(reviewState([{ ...now, pass_state: 'counts' }]))
+      );
+      fireEvent.click(pass);
+      await waitFor(() =>
+        expect(mockGateway.passMarketingAd).toHaveBeenCalledWith(
+          expect.objectContaining({
+            assetVersionId: 'av_1',
+            body: {
+              notice: 'pass_is_check',
+              copy_hash: 'd'.repeat(64),
+              check_id: 'check_av_1',
+            },
+          })
+        )
+      );
+    });
+
+    it('does not ask over and over while the two still differ', async () => {
+      const edit = await openOld(Promise.resolve(ok(upload(OLD))));
+      for (let turn = 0; turn < 5; turn += 1) await act(async () => undefined);
+      expect(within(edit).getByRole('button', { name: 'Pass' })).toBeDisabled();
+      expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('a refused pass (U42)', () => {
+    /** Whether `later` comes after `earlier` on the page. */
+    const follows = (earlier: HTMLElement, later: HTMLElement) =>
+      Boolean(
+        earlier.compareDocumentPosition(later) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+      );
+
+    it('is said beside the buttons, and only there', async () => {
+      const edit = await openReviewed(0, [reviewAd('av_1')]);
+      const pass = within(edit).getByRole('button', { name: 'Pass' });
+      await waitFor(() => expect(pass).toBeEnabled());
+      mockGateway.passMarketingAd.mockResolvedValue({
+        kind: 'problem',
+        status: 409,
+        problem: { status: 409, title: 'x', code: 'ad_changed' },
+        meta: {},
+      });
+      fireEvent.click(pass);
+      const said = await screen.findByText(/This ad just changed/);
+      // `findByText` found one: it is not said twice.
+      expect(edit).toContainElement(said);
+      expect(
+        follows(within(edit).getByRole('button', { name: 'Reject' }), said)
+      ).toBe(true);
+      expect(
+        follows(
+          said,
+          within(edit).getByRole('heading', { name: 'Work on this image' })
+        )
+      ).toBe(true);
+      expect(said).toHaveAttribute('role', 'alert');
+    });
+
+    it('stays at the bottom of the page while the switch is off', async () => {
+      env.passIsCheckEnabled = false;
+      mockGateway.listMarketingIdeasQc.mockResolvedValue(
+        ok(qcState(editDetail()))
+      );
+      await openEdit(0);
+      const edit = screen.getByTestId('edit-ad');
+      const pass = within(edit).getByRole('button', { name: 'Pass' });
+      await waitFor(() => expect(pass).toBeEnabled());
+      mockGateway.recordMarketingAdQc.mockResolvedValue({
+        kind: 'problem',
+        status: 404,
+        problem: { status: 404, title: 'x', code: 'ad_not_found' },
+        meta: {},
+      });
+      fireEvent.click(pass);
+      const said = await screen.findByRole('alert');
+      expect(edit).not.toContainElement(said);
+    });
+
+    it("is not said beside another ad's buttons", async () => {
+      mockGateway.listMarketingIdeasQc.mockResolvedValue(
+        ok(qcState(editDetail()))
+      );
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(
+        ok(reviewState([reviewAd('av_1'), reviewAd('av_3')]))
+      );
+      mockGateway.getMarketingIdeas.mockResolvedValue(ok(editDetail()));
+      render(
+        <Fresh>
+          <IdeasPage product={product()} />
+        </Fresh>
+      );
+      await screen.findByRole('heading', { level: 2, name: /claims/ });
+      const [first] = screen.getAllByTestId('ad-card');
+      const pass = within(first).getByRole('button', { name: 'Pass' });
+      await waitFor(() => expect(pass).toBeEnabled());
+      let refuse: (answer: unknown) => void = () => undefined;
+      mockGateway.passMarketingAd.mockReturnValue(
+        new Promise((resolve) => {
+          refuse = resolve;
+        })
+      );
+      fireEvent.click(pass);
+      // On to another ad while the answer is on its way.
+      fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[2]);
+      const edit = await screen.findByTestId('edit-ad');
+      await act(async () =>
+        refuse({
+          kind: 'problem',
+          status: 409,
+          problem: { status: 409, title: 'x', code: 'ad_changed' },
+          meta: {},
+        })
+      );
+      const said = await screen.findByText(/This ad just changed/);
+      expect(edit).not.toContainElement(said);
+    });
   });
 
   it('says beside Pass that the review could not be read (U34)', async () => {
