@@ -17,21 +17,24 @@ export interface Loss {
   answer: number | 'network';
   /** Whether the server took it all the same. */
   admitted: boolean;
+  /** The page waits this long to hear that there is no answer. */
+  after?: Promise<void>;
 }
 
 /** One paid start as it reached the server. */
 export interface PaidStart {
-  operation: 'checks' | 'planning' | 'image';
+  operation: 'checks' | 'planning' | 'image' | 'test';
   slug: string;
+  path: string;
   /** `X-Intent-Id`: the BFF makes the `Idempotency-Key` of it. */
   intent: string;
   ifMatch: string | null;
   body: Record<string, unknown>;
 }
 
-type Reply = { status: number; body: unknown };
+export type Reply = { status: number; body: unknown };
 
-const refusal = (status: number, code: string): Reply => ({
+export const refusal = (status: number, code: string): Reply => ({
   status,
   body: {
     type: 'about:blank',
@@ -62,10 +65,10 @@ export class PaidServer {
   readonly starts: PaidStart[] = [];
   /** What was admitted, so what the customer pays for. */
   readonly spent: PaidStart['operation'][] = [];
-  /** Taken by the next paid starts, in order. */
-  readonly losses: Loss[] = [];
-  /** Refusals the next paid starts get instead of being looked at. */
-  readonly refusals: Array<[status: number, code: string]> = [];
+  /** Taken by the next paid starts, in order; `null` leaves one alone. */
+  readonly losses: Array<Loss | null> = [];
+  /** Refusals the next paid starts get instead of being looked at; `null` leaves one alone. */
+  readonly refusals: Array<[status: number, code: string] | null> = [];
   /** While set, reads of the ideas wait for it. */
   slowRead: Promise<void> | null = null;
   /** So many reads of the ideas are answered 504. */
@@ -168,11 +171,14 @@ export class PaidServer {
         ? 'planning'
         : path === 'generation/runs'
           ? 'image'
-          : null;
+          : /\/(tests|ladder|ladder\/rounds)$/.test(path)
+            ? 'test'
+            : null;
     const reply = operation
-      ? this.paid({
+      ? await this.paid({
           operation,
           slug,
+          path,
           intent: headers['X-Intent-Id'],
           ifMatch: headers['If-Match'] ?? null,
           body,
@@ -186,7 +192,7 @@ export class PaidServer {
     } as unknown as Response;
   }
 
-  private paid(start: PaidStart): Reply {
+  private async paid(start: PaidStart): Promise<Reply> {
     this.starts.push(start);
     const refused = this.refusals.shift();
     if (refused) return refusal(...refused);
@@ -195,7 +201,9 @@ export class PaidServer {
     const key = `${start.slug}:${start.operation}:${start.intent}`;
     const reply = this.answered.get(key) ?? this.admit(start);
     if (reply.status < 400) this.answered.set(key, reply);
-    return loss ? this.lost(loss) : reply;
+    if (!loss) return reply;
+    await loss.after;
+    return this.lost(loss);
   }
 
   private lost(loss: Loss): Reply {
@@ -206,7 +214,7 @@ export class PaidServer {
     );
   }
 
-  private admit(start: PaidStart): Reply {
+  protected admit(start: PaidStart): Reply {
     const { detail } = this;
     const running = detail.latest_call?.state === 'queued';
     if (start.operation === 'planning') {
@@ -276,7 +284,7 @@ export class PaidServer {
     };
   }
 
-  private quote() {
+  protected quote() {
     const waiting = this.detail.ads.some(
       (item) => item.check?.state === 'queued'
     );
@@ -292,7 +300,7 @@ export class PaidServer {
     });
   }
 
-  private async free(path: string, method: string): Promise<Reply> {
+  protected async free(path: string, method: string): Promise<Reply> {
     if (path.includes('/checks/quote'))
       return { status: 200, body: this.quote() };
     if (path.endsWith('/generation-drafts'))

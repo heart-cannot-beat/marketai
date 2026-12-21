@@ -178,6 +178,8 @@ export function newPicturesOf(zero: GenerationQuote): boolean {
 export interface PictureToMake {
   combinationId: string;
   draftId: string;
+  /** The original's picture a version is made from. */
+  base?: string;
 }
 
 /**
@@ -206,6 +208,7 @@ export function picturesToMake(
           items.push({
             combinationId: version.combination_id,
             draftId: draft.draft_id,
+            base,
           });
         else unmatched += 1;
       });

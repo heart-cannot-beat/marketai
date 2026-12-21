@@ -2510,6 +2510,9 @@ function newTraceId(): string {
 const PAID_STARTS: ReadonlySet<keyof DomainOperationMap> = new Set([
   'start_marketing_ideas_checks',
   'start_marketing_ideas_planning',
+  'start_marketing_ladder',
+  'start_marketing_ladder_round',
+  'start_marketing_test',
   'submit_generation_run',
 ] as const);
 

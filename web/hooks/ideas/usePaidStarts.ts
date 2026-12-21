@@ -89,6 +89,9 @@ export class PaidStarts {
       if (settlesCommand(status, earlier !== undefined)) this.settle(identity);
       if (status < 500) return { kind: 'refused', problem };
     }
+    // Too old to send again: the server has forgotten its key, and what it
+    // did with it has long been on the page (#395).
+    if (result.kind === 'reconciliation_required') this.settle(identity);
     return { kind: 'uncertain' };
   }
 

@@ -74,6 +74,30 @@ const PAID: Record<string, Send> = {
         quote_hash: 'h',
       },
     }),
+  start_marketing_ladder: (gateway) =>
+    gateway.startMarketingLadder({
+      workspaceSlug: 'acme',
+      actionInstanceId: 'action_1',
+      expectedRevision: 3,
+      projectId: 'mkt_1',
+      body: { quote_hash: 'h', asset_version_ids: ['av_1'] } as never,
+    }),
+  start_marketing_ladder_round: (gateway) =>
+    gateway.startMarketingLadderRound({
+      workspaceSlug: 'acme',
+      actionInstanceId: 'action_1',
+      expectedRevision: 3,
+      testId: 'mt_1',
+      body: { quote_hash: 'h', asset_version_ids: ['av_1'] } as never,
+    }),
+  start_marketing_test: (gateway) =>
+    gateway.startMarketingTest({
+      workspaceSlug: 'acme',
+      actionInstanceId: 'action_1',
+      expectedRevision: 3,
+      projectId: 'mkt_1',
+      body: { quote_hash: 'h', asset_version_ids: ['av_1'] } as never,
+    }),
   submit_generation_run: (gateway) =>
     gateway.submitGenerationRun({
       workspaceSlug: 'acme',

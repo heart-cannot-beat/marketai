@@ -3,7 +3,11 @@ import { useSWRConfig } from 'swr';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
 import { ladderKey, type MarketingLadder } from '@/hooks/tests/useLadder';
-import { useRunner, type TestCommandOutcome } from '@/hooks/tests/useTestStart';
+import {
+  useRunner,
+  useStartRunner,
+  type TestCommandOutcome,
+} from '@/hooks/tests/useTestStart';
 import type {
   LadderCapData,
   RoundAnswers,
@@ -31,7 +35,7 @@ export interface LadderRoundStartRequest {
 export function useLadderRoundStart(testId: string) {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
-  const run = useRunner();
+  const run = useStartRunner();
   const start = useCallback(
     (request: LadderRoundStartRequest) => {
       const ids = Array.from(
