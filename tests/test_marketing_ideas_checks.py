@@ -3,7 +3,8 @@
 The ads come from a real first batch (fake page, fake model, fake image provider); the checks run through
 the real endpoints and the real Worker code, with a fake vision model for BYOK. No paid call is made.
 ``IdeasChecks*Tests`` start the checks through the API on images a first batch made but has not checked
-yet; ``FirstBatchCheckTests`` let the first batch check its own images (maintainer decision on #197).
+yet, ``OneAdChecksTests`` the check of one of them (#381); ``FirstBatchCheckTests`` let the first batch check
+its own images (maintainer decision on #197).
 """
 import asyncio
 from contextlib import contextmanager
@@ -25,8 +26,9 @@ from app.marketing.ideas_contracts import IdeasChecksQuote, IdeasProjectDetail
 from app.marketing.models import MarketingProjectRecord
 from app.marketing.service import digest
 from app.marketing.workflow_models import MarketingQCRecord, MarketingRoundRecord
+from app.platform.idempotency import compute_fingerprint, get_idempotency_record, hash_idempotency_key
 
-from tests.test_marketing_first_batch import FirstBatchFixtures, check_report as report
+from tests.test_marketing_first_batch import QC_ENV, FirstBatchFixtures, check_report as report
 
 #: The Worker jobs that make a first batch's images, without the advance that would check them.
 IMAGE_JOBS = ("generate_asset", "generation.run_item", "generation.qc_asset_version")
@@ -47,17 +49,19 @@ class IdeasChecksFixtures(FirstBatchFixtures):
         self.assertTrue(all(ad["check"] is None for ad in project["ads"]))
         return project
 
-    def checks_quote(self, project, mode="mock", expect=200):
-        response = self.client.get(f"/api/v1/marketing/ideas/{project['id']}/checks/quote", params={"execution_mode": mode})
+    def checks_quote(self, project, mode="mock", expect=200, **ad):
+        """The quote for every unchecked ad, or for the one named (``asset_version_id``)."""
+        response = self.client.get(f"/api/v1/marketing/ideas/{project['id']}/checks/quote",
+                                   params={"execution_mode": mode, **ad})
         self.assertEqual(response.status_code, expect, response.text)
         if expect == 200:
             IdeasChecksQuote.model_validate(response.json())
         return response.json()
 
-    def start_checks(self, project, mode="mock", quote_hash=None, expect=202, key=None):
-        quote_hash = quote_hash or self.checks_quote(project, mode)["quote_hash"]
+    def start_checks(self, project, mode="mock", quote_hash=None, expect=202, key=None, **ad):
+        quote_hash = quote_hash or self.checks_quote(project, mode, **ad)["quote_hash"]
         response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/checks", headers=self.headers(key=key),
-                                    json={"execution_mode": mode, "quote_hash": quote_hash})
+                                    json={"execution_mode": mode, "quote_hash": quote_hash, **ad})
         self.assertEqual(response.status_code, expect, response.text)
         if expect == 202:
             IdeasProjectDetail.model_validate(response.json())
@@ -307,6 +311,124 @@ class IdeasChecksPaidTests(IdeasChecksFixtures):
         for call in self.check_calls(project["id"]):
             self.assertEqual((call.state, call.error_code), ("failed", "qc_output_invalid"))
             self.assertEqual(call.error_detail["reason"], "qc_fact_reference_invalid")
+
+
+class OneAdChecksTests(IdeasChecksFixtures):
+    """Checking one ad by hand (#381): the quote and the start name it, and leave every other ad alone."""
+
+    def test_one_ad_can_be_checked_alone(self):
+        project = self.made("byok")
+        all_six, one = self.checks_quote(project, "byok"), project["ads"][2]["asset_version_id"]
+        quote = self.checks_quote(project, "byok", asset_version_id=one)
+        self.assertEqual((quote["available"], quote["quantity"], quote["maximum_cost"], quote["asset_version_ids"]),
+                         (True, 1, "0.05", [one]))
+        # Asking about one ad changes nothing for the others.
+        self.assertEqual(self.checks_quote(project, "byok"), all_six)
+        started = self.start_checks(project, "byok", quote_hash=quote["quote_hash"], asset_version_id=one)
+        self.assertEqual({ad["asset_version_id"]: ad["check"]["state"] for ad in started["ads"] if ad["check"]}, {one: "queued"})
+        [call] = self.check_calls(project["id"])
+        self.assertEqual((call.asset_version_id, call.maximum_cost, call.retry_of_id), (one, "0.05", None))
+        with tenant_session(self.context) as session:
+            [reservation] = session.scalars(select(SpendReservationRecord).where(
+                SpendReservationRecord.job_id == call.job_id)).all()
+            self.assertEqual((reservation.state, reservation.maximum_budget_amount), ("reserved", Decimal("0.05")))
+        left = self.checks_quote(project, "byok")
+        self.assertEqual(sorted(left["asset_version_ids"]), sorted(set(all_six["asset_version_ids"]) - {one}))
+
+    def test_a_failed_check_can_be_asked_again(self):
+        project = self.made("byok")
+        one = project["ads"][0]["asset_version_id"]
+        self.start_checks(project, "byok", asset_version_id=one)
+        self.run_checks(project, AsyncMock(return_value={"summary": "Everything passes", "findings": []}))
+        self.drain(job_types=("marketing.ai_qc",))
+        [failed] = self.check_calls(project["id"])  # nothing sent it again by itself
+        self.assertEqual(failed.state, "failed")
+        quote = self.checks_quote(project, "byok", asset_version_id=one)
+        self.assertEqual((quote["available"], quote["quantity"]), (True, 1))
+        self.start_checks(project, "byok", quote_hash=quote["quote_hash"], asset_version_id=one)
+        [again] = self.check_calls(project["id"], state="queued")
+        self.assertEqual((again.asset_version_id, again.retry_of_id, again.sequence), (one, failed.id, 2))
+        self.run_checks(project, AsyncMock(side_effect=lambda provider, model, credential, inputs, images: report(inputs)))
+        self.assertEqual(self.by_asset(project)[one]["check"]["state"], "succeeded")
+
+    def test_an_ad_that_needs_no_check_is_quoted_at_nothing(self):
+        project = self.made("mock")
+        one = project["ads"][0]["asset_version_id"]
+
+        def nothing(reason, mode="mock"):
+            quote = self.checks_quote(project, mode, asset_version_id=one)
+            self.assertEqual((quote["available"], quote["unavailable_reason"], quote["quantity"], Decimal(quote["maximum_cost"]),
+                              quote["asset_version_ids"]), (False, reason, 0, 0, []))
+            refused = self.start_checks(project, mode, quote_hash=quote["quote_hash"], expect=409, asset_version_id=one)
+            self.assertEqual((refused["code"], refused["params"]["reason"]), ("checks_unavailable", reason))
+        self.paid_setup()
+        with patch.dict("os.environ", QC_ENV), self.subTest("made in the other mode"):
+            nothing("nothing_to_check", "byok")
+        self.start_checks(project, asset_version_id=one)
+        with self.subTest("being checked"):
+            nothing("checks_in_progress")
+        self.drain(job_types=("marketing.ai_qc",))
+        with self.subTest("checked"):
+            nothing("nothing_to_check")
+        self.assertEqual(len(self.check_calls(project["id"])), 1)
+
+    def test_an_ad_of_other_ideas_or_of_another_workspace_is_not_found(self):
+        project, other, mine = self.made("mock"), self.with_ideas(), self.context
+        one = project["ads"][0]["asset_version_id"]
+        quote_hash = self.checks_quote(project, asset_version_id=one)["quote_hash"]
+
+        def refused(ideas, code):
+            self.assertEqual(self.checks_quote(ideas, expect=404, asset_version_id=one)["code"], code)
+            self.assertEqual(self.start_checks(ideas, quote_hash=quote_hash, expect=404, asset_version_id=one)["code"], code)
+        with self.subTest("other ideas"):
+            refused(other, "ad_not_found")
+        with self.subTest("another Workspace"):
+            self.context = self._make_context()
+            refused(project, "marketing_project_not_found")
+            refused(self.with_ideas(), "ad_not_found")
+            self.context = mine
+        self.assertEqual((self.check_calls(project["id"]), self.check_calls(other["id"])), ([], []))
+
+    def test_a_start_of_one_ad_refuses_a_quote_of_anything_else(self):
+        project = self.made("byok")
+        one, two = (ad["asset_version_id"] for ad in project["ads"][:2])
+        quotes = {"all": self.checks_quote(project, "byok"), "two": self.checks_quote(project, "byok", asset_version_id=two),
+                  "one": self.checks_quote(project, "byok", asset_version_id=one)}
+
+        def refused(quote, **ad):
+            answer = self.start_checks(project, "byok", quote_hash=quote["quote_hash"], expect=409, **ad)
+            self.assertEqual(answer["code"], "checks_quote_changed")
+        refused(quotes["all"], asset_version_id=one)
+        refused(quotes["two"], asset_version_id=one)
+        refused(quotes["one"])
+        with patch.dict("os.environ", {"MARKETAI_MARKETING_QC_MAX_COST_USD": "0.06"}):  # the price went up since
+            refused(quotes["one"], asset_version_id=one)
+        self.assertEqual(self.check_calls(project["id"]), [])
+
+    def test_the_same_start_of_one_ad_again_admits_nothing_more(self):
+        project = self.made("byok")
+        one, two = (ad["asset_version_id"] for ad in project["ads"][:2])
+        quote_hash, key = self.checks_quote(project, "byok", asset_version_id=one)["quote_hash"], new_id("key")
+        first = self.start_checks(project, "byok", quote_hash=quote_hash, key=key, asset_version_id=one)
+        with self.no_key():  # what the first one did is the answer, whatever changed since
+            self.assertEqual(self.start_checks(project, "byok", quote_hash=quote_hash, key=key, asset_version_id=one), first)
+        self.assertEqual(len(self.check_calls(project["id"])), 1)
+        # The key is bound to the ad it was sent for.
+        for ad in ({"asset_version_id": two}, {}):
+            refused = self.start_checks(project, "byok", quote_hash=quote_hash, key=key, expect=409, **ad)
+            self.assertEqual(refused["code"], "idempotency_key_reused")
+        self.assertEqual(len(self.check_calls(project["id"])), 1)
+
+    def test_a_start_of_every_ad_keeps_its_fingerprint(self):
+        """An idempotency key sent before a start could name one ad replays after."""
+        project, key = self.made("mock"), new_id("key")
+        quote_hash = self.checks_quote(project)["quote_hash"]
+        self.start_checks(project, quote_hash=quote_hash, key=key)
+        with tenant_session(self.context) as session:
+            record = get_idempotency_record(session, hash_idempotency_key(key), self.context.workspace_id)
+        self.assertEqual(record.request_fingerprint_hash, compute_fingerprint(
+            "POST", "marketing.ideas.check", f"/api/v1/marketing/ideas/{project['id']}/checks", {},
+            {"execution_mode": "mock", "quote_hash": quote_hash}, {}))
 
 
 class FirstBatchCheckTests(IdeasChecksFixtures):

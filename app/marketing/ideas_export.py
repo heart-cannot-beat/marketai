@@ -44,7 +44,7 @@ from app.adapters.persistence.models import (AssetVersionRecord, GenerationRunRe
 from app.generation.models import GenerationRecipeSnapshotRecord, RunItemRecord
 from app.library.contracts import PRODUCT_SOURCE_URL_MAX
 from app.platform.audit import append_event
-from . import ideas, ideas_checks, service
+from . import auto_checks, ideas, ideas_checks, service
 from .ideas_contracts import IdeasUnderstanding
 from .models import MarketingIdeasExportRecord as Record, MarketingProjectRecord
 from .product_references import references_current
@@ -312,10 +312,14 @@ def statuses(session, ctx, row, ads=None, calls=None, states=None, *, qc: bool =
 
     With the pass-is-check switch on (#380) the user's QC record also counts: ``rejected``, ``pass_outdated`` and
     ``not_passed`` (``ideas_qc.export_reasons``) leave the ad a draft. ``qc=False`` leaves them out, for a round that
-    froze its ads before the user rejected one, or before passing was checking."""
+    froze its ads before the user rejected one, or before passing was checking.
+
+    An ad whose check was ordered with its image is being checked from the moment the image is out (#381): the user
+    is not to be offered a check in the moments before the Worker has admitted it."""
     from . import ideas_qc  # imported here: ideas_qc imports this module
     ads = ideas.project_ads(session, ctx, row) if ads is None else ads
     calls = ideas_checks.latest_by_asset(session, ctx, row.id) if calls is None else calls
+    expected = auto_checks.expected(session, ctx, row.id) if any(version.id not in calls for version, _ in ads) else ()
     states = photo_states(session, ctx, row) if states is None else states
     decisions = photo_decisions(session, ctx, row)
     records = verifications(session, ctx, row)
@@ -377,7 +381,7 @@ def statuses(session, ctx, row, ads=None, calls=None, states=None, *, qc: bool =
             reasons.append(_reason("image_check_in_progress"))
         call = calls.get(version.id)
         if call is None:
-            reasons.append(_reason("check_missing"))
+            reasons.append(_reason("check_in_progress" if version.id in expected else "check_missing"))
         elif call.state != "succeeded":
             reasons.append(_reason({"queued": "check_in_progress", "running": "check_in_progress",
                                     "uncertain": "check_uncertain"}.get(call.state, "check_failed")))

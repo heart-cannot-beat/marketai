@@ -2673,6 +2673,9 @@ export interface paths {
      *
      *     The result is a suggestion on each ad (``ads[].check``), never a quality approval; no round is needed.
      *     Without the workspace's key nothing is admitted (409 ``checks_unavailable``).
+     *
+     *     With ``asset_version_id`` only that ad is checked, under the quote that named it too (#381). A check that failed is
+     *     asked for again the same way: nothing sends it again by itself.
      */
     post: operations['start_marketing_ideas_checks'];
     delete?: never;
@@ -2691,6 +2694,9 @@ export interface paths {
     /**
      * Get Ideas Checks Quote
      * @description What checking the unchecked ads of these ideas costs at most: one single-image check per image (#197).
+     *
+     *     With ``asset_version_id`` only that ad is counted (#381); one that needs no check, is being checked or was made in
+     *     the other mode is quoted with a quantity of 0. 404 ``ad_not_found`` for an ad that is not of these ideas.
      */
     get: operations['get_marketing_ideas_checks_quote'];
     put?: never;
@@ -2876,6 +2882,55 @@ export interface paths {
      *     keeps what the source stood on and needs its own check.
      */
     post: operations['create_marketing_ideas_image_edit'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/marketing/ideas/{project_id}/image-quotes/{preview_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Ideas Image Quote
+     * @description What making a preview's images costs at most, one automatic check per image included (#381).
+     *
+     *     When no check can run the images are still quoted: ``check_unavailable_reason`` says why, and the maximum is theirs
+     *     alone. 404 ``preview_not_found`` for a preview that is not of these ideas; 409 ``pass_is_check_off`` while the
+     *     switch is off.
+     */
+    get: operations['get_marketing_ideas_image_quote'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/marketing/ideas/{project_id}/image-runs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Ideas Image
+     * @description Make a preview's images under the quote the user saw, each checked once it is made when the quote included
+     *     that (#381). ``If-Match`` is the draft's revision, as for ``submit_generation_run``, whose refusals this keeps.
+     *
+     *     403 ``image_run_forbidden`` for anyone but a member of the Workspace. 409 ``image_quote_changed`` when the cost, or
+     *     whether and by whom the images are checked, is no longer what the quote said; ``pass_is_check_off`` while the
+     *     switch is off.
+     */
+    post: operations['start_marketing_ideas_image'];
     delete?: never;
     options?: never;
     head?: never;
@@ -9802,7 +9857,8 @@ export interface components {
      * @description What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.
      *
      *     Only images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real
-     *     check. An image with a check queued, running or uncertain, or with a finished one, is not counted again.
+     *     check. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is
+     *     one whose check was ordered with it and is about to start (#381).
      */
     IdeasChecksQuote: {
       available: boolean;
@@ -9871,6 +9927,32 @@ export interface components {
       /** @enum {string} */
       state: 'queued' | 'succeeded' | 'unchanged' | 'failed';
       error_code?: string | null;
+    };
+    /**
+     * @description What making a preview's images costs at most, one automatic check per image included when one can run (#381).
+     *
+     *     The images can be made either way: without a check, ``check_unavailable_reason`` says why none will run.
+     */
+    IdeasImageQuote: {
+      preview_id: string;
+      quantity: number;
+      image_maximum_cost: string;
+      check_included: boolean;
+      check_unavailable_reason?: string | null;
+      check_maximum_cost: string;
+      maximum_cost: string;
+      /** @constant */
+      currency: 'USD';
+      quote_hash: string;
+    };
+    /**
+     * @description The images on their way. ``checked``: a check of each was ordered, and runs once the image is made unless something
+     *     stands in its way then (its key, a spend limit, a higher price); the ad then says it is not checked.
+     */
+    IdeasImageStarted: {
+      operation_id: string;
+      generation_run_id: string;
+      checked: boolean;
     };
     /**
      * @description A logo the user added to the product (``add_marketing_ideas_photo`` with ``role = "logo"``, #233).
@@ -9982,6 +10064,7 @@ export interface components {
     IdeasReview: {
       project_id: string;
       revision: number;
+      check: components['schemas']['IdeasReviewCheck'];
       ads: components['schemas']['IdeasReviewAd'][];
     };
     /** @description What the QC card of one ad shows, and what a pass of it has to send back (#380). */
@@ -10009,6 +10092,15 @@ export interface components {
       facts: components['schemas']['IdeasReviewFact'][];
       exportable: boolean;
       reasons: components['schemas']['AdReason'][];
+    };
+    /**
+     * @description What checking one ad with a real image, an upload included, costs at most when the user starts it (#381): the same
+     *     for each of them. Not for an example (Mock) image: the checks quote with ``execution_mode=mock`` prices that one.
+     */
+    IdeasReviewCheck: {
+      available: boolean;
+      unavailable_reason?: string | null;
+      maximum_cost: string;
     };
     /** @description A fact the ad cites, as it reads now, and whether the user checked it. */
     IdeasReviewFact: {
@@ -13761,6 +13853,13 @@ export interface components {
     StartIdeasChecks: {
       /** @enum {string} */
       execution_mode: 'byok' | 'mock';
+      quote_hash: string;
+      asset_version_id?: string | null;
+    };
+    /** @description Make a preview's images under the quote the user saw. */
+    StartIdeasImage: {
+      preview_id: string;
+      preview_hash: string;
       quote_hash: string;
     };
     /**
@@ -20128,6 +20227,7 @@ export interface operations {
     parameters: {
       query?: {
         execution_mode?: 'byok' | 'mock';
+        asset_version_id?: string | null;
       };
       header?: never;
       path: {
@@ -20437,6 +20537,76 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['IdeasProjectDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  get_marketing_ideas_image_quote: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+        preview_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['IdeasImageQuote'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  start_marketing_ideas_image: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match'?: string | null;
+        'Idempotency-Key': string;
+      };
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StartIdeasImage'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['IdeasImageStarted'];
         };
       };
       /** @description Validation Error */

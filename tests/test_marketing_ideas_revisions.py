@@ -54,6 +54,18 @@ class RevisionFixtures(IdeasExportFixtures):
             IdeasFeedbackDraft.model_validate(response.json())
         return response.json()
 
+    def tool(self, project, combination_id, kind="upscale"):
+        """An image tool for the ad's image, sized as the image really is."""
+        import io
+        from PIL import Image
+        from app.generation.paid_execution import asset_blob_ref
+        from app.marketing.blob_read import read_committed
+        with tenant_session(self.context) as session:
+            ref = asset_blob_ref(session, self.context, self.ads(project)[combination_id]["asset_version_id"])
+        with Image.open(io.BytesIO(asyncio.run(read_committed(self.blobs, ref, 20 * 1024 * 1024)))) as image:
+            width, height = image.size
+        return {"kind": kind, "source_width": width, "source_height": height, **({"scale": 2} if kind == "upscale" else {})}
+
     def crop(self, project, combination_id=None, *, asset_version_id=None, crop=None, rotation=90, expect=202, key=None):
         asset_version_id = asset_version_id or self.ads(project)[combination_id]["asset_version_id"]
         body = {"asset_version_id": asset_version_id, "rotation": rotation, **({"crop": crop} if crop else {})}
@@ -285,18 +297,6 @@ class CorrectionTests(RevisionFixtures):
 
 
 class ImageToolTests(RevisionFixtures):
-    def tool(self, project, combination_id, kind="upscale"):
-        """An image tool for the ad's image, sized as the image really is."""
-        import io
-        from PIL import Image
-        from app.generation.paid_execution import asset_blob_ref
-        from app.marketing.blob_read import read_committed
-        with tenant_session(self.context) as session:
-            ref = asset_blob_ref(session, self.context, self.ads(project)[combination_id]["asset_version_id"])
-        with Image.open(io.BytesIO(asyncio.run(read_committed(self.blobs, ref, 20 * 1024 * 1024)))) as image:
-            width, height = image.size
-        return {"kind": kind, "source_width": width, "source_height": height, **({"scale": 2} if kind == "upscale" else {})}
-
     def test_an_image_tool_keeps_what_the_source_stood_on(self):
         project = self.checked_ads()
         old = self.ads(project)["c2_1"]

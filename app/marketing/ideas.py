@@ -202,7 +202,7 @@ def source_of(recipe) -> str | None:
     return ((((recipe.canonical_json or {}).get("selection") or {}).get("source_image")) or {}).get("asset_version_id")
 
 
-def pending_ads(session, ctx, row, *, with_source: bool = False) -> list[dict]:
+def pending_ads(session, ctx, row, *, with_source: bool = False, with_run: bool = False) -> list[dict]:
     """Images of the current ideas still being made, oldest first, and the ads whose latest attempt failed.
 
     An attempt that produced an image is an ad (``project_ads``), never pending, even while the image is
@@ -214,8 +214,8 @@ def pending_ads(session, ctx, row, *, with_source: bool = False) -> list[dict]:
     failed one says why when its supplier refused the picture's text (``_refused_text``).
 
     ``with_source`` adds ``source_asset_version_id`` to each image that may still come out (``ON_THE_WAY``): the
-    picture its recipe edits (``selection.source_image``), None for one made from scratch. The default output is
-    the ``PendingAd`` one."""
+    picture its recipe edits (``selection.source_image``), None for one made from scratch. ``with_run`` adds
+    ``generation_run_id`` to the same images, whatever their state. The default output is the ``PendingAd`` one."""
     produced = (select(AssetVersionRecord.id).where(AssetVersionRecord.workspace_id == ctx.workspace_id,
                                                      AssetVersionRecord.producing_run_item_id == RunItemRecord.id)
                 .exists().label("produced"))
@@ -250,6 +250,8 @@ def pending_ads(session, ctx, row, *, with_source: bool = False) -> list[dict]:
                      "run_id": run_id if unknown else None, "provider": provider if unknown else None, "reason": None}
             if with_source:
                 entry["source_asset_version_id"] = source_of(recipe)
+            if with_run:
+                entry["generation_run_id"] = run_id
             pending.append(entry)
     return pending + [{"combination_id": cid, "state": "failed", "run_id": None, "provider": None,
                        "reason": _refused_text(summary)}

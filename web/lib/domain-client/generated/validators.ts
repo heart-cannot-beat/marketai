@@ -8132,7 +8132,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'skipped',
     ],
     description:
-      "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again.",
+      "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is\none whose check was ordered with it and is about to start (#381).",
   },
   IdeasChecksSkipped: {
     properties: {
@@ -8238,6 +8238,47 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     required: ['id', 'operation_id', 'source_asset_version_id', 'state'],
     description:
       'A crop or rotation of one ad (#200): a local Worker job, free of charge. ``unchanged`` when the result\nwas the source itself; ``result_asset_version_id`` is then that existing version.',
+  },
+  IdeasImageQuote: {
+    properties: {
+      preview_id: { type: 'string' },
+      quantity: { type: 'integer' },
+      image_maximum_cost: { type: 'string' },
+      check_included: { type: 'boolean' },
+      check_unavailable_reason: {
+        anyOf: [{ type: 'string' }, { type: 'null' }],
+      },
+      check_maximum_cost: { type: 'string' },
+      maximum_cost: { type: 'string' },
+      currency: { type: 'string', const: 'USD' },
+      quote_hash: { type: 'string' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'preview_id',
+      'quantity',
+      'image_maximum_cost',
+      'check_included',
+      'check_maximum_cost',
+      'maximum_cost',
+      'currency',
+      'quote_hash',
+    ],
+    description:
+      "What making a preview's images costs at most, one automatic check per image included when one can run (#381).\n\nThe images can be made either way: without a check, ``check_unavailable_reason`` says why none will run.",
+  },
+  IdeasImageStarted: {
+    properties: {
+      operation_id: { type: 'string' },
+      generation_run_id: { type: 'string' },
+      checked: { type: 'boolean' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['operation_id', 'generation_run_id', 'checked'],
+    description:
+      'The images on their way. ``checked``: a check of each was ordered, and runs once the image is made unless something\nstands in its way then (its key, a spend limit, a higher price); the ad then says it is not checked.',
   },
   IdeasLogo: {
     properties: {
@@ -8463,6 +8504,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     properties: {
       project_id: { type: 'string' },
       revision: { type: 'integer' },
+      check: { $ref: '#/components/schemas/IdeasReviewCheck' },
       ads: {
         items: { $ref: '#/components/schemas/IdeasReviewAd' },
         type: 'array',
@@ -8470,7 +8512,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     },
     additionalProperties: false,
     type: 'object',
-    required: ['project_id', 'revision', 'ads'],
+    required: ['project_id', 'revision', 'check', 'ads'],
     description:
       'Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380).',
   },
@@ -8536,6 +8578,18 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     ],
     description:
       'What the QC card of one ad shows, and what a pass of it has to send back (#380).',
+  },
+  IdeasReviewCheck: {
+    properties: {
+      available: { type: 'boolean' },
+      unavailable_reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      maximum_cost: { type: 'string' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['available', 'maximum_cost'],
+    description:
+      'What checking one ad with a real image, an upload included, costs at most when the user starts it (#381): the same\nfor each of them. Not for an example (Mock) image: the checks quote with ``execution_mode=mock`` prices that one.',
   },
   IdeasReviewFact: {
     properties: {
@@ -15239,11 +15293,28 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     properties: {
       execution_mode: { type: 'string', enum: ['byok', 'mock'] },
       quote_hash: { type: 'string', maxLength: 64, minLength: 64 },
+      asset_version_id: {
+        anyOf: [
+          { type: 'string', maxLength: 64, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',
     required: ['execution_mode', 'quote_hash'],
     description: 'Check the ads the quote counted, confirming its maximum.',
+  },
+  StartIdeasImage: {
+    properties: {
+      preview_id: { type: 'string', maxLength: 64, minLength: 1 },
+      preview_hash: { type: 'string', maxLength: 64, minLength: 64 },
+      quote_hash: { type: 'string', maxLength: 64, minLength: 64 },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['preview_id', 'preview_hash', 'quote_hash'],
+    description: "Make a preview's images under the quote the user saw.",
   },
   StartIdeasPlanning: {
     properties: {
@@ -23163,12 +23234,42 @@ const SCHEMAS: Record<string, object> = {
       'skipped',
     ],
     description:
-      "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again.",
+      "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is\none whose check was ordered with it and is about to start (#381).",
+  },
+  get_marketing_ideas_image_quote_200: {
+    properties: {
+      preview_id: { type: 'string' },
+      quantity: { type: 'integer' },
+      image_maximum_cost: { type: 'string' },
+      check_included: { type: 'boolean' },
+      check_unavailable_reason: {
+        anyOf: [{ type: 'string' }, { type: 'null' }],
+      },
+      check_maximum_cost: { type: 'string' },
+      maximum_cost: { type: 'string' },
+      currency: { type: 'string', const: 'USD' },
+      quote_hash: { type: 'string' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'preview_id',
+      'quantity',
+      'image_maximum_cost',
+      'check_included',
+      'check_maximum_cost',
+      'maximum_cost',
+      'currency',
+      'quote_hash',
+    ],
+    description:
+      "What making a preview's images costs at most, one automatic check per image included when one can run (#381).\n\nThe images can be made either way: without a check, ``check_unavailable_reason`` says why none will run.",
   },
   get_marketing_ideas_review_200: {
     properties: {
       project_id: { type: 'string' },
       revision: { type: 'integer' },
+      check: { $ref: '#/components/schemas/IdeasReviewCheck' },
       ads: {
         items: { $ref: '#/components/schemas/IdeasReviewAd' },
         type: 'array',
@@ -23176,7 +23277,7 @@ const SCHEMAS: Record<string, object> = {
     },
     additionalProperties: false,
     type: 'object',
-    required: ['project_id', 'revision', 'ads'],
+    required: ['project_id', 'revision', 'check', 'ads'],
     description:
       'Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380).',
   },
@@ -25328,6 +25429,7 @@ const SCHEMAS: Record<string, object> = {
     properties: {
       project_id: { type: 'string' },
       revision: { type: 'integer' },
+      check: { $ref: '#/components/schemas/IdeasReviewCheck' },
       ads: {
         items: { $ref: '#/components/schemas/IdeasReviewAd' },
         type: 'array',
@@ -25335,7 +25437,7 @@ const SCHEMAS: Record<string, object> = {
     },
     additionalProperties: false,
     type: 'object',
-    required: ['project_id', 'revision', 'ads'],
+    required: ['project_id', 'revision', 'check', 'ads'],
     description:
       'Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380).',
   },
@@ -27950,11 +28052,40 @@ const SCHEMAS: Record<string, object> = {
     properties: {
       execution_mode: { type: 'string', enum: ['byok', 'mock'] },
       quote_hash: { type: 'string', maxLength: 64, minLength: 64 },
+      asset_version_id: {
+        anyOf: [
+          { type: 'string', maxLength: 64, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',
     required: ['execution_mode', 'quote_hash'],
     description: 'Check the ads the quote counted, confirming its maximum.',
+  },
+  start_marketing_ideas_image_202: {
+    properties: {
+      operation_id: { type: 'string' },
+      generation_run_id: { type: 'string' },
+      checked: { type: 'boolean' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['operation_id', 'generation_run_id', 'checked'],
+    description:
+      'The images on their way. ``checked``: a check of each was ordered, and runs once the image is made unless something\nstands in its way then (its key, a spend limit, a higher price); the ad then says it is not checked.',
+  },
+  start_marketing_ideas_image_request: {
+    properties: {
+      preview_id: { type: 'string', maxLength: 64, minLength: 1 },
+      preview_hash: { type: 'string', maxLength: 64, minLength: 64 },
+      quote_hash: { type: 'string', maxLength: 64, minLength: 64 },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['preview_id', 'preview_hash', 'quote_hash'],
+    description: "Make a preview's images under the quote the user saw.",
   },
   start_marketing_ideas_planning_202: {
     properties: {
@@ -29692,6 +29823,10 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['get_marketing_ideas_checks_quote_200'],
     ],
     [
+      'get_marketing_ideas_image_quote_200',
+      VALIDATOR_FUNCTIONS['get_marketing_ideas_image_quote_200'],
+    ],
+    [
       'get_marketing_ideas_review_200',
       VALIDATOR_FUNCTIONS['get_marketing_ideas_review_200'],
     ],
@@ -30302,6 +30437,14 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
     [
       'start_marketing_ideas_checks_request',
       VALIDATOR_FUNCTIONS['start_marketing_ideas_checks_request'],
+    ],
+    [
+      'start_marketing_ideas_image_202',
+      VALIDATOR_FUNCTIONS['start_marketing_ideas_image_202'],
+    ],
+    [
+      'start_marketing_ideas_image_request',
+      VALIDATOR_FUNCTIONS['start_marketing_ideas_image_request'],
     ],
     [
       'start_marketing_ideas_planning_202',
@@ -31088,6 +31231,11 @@ export const REQUEST_VALIDATORS = {
     'start_marketing_ideas_checks_request'
   ] as ValidateFunction<
     DomainOperationMap['start_marketing_ideas_checks']['requestBody']
+  >,
+  start_marketing_ideas_image: VALIDATOR_FUNCTIONS[
+    'start_marketing_ideas_image_request'
+  ] as ValidateFunction<
+    DomainOperationMap['start_marketing_ideas_image']['requestBody']
   >,
   start_marketing_ideas_planning: VALIDATOR_FUNCTIONS[
     'start_marketing_ideas_planning_request'

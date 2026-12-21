@@ -10,17 +10,19 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from sqlalchemy import and_, or_, select
 
 from app.adapters.persistence.database import tenant_session
+from app.generation.run_queries import get_run
 from app.generation.v1_router import _idempotency_key, _resource_command
 from app.platform.etag import extract_if_match, set_etag
 from app.platform.http_identity import request_tenant_context
 from app.platform.pagination import InvalidCursorError, decode_cursor, encode_cursor
 from app.platform.tenancy import TenantContext
-from . import ideas, ideas_qc, ideas_review, service
+from . import auto_checks, ideas, ideas_qc, ideas_review, service
 from .ideas_contracts import (AddIdeasPhoto, CreateIdeas, CreateIdeasImageEdit, DownloadIdeas, EditIdeasClaim,
                               EditIdeasCopy, EditIdeasUnderstanding, IdeasCallSummary, IdeasChecksQuote, IdeasDownload, IdeasFeedbackDraft,
-                              IdeasGenerationDrafts, IdeasPhotoDownloadGrant, IdeasProjectDetail, IdeasProjectPage, IdeasQc,
-                              IdeasReview, PassAd, PlaceIdeasUpload, PrepareIdeasFeedback, PrepareIdeasGeneration, RecordAdQc,
-                              SetKept, StartIdeasChecks, StartIdeasPlanning, VerifyIdeas)
+                              IdeasGenerationDrafts, IdeasImageQuote, IdeasImageStarted, IdeasPhotoDownloadGrant,
+                              IdeasProjectDetail, IdeasProjectPage, IdeasQc, IdeasReview, PassAd, PlaceIdeasUpload,
+                              PrepareIdeasFeedback, PrepareIdeasGeneration, RecordAdQc, SetKept, StartIdeasChecks,
+                              StartIdeasImage, StartIdeasPlanning, VerifyIdeas)
 from .models import MarketingProjectRecord, PlanningCallRecord
 
 router = APIRouter(prefix="/marketing/ideas", tags=["marketing"])
@@ -211,14 +213,51 @@ def prepare_ideas_generation(project_id: str, body: PrepareIdeasGeneration, requ
         return {"project_id": row.id, "revision": revision, "drafts": ideas.prepared_drafts(session, ctx, row, revision, bases)}
 
 
+@router.get("/{project_id}/image-quotes/{preview_id}", operation_id="get_marketing_ideas_image_quote",
+            response_model=IdeasImageQuote)
+def get_ideas_image_quote(project_id: str, preview_id: str, ctx: TenantContext = Depends(request_tenant_context)):
+    """What making a preview's images costs at most, one automatic check per image included (#381).
+
+    When no check can run the images are still quoted: ``check_unavailable_reason`` says why, and the maximum is theirs
+    alone. 404 ``preview_not_found`` for a preview that is not of these ideas; 409 ``pass_is_check_off`` while the
+    switch is off."""
+    with tenant_session(ctx) as session:
+        return auto_checks.quote(session, ctx, ideas.get_ideas_project(session, ctx, project_id), preview_id)
+
+
+@router.post("/{project_id}/image-runs", operation_id="start_marketing_ideas_image", response_model=IdeasImageStarted,
+             status_code=202, openapi_extra={"x-marketai-idempotent": True})
+def start_ideas_image(project_id: str, body: StartIdeasImage, request: Request,
+                      ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key),
+                      if_match: str | None = Header(default=None, alias="If-Match")):
+    """Make a preview's images under the quote the user saw, each checked once it is made when the quote included
+    that (#381). ``If-Match`` is the draft's revision, as for ``submit_generation_run``, whose refusals this keeps.
+
+    403 ``image_run_forbidden`` for anyone but a member of the Workspace. 409 ``image_quote_changed`` when the cost, or
+    whether and by whom the images are checked, is no longer what the quote said; ``pass_is_check_off`` while the
+    switch is off."""
+    revision = extract_if_match(request)
+    with tenant_session(ctx) as session:
+        run = _resource_command(session, ctx, request, key, "marketing.ideas.start_image", body.model_dump(mode="json"),
+            lambda s: auto_checks.start(s, ctx, ideas.get_ideas_project(s, ctx, project_id), revision,
+                                        preview_id=body.preview_id, preview_hash=body.preview_hash,
+                                        quote_hash=body.quote_hash, idempotency_key=key),
+            lambda s, resource: get_run(s, ctx, resource))
+        return auto_checks.started(session, ctx, run)
+
+
 @router.get("/{project_id}/checks/quote", operation_id="get_marketing_ideas_checks_quote", response_model=IdeasChecksQuote)
 def get_ideas_checks_quote(project_id: str, execution_mode: Literal["byok", "mock"] = Query(default="byok"),
+                           asset_version_id: str | None = Query(default=None, min_length=1, max_length=64),
                            ctx: TenantContext = Depends(request_tenant_context)):
-    """What checking the unchecked ads of these ideas costs at most: one single-image check per image (#197)."""
+    """What checking the unchecked ads of these ideas costs at most: one single-image check per image (#197).
+
+    With ``asset_version_id`` only that ad is counted (#381); one that needs no check, is being checked or was made in
+    the other mode is quoted with a quantity of 0. 404 ``ad_not_found`` for an ad that is not of these ideas."""
     from . import ideas_checks
     with tenant_session(ctx) as session:
         row = ideas.get_ideas_project(session, ctx, project_id)
-        return ideas_checks.quote_and_inputs(session, ctx, row, execution_mode)[0]
+        return ideas_checks.quote(session, ctx, row, execution_mode, asset_version_id)
 
 
 @router.post("/{project_id}/checks", operation_id="start_marketing_ideas_checks", response_model=IdeasProjectDetail,
@@ -228,15 +267,20 @@ def start_ideas_checks(project_id: str, body: StartIdeasChecks, request: Request
     """Check the ads the quote counted, against the intent each image was made from (#197).
 
     The result is a suggestion on each ad (``ads[].check``), never a quality approval; no round is needed.
-    Without the workspace's key nothing is admitted (409 ``checks_unavailable``)."""
+    Without the workspace's key nothing is admitted (409 ``checks_unavailable``).
+
+    With ``asset_version_id`` only that ad is checked, under the quote that named it too (#381). A check that failed is
+    asked for again the same way: nothing sends it again by itself."""
     from . import ideas_checks
 
     def check(s):
         row = ideas.get_ideas_project(s, ctx, project_id)
-        ideas_checks.start(s, ctx, row, body.execution_mode, body.quote_hash)
+        ideas_checks.start(s, ctx, row, body.execution_mode, body.quote_hash, body.asset_version_id)
         return row
     with tenant_session(ctx) as session:
-        row = _resource_command(session, ctx, request, key, "marketing.ideas.check", body.model_dump(mode="json"), check,
+        # Without an ad the request's fingerprint stays what it was before one could be named.
+        row = _resource_command(session, ctx, request, key, "marketing.ideas.check",
+                                body.model_dump(mode="json", exclude_none=True), check,
                                 lambda s, resource: ideas.get_ideas_project(s, ctx, resource))
         set_etag(response, row.revision)
         return ideas.ideas_dict(session, ctx, row)

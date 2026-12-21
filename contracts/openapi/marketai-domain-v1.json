@@ -8927,7 +8927,7 @@
       "post": {
         "operationId": "start_marketing_ideas_checks",
         "summary": "Start Ideas Checks",
-        "description": "Check the ads the quote counted, against the intent each image was made from (#197).\n\nThe result is a suggestion on each ad (``ads[].check``), never a quality approval; no round is needed.\nWithout the workspace's key nothing is admitted (409 ``checks_unavailable``).",
+        "description": "Check the ads the quote counted, against the intent each image was made from (#197).\n\nThe result is a suggestion on each ad (``ads[].check``), never a quality approval; no round is needed.\nWithout the workspace's key nothing is admitted (409 ``checks_unavailable``).\n\nWith ``asset_version_id`` only that ad is checked, under the quote that named it too (#381). A check that failed is\nasked for again the same way: nothing sends it again by itself.",
         "parameters": [
           {
             "name": "project_id",
@@ -8987,7 +8987,7 @@
       "get": {
         "operationId": "get_marketing_ideas_checks_quote",
         "summary": "Get Ideas Checks Quote",
-        "description": "What checking the unchecked ads of these ideas costs at most: one single-image check per image (#197).",
+        "description": "What checking the unchecked ads of these ideas costs at most: one single-image check per image (#197).\n\nWith ``asset_version_id`` only that ad is counted (#381); one that needs no check, is being checked or was made in\nthe other mode is quoted with a quantity of 0. 404 ``ad_not_found`` for an ad that is not of these ideas.",
         "parameters": [
           {
             "name": "project_id",
@@ -9008,6 +9008,23 @@
               ],
               "type": "string",
               "default": "byok"
+            }
+          },
+          {
+            "name": "asset_version_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         ],
@@ -9549,6 +9566,128 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IdeasProjectDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/marketing/ideas/{project_id}/image-quotes/{preview_id}": {
+      "get": {
+        "operationId": "get_marketing_ideas_image_quote",
+        "summary": "Get Ideas Image Quote",
+        "description": "What making a preview's images costs at most, one automatic check per image included (#381).\n\nWhen no check can run the images are still quoted: ``check_unavailable_reason`` says why, and the maximum is theirs\nalone. 404 ``preview_not_found`` for a preview that is not of these ideas; 409 ``pass_is_check_off`` while the\nswitch is off.",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "preview_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeasImageQuote"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/marketing/ideas/{project_id}/image-runs": {
+      "post": {
+        "operationId": "start_marketing_ideas_image",
+        "summary": "Start Ideas Image",
+        "description": "Make a preview's images under the quote the user saw, each checked once it is made when the quote included\nthat (#381). ``If-Match`` is the draft's revision, as for ``submit_generation_run``, whose refusals this keeps.\n\n403 ``image_run_forbidden`` for anyone but a member of the Workspace. 409 ``image_quote_changed`` when the cost, or\nwhether and by whom the images are checked, is no longer what the quote said; ``pass_is_check_off`` while the\nswitch is off.",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartIdeasImage"
+              }
+            }
+          }
+        },
+        "x-marketai-idempotent": true,
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeasImageStarted"
                 }
               }
             }
@@ -36817,7 +36956,7 @@
           "asset_version_ids",
           "skipped"
         ],
-        "description": "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again."
+        "description": "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is\none whose check was ordered with it and is about to start (#381)."
       },
       "IdeasChecksSkipped": {
         "properties": {
@@ -37015,6 +37154,79 @@
           "state"
         ],
         "description": "A crop or rotation of one ad (#200): a local Worker job, free of charge. ``unchanged`` when the result\nwas the source itself; ``result_asset_version_id`` is then that existing version."
+      },
+      "IdeasImageQuote": {
+        "properties": {
+          "preview_id": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "image_maximum_cost": {
+            "type": "string"
+          },
+          "check_included": {
+            "type": "boolean"
+          },
+          "check_unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_maximum_cost": {
+            "type": "string"
+          },
+          "maximum_cost": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD"
+          },
+          "quote_hash": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "preview_id",
+          "quantity",
+          "image_maximum_cost",
+          "check_included",
+          "check_maximum_cost",
+          "maximum_cost",
+          "currency",
+          "quote_hash"
+        ],
+        "description": "What making a preview's images costs at most, one automatic check per image included when one can run (#381).\n\nThe images can be made either way: without a check, ``check_unavailable_reason`` says why none will run."
+      },
+      "IdeasImageStarted": {
+        "properties": {
+          "operation_id": {
+            "type": "string"
+          },
+          "generation_run_id": {
+            "type": "string"
+          },
+          "checked": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "generation_run_id",
+          "checked"
+        ],
+        "description": "The images on their way. ``checked``: a check of each was ordered, and runs once the image is made unless something\nstands in its way then (its key, a spend limit, a higher price); the ad then says it is not checked."
       },
       "IdeasLogo": {
         "properties": {
@@ -37555,6 +37767,9 @@
           "revision": {
             "type": "integer"
           },
+          "check": {
+            "$ref": "#/components/schemas/IdeasReviewCheck"
+          },
           "ads": {
             "items": {
               "$ref": "#/components/schemas/IdeasReviewAd"
@@ -37567,6 +37782,7 @@
         "required": [
           "project_id",
           "revision",
+          "check",
           "ads"
         ],
         "description": "Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380)."
@@ -37666,6 +37882,33 @@
           "reasons"
         ],
         "description": "What the QC card of one ad shows, and what a pass of it has to send back (#380)."
+      },
+      "IdeasReviewCheck": {
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maximum_cost": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "available",
+          "maximum_cost"
+        ],
+        "description": "What checking one ad with a real image, an upload included, costs at most when the user starts it (#381): the same\nfor each of them. Not for an example (Mock) image: the checks quote with ``execution_mode=mock`` prices that one."
       },
       "IdeasReviewFact": {
         "properties": {
@@ -51704,6 +51947,18 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 64
+          },
+          "asset_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -51713,6 +51968,33 @@
           "quote_hash"
         ],
         "description": "Check the ads the quote counted, confirming its maximum."
+      },
+      "StartIdeasImage": {
+        "properties": {
+          "preview_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "preview_hash": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64
+          },
+          "quote_hash": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "preview_id",
+          "preview_hash",
+          "quote_hash"
+        ],
+        "description": "Make a preview's images under the quote the user saw."
       },
       "StartIdeasPlanning": {
         "properties": {

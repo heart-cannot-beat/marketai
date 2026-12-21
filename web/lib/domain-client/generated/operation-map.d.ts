@@ -952,9 +952,15 @@ export type DomainOperationMap = {
   };
   get_marketing_ideas_checks_quote: {
     pathParams: { project_id: string };
-    queryParams: { execution_mode?: string };
+    queryParams: { execution_mode?: string; asset_version_id?: string };
     requestBody: never;
     successResponses: { 200: components['schemas']['IdeasChecksQuote'] };
+  };
+  get_marketing_ideas_image_quote: {
+    pathParams: { project_id: string; preview_id: string };
+    queryParams: Record<string, never>;
+    requestBody: never;
+    successResponses: { 200: components['schemas']['IdeasImageQuote'] };
   };
   get_marketing_ideas_review: {
     pathParams: { project_id: string };
@@ -1936,6 +1942,12 @@ export type DomainOperationMap = {
     queryParams: Record<string, never>;
     requestBody: components['schemas']['StartIdeasChecks'];
     successResponses: { 202: components['schemas']['IdeasProjectDetail'] };
+  };
+  start_marketing_ideas_image: {
+    pathParams: { project_id: string };
+    queryParams: Record<string, never>;
+    requestBody: components['schemas']['StartIdeasImage'];
+    successResponses: { 202: components['schemas']['IdeasImageStarted'] };
   };
   start_marketing_ideas_planning: {
     pathParams: { project_id: string };

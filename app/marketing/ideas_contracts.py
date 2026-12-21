@@ -141,9 +141,10 @@ class IdeasAdCheck(Document):
 #: used is not checked. ``appearance_unconfirmed``: made without a product photo, and the user has not
 #: confirmed the product looks right. ``image_check_in_progress``: the generation check is still running.
 #: ``check_missing`` / ``check_in_progress`` / ``check_failed`` / ``check_uncertain``: the automatic check
-#: has no result. ``findings_open``: findings the user has not handled. ``check_outdated``: the check was
-#: made against facts that have changed since. With the pass-is-check switch on (#380): ``rejected``: the user's
-#: latest QC decision is a rejection. ``pass_outdated``: an uploaded ad was passed, and its copy has changed since.
+#: has no result; a check ordered with the image is in progress from the moment the image is out (#381).
+#: ``findings_open``: findings the user has not handled. ``check_outdated``: the check was made against facts that
+#: have changed since. With the pass-is-check switch on (#380): ``rejected``: the user's latest QC decision is a
+#: rejection. ``pass_outdated``: an uploaded ad was passed, and its copy has changed since.
 #: ``not_passed``: nobody passed the ad, or only before passing was checking, and it has no check before download of
 #: its own; left out beside a reason that passing settles too.
 AdReasonCode = Literal["ideas_changed", "facts_changed", "facts_removed", "photo_unavailable", "image_blocked",
@@ -443,10 +444,23 @@ class IdeasReviewAd(Document):
     reasons: list[AdReason]
 
 
+class IdeasReviewCheck(Document):
+    """What checking one ad with a real image, an upload included, costs at most when the user starts it (#381): the same
+    for each of them. Not for an example (Mock) image: the checks quote with ``execution_mode=mock`` prices that one."""
+    available: bool
+    # Always there when no check can be started now.
+    unavailable_reason: str | None = None
+    # ``"0"`` when no check can be started now.
+    maximum_cost: str
+
+
 class IdeasReview(Document):
     """Each ad of these ideas as its QC card shows it, in the order of ``IdeasProjectDetail.ads`` (#380)."""
     project_id: str
     revision: int
+    # For the cards of the ads with a real image that wait for the user to start their check (``check_missing``,
+    # ``check_failed``); an example image's check is quoted with ``execution_mode=mock`` instead.
+    check: IdeasReviewCheck
     ads: list[IdeasReviewAd]
 
 
@@ -666,7 +680,8 @@ class IdeasChecksQuote(Document):
     """What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.
 
     Only images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real
-    check. An image with a check queued, running or uncertain, or with a finished one, is not counted again."""
+    check. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is
+    one whose check was ordered with it and is about to start (#381)."""
     available: bool
     unavailable_reason: str | None = None
     execution_mode: Literal["byok", "mock"]
@@ -684,6 +699,42 @@ class StartIdeasChecks(Document):
     """Check the ads the quote counted, confirming its maximum."""
     execution_mode: Literal["byok", "mock"]
     quote_hash: str = Field(min_length=64, max_length=64)
+    # The one ad to check (#381), as the quote was asked for. Left out: every unchecked ad, as before.
+    asset_version_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class IdeasImageQuote(Document):
+    """What making a preview's images costs at most, one automatic check per image included when one can run (#381).
+
+    The images can be made either way: without a check, ``check_unavailable_reason`` says why none will run."""
+    preview_id: str
+    quantity: int
+    # The preview's own maximum, as it stands there.
+    image_maximum_cost: str
+    check_included: bool
+    # Always there when no check is included.
+    check_unavailable_reason: str | None = None
+    # ``"0"`` when no check is included, and in the example mode, where a check is free.
+    check_maximum_cost: str
+    # What the button says: the two together.
+    maximum_cost: str
+    currency: Literal["USD"]
+    quote_hash: str
+
+
+class StartIdeasImage(Document):
+    """Make a preview's images under the quote the user saw."""
+    preview_id: str = Field(min_length=1, max_length=64)
+    preview_hash: str = Field(min_length=64, max_length=64)
+    quote_hash: str = Field(min_length=64, max_length=64)
+
+
+class IdeasImageStarted(Document):
+    """The images on their way. ``checked``: a check of each was ordered, and runs once the image is made unless something
+    stands in its way then (its key, a spend limit, a higher price); the ad then says it is not checked."""
+    operation_id: str
+    generation_run_id: str
+    checked: bool
 
 
 class FirstBatchQuoteStep(Document):

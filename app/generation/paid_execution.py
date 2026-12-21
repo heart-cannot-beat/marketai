@@ -101,11 +101,19 @@ def _notify_first_batch(session, ctx, run):
     notify(session, ctx, project_id=intent.get("project_id"), event=f"run:{run.id}:{states}")
 
 
+def _notify_auto_check(session, ctx, run):
+    """The same exits for an image the user confirmed together with its check: once it is out, the Worker may
+    admit that check (#381). A run without a check order costs one lookup."""
+    from app.marketing.auto_checks import notify
+    notify(session, ctx, run)
+
+
 def _sync_operation(session, ctx, run_id):
     _sync_run_state_best_effort(session, ctx, run_id)
     session.expire_all()
     run = session.get(GenerationRunRecord, run_id)
     _notify_first_batch(session, ctx, run)
+    _notify_auto_check(session, ctx, run)
     operation = get_operation(session, run.creation_operation_id)
     if operation.state in ("succeeded", "failed", "cancelled", "partially_succeeded"):
         return

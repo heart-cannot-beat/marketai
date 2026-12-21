@@ -882,6 +882,13 @@ BEGIN
     EXECUTE 'GRANT SELECT, INSERT ON public.marketing_ad_qc_marks TO marketai_domain_api';
     EXECUTE 'GRANT SELECT ON public.marketing_ad_qc_marks TO marketai_domain_worker, marketai_domain_readonly';
   END IF;
+  -- Image check orders (#381), append-only: what the user agreed to pay for the automatic check of an image. The
+  -- API records one when it confirms a cost that included the check; the Worker and readonly read it. Nobody
+  -- updates or deletes a row, and the Worker never writes one.
+  IF to_regclass('public.marketing_image_check_orders') IS NOT NULL THEN
+    EXECUTE 'GRANT SELECT, INSERT ON public.marketing_image_check_orders TO marketai_domain_api';
+    EXECUTE 'GRANT SELECT ON public.marketing_image_check_orders TO marketai_domain_worker, marketai_domain_readonly';
+  END IF;
   -- Test cap changes (#320), append-only. The API records a raise of a ladder test's budget and round cap and
   -- reads them when it freezes a round; the Worker and readonly read them. Nobody updates or deletes a row.
   IF to_regclass('public.marketing_test_cap_changes') IS NOT NULL THEN
