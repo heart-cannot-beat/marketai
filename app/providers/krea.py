@@ -54,7 +54,8 @@ MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 SAID_LIMIT = 300
 ASSET_URL_LIMIT = 1024
 
-_JOB_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+# At most 100 characters: it is kept in ``provider_attempt_events.request_id`` (String(100)).
+_JOB_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_]{1,64}")
 _ADDRESS = re.compile(r"\S*://\S*")
 _NETWORK_ERRORS = (httpx.HTTPError, httpx.InvalidURL, ValueError)

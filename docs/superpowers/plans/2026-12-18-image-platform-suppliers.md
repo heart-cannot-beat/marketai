@@ -864,7 +864,7 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
 
 | 平台的回答 | 归类 | `error_code` |
 | --- | --- | --- |
-| `200`、`201`、`202`，`job_id` 是可用的请求号（`[A-Za-z0-9_-]{1,128}`） | 受理 | |
+| `200`、`201`、`202`，`job_id` 是可用的请求号（`[A-Za-z0-9_-]{1,100}`（存进 `provider_attempt_events.request_id`，最长 100 个字符）） | 受理 | |
 | `2xx`，没有可用的 `job_id` | `may_have_dispatched` | |
 | `401` | `not_dispatched` | `credential_rejected` |
 | `402`（真实调用里看到的：API 余额为空，`{"status": 402, "message": …}`） | `not_dispatched` | `quota_exhausted` |

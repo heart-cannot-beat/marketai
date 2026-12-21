@@ -303,6 +303,7 @@ def test_submit_refusals_are_not_dispatched(status, body, code, platform_code):
     answer(200, {"status": "backlogged"}),
     answer(200, {"job_id": "a/b"}),
     answer(202, {"job_id": ""}),
+    answer(200, {"job_id": "j" * 101}),
     answer(200, content=b"not json"),
     answer(204),
     answer(302, headers={"location": "https://files.krea.example/elsewhere"}),
@@ -315,6 +316,11 @@ def test_a_lost_or_broken_submit_may_have_dispatched(route):
     error = refusal(fake)
     assert error.dispatch_certainty == "may_have_dispatched"
     assert len(fake.generate_calls()) == 1
+
+
+def test_a_job_id_of_exactly_100_characters_is_accepted():
+    fake = Fake(**{f"POST {SUBMIT}": answer(200, {"job_id": "j" * 100})})
+    assert submit(fake).request_id == "j" * 100
 
 
 @pytest.mark.parametrize("status", [200, 201, 202])
@@ -426,7 +432,7 @@ def test_collect_lookup_problems_are_raised_not_answered(route):
 
 
 @pytest.mark.parametrize("handle", [{"job_id": "a/b"}, {"job_id": "../jobs"}, {"job_id": 7}, {"job_id": ""},
-                                    {"job_id": "x" * 129}, {}, {"job_id": None}, {"job_id": "a b"}])
+                                    {"job_id": "x" * 101}, {"job_id": "x" * 129}, {}, {"job_id": None}, {"job_id": "a b"}])
 def test_collect_never_sends_a_request_for_a_malformed_job_id(handle):
     fake = Fake()
     assert lookup_problem(fake, handle).dispatch_certainty == "may_have_dispatched"
