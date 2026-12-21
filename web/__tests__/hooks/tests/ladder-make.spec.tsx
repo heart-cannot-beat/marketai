@@ -15,7 +15,9 @@ import { LadderMake as LadderMakeCard } from '@/components/tests/LadderMake';
 import { useLadderMake } from '@/hooks/tests/useLadderMake';
 import type { MarketingLadder } from '@/hooks/tests/useLadder';
 import { IDEAS_POLL_MS } from '@/hooks/ideas/useIdeasProject';
+import env from '@/lib/env';
 import type { LadderElement, NextKind } from '@/lib/tests/ladder-next';
+import { LadderServer } from './ladder-server';
 
 jest.mock('next/router', () => ({
   useRouter: () => ({
@@ -42,8 +44,10 @@ const mockGateway = {
   getMarketingIdeasChecksQuote: jest.fn(),
   startMarketingIdeasChecks: jest.fn(),
 };
+/** Stands behind a real gateway instead, where a test needs money and checks. */
+let mockServer: LadderServer | null = null;
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
-  useDomainGateway: () => mockGateway,
+  useDomainGateway: () => mockServer?.gateway ?? mockGateway,
 }));
 
 type Kind = Extract<NextKind, 'expressions' | 'elements'>;
@@ -563,6 +567,51 @@ describe('useLadderMake', () => {
     expect(result.current.missing).toBe(0);
     expect(result.current.problem).toBeNull();
     expect(world.paid.size).toBe(4);
+  });
+
+  it("keeps today's order of calls while the switch is off", async () => {
+    const { result } = setup('expressions', null, 1);
+    await settle(result);
+    const calls = () =>
+      Object.entries(mockGateway)
+        .flatMap(([name, { mock }]) =>
+          mock.invocationCallOrder.map((order) => ({ name, order }))
+        )
+        .sort((a, b) => a.order - b.order)
+        .map(({ name }) => name);
+    const before = calls().length;
+    // The pass alone: the page's own reads are over, and its quotes wait.
+    let during: string[] = [];
+    mockGateway.getMarketingLadderGenerationQuote.mockImplementation(
+      async ({ answers }: { answers: { count: string } }) => {
+        if (world.checked && during.length === 0)
+          during = calls().slice(before);
+        return ok(genQuote(Number(answers.count)));
+      }
+    );
+    await pass(result, 1);
+
+    const picture = [
+      'getGenerationDraft',
+      'createGenerationPreview',
+      'submitGenerationRun',
+    ];
+    expect(during).toEqual([
+      'getMarketingCapabilities',
+      'startMarketingIdeasPlanning',
+      'getMarketingIdeas',
+      'getMarketingIdeas',
+      'getMarketingIdeas',
+      'getMarketingLadderGenerationQuote',
+      'getMarketingIdeas',
+      'prepareMarketingIdeasGeneration',
+      ...Array(4).fill(picture).flat(),
+      'getMarketingIdeas',
+      'getMarketingIdeasChecksQuote',
+      'startMarketingIdeasChecks',
+      'getMarketingLadderGenerationQuote',
+    ]);
+    expect(result.current.stage).toBe('done');
   });
 
   it('gives each repeat of one draft its own preview identity', async () => {
@@ -1169,5 +1218,557 @@ describe('the card with the real pass', () => {
     expect(calls).toBeGreaterThan(0);
     expect(world.calls).not.toContain('planning');
     expect(world.pictures.c_9).toBe(2);
+  });
+});
+
+/** A picture is confirmed together with its check (design 2026-12-18 §5.8). */
+describe('while passing is checking (#383)', () => {
+  let server: LadderServer;
+  beforeEach(() => {
+    env.passIsCheckEnabled = true;
+    server = mockServer = new LadderServer();
+  });
+  afterEach(() => {
+    env.passIsCheckEnabled = false;
+    mockServer = null;
+  });
+
+  async function open(kind: Kind = 'expressions') {
+    const element = kind === 'elements' ? 'scene' : null;
+    const view = setup(kind, element, 1);
+    await settle(view.result);
+    return view;
+  }
+  /** Whatever happens in between, a click costs no more than its button said. */
+  async function click(result: Result, count: number) {
+    const state = count === 0 ? result.current.zero : result.current.quote;
+    const quoted = state.kind === 'ok' ? state.data : null;
+    expect(quoted).toMatchObject({ available: true, count });
+    const before = server.cost;
+    await pass(result, count);
+    expect(server.cost - before).toBeLessThanOrEqual(
+      Number(quoted!.maximum_cost) + 1e-9
+    );
+    await settle(result);
+  }
+  const asked = (what: RegExp) =>
+    server.asked.filter((request) => what.test(request));
+  const started = (operation: 'image' | 'checks') =>
+    server.starts.filter((start) => start.operation === operation);
+  const adOf = (id: string) =>
+    server.detail.ads.find((item) => item.asset_version_id === id)!;
+  const CHECKS_QUOTE = /\/checks\/quote/;
+  const IMAGE_QUOTE = /\/image-quotes\//;
+  const RUN_ITEMS = /\/items/;
+  /** Runs `now` before each start of this kind reaches the server. */
+  function beforeEachStart(
+    start: 'startMarketingIdeasImage' | 'startMarketingIdeasChecks',
+    now: (nth: number) => void
+  ) {
+    const { gateway } = server;
+    const send = gateway[start].bind(gateway) as (params: never) => never;
+    let nth = 0;
+    gateway[start] = ((params: never) => {
+      nth += 1;
+      now(nth);
+      return send(params);
+    }) as never;
+  }
+
+  it('starts no check for pictures whose check was ordered', async () => {
+    const { result } = await open();
+    await click(result, 1);
+
+    expect(result.current).toMatchObject({
+      stage: 'done',
+      problem: null,
+      missing: 0,
+      made: { done: 2, total: 2 },
+    });
+    expect(server.spent).toEqual(['planning', 'image', 'image']);
+    expect(server.orderedChecks).toEqual(['av_3', 'av_4']);
+    expect(started('image')).toEqual(
+      [1, 2].map((n) =>
+        expect.objectContaining({
+          path: 'marketing/ideas/ip_1/image-runs',
+          ifMatch: '1',
+          body: {
+            preview_id: `gp/${server.drafted[0]}/${n}`,
+            preview_hash: `h${n}`,
+            quote_hash: expect.stringContaining(`/${n}:0.25:0.10`),
+          },
+        })
+      )
+    );
+    // Nothing was left to check, so nobody had to be asked whose it is.
+    expect(asked(CHECKS_QUOTE)).toHaveLength(1);
+    expect(asked(RUN_ITEMS)).toEqual([]);
+    expect(result.current.work).toBeNull();
+    expect(result.current.newPictures).toBe(true);
+  });
+
+  it('starts the checks of the pictures whose ordered check could not start, once the server says so', async () => {
+    server.orders.push('refused', 'refused');
+    server.orderTakes = 4;
+    const { result } = await open();
+    let finished = false;
+    await act(async () => {
+      void result.current.run(1).then(() => {
+        finished = true;
+      });
+      for (let i = 0; i < 40 && server.orderTakes === 4; i += 1)
+        await jest.advanceTimersByTimeAsync(IDEAS_POLL_MS);
+    });
+    // The pictures are out, their checks are on their way: nothing is asked.
+    expect(server.detail.pending).toEqual([]);
+    expect(result.current.stage).toBe('checking');
+    expect(asked(CHECKS_QUOTE)).toEqual([]);
+    await act(async () => {
+      for (let i = 0; i < 40 && !finished; i += 1)
+        await jest.advanceTimersByTimeAsync(IDEAS_POLL_MS);
+    });
+    // They are all there is to check, so they start under one quote.
+    expect(started('checks').map((start) => start.body)).toEqual([
+      { execution_mode: 'byok', quote_hash: 'av_3/,av_4/' },
+    ]);
+    expect(result.current.stage).toBe('done');
+    expect(server.cost).toBeCloseTo(0.05 + 2 * 0.25 + 2 * 0.1);
+  });
+
+  it('stops waiting for an ordered check when the page is left', async () => {
+    server.orderTakes = 1000;
+    const { result, unmount } = await open();
+    await act(async () => {
+      void result.current.run(1);
+      for (let i = 0; i < 15; i += 1)
+        await jest.advanceTimersByTimeAsync(IDEAS_POLL_MS);
+    });
+    expect(result.current.stage).toBe('checking');
+    const shown = result.current;
+    unmount();
+    const before = server.asked.length;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(IDEAS_POLL_MS * 10);
+    });
+    expect(server.asked).toHaveLength(before);
+    expect(result.current).toBe(shown);
+    expect(server.spent).toEqual(['planning', 'image', 'image']);
+  });
+
+  it("the button's number is the ladder quote's, unchanged", async () => {
+    server.orderTakes = 1000;
+    render(
+      <LadderMakeCard
+        ladder={ladderOf()}
+        kind="expressions"
+        element={null}
+        onElement={jest.fn()}
+        ideasHref="/w/acme/p/prod_home/ideas"
+      />,
+      { wrapper: Fresh }
+    );
+    for (let i = 0; i < 3; i += 1)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(500);
+      });
+    // One drafting, four pictures and four checks, each counted once.
+    const name = /^Think of 2 more ways of telling .* · at most \$1\.45$/;
+    const button = await screen.findByRole('button', { name });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(asked(IMAGE_QUOTE)).toEqual([]);
+    await act(async () => {
+      fireEvent.click(button);
+      for (let i = 0; i < 15; i += 1)
+        await jest.advanceTimersByTimeAsync(IDEAS_POLL_MS);
+    });
+    expect(server.count('image')).toBe(4);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'The ads are made and being checked.'
+    );
+    expect(screen.getByRole('button', { name })).toBeDisabled();
+  });
+
+  it('uses mock for every call in Controlled Mock', async () => {
+    server = mockServer = new LadderServer('expressions', 'mock');
+    server.orders.push('refused', 'refused');
+    const { result } = await open();
+    await click(result, 1);
+    expect(result.current.stage).toBe('done');
+    expect(started('image')[0].path).toMatch(/image-runs$/);
+    expect(server.count('checks')).toBe(1);
+    expect(JSON.stringify([server.asked, server.starts])).not.toContain('byok');
+  });
+
+  it('makes the versions of the original the same way', async () => {
+    server = mockServer = new LadderServer('elements');
+    const { result } = await open('elements');
+    await click(result, 1);
+    expect(result.current.stage).toBe('done');
+    expect(started('image')).toHaveLength(2);
+    for (const start of started('image'))
+      expect(start.path).toBe('marketing/ideas/ip_1/image-runs');
+    expect(server.spent).toEqual(['planning', 'image', 'image']);
+    expect(server.orderedChecks).toHaveLength(2);
+  });
+
+  describe('a picture is held against what the button said', () => {
+    it.each([
+      ['the image', 'imageMaximum', 'image'],
+      ['its check', 'checkMaximum', 'check'],
+    ] as const)('and not started when %s costs more', async (_, now, step) => {
+      // As numbers: "10.00" is more than "9.50".
+      server.units[step] = 9.5;
+      server[now] = '10.00';
+      const { result } = await open();
+      await click(result, 1);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        uncertain: false,
+        problem: { code: 'image_quote_changed' },
+      });
+      expect(started('image')).toEqual([]);
+      expect(server.spent).toEqual(['planning']);
+      expect(asked(CHECKS_QUOTE)).toEqual([]);
+    });
+
+    it('and started at the very same number, however it is written', async () => {
+      server.imageMaximum = '0.250000';
+      server.checkMaximum = '0.1';
+      const { result } = await open();
+      await click(result, 1);
+      expect(server.count('image')).toBe(2);
+      expect(result.current.stage).toBe('done');
+    });
+
+    it('so that no more pictures are made than it counted', async () => {
+      const { result } = await open();
+      // Somebody else adds a way of telling while this one is being drafted.
+      const { gateway } = server;
+      const draft = gateway.startMarketingIdeasPlanning.bind(gateway);
+      gateway.startMarketingIdeasPlanning = (params) => {
+        const ideas = server.detail.ideas!;
+        server.detail = {
+          ...server.detail,
+          ideas: {
+            ...ideas,
+            combinations: [
+              ...ideas.combinations,
+              { ...ideas.combinations[0], id: 'c_other' },
+            ],
+          },
+        };
+        return draft(params);
+      };
+      await click(result, 1);
+      expect(server.count('image')).toBe(2);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        problem: { code: 'image_quote_changed' },
+      });
+      // The rest is another click, at its own number, once these are done.
+      for (let i = 0; i < 4; i += 1) server.finish();
+      expect(result.current.work?.images).toBe(2);
+      await click(result, 0);
+      expect(server.count('image')).toBe(4);
+      expect(result.current.stage).toBe('done');
+    });
+
+    it('and none is made that cannot be checked', async () => {
+      server.noCheck = 'budget_exceeded';
+      const { result } = await open();
+      await click(result, 1);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        uncertain: false,
+        problem: { code: 'budget_exceeded' },
+      });
+      expect(started('image')).toEqual([]);
+      expect(server.spent).toEqual(['planning']);
+    });
+
+    it('and none is started when its quote does not come', async () => {
+      server.quoteFails.push([0, '']);
+      const { result } = await open();
+      await click(result, 1);
+      expect(result.current).toMatchObject({ stage: 'stopped', problem: null });
+      expect(result.current.uncertain).toBe(true);
+      expect(started('image')).toEqual([]);
+      await click(result, 0);
+      expect(server.count('image')).toBe(2);
+      expect(result.current.stage).toBe('done');
+    });
+  });
+
+  describe('a picture whose quote changed under it', () => {
+    it('is quoted once more, for the same preview, and made', async () => {
+      const { result } = await open();
+      beforeEachStart('startMarketingIdeasImage', (nth) => {
+        if (nth === 1) server.checkMaximum = '0.08';
+      });
+      await click(result, 1);
+      const [refused, first, second] = started('image');
+      expect(first.body).toEqual({
+        ...refused.body,
+        quote_hash: expect.stringContaining(':0.08'),
+      });
+      expect(first.intent).not.toBe(refused.intent);
+      expect(second.body.preview_id).not.toBe(first.body.preview_id);
+      expect(asked(IMAGE_QUOTE)).toHaveLength(3);
+      expect(asked(/\/previews$/)).toHaveLength(2);
+      expect(server.count('image')).toBe(2);
+      expect(result.current.stage).toBe('done');
+    });
+
+    it('is not made at more than the button said', async () => {
+      const { result } = await open();
+      beforeEachStart('startMarketingIdeasImage', () => {
+        server.imageMaximum = '0.26';
+      });
+      await click(result, 1);
+      expect(started('image')).toHaveLength(1);
+      expect(server.spent).toEqual(['planning']);
+      expect(result.current.problem?.code).toBe('image_quote_changed');
+    });
+
+    it('twice stops the pass', async () => {
+      const { result } = await open();
+      beforeEachStart('startMarketingIdeasImage', (nth) => {
+        server.imageMaximum = `0.2${4 - nth}`;
+      });
+      await click(result, 1);
+      expect(started('image')).toHaveLength(2);
+      expect(server.spent).toEqual(['planning']);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        problem: { code: 'image_quote_changed' },
+      });
+    });
+  });
+
+  describe('the checks that are left', () => {
+    const one = (id: string, after = '') => ({
+      execution_mode: 'byok',
+      quote_hash: `${id}/${after}`,
+      asset_version_id: id,
+    });
+
+    it('are those the button counted, but not of a picture whose own check failed', async () => {
+      const counted = server.addUnchecked('c1');
+      server.orders.push('failed');
+      const { result } = await open();
+      await click(result, 1);
+      expect(started('checks').map((start) => start.body)).toEqual([
+        one(counted),
+      ]);
+      expect(result.current).toMatchObject({ stage: 'done', problem: null });
+      // That one is offered, at its own number.
+      expect(adOf('av_4').check?.state).toBe('failed');
+      expect(result.current.work).toEqual({ images: 0, checks: 1 });
+      await click(result, 0);
+      expect(started('checks')).toHaveLength(2);
+    });
+
+    it('are counted by the button once an ordered one fails after the pass', async () => {
+      server.orders.push('failed');
+      const { result } = await open();
+      beforeEachStart('startMarketingIdeasImage', (nth) => {
+        if (nth === 2) server.imageMaximum = '0.26';
+      });
+      await click(result, 1);
+      expect(result.current.stage).toBe('stopped');
+      server.works = false;
+      // The page goes on reading what the pass has started.
+      const look = async () => {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(IDEAS_POLL_MS * 2);
+        });
+        await settle(result);
+      };
+      while (!adOf('av_3')?.check) server.finish();
+      await look();
+      expect(result.current.work).toEqual({ images: 1, checks: 1 });
+      server.finish();
+      expect(adOf('av_3').check?.state).toBe('failed');
+      await look();
+      // The check of the picture that is missing, and one more of this one.
+      expect(result.current.work).toEqual({ images: 1, checks: 2 });
+    });
+
+    it('leave alone what somebody else added since the click', async () => {
+      const { result } = await open();
+      let other = '';
+      beforeEachStart('startMarketingIdeasImage', (nth) => {
+        // Of the same way of telling, so its picture looks like this pass's.
+        if (nth === 2) other = server.addUnchecked(server.drafted[0]);
+      });
+      await click(result, 1);
+      expect(started('checks')).toEqual([]);
+      expect(adOf(other).check).toBeUndefined();
+      expect(result.current).toMatchObject({ stage: 'done', problem: null });
+      expect(result.current.work).toEqual({ images: 0, checks: 1 });
+    });
+
+    it('leave alone one whose ordered check the button still waited for', async () => {
+      server.works = false;
+      const waiting = server.addOrdered('c1');
+      const counted = server.addUnchecked('c1');
+      const { result } = await open();
+      expect(result.current.work).toEqual({ images: 0, checks: 1 });
+      server.orders.push('refused');
+      server.finish();
+      await click(result, 0);
+      expect(started('checks').map((start) => start.body)).toEqual([
+        one(counted),
+      ]);
+      expect(adOf(waiting).check).toBeUndefined();
+      expect(result.current).toMatchObject({ stage: 'done', problem: null });
+    });
+
+    it('tell a picture of this pass from one somebody else added', async () => {
+      server.orders.push('refused');
+      const { result } = await open();
+      let other = '';
+      beforeEachStart('startMarketingIdeasImage', (nth) => {
+        if (nth === 2) other = server.addUnchecked(server.drafted[0]);
+      });
+      await click(result, 1);
+      const [checked] = started('checks').map(
+        (start) => start.body.asset_version_id
+      );
+      expect(started('checks')).toHaveLength(1);
+      expect(checked).not.toBe(other);
+      expect(server.orderedChecks).not.toContain(checked);
+      expect(adOf(other).check).toBeUndefined();
+      expect(result.current.stage).toBe('done');
+    });
+
+    it('do not check again what was checked elsewhere since the page showed it', async () => {
+      const counted = server.addUnchecked('c1');
+      const { result } = await open();
+      expect(result.current.work).toEqual({ images: 0, checks: 1 });
+      server.failCheckOf(counted);
+      await click(result, 0);
+      expect(started('checks')).toEqual([]);
+      expect(result.current).toMatchObject({ stage: 'done', problem: null });
+      // The page knows now; the next click is about that failed check.
+      await click(result, 0);
+      expect(server.count('checks')).toBe(1);
+    });
+
+    it('are none when they are on their way or over already, which is no error', async () => {
+      const counted = server.addUnchecked('c1');
+      const { result } = await open();
+      server.checkAll();
+      expect(adOf(counted).check?.state).toBe('succeeded');
+      await click(result, 0);
+      expect(started('checks')).toEqual([]);
+      expect(result.current).toMatchObject({ stage: 'done', problem: null });
+    });
+
+    it('that somebody else started a moment before are no error either', async () => {
+      server.addUnchecked('c1');
+      const { result } = await open();
+      const refused = problem('checks_unavailable');
+      const params = { reason: 'checks_in_progress' };
+      server.gateway.startMarketingIdeasChecks = async () =>
+        ({ ...refused, problem: { ...refused.problem, params } }) as never;
+      await click(result, 0);
+      expect(result.current).toMatchObject({ stage: 'done', problem: null });
+    });
+
+    it('say why when none can be started', async () => {
+      server.addUnchecked('c1');
+      const { result } = await open();
+      const { gateway } = server;
+      const quote = gateway.getMarketingIdeasChecksQuote.bind(gateway);
+      gateway.getMarketingIdeasChecksQuote = async (params) => {
+        const answer = await quote(params);
+        return answer.kind === 'ok'
+          ? {
+              ...answer,
+              data: {
+                ...answer.data,
+                available: false,
+                unavailable_reason: 'credential_required',
+              },
+            }
+          : answer;
+      };
+      await click(result, 0);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        problem: { code: 'credential_required' },
+      });
+      expect(started('checks')).toEqual([]);
+    });
+  });
+
+  describe('reads the checks quote again once when it changed under it', () => {
+    async function checksOnly(prices: string[]) {
+      server.addUnchecked('c1');
+      const view = await open();
+      beforeEachStart('startMarketingIdeasChecks', (nth) => {
+        server.checkMaximum = prices[nth - 1] ?? server.checkMaximum;
+      });
+      await click(view.result, 0);
+      return view.result;
+    }
+
+    it('and starts within the clicked amount', async () => {
+      const result = await checksOnly(['0.09']);
+      expect(started('checks').map((start) => start.body.quote_hash)).toEqual([
+        'av_3/',
+        'av_3/@0.09',
+      ]);
+      expect(asked(CHECKS_QUOTE)).toHaveLength(2);
+      expect(server.spent).toEqual(['checks']);
+      expect(result.current).toMatchObject({ stage: 'done', problem: null });
+    });
+
+    it.each([
+      ['more than the clicked amount', ['0.11'], 1],
+      ['a second refusal', ['0.09', '0.08'], 2],
+    ])('and stops at %s', async (_, prices, starts) => {
+      const result = await checksOnly(prices);
+      expect(started('checks')).toHaveLength(starts);
+      expect(server.spent).toEqual([]);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        uncertain: false,
+        problem: { code: 'checks_quote_changed' },
+      });
+    });
+
+    it('also for the check of one ad, without starting another one twice', async () => {
+      const first = server.addUnchecked('c1');
+      const second = server.addUnchecked('c1');
+      server.orders.push('failed');
+      const { result } = await open();
+      beforeEachStart('startMarketingIdeasChecks', (nth) => {
+        if (nth === 2) server.checkMaximum = '0.09';
+      });
+      await click(result, 1);
+      expect(
+        started('checks').map((start) => start.body.asset_version_id)
+      ).toEqual([first, second, second]);
+      expect(server.count('checks')).toBe(2);
+      expect(result.current.stage).toBe('done');
+    });
+
+    it('counting what the ordered checks of this pass have taken already', async () => {
+      const counted = server.addUnchecked('c1');
+      const { result } = await open();
+      // The button said three checks at $0.10; two are taken when it rises.
+      const { gateway } = server;
+      const quote = gateway.getMarketingIdeasChecksQuote.bind(gateway);
+      gateway.getMarketingIdeasChecksQuote = (params) => {
+        server.checkMaximum = '0.15';
+        return quote(params);
+      };
+      await click(result, 1);
+      expect(started('checks')).toEqual([]);
+      expect(result.current.problem?.code).toBe('checks_quote_changed');
+      expect(adOf(counted).check).toBeUndefined();
+    });
   });
 });

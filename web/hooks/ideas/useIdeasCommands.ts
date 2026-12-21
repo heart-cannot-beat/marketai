@@ -9,7 +9,12 @@ import env from '@/lib/env';
 import { DomainProblemError } from '@/lib/i18n/domain-errors';
 import { checkModeOf, type IdeasDetail } from '@/lib/ideas/ideas-view';
 import { ideasProjectKey, type Loaded } from './useIdeasProject';
-import { usePaidStarts, type PaidStart } from './usePaidStarts';
+import {
+  CHECKS,
+  oneCheckName,
+  usePaidStarts,
+  type PaidStart,
+} from './usePaidStarts';
 
 /**
  * The commands of the ideas page, the check before downloading and the
@@ -357,14 +362,9 @@ export function useIdeasCommands(
 
   const startChecks = useCallback(
     async (quoteHash: string, one?: OneCheck) => {
-      // The quote of the only unchecked ad has the hash of the quote of them
-      // all: the ad makes it another command. Its hash stays in the name: it
-      // holds the ad's last check, so a check asked for again once the lost
-      // one has shown up as failed is another one, and the server takes only
-      // one of two quotes.
       const identity = one
-        ? `checks:${quoteHash}:${one.assetVersionId}`
-        : 'checks';
+        ? oneCheckName(quoteHash, one.assetVersionId)
+        : CHECKS;
       const again = paid.get(identity) !== undefined;
       const outcome = await paid.start<IdeasDetail>(identity, (action) =>
         gateway.startMarketingIdeasChecks({
@@ -379,17 +379,12 @@ export function useIdeasCommands(
         })
       );
       if (outcome.kind === 'uncertain') {
-        for (const item of detail?.ads ?? [])
-          if (
-            one
-              ? item.asset_version_id === one.assetVersionId
-              : checkModeOf(detail!, item) === 'byok'
-          )
-            paid.lostChecks.set(item.asset_version_id, {
-              hash: quoteHash,
-              after: item.check?.id ?? null,
-              withOthers: !one,
-            });
+        const sent = (detail?.ads ?? []).filter((item) =>
+          one
+            ? item.asset_version_id === one.assetVersionId
+            : checkModeOf(detail!, item) === 'byok'
+        );
+        paid.loseChecks(sent, quoteHash, !one);
         // The card of one ad reads the ideas itself, with the review.
         if (!one) void lookAgain();
       }
@@ -773,12 +768,29 @@ export function useChecksQuote(
   projectId: string,
   detail: IdeasDetail | undefined,
   enabled = true
-): Quote<ChecksQuote> & { refresh: () => Promise<void> } {
+): Quote<ChecksQuote> & {
+  refresh: () => Promise<void>;
+  /** Reads it now, for a click to go by (#383); null when no answer arrives. */
+  readNow: () => Promise<Quote<ChecksQuote> | null>;
+} {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
   const signature = (detail?.ads ?? [])
     .map((item) => `${item.asset_version_id}:${item.check?.state ?? '-'}`)
     .join(',');
+  const read = useCallback(async () => {
+    const result = await gateway.getMarketingIdeasChecksQuote({
+      workspaceSlug: current.slug,
+      projectId,
+      executionMode: 'byok',
+    });
+    return result.kind === 'ok'
+      ? ({ kind: 'ok', data: result.data } as const)
+      : ({
+          kind: 'problem',
+          problem: (result as { problem: ProblemDetails }).problem,
+        } as const);
+  }, [current.slug, gateway, projectId]);
   const query = useSWR(
     enabled && detail
       ? [
@@ -788,25 +800,20 @@ export function useChecksQuote(
           signature,
         ]
       : null,
-    async () => {
-      const result = await gateway.getMarketingIdeasChecksQuote({
-        workspaceSlug: current.slug,
-        projectId,
-        executionMode: 'byok',
-      });
-      return result.kind === 'ok'
-        ? ({ kind: 'ok', data: result.data } as const)
-        : ({
-            kind: 'problem',
-            problem: (result as { problem: ProblemDetails }).problem,
-          } as const);
-    }
+    read
   );
   const { mutate } = query;
   const refresh = useCallback(async () => {
     await mutate();
   }, [mutate]);
-  return { ...(query.data ?? { kind: 'loading' as const }), refresh };
+  const readNow = useCallback(async () => {
+    try {
+      return (await mutate(read(), { revalidate: false })) ?? null;
+    } catch {
+      return null;
+    }
+  }, [mutate, read]);
+  return { ...(query.data ?? { kind: 'loading' as const }), refresh, readNow };
 }
 
 type PlannerQuote = components['schemas']['PlannerCapabilities']['paid'];

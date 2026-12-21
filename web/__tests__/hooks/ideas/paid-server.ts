@@ -75,6 +75,8 @@ export class PaidServer {
   readonly losses: Array<Loss | null> = [];
   /** Refusals the next paid starts get instead of being looked at; `null` leaves one alone. */
   readonly refusals: Array<[status: number, code: string] | null> = [];
+  /** Every request, in the order they came. */
+  readonly asked: string[] = [];
   /** While set, reads of the ideas wait for it. */
   slowRead: Promise<void> | null = null;
   /** So many reads of the ideas are answered 504. */
@@ -82,7 +84,8 @@ export class PaidServer {
   /** Off: a read shows the ideas as if nothing had been taken, as while the server is still at it. */
   showsRuns = true;
   csrfDown = false;
-  /** What one check of an image costs at most now, or why none can be made (#383). */
+  /** What an image and one check of it cost at most now, or why none can be made (#383). */
+  imageMaximum = '0.04';
   checkMaximum = '0.02';
   noCheck: string | null = null;
   /** The next image quotes are answered so instead; a status of 0 is no answer. */
@@ -176,6 +179,7 @@ export class PaidServer {
     const headers = init.headers as Record<string, string>;
     const [, slug, path] = /\/w\/([^/]+)\/(.*)$/.exec(url)!;
     const body = init.body ? JSON.parse(String(init.body)) : {};
+    this.asked.push(`${init.method ?? 'GET'} ${path}`);
     const operation = path.endsWith('/checks')
       ? 'checks'
       : path.endsWith('/planning')
@@ -246,8 +250,9 @@ export class PaidServer {
       return { status: 202, body: call };
     }
     if (start.operation === 'checks') {
-      if (!this.quote().available) return refusal(409, 'checks_unavailable');
-      if (start.body.quote_hash !== this.quote().quote_hash)
+      const now = this.quote(start.body.asset_version_id as string);
+      if (!now.available) return refusal(409, 'checks_unavailable');
+      if (start.body.quote_hash !== now.quote_hash)
         return refusal(409, 'checks_quote_changed');
       this.checksRound += 1;
       this.detail = {
@@ -293,19 +298,22 @@ export class PaidServer {
     };
   }
 
-  /** An image of $0.04 and its check, as they are quoted now. */
+  /** An image and its check, as they are quoted now. */
   private imageQuote(preview: string) {
-    const priced = this.noCheck
-      ? uncheckedQuote(this.noCheck, '0.04')
+    const { checkMaximum, imageMaximum, noCheck } = this;
+    const priced = noCheck
+      ? uncheckedQuote(noCheck, imageMaximum)
       : imageQuote({
-          image_maximum_cost: '0.04',
-          check_maximum_cost: this.checkMaximum,
-          maximum_cost: (0.04 + Number(this.checkMaximum)).toFixed(2),
+          image_maximum_cost: imageMaximum,
+          check_maximum_cost: checkMaximum,
+          maximum_cost: (Number(imageMaximum) + Number(checkMaximum)).toFixed(
+            2
+          ),
         });
     return {
       ...priced,
       preview_id: preview,
-      quote_hash: `${preview}:${this.noCheck ?? this.checkMaximum}`,
+      quote_hash: `${preview}:${imageMaximum}:${noCheck ?? checkMaximum}`,
     };
   }
 
@@ -320,7 +328,9 @@ export class PaidServer {
     };
   }
 
-  protected quote() {
+  /** Of every unchecked ad, or of the one named; here there is one price for both. */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  protected quote(only?: string) {
     const waiting = this.detail.ads.some(
       (item) => item.check?.state === 'queued'
     );
@@ -337,8 +347,11 @@ export class PaidServer {
   }
 
   protected async free(path: string, method: string): Promise<Reply> {
-    if (path.includes('/checks/quote'))
-      return { status: 200, body: this.quote() };
+    if (path.includes('/checks/quote')) {
+      const query = new URLSearchParams(path.split('?')[1]);
+      const only = query.get('asset_version_id') ?? undefined;
+      return { status: 200, body: this.quote(only) };
+    }
     if (path.endsWith('/generation-drafts'))
       return {
         status: 201,
