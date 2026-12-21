@@ -2625,6 +2625,7 @@
   "error-mage_payment_required": "Mage opens image making through its API only to accounts that have paid once, and the account behind this key has not. The image was not accepted and nothing was charged. Pay once at Mage, then redo it.",
   "error-mage_upload_failed": "The product photos could not be handed to Mage, so this image was never requested and nothing was charged. Redo it; if it fails the same way, tell the administrator.",
   "error-mage_handle_in_prompt": "Mage reads the letters after “@” as a reference, and this image’s description contains one, so it was never sent and nothing was charged. Change it, or redo this image with another provider.",
+  "error-krea_upload_failed": "The product photos could not be sent to Krea, so this image was not sent and nothing was charged. You can make it again; if it keeps happening, tell your administrator.",
   "error-winner_ineligible": "This winner is not eligible for scaling.",
   "error-winner_target_mismatch": "This winner does not match the delivery target.",
   "error-worker_failed": "The background task failed.",
