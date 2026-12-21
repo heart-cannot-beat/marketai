@@ -864,7 +864,7 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
 
 | 平台的回答 | 归类 | `error_code` |
 | --- | --- | --- |
-| `200`、`201`、`202`，`job_id` 是可用的请求号（`[A-Za-z0-9_-]{1,100}`（存进 `provider_attempt_events.request_id`，最长 100 个字符）） | 受理 | |
+| `200`、`201`、`202`，`job_id` 是可用的请求号（`[A-Za-z0-9_-]{1,100}`，最长 100 个字符，因为存进 `provider_attempt_events.request_id`） | 受理 | |
 | `2xx`，没有可用的 `job_id` | `may_have_dispatched` | |
 | `401` | `not_dispatched` | `credential_rejected` |
 | `402`（真实调用里看到的：API 余额为空，`{"status": 402, "message": …}`） | `not_dispatched` | `quota_exhausted` |
@@ -939,7 +939,7 @@ class KreaProvider(DeferredImageProvider):
     def available(self) -> bool: return False     # 只用工作区绑定的 Key
 ```
 
-- [ ] **Step 1：写失败的测试。**
+- [x] **Step 1：写失败的测试。**
   - `test_submit_sends_bearer_key_and_exactly_the_listed_fields`：`POST {base}/generate/image/google/nano-banana-3`；`Authorization: Bearer <key>`；没有 `Idempotency-Key` 头；请求体正好是 `prompt`、`aspect_ratio`、`resolution`（没有参考图时没有 `image_urls`）；`SubmittedCall.request_id` 是 `job_id`，`handle == {"job_id": …}`，`idempotency_key_accepted is False`，`metadata == reference_delivery_metadata(request.reference_inputs)`。
   - `test_each_tier_sends_its_own_resolution`：1K、2K。
   - `test_references_are_uploaded_then_referenced_in_order`：两张 JPEG 加一张 PNG。每张一次 `POST /assets`，multipart 里只有一个字段 `file`，内容是这张图的原始字节、类型是它自己的，带 Key；生成请求的 `image_urls` 是三次回答里的 `image_url`，顺序不变。
@@ -957,9 +957,9 @@ class KreaProvider(DeferredImageProvider):
   - `test_key_and_addresses_never_leave_the_request`：跑一遍带参考图的受理、完成、失败和各种拒绝，把 `handle`、`metadata`、`reported`、`said`、每个异常的 `str()`、`diagnostics` 和这期间的日志拼成一段文字：里面没有 Key、没有上传得到的链接、没有结果图的链接。
   - `test_image_tool_request_is_refused`、`test_without_a_key_nothing_is_sent`：照 Mage 的同名测试。
   - `test_krea_has_no_platform_key_and_waits_by_deferring`：`available() is False`，`deferred is True`，`single_wait_seconds == 0.0`，`total_wait_seconds == 1800.0`，`max_in_flight == 4`，`default_model == "nano-banana-3"`，`capabilities.accepts_idempotency_key is False`。
-- [ ] **Step 2：跑，预期失败。**
-- [ ] **Step 3：实现 `app/providers/krea.py`。** `httpx.AsyncClient(transport=self._transport, trust_env=False, follow_redirects=False)`；调接口的超时 30 秒，上传和下载 60 秒；下载超过 50 MB 当作下载失败。测试里的假 Key 写成 `b"fixture-krea-key"` 这类字节（CI 的密钥扫描会拦像真的字符串）。模块开头的说明写清 K2、K3、K4。
-- [ ] **Step 4：跑，预期通过。再跑 `cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts`。提交。**
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现 `app/providers/krea.py`。** `httpx.AsyncClient(transport=self._transport, trust_env=False, follow_redirects=False)`；调接口的超时 30 秒，上传和下载 60 秒；下载超过 50 MB 当作下载失败。测试里的假 Key 写成 `b"fixture-krea-key"` 这类字节（CI 的密钥扫描会拦像真的字符串）。模块开头的说明写清 K2、K3、K4。
+- [x] **Step 4：跑，预期通过。再跑 `cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts`。提交。**
 
 ### Task 5.3：登记成可选的供应商；画布；首批
 
@@ -968,7 +968,7 @@ class KreaProvider(DeferredImageProvider):
 - Modify（生成的）：`contracts/openapi/marketai-domain-v1.json`、`web/lib/domain-client/generated/`（用 `scripts/generate_all.sh`，先读它；它跑完之前不要开始前端的检查）
 - Test: 新建 `tests/test_krea_image_path.py`（搭法照 `tests/test_mage_image_path.py`，Key 绑在 `provider="krea"` 上，价格配置里加 `krea`，平台用 `KreaProvider(transport=假传输)`）；`tests/test_marketing_provider_choice.py`、`tests/test_generation_selection.py`、`tests/test_generation_canvas_fit.py` 里列举供应商的地方
 
-- [ ] **Step 1：写失败的测试**（每条照 `tests/test_mage_image_path.py` 里对应的那条，名字里的 `mage` 换成 `krea`）：
+- [x] **Step 1：写失败的测试**（每条照 `tests/test_mage_image_path.py` 里对应的那条，名字里的 `mage` 换成 `krea`）：
   - `test_krea_is_offered_only_with_a_bound_key_and_a_price`；`test_krea_cannot_use_another_workspaces_key`；`test_member_cannot_bind_a_krea_key`。
   - `test_krea_is_not_on_the_other_image_path`：`PLATFORM_ADAPTER_REGISTRY` 里没有 `krea`；`GET /api/providers` 里没有；`POST /api/runs` 带 `provider="krea"` 被拒绝。
   - `test_krea_preview_is_admitted_without_joining_the_registry`；OpenAI 和 Mage 的预览和以前逐字节一样。
@@ -979,9 +979,9 @@ class KreaProvider(DeferredImageProvider):
   - `test_a_krea_picture_off_the_chosen_ratio_is_fitted_and_recorded`（912×1152 → 适配并留证据）；`test_a_krea_picture_within_one_percent_is_stored_byte_for_byte`（895×1120）；`test_the_text_sent_to_krea_has_no_frame_note`（Review Focus 3）。
   - `test_a_first_batch_can_be_quoted_and_started_with_krea`：照 #366 给 Mage 写的那条（先 `grep -n "mage" tests/test_marketing_first_batch*.py tests/test_first_batch*.py`）；没有 Key 或没有价格时拒绝并说明缺什么。
   - `tests/test_generation_canvas_fit.py`：`test_only_listed_providers_are_measured` 的清单加 `krea`。
-- [ ] **Step 2：跑，预期失败。**
-- [ ] **Step 3：实现。** `router._PROVIDERS` 加 `KreaProvider()`（放在 `MageProvider()` 后面）；名单各加 `"krea"`（放在 `"mage"` 后面）。`selection.has_prompt_rule` 不动：Krea 没有关于说明文字的规则。
-- [ ] **Step 4：跑，预期通过。`rm -rf data` 以后跑 `tests/test_krea_image_path.py`、`tests/test_mage_image_path.py`、`tests/test_deferred_image_call.py` 和上面改过的测试文件。重新生成接口说明和前端的领域客户端，生成结果一起提交。跑 `cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts`。提交。**
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现。** `router._PROVIDERS` 加 `KreaProvider()`（放在 `MageProvider()` 后面）；名单各加 `"krea"`（放在 `"mage"` 后面）。`selection.has_prompt_rule` 不动：Krea 没有关于说明文字的规则。
+- [x] **Step 4：跑，预期通过。`rm -rf data` 以后跑 `tests/test_krea_image_path.py`、`tests/test_mage_image_path.py`、`tests/test_deferred_image_call.py` 和上面改过的测试文件。重新生成接口说明和前端的领域客户端，生成结果一起提交。跑 `cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts`。提交。**
 
 ### Task 5.4：保存 Key 时检查
 
@@ -989,10 +989,10 @@ class KreaProvider(DeferredImageProvider):
 - Modify: `app/entitlements/provider_key_check.py`
 - Test: `tests/test_provider_key_check.py`，以及测 Key 保存接口的现有测试（先 `grep -rln "mage" tests | xargs grep -ln "provider_key_rejected"`）
 
-- [ ] **Step 1：写失败的测试**（照文件里 Mage 的几条）：K8 的每一种回答；Key 里有请求头装不下的字符 → `rejected` / `key_invalid`，没有请求发出；日志和审计证据里没有 Key、没有 Krea 的原话，`provider` 是 `krea`；接口：Member 保存或更换 Krea 的 Key 在检查之前就被拒绝；保存 `provider="krea"` 的 Key 不带 `verify` 也检查，被拒绝时回 `422 provider_key_rejected`、`params == {"provider": "krea", "reason": …}`、什么都没存，查不了时回 `503 provider_key_check_unavailable`、什么都没存。OpenAI、Gemini、Seedream、Mage 的行为不变。
-- [ ] **Step 2：跑，预期失败。**
-- [ ] **Step 3：实现 `_check_krea`；`check_key` 多一个分支；两份名单加 `krea`。**
-- [ ] **Step 4：跑，预期通过；跑前端的错误码检查。提交。**
+- [x] **Step 1：写失败的测试**（照文件里 Mage 的几条）：K8 的每一种回答；Key 里有请求头装不下的字符 → `rejected` / `key_invalid`，没有请求发出；日志和审计证据里没有 Key、没有 Krea 的原话，`provider` 是 `krea`；接口：Member 保存或更换 Krea 的 Key 在检查之前就被拒绝；保存 `provider="krea"` 的 Key 不带 `verify` 也检查，被拒绝时回 `422 provider_key_rejected`、`params == {"provider": "krea", "reason": …}`、什么都没存，查不了时回 `503 provider_key_check_unavailable`、什么都没存。OpenAI、Gemini、Seedream、Mage 的行为不变。
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现 `_check_krea`；`check_key` 多一个分支；两份名单加 `krea`。**
+- [x] **Step 4：跑，预期通过；跑前端的错误码检查。提交。**
 
 ### Task 5.5：设置页、出图设置和按 Krea 说话的原因
 
@@ -1008,17 +1008,23 @@ class KreaProvider(DeferredImageProvider):
 - `krea-key-invalid`：“Krea 不认识这个密钥，没有保存。请确认粘贴的是完整的令牌。”；`krea-key-access-denied`：“Krea 拒绝了这个账号的访问，没有保存。请确认这个 Krea 工作区已经开通 API 访问。”；`krea-key-check-unavailable`：“暂时查不了这个密钥，没有保存。请稍后再试。”
 - `image-provider-name-krea`：“Krea”。
 - `error-krea_upload_failed`：“产品照片没能传给 Krea，所以这张图没有发出，也没有扣费。可以重出；还是这样的话，请告诉管理员。”
-- 余额不足（Review Focus 1）：先看 #366 是怎么让 `quota_exhausted` 按供应商说话的（`grep -rn "quota" web/components/ideas/ReadingPage.tsx web/lib/i18n web/locales/zh-CN/common.json web/locales/zh-CN/ideas.json`），照同一个办法给 Krea 一句：“Krea 的 API 余额不足，所以没有受理，也没有扣费。API 余额和 Krea 网页端的额度是分开的；在 Krea 的 API 账单页充值后可以重出。”
+- 余额不足（Review Focus 1）：页面在首批停下的原因上用键 `stop-why-krea-quota`，文字：“Krea 的 API 余额不足，所以这些图没有被受理，也没有扣费。API 余额和 Krea 网页端的额度是分开的；在 Krea 的 API 账单页充值后可以重试。”单张图失败时仍然用通用的说法：页面在那里不知道是哪个供应商，也没有让任何回答多一个字段。
 
-- [ ] **Step 1：写失败的测试。** 设置页出现 Krea 区块（文案和链接如上）；部署没配 Krea 的价格、工作区也没有 Krea 的 Key 时不显示（照 Mage 的同一条测试）；Member 看到“已绑定”而没有输入框；保存被拒绝时按原因说话（三种）；出图设置选了 Krea 时只显示美元、没有换算的单位；两套文案键一一对应，都有 `image-provider-name-krea`；首批因为 Krea 的余额不足或上传失败停下时，页面的原因点名 Krea。
-- [ ] **Step 2：跑，预期失败。**
-- [ ] **Step 3：实现。**
-- [ ] **Step 4：`npm run verify`、`npm run inventory:licenses:check`，预期通过。提交。**
+- [x] **Step 1：写失败的测试。** 设置页出现 Krea 区块（文案和链接如上）；部署没配 Krea 的价格、工作区也没有 Krea 的 Key 时不显示（照 Mage 的同一条测试）；已绑定 Krea 密钥时显示更换和移除、没有输入框（密钥这一栏只给 Owner 画，所以原先写的“Member 看到已绑定”换成了这一条；Member 不能绑定或更换 Krea 的 Key，由 API 一层证明，见 Task 5.3 和 5.4）；保存被拒绝时按原因说话（三种）；出图设置选了 Krea 时只显示美元、没有换算的单位；两套文案键一一对应，都有 `image-provider-name-krea`；首批因为 Krea 的余额不足或上传失败停下时，页面的原因点名 Krea。
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现。**
+- [x] **Step 4：`npm run verify`、`npm run inventory:licenses:check`，预期通过。提交。**
 
 ### Task 5.6：上线文档和三道门槛
 
 **Files:**
 - Modify: `docs/product/ai-marketing-production-release.md`（“出图平台：Mage（#365）”后面加“出图平台：Krea（#368）”）
 
-- [ ] **Step 1：写这一节。** 现状（不配价格就不可选，线上行为不变）；三道门槛的状态：1 真实调用核对**过了一部分**（2026-12-21：上传、提交、轮询、下载、余额为空的 `402`、平台回答失败都见过；没核对的四项见 Task 5.1），2 条款**没有过**，3 价格**没有过**（按 Krea 用量页上“带满参考图”的实际扣费定，1K、2K 各一个数；按意见重出多一张参考图）；部署后验证；要看的日志和告警（和 Mage 相同的三条）；已知的限制（Krea 不报扣费，成功按上限结算；失败按“不收费”释放预留，这一条没用账单核对过；上传的产品照片和结果图的链接不带 Key 就能打开；API 余额和网页端额度分开，查不了余额；并发上限没有公布，同时在等的图最多 4 张；个人令牌的主人离开 Krea 工作区后令牌失效；Krea 账号如果开了自动充值，余额不足时 Krea 会扣客户的卡；Run 页“重试失败条目”和 Mage 一样用不了）；回滚（把 `krea` 从价格配置里拿掉）。
+- [x] **Step 1：写这一节。** 现状（不配价格就不可选，线上行为不变）；三道门槛的状态：1 真实调用核对**过了一部分**（2026-12-21：上传、提交、轮询、下载、余额为空的 `402`、平台回答失败都见过；没核对的四项见 Task 5.1），2 条款**没有过**，3 价格**没有过**（按 Krea 用量页上“带满参考图”的实际扣费定，1K、2K 各一个数；按意见重出多一张参考图）；部署后验证；要看的日志和告警（和 Mage 相同的三条）；已知的限制（Krea 不报扣费，成功按上限结算；失败按“不收费”释放预留，这一条没用账单核对过；上传的产品照片和结果图的链接不带 Key 就能打开；API 余额和网页端额度分开，查不了余额；并发上限没有公布，同时在等的图最多 4 张；个人令牌的主人离开 Krea 工作区后令牌失效；Krea 账号如果开了自动充值，余额不足时 Krea 会扣客户的卡；Run 页“重试失败条目”和 Mage 一样用不了）；回滚（把 `krea` 从价格配置里拿掉）。
 - [ ] **Step 2：`make verify`、`npm run verify`。提交，开 PR。**
+
+### 做的过程中定下的
+
+- 请求号最长 100 个字符，和 `provider_attempt_events.request_id` 一致（已写进 K3）。
+- `krea_aspect_ratio_unsupported` 没有对应的页面文字：产品只提供 K1 列出的四种比例，用户选不到别的。
+- Task 5.5 的“Member 看到已绑定而没有输入框”换成“已绑定 Krea 密钥时显示更换和移除、没有输入框”，因为密钥这一栏只给 Owner 画；Member 不能绑定或更换 Krea 的 Key 由 API 一层证明（Task 5.3、5.4）。
