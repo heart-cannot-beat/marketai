@@ -1028,3 +1028,5 @@ class KreaProvider(DeferredImageProvider):
 - 请求号最长 100 个字符，和 `provider_attempt_events.request_id` 一致（已写进 K3）。
 - `krea_aspect_ratio_unsupported` 没有对应的页面文字：产品只提供 K1 列出的四种比例，用户选不到别的。
 - Task 5.5 的“Member 看到已绑定而没有输入框”换成“已绑定 Krea 密钥时显示更换和移除、没有输入框”，因为密钥这一栏只给 Owner 画；Member 不能绑定或更换 Krea 的 Key 由 API 一层证明（Task 5.3、5.4）。
+- 不让图片平台的日志行带出私有地址的过滤器现在放在 `app/providers/private_log.py`，Mage 和 Krea 共用，不论先导入哪一个都只装一次。
+- `_key`、`_download`、`_picture`（和它们周围的小函数）在 `mage.py` 和 `krea.py` 里各有一份，Krea 的路径测试也借用 Mage 的测试脚手架；这两处都要在做下一个平台（#369）时合并成共用的，在那之前改了一份要在另一份里同样改。
