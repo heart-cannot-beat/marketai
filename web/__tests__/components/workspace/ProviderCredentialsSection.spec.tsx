@@ -1329,7 +1329,9 @@ describe('ProviderCredentialsSection — Krea', () => {
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noreferrer noopener');
     expect(section()).toHaveTextContent('separate API balance');
-    expect(section()).toHaveTextContent('free');
+    expect(section()).toHaveTextContent(
+      'Saving checks the token with Krea once (free)'
+    );
     expect(screen.getByTestId('add-krea-credential')).toHaveTextContent(
       'Add Krea key'
     );

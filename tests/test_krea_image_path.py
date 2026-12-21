@@ -320,6 +320,17 @@ class TestKreaImagePath(LibraryFixtures):
         assert self._reservations(item_id) == ["released"]
         assert len(fake.generate_calls()) == 1
 
+    def test_an_unclear_submit_answer_is_uncertain_and_never_sent_again(self):
+        # Krea answers 500 to the submit: the job may exist there, so it is never sent a second time.
+        self._ready()
+        job_id, item_id, _ = self._queued_item()
+        fake = Fake(**{f"POST {SUBMIT}": answer(500, {"message": "oops"})})
+        self._run(fake, job_id, item_id)
+        self._run(fake, job_id, item_id)
+        assert self._item(item_id).state == "uncertain"
+        assert self._reservations(item_id) == ["uncertain"]
+        assert len(fake.generate_calls()) == 1
+
     def test_a_failed_krea_generation_releases_the_reservation(self):
         self._ready()
         job_id, item_id, _ = self._queued_item()
@@ -448,7 +459,6 @@ class TestKreaCorrection(revisions.RevisionFixtures):
         assert processed["kind"] == "image_tool"
 
 
-
 @pytest.mark.parametrize("model_path", ["app.marketing.api:PrepareGeneration",
                                         "app.marketing.ideas_contracts:PrepareIdeasGeneration"])
 def test_the_prepare_requests_accept_krea_and_still_refuse_an_unknown_supplier(model_path):
@@ -512,3 +522,16 @@ class KreaFirstBatchTests(batch_supplier.SupplierFixtures):
         self.assertEqual(finished["state"], "done", finished["attention"])
         self.assertEqual(self.run_suppliers(), [("krea", MODEL)] * 6)
         self.assertEqual(len(fake.generate_calls()), 6)
+
+    def test_no_image_at_all_stops_the_batch_when_krea_refuses_every_one(self):
+        # The twin of Mage's: Krea's API balance is empty, every image is refused at submit and nothing is made.
+        self.bind_krea()
+        fake = Fake(**{f"POST {SUBMIT}": answer(402, {"status": 402, "message": "Insufficient API credits"})})
+        self.images = fake.provider
+        batch = self.start_with(image_provider="krea")
+        self.settle()
+        stopped = self.batch(batch["id"])
+        self.assertEqual((stopped["state"], stopped["attention"]["reason"], stopped["attention"]["step"]),
+                         ("needs_attention", "step_failed", "images"))
+        self.assertEqual(stopped["attention"]["code"], "quota_exhausted")
+        self.assertEqual(len(stopped["attention"]["combination_ids"]), 6)

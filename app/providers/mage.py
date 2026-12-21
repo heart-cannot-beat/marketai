@@ -32,10 +32,7 @@ key, signed upload address or result address may reach any of them. For the same
 """
 from __future__ import annotations
 
-import contextlib
-import contextvars
 import io
-import logging
 import re
 from dataclasses import dataclass
 from decimal import Decimal
@@ -49,39 +46,10 @@ from .adapter import ProviderCallRequest, ProviderCapabilities, ProviderDispatch
 from .base import InvalidReferenceError, reference_delivery_metadata, validated_reference_inputs
 from .deferred import (CollectFailed, CollectFinished, CollectPending, DeferredImageProvider, SubmittedCall)
 
-# httpx logs "HTTP Request: <method> <full url>" at INFO. The signed upload address and the result address are
-# secrets, so while one of those two requests is being sent its log line is withheld; every other line is kept.
-_private_request = contextvars.ContextVar("mage_private_request", default=False)
-
-
-@contextlib.contextmanager
-def _private():
-    token = _private_request.set(True)
-    try:
-        yield
-    finally:
-        _private_request.reset(token)
-
-
-class _WithholdPrivateRequests(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        return not _private_request.get()
-
-
-#: The loggers that emit records for a request. A filter on a parent logger never sees a child's records, so
-#: httpcore's own child loggers are named one by one.
-FILTERED_LOGGERS = ("httpx", "httpcore.connection", "httpcore.http11", "httpcore.http2", "httpcore.proxy",
-                    "httpcore.socks")
-_FILTER = _WithholdPrivateRequests()
-
-
-def install_log_filter() -> None:
-    """Attach the one filter to each emitting logger; calling it again adds nothing. No level is changed."""
-    for name in FILTERED_LOGGERS:
-        logging.getLogger(name).addFilter(_FILTER)   # addFilter skips a filter already attached
-
-
-install_log_filter()
+# The filter that withholds a private request's httpx log line lives in private_log, shared with Krea; importing it
+# installs the filter once. The old names stay bound here.
+from .private_log import (FILTERED_LOGGERS, WithholdPrivateRequests as _WithholdPrivateRequests,  # noqa: F401
+                          install_log_filter, private_request as _private)
 
 POLL_SECONDS = 4.0
 

@@ -1,7 +1,7 @@
 """Is this AI provider key accepted, asked before it is saved (#192, ads-first S5).
 
-OpenAI, and Mage (below): ``GET {OPENAI_BASE_URL}/models`` lists the models a key can see. It calls no model, uses no
-tokens and makes no image, so it is not a billed request. Its answer tells an accepted key from a refused one; it
+OpenAI (Mage and Krea are below): ``GET {OPENAI_BASE_URL}/models`` lists the models a key can see. It calls no model,
+uses no tokens and makes no image, so it is not a billed request. Its answer tells an accepted key from a refused one; it
 cannot tell whether the key's organization may generate images (OpenAI checks organization verification on the
 image request itself, which is billed), so such a key is accepted here and fails on its first image.
 
@@ -28,7 +28,7 @@ so the check cannot say whether the API balance (kept apart from the web app's c
 - Anything else (timeout, network error, ``429``, ``5xx``): ``unavailable``.
 
 The key goes in the request header only. The check, its log line and its audit evidence keep the status and
-OpenAI's ``error.code``, never the key or OpenAI's error text (a ``401`` text repeats part of the key).
+the provider's error code, never the key or OpenAI's error text (a ``401`` text repeats part of the key).
 """
 from __future__ import annotations
 

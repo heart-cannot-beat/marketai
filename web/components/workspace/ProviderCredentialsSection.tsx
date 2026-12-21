@@ -16,10 +16,10 @@ import { utf8ToBase64 } from '@/lib/credentials/plaintext';
 /**
  * Settings → Provider credentials: the Owner's BYOK keys.
  *
- * OpenAI, Gemini, Seedream and Mage pay for Generate
+ * OpenAI, Gemini, Seedream, Mage and Krea pay for Generate
  * (`binding_scope=generation`); ScrapeCreators pays for competitor ad scans
  * (`binding_scope=market_data`). Mage is shown only where the deployment
- * offers it (see `onlyWhenOffered`). Every supplier shares the existing
+ * offers it, and so is Krea (see `onlyWhenOffered`). Every supplier shares the existing
  * protected credential commands. The Workspace
  * keeps one credential lineage per provider (`credential_key` below).
  * A generation key is "ready" when its active version is what the Domain's
@@ -516,8 +516,8 @@ function ProviderCredentialEditor({
             actionInstanceId: newActionId(),
             pathParams: { credential_key: credential.credential_key },
             // Settings saves without asking the provider first, as before;
-            // a market-data key and a Mage key are always checked by the
-            // server.
+            // a market-data key, a Mage key and a Krea key are always checked
+            // by the server.
             body: { new_plaintext_b64: utf8ToBase64(plaintext), verify: false },
           })
           .catch(() => null)

@@ -236,6 +236,15 @@ def test_a_failed_upload_is_not_dispatched_and_no_generation_is_sent(route, code
     assert fake.generate_calls() == []
 
 
+def test_an_uploaded_asset_link_of_exactly_1024_characters_is_accepted():
+    link = "https://files.krea.example/" + "a" * (1024 - len("https://files.krea.example/"))
+    assert len(link) == 1024
+    fake = Fake()
+    fake.routes[("POST", ASSETS)] = answer(200, {"image_url": link})
+    submit(fake, reference_inputs=(jpeg_bytes(),))
+    assert json.loads(fake.generate_calls()[0].content)["image_urls"] == [link]
+
+
 def test_an_unreadable_reference_is_not_dispatched():
     fake = Fake()
     error = refusal(fake, reference_inputs=(b"not an image",))
@@ -467,8 +476,15 @@ def test_a_webp_picture_is_delivered():
 
 @pytest.fixture
 def httpx_enabled(monkeypatch):
-    logging.getLogger("httpx").disabled = False
-    yield
+    """Alembic's fileConfig, run by earlier database tests, disables loggers that already exist."""
+    monkeypatch.setattr(logging.getLogger("httpx"), "disabled", False)
+
+
+def test_importing_krea_alone_installs_the_log_filter_once():
+    from app.providers import private_log
+    for name in private_log.FILTERED_LOGGERS:
+        ours = [f for f in logging.getLogger(name).filters if isinstance(f, private_log.WithholdPrivateRequests)]
+        assert len(ours) == 1, name
 
 
 def test_key_and_addresses_never_leave_the_request(caplog, httpx_enabled):

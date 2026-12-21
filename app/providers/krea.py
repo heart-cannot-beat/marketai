@@ -26,7 +26,9 @@ a result link that is not https, a download that failed, is empty, is over 50 MB
 ``ProviderDispatchError``: not looked up this time. Krea reports neither the model nor a charge.
 
 Exception messages are fixed English phrases and never ``str()`` of an httpx error: that text can hold a URL.
-httpx's INFO log line for the result download is withheld by the filter ``mage`` installs.
+httpx's INFO log line for the result download is withheld by the filter ``private_log`` installs.
+The result download follows no redirect: a link that redirected is answered with a non-200, so it is asked again
+(never failed) until the 30-minute limit.
 """
 from __future__ import annotations
 
@@ -42,8 +44,8 @@ from .. import config
 from .adapter import ProviderCallRequest, ProviderCapabilities, ProviderDispatchError
 from .base import InvalidReferenceError, reference_delivery_metadata, validated_reference_inputs
 from .deferred import (CollectFailed, CollectFinished, CollectPending, DeferredImageProvider, SubmittedCall)
-# Importing mage installs the one log filter that withholds a private request's line; the result address is private.
-from .mage import _private
+# Importing private_log installs the one log filter that withholds a private request's line (the result address).
+from .private_log import private_request as _private
 
 POLL_SECONDS = 3.0
 
