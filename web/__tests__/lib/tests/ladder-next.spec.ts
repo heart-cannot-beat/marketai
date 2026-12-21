@@ -308,9 +308,9 @@ describe('picturesToMake', () => {
     ];
     expect(picturesToMake(quote, drafts)).toEqual({
       items: [
-        { combinationId: 'c_7', draftId: 'd_7b' },
-        { combinationId: 'c_8', draftId: 'd_8a' },
-        { combinationId: 'c_8', draftId: 'd_8b' },
+        { combinationId: 'c_7', draftId: 'd_7b', base: 'av_2' },
+        { combinationId: 'c_8', draftId: 'd_8a', base: 'av_1' },
+        { combinationId: 'c_8', draftId: 'd_8b', base: 'av_2' },
       ],
       unmatched: 0,
     });

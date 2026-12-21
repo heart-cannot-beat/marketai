@@ -208,9 +208,9 @@ describe('useLadderStart', () => {
   });
 
   it('repeats the same action id until the start is answered', async () => {
-    mockGateway.startMarketingLadder.mockResolvedValue({
-      kind: 'reconciliation_required',
-    });
+    mockGateway.startMarketingLadder.mockRejectedValue(
+      new TypeError('Failed to fetch')
+    );
     const { result } = renderHook(() => useLadderStart('mp_1'), {
       wrapper: Fresh,
     });
@@ -230,6 +230,7 @@ describe('useLadderStart', () => {
   it('returns a refusal, then uses a new action id for the next try', async () => {
     mockGateway.startMarketingLadder.mockResolvedValue({
       kind: 'problem',
+      status: 409,
       problem: { code: 'ladder_quote_changed' },
     });
     const { result } = renderHook(() => useLadderStart('mp_1'), {

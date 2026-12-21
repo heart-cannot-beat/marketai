@@ -855,9 +855,12 @@ describe('ladder start page', () => {
     await screen.findByText('Look-together checks');
   });
 
-  it('asks again with the same action id after no answer came', async () => {
+  it.each([
+    ['nothing', () => Promise.reject(new Error('network'))],
+    ['a 504', async () => ({ ...refused('gateway_timeout'), status: 504 })],
+  ])('asks again with the same action id after %s came', async (_, lost) => {
     mockGateway.startMarketingLadder
-      .mockRejectedValueOnce(new Error('network'))
+      .mockImplementationOnce(lost)
       .mockResolvedValueOnce(ok(TEST, 201));
     renderPage();
     await answer();

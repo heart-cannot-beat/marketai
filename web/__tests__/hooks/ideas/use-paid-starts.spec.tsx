@@ -36,7 +36,7 @@ const preview = (id: string, draft = 'gd/c6/3') =>
   }) as unknown as GenerationPreview;
 
 type Start = (commands: IdeasCommands) => Promise<CommandOutcome<unknown>>;
-const STARTS: Record<PaidStart['operation'], Start> = {
+const STARTS: Record<Exclude<PaidStart['operation'], 'test'>, Start> = {
   checks: (commands) => commands.startChecks('1'.repeat(64)),
   planning: (commands) =>
     commands.addIdeas(

@@ -20,6 +20,7 @@ import {
   type TestRound,
   type UnprovenAd,
 } from '@/lib/tests/take-to-test';
+import { PaidStarts } from '@/hooks/ideas/usePaidStarts';
 import {
   productTestsKey,
   readProductTests,
@@ -58,6 +59,10 @@ export function problemParams<T = Record<string, unknown>>(
  * until it is answered, so asking again after a lost reply replays the same
  * command (idempotency) instead of starting a second one. The "test in
  * progress" screen (#257) runs its commands the same way.
+ *
+ * For commands that cost nothing. A server error ends one like any other
+ * refusal, though the server may have done it: what is paid for goes through
+ * `PaidStarts` instead (#395).
  */
 export function useRunner() {
   const actions = useRef(new Map<string, string>());
@@ -141,6 +146,26 @@ export interface StartRequest {
 }
 
 /**
+ * Starts a test or a round (#395): one whose answer was lost is sent again as
+ * it was. Remembered by the screen, not beside the ideas' own paid starts: the
+ * server has one test in progress and starts a round from one revision, so a
+ * second one is refused, while one remembered for longer could answer with a
+ * test that was cancelled since.
+ */
+export function useStartRunner() {
+  const { workspaceId } = useWorkspace().current;
+  const [paid] = useState(() => new PaidStarts());
+  return useCallback(
+    <T>(
+      identity: string,
+      send: (action: string) => Promise<Answer<T>>
+    ): Promise<TestCommandOutcome<T>> =>
+      paid.start<T>(`${workspaceId}:${identity}`, send),
+    [paid, workspaceId]
+  );
+}
+
+/**
  * "Start the test · at most $X" (`start_marketing_test`, #249): the quote
  * the page shows, its hash and the kept ads, confirmed with one click; the
  * ideas' revision the quote read is the If-Match. Anything that changed since
@@ -150,7 +175,7 @@ export interface StartRequest {
 export function useTestStart(projectId: string) {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
-  const run = useRunner();
+  const run = useStartRunner();
   const start = useCallback(
     (request: StartRequest) => {
       const ids = [...request.assetVersionIds].sort();
@@ -193,7 +218,7 @@ export interface LadderStartRequest {
 export function useLadderStart(projectId: string) {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
-  const run = useRunner();
+  const run = useStartRunner();
   const start = useCallback(
     (request: LadderStartRequest) => {
       const ids = Array.from(

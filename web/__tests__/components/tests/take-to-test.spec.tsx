@@ -737,6 +737,26 @@ describe('TakeToTest: after the start (#256)', () => {
     });
   });
 
+  it.each([
+    ['nothing', () => Promise.reject(new Error('network'))],
+    ['a 504', async () => ({ ...refused('gateway_timeout'), status: 504 })],
+  ])('asks again with the same action id after %s came', async (_, lost) => {
+    mockGateway.startMarketingTest
+      .mockImplementationOnce(lost)
+      .mockResolvedValueOnce(ok(TEST, 201));
+    renderScreen();
+    await answer();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    fireEvent.click(startButton());
+    await screen.findByText(/No answer came/);
+    fireEvent.click(startButton());
+    await waitFor(() =>
+      expect(mockGateway.startMarketingTest).toHaveBeenCalledTimes(2)
+    );
+    const [first, second] = mockGateway.startMarketingTest.mock.calls;
+    expect(second[0].actionInstanceId).toBe(first[0].actionInstanceId);
+  });
+
   it('a second test of the product is refused: carries on with the one in progress', async () => {
     mockGateway.startMarketingTest.mockResolvedValue(
       refused('test_in_progress', { test_id: 'mp_test' })

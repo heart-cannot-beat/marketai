@@ -169,9 +169,9 @@ describe('useLadderRoundStart', () => {
   });
 
   it('repeats the same action id until the start is answered', async () => {
-    mockGateway.startMarketingLadderRound.mockResolvedValue({
-      kind: 'reconciliation_required',
-    });
+    mockGateway.startMarketingLadderRound.mockRejectedValue(
+      new TypeError('Failed to fetch')
+    );
     const { result } = renderHook(() => useLadderRoundStart('mt_1'), {
       wrapper: Fresh,
     });
