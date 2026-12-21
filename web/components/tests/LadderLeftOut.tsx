@@ -32,8 +32,8 @@ export interface LeftOutPlace {
 }
 
 const LINK = 'btn btn-sm min-h-11 bg-white';
-/** White in the dark theme too, whose own text is light. */
-const LEFT_OUT_LINK = `${LINK} text-gray-900`;
+/** White in the dark theme too, whose own text is light and whose own hover is black. */
+const LEFT_OUT_LINK = `${LINK} text-gray-900 hover:bg-gray-100`;
 
 /**
  * What an ad lacks and what to do, as the end of its key. An ad an earlier

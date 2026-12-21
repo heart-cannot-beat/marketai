@@ -795,7 +795,12 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
     ]);
     // On white in the dark theme too, so dark in both (U117).
     for (const link of links)
-      expect(link).toHaveClass('min-h-11', 'bg-white', 'text-gray-900');
+      expect(link).toHaveClass(
+        'min-h-11',
+        'bg-white',
+        'text-gray-900',
+        'hover:bg-gray-100'
+      );
     expect(screen.getByTestId('take-start')).toBeDisabled();
     expect(screen.queryByTestId('test-unavailable')).toBeNull();
     expect(screen.getByTestId('ladder-round-start').textContent).not.toMatch(
