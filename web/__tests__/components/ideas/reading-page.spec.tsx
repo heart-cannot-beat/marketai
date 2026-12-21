@@ -10,6 +10,7 @@ import {
   within,
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
+import env from '@/lib/env';
 import { ReadingPage } from '@/components/ideas/ReadingPage';
 import type { FirstBatch } from '@/lib/ideas/first-batch-view';
 import { ideasDetail, photo } from './fixtures';
@@ -229,6 +230,25 @@ describe('ReadingPage (#195)', () => {
     expect(stepStates()).toEqual(['done', 'done', 'active', 'pending']);
     // The new product is put in the sidebar as soon as it exists.
     await waitFor(() => expect(mockRefreshProducts).toHaveBeenCalled());
+  });
+
+  it('says passing an ad checks the facts it uses, while passing is checking (U43, #382)', async () => {
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+    try {
+      await renderPage(batch({ ...READ, state: 'ideas' }));
+      expect(
+        await screen.findByText(
+          "None of these is checked yet, and that doesn't hold anything up. They're marked as checked when you pass an ad that uses them."
+        )
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/you check them once before downloading/)
+      ).toBeNull();
+    } finally {
+      env.testLadderEnabled = false;
+      env.passIsCheckEnabled = false;
+    }
   });
 
   it('lists what was read without a source, saying no ad will use it (#224)', async () => {

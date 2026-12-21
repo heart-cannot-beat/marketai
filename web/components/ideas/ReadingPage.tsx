@@ -12,6 +12,7 @@ import {
   type ResumeInput,
   type ResumeOutcome,
 } from '@/hooks/ideas/useFirstBatch';
+import env from '@/lib/env';
 import { errorMessage } from '@/lib/i18n/domain-errors';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
 import {
@@ -444,7 +445,11 @@ function ReadFacts({
         </ul>
       )}
       <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
-        {t('reading-facts-unchecked')}
+        {t(
+          env.passIsCheckEnabled
+            ? 'reading-facts-unchecked-pass'
+            : 'reading-facts-unchecked'
+        )}
       </p>
       {claims.length > 0 && (
         <div className="space-y-2">

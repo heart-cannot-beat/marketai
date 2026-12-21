@@ -32,12 +32,15 @@ export function UploadOwnImage({
   commands,
   onClose,
   passed,
+  passIsCheck,
 }: {
   detail: IdeasDetail;
   commands: Pick<IdeasCommands, 'placeUpload'>;
   onClose: () => void;
   /** Test ladder: the intro speaks of review, not keeping. */
   passed?: boolean;
+  /** Passing is checking (#382): a finding that is fine is settled by passing. */
+  passIsCheck?: boolean;
 }) {
   const { t } = useTranslation('ideas');
   const ids = {
@@ -222,7 +225,7 @@ export function UploadOwnImage({
         </label>
       </div>
       <p className="text-sm text-gray-600 dark:text-gray-400">
-        {t('upload-note')}
+        {t(passIsCheck ? 'upload-note-pass' : 'upload-note')}
       </p>
       {working && (
         <p className="text-sm" role="status">

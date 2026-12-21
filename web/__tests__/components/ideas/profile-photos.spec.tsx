@@ -10,6 +10,7 @@ import {
   within,
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
+import env from '@/lib/env';
 import { ProductProfile } from '@/components/ideas/ProductProfile';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import { ad, ideasDetail, photo, product } from './fixtures';
@@ -245,6 +246,25 @@ describe('product profile photos (#229)', () => {
     expect(container.textContent).not.toMatch(
       /mp_secret|av_\d|\bp\d\b|img_|pin_secret|rv_\d/
     );
+  });
+
+  it('are still checked by hand while passing an ad checks its facts (#382)', async () => {
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+    try {
+      await renderProfile();
+      const first = within(card('Photo 1 · Main photo'));
+      expect(first.getByText('Not checked yet')).toBeInTheDocument();
+      expect(
+        first.getByRole('button', { name: 'Check this photo' })
+      ).toBeEnabled();
+      expect(
+        within(card('Photo 2 · Another angle')).getByText('Checked')
+      ).toBeInTheDocument();
+    } finally {
+      env.testLadderEnabled = false;
+      env.passIsCheckEnabled = false;
+    }
   });
 
   it('checks a photo with the declaration written out, sending that photo alone', async () => {

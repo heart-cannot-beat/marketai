@@ -9,6 +9,7 @@ import {
   type ProfileOutcome,
 } from '@/hooks/ideas/useProfileCommands';
 import { useProductDirectory } from '@/hooks/products/useProductDirectory';
+import env from '@/lib/env';
 import { errorMessage } from '@/lib/i18n/domain-errors';
 import { stashProductHandoff } from '@/lib/products/handoff';
 import type { WorkspaceProduct } from '@/lib/products/workspace-products';
@@ -38,6 +39,11 @@ import { ProfileSource } from './ProfileSource';
  * and read as guesses, the audience among them can be corrected and checked
  * (#224); photos and brand follow. Only what the user checks becomes
  * confirmed content.
+ *
+ * While passing is checking (design 2026-12-18 §5.6, #382) nobody goes
+ * through the facts here: passing an ad checks the ones it uses, and a fact
+ * no passed ad uses needs nothing. The audience, which no ad states, and the
+ * photos are still checked by hand.
  *
  * A product made before the new flow has no ad ideas: it keeps its product
  * card, which this view points to.
@@ -108,7 +114,7 @@ function Profile({
   return (
     <div className="max-w-3xl space-y-8">
       <p className="text-sm text-gray-600 dark:text-gray-400">
-        {t('profile-intro')}
+        {t(env.passIsCheckEnabled ? 'profile-intro-pass' : 'profile-intro')}
       </p>
       {detail.understanding ? (
         <>
@@ -271,6 +277,7 @@ function Facts({
     failure: Failure;
   } | null>(null);
   const facts = understanding.facts ?? [];
+  const passIsCheck = env.passIsCheckEnabled;
 
   async function attempt(at: string, command: () => Promise<ProfileOutcome>) {
     if (busy) return false;
@@ -303,7 +310,9 @@ function Facts({
   return (
     <Section
       title={t('profile-facts-title', { number: facts.length })}
-      intro={t('profile-facts-intro')}
+      intro={t(
+        passIsCheck ? 'profile-facts-intro-pass' : 'profile-facts-intro'
+      )}
       testId="profile-facts"
     >
       {facts.length === 0 && (
@@ -326,18 +335,20 @@ function Facts({
               <div className="space-y-1">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <p className="text-sm font-semibold">{fact.statement}</p>
-                  <span
-                    className={classNames(
-                      'inline-block rounded-full px-2 py-px text-xs font-semibold',
-                      checked
-                        ? 'bg-emerald-100 text-emerald-900'
-                        : 'bg-amber-100 text-amber-900'
-                    )}
-                  >
-                    {checked
-                      ? t('profile-fact-checked')
-                      : t('profile-fact-unchecked')}
-                  </span>
+                  {!passIsCheck && (
+                    <span
+                      className={classNames(
+                        'inline-block rounded-full px-2 py-px text-xs font-semibold',
+                        checked
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : 'bg-amber-100 text-amber-900'
+                      )}
+                    >
+                      {checked
+                        ? t('profile-fact-checked')
+                        : t('profile-fact-unchecked')}
+                    </span>
+                  )}
                 </div>
                 <p className="break-words text-xs text-gray-600 dark:text-gray-400">
                   {t('profile-fact-source', { quote: fact.source_quote })}
@@ -347,10 +358,15 @@ function Facts({
                     {t('profile-fact-used', { count: use.ads })}
                   </p>
                 )}
+                {passIsCheck && checked && (
+                  <p className="text-xs text-gray-600 dark:text-gray-400">
+                    {t('profile-fact-checked-by-pass')}
+                  </p>
+                )}
               </div>
               {!editing && !deleting && (
                 <div className="flex flex-wrap gap-2">
-                  {!checked && (
+                  {!passIsCheck && !checked && (
                     <button
                       type="button"
                       className="btn btn-sm min-h-11"
@@ -406,7 +422,11 @@ function Facts({
                       ? t('profile-edit-warning', { count: use.ads })
                       : null
                   }
-                  note={t('profile-form-unchecked-note')}
+                  note={t(
+                    passIsCheck
+                      ? 'profile-form-unchecked-note-pass'
+                      : 'profile-form-unchecked-note'
+                  )}
                   busy={busy === `edit:${fact.id}`}
                   failure={failureAt(`edit:${fact.id}`)}
                   refresh={refresh}
@@ -454,7 +474,11 @@ function Facts({
           <FactForm
             initial={null}
             warning={null}
-            note={t('profile-form-new-note')}
+            note={t(
+              passIsCheck
+                ? 'profile-form-new-note-pass'
+                : 'profile-form-new-note'
+            )}
             busy={busy === 'add'}
             failure={failureAt('add')}
             refresh={refresh}
@@ -656,6 +680,10 @@ function DeleteQuestion({
   );
 }
 
+/** What a form that turns something into a fact says of checking it. */
+const answerNote = () =>
+  env.passIsCheckEnabled ? 'profile-answer-note-pass' : 'profile-answer-note';
+
 /**
  * The AI's guesses about the product (design §5.2, glossary §9): why people
  * need it, who might buy it and so on. They are never confirmed here and must
@@ -757,7 +785,7 @@ function Guesses({
                         initial={null}
                         context={t('profile-answer-context', { unknown })}
                         warning={null}
-                        note={t('profile-answer-note')}
+                        note={t(answerNote())}
                         busy={busy}
                         failure={failure}
                         refresh={refresh}
@@ -1021,7 +1049,7 @@ function Unsourced({
                     claim: claim.text,
                   })}
                   warning={null}
-                  note={t('profile-answer-note')}
+                  note={t(answerNote())}
                   busy={busy === `source:${claim.id}`}
                   failure={failureAt(`source:${claim.id}`)}
                   refresh={refresh}

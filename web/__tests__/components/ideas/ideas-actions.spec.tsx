@@ -20,6 +20,8 @@ import {
   plannerCapabilities,
   product,
   qcState,
+  reviewAd,
+  reviewState,
 } from './fixtures';
 
 /**
@@ -53,6 +55,7 @@ const mockGateway = {
   submitGenerationRun: jest.fn(),
   placeMarketingIdeasUpload: jest.fn(),
   listMarketingIdeasQc: jest.fn(),
+  getMarketingIdeasReview: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -816,5 +819,35 @@ describe('the upload form with the quality check on (test ladder)', () => {
       'is reviewed, checked and downloaded like the other ads.'
     );
     expect(form).not.toHaveTextContent('kept');
+  });
+
+  it('says to pass it if its findings are fine, once passing is checking (U43, #382)', async () => {
+    const detail = ideasDetail();
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      ok(reviewState(detail.ads.map((item) => reviewAd(item.asset_version_id))))
+    );
+    const note = async () => {
+      const view = await renderPage(detail);
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Upload my own image' })
+      );
+      const text = screen.getByTestId('upload-own').textContent;
+      view.unmount();
+      return text;
+    };
+    expect(await note()).toContain(
+      "if that's fine, say so when you check before downloading."
+    );
+    env.passIsCheckEnabled = true;
+    try {
+      const on = await note();
+      expect(on).toContain(
+        "Once placed it can't be moved, redone or processed by AI; you can crop it. Its check usually says the text in the image isn't the ad's copy: if that's fine, just pass it."
+      );
+      expect(on).not.toContain('before downloading');
+    } finally {
+      env.passIsCheckEnabled = false;
+    }
   });
 });

@@ -1548,6 +1548,99 @@ describe('IdeasPage: passing is checking, switch on (#382)', () => {
       screen.getAllByRole('button', { name: 'Check · up to $0.02' })
     ).toHaveLength(4);
   });
+
+  const panel = () =>
+    within(
+      screen.getByRole('complementary', {
+        name: 'What the AI read about the product',
+      })
+    );
+  const factsOf = () =>
+    panel()
+      .getAllByRole('listitem')
+      .map((fact) => fact.textContent);
+  const TICKED = 'Checked when you passed an ad';
+  const NOTE =
+    'A fact is marked as checked when you pass an ad that uses it. Leave the others alone.';
+
+  it('asks nobody to check the facts beside the ads (U27, U28)', async () => {
+    await renderReviewed();
+    expect(panel().queryByText(/not checked yet/i)).toBeNull();
+    expect(panel().queryByText('Checked')).toBeNull();
+    expect(factsOf()).toEqual([
+      expect.not.stringContaining(TICKED),
+      expect.not.stringContaining(TICKED),
+      expect.stringContaining(TICKED),
+    ]);
+    const line = panel().getByText(TICKED);
+    expect(line).toHaveClass('text-xs');
+    expect(line).not.toHaveClass('rounded-full');
+    expect(panel().getByText(NOTE)).toBeInTheDocument();
+    expect(panel().queryByText(/Before downloading/)).toBeNull();
+    // On a phone, the way down to it names no fact still to check.
+    expect(
+      screen.getByRole('link', {
+        name: 'See what the AI read about the product.',
+      })
+    ).toHaveAttribute('href', '#ideas-product-panel');
+  });
+
+  it('says nothing of checking facts once every one is checked', async () => {
+    const base = ideasDetail();
+    await renderReviewed({
+      ...base,
+      understanding: {
+        ...base.understanding!,
+        facts: base.understanding!.facts!.map((fact) => ({
+          ...fact,
+          confirmation: 'confirmed' as const,
+        })),
+      },
+    });
+    expect(panel().getAllByText(TICKED)).toHaveLength(3);
+    expect(panel().queryByText(NOTE)).toBeNull();
+  });
+
+  it('shows the facts the same way before there are ideas (U28)', async () => {
+    const detail = ideasDetail({
+      state: 'understanding_draft',
+      ideas: null,
+      ads: [],
+      pending: [],
+    });
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(detail));
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(reviewState([])));
+    render(
+      <Fresh>
+        <IdeasPage product={product()} />
+      </Fresh>
+    );
+    await screen.findByText(/The ad ideas are still being prepared/);
+    expect(panel().getByText(TICKED)).toBeInTheDocument();
+    expect(panel().queryByText(/not checked yet/i)).toBeNull();
+  });
+
+  it('keeps the old panel while the switch is off', async () => {
+    env.passIsCheckEnabled = false;
+    const detail = ideasDetail();
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    await renderPage(detail);
+    expect(panel().getAllByText('Not checked yet')).toHaveLength(2);
+    expect(panel().getByText('Checked')).toBeInTheDocument();
+    expect(
+      panel().getByText(
+        'Before downloading, you check once the facts the ads that passed review use.'
+      )
+    ).toBeInTheDocument();
+    expect(panel().queryByText(TICKED)).toBeNull();
+    expect(panel().queryByText(NOTE)).toBeNull();
+    expect(
+      screen.getByRole('link', {
+        name: 'See what the AI read about the product, and which facts are still to check.',
+      })
+    ).toBeInTheDocument();
+  });
 });
 
 describe('IdeasPage: the rounds each claim reached (test ladder)', () => {

@@ -310,7 +310,11 @@ function IdeasProject({
               {t('ideas-preparing')}
             </p>
           )}
-          <ProductPanel understanding={detail.understanding} passed={ladder} />
+          <ProductPanel
+            understanding={detail.understanding}
+            passed={ladder}
+            passIsCheck={!!passes}
+          />
         </div>
       </div>
     );
@@ -624,6 +628,7 @@ function IdeasProject({
           detail={detail}
           commands={commands}
           passed={ladder}
+          passIsCheck={!!passes}
           onClose={() => setUploading(false)}
         />
       )}
@@ -645,7 +650,7 @@ function IdeasProject({
         href={`#${PRODUCT_PANEL_ID}`}
         className="flex min-h-11 items-center rounded-lg border border-amber-200 bg-amber-50 px-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200 lg:hidden"
       >
-        {t('ideas-panel-jump')}
+        {t(passes ? 'ideas-panel-jump-pass' : 'ideas-panel-jump')}
       </a>
 
       {view.withoutPhotoCount > 0 && (
@@ -718,7 +723,11 @@ function IdeasProject({
           )}
         </div>
         <div className="min-w-0 space-y-4">
-          <ProductPanel understanding={detail.understanding} passed={ladder} />
+          <ProductPanel
+            understanding={detail.understanding}
+            passed={ladder}
+            passIsCheck={!!passes}
+          />
           <ImageSettingsPanel image={image} openRequest={settingsAsked} />
           <GuidingQuestions
             questions={detail.ideas.guiding_questions ?? []}
