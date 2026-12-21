@@ -99,9 +99,18 @@ class TestPlan(unittest.TestCase):
         self.assertIsNone(canvas_fit.plan_for_output("mage", "4:5", raw, image_tool={"kind": "upscale"}))
         self.assertIsNone(canvas_fit.plan_for_output("mage", None, raw))
         self.assertIsNone(canvas_fit.plan_for_output("mage", "4:5", b"not an image"))
-        # ``plan`` is what it was: Mage's pixels are not known beforehand.
+        # ``plan`` is what it was: Mage's and Krea's pixels are not known beforehand.
         self.assertIsNone(canvas_fit.plan("mage", "4:5"))
         self.assertEqual(canvas_fit.plan("openai", "4:5").size, (1024, 1280))
+
+    def test_krea_is_measured_like_mage(self):
+        # Krea's 4:5 pictures come back as 895x1120 (kept) or 912x1152 (fitted): the picture that came is measured.
+        self.assertIsNone(canvas_fit.plan_for_output("krea", "4:5", striped(size=(895, 1120), band=10)))
+        planned = canvas_fit.plan_for_output("krea", "4:5", striped(size=(912, 1152), band=10, fmt="JPEG"))
+        self.assertEqual((planned.canvas, planned.size), ((912, 1152), (912, 1140)))
+        self.assertIsNone(canvas_fit.plan_for_output("krea", "4:5", striped(size=(912, 1152)),
+                                                     image_tool={"kind": "upscale"}))
+        self.assertIsNone(canvas_fit.plan("krea", "4:5"))
 
     def test_the_frame_note_says_the_whole_canvas_is_kept_with_blurred_margins(self):
         note = canvas_fit.note(canvas_fit.plan("openai", "4:5"))

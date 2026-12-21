@@ -473,7 +473,7 @@ class PrepareIdeasGeneration(Document):
     """Image settings for the ads of these ideas: one generation draft per combination (#191).
 
     The product's verified photos are the appearance references; choosing photos comes later (S11)."""
-    provider: Literal["gemini", "openai", "seedream", "mage", "mock"]
+    provider: Literal["gemini", "openai", "seedream", "mage", "krea", "mock"]
     model: str = Field(min_length=1, max_length=200)
     aspect_ratio: Literal["1:1", "4:5", "9:16", "16:9"] = "4:5"
     image_size: Literal["1K", "2K"] = "1K"
@@ -619,7 +619,7 @@ class PrepareIdeasFeedback(Document):
     Prepares a generation draft only; preview it for the maximum cost and submit it to make the image."""
     asset_version_id: str = Field(min_length=1, max_length=64)
     note: str = Field(default="", max_length=1200)
-    provider: Literal["gemini", "openai", "seedream", "mage", "mock"]
+    provider: Literal["gemini", "openai", "seedream", "mage", "krea", "mock"]
     model: str = Field(min_length=1, max_length=200)
     image_tool: ImageToolSpec | None = None
 
@@ -779,7 +779,7 @@ class StartFirstBatch(Document):
     strategy_language: Literal["zh-CN", "en-US"] = "en-US"
     execution_mode: Literal["byok", "mock"] = "byok"
     # Who makes the batch's images (#366): left out, the deployment's default. Kept for the whole batch.
-    image_provider: Literal["gemini", "openai", "seedream", "mage", "mock"] | None = None
+    image_provider: Literal["gemini", "openai", "seedream", "mage", "krea", "mock"] | None = None
     image_model: str | None = Field(default=None, min_length=1, max_length=100)
     # The quote the user confirmed by clicking the start button.
     quote_hash: str = Field(min_length=1, max_length=64)

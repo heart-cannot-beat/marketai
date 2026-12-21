@@ -32,7 +32,7 @@ POLICY = "blur-pad-v1"
 RENDERED_CANVAS: dict[tuple[str, str], tuple[int, int]] = {("openai", "4:5"): (1024, 1536)}
 
 #: Providers whose pixel size is not known beforehand: the image that came back is measured (#365).
-FIT_TO_OUTPUT = frozenset({"mage"})
+FIT_TO_OUTPUT = frozenset({"mage", "krea"})
 
 #: An output whose ratio is within this fraction of the chosen one is delivered as it came.
 RATIO_TOLERANCE = 0.01

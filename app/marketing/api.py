@@ -64,7 +64,7 @@ from .product_references import ProductReferenceSelection
 
 class PrepareGeneration(Document):
     product_references: ProductReferenceSelection = Field(default_factory=ProductReferenceSelection)
-    provider: Literal["gemini", "openai", "seedream", "mage", "mock"]
+    provider: Literal["gemini", "openai", "seedream", "mage", "krea", "mock"]
     model: str = Field(min_length=1, max_length=200)
     aspect_ratio: Literal["1:1", "4:5", "9:16", "16:9"] = "4:5"
     image_size: Literal["1K", "2K"] = "1K"

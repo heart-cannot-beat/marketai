@@ -30,7 +30,7 @@ from app.entitlements.types import EntitlementRequirements
 from app.platform.tenancy import TenantContext
 from app.providers.router import get_provider
 
-PROVIDERS = ("gemini", "openai", "seedream", "mage", "mock")
+PROVIDERS = ("gemini", "openai", "seedream", "mage", "krea", "mock")
 ASPECT_RATIOS = ("1:1", "4:5", "9:16", "16:9")
 IMAGE_SIZES = ("1K", "2K")
 MAX_VARIANTS = 4

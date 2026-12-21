@@ -30,7 +30,7 @@ def _member(ctx: TenantContext) -> None:
 @quote_router.get("/first-batch-quote", operation_id="get_marketing_first_batch_quote", response_model=FirstBatchQuote)
 def get_quote(ctx: TenantContext = Depends(request_tenant_context),
               execution_mode: Literal["byok", "mock"] = Query(default="byok"),
-              image_provider: Literal["gemini", "openai", "seedream", "mage", "mock"] | None = Query(default=None),
+              image_provider: Literal["gemini", "openai", "seedream", "mage", "krea", "mock"] | None = Query(default=None),
               image_model: str | None = Query(default=None, min_length=1, max_length=100)):
     """The start button's maximum: read, understand, draft the ideas (and once more if refused), six images.
 
