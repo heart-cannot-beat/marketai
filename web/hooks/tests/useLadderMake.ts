@@ -6,24 +6,17 @@ import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import { IDEAS_POLL_MS, ideasProjectKey } from '@/hooks/ideas/useIdeasProject';
 import { useIdeasProject } from '@/hooks/ideas/useIdeasProject';
-import {
-  CHECKS,
-  oneCheckName,
-  usePaidStarts,
-} from '@/hooks/ideas/usePaidStarts';
+import { CHECKS, usePaidStarts } from '@/hooks/ideas/usePaidStarts';
 import type { ChecksQuote, ImageQuote } from '@/hooks/ideas/useIdeasCommands';
+import { CHECKS_TAKEN, checkedPictures } from '@/hooks/tests/checkedPictures';
 import type { MarketingLadder } from '@/hooks/tests/useLadder';
 import { useLadderGenerationQuote } from '@/hooks/tests/useLadderNext';
-import {
-  problemParams,
-  useRunner,
-  type TestCommandOutcome,
-} from '@/hooks/tests/useTestStart';
+import { useRunner, type TestCommandOutcome } from '@/hooks/tests/useTestStart';
 import type { QuoteState } from '@/hooks/tests/useTestQuote';
 import env from '@/lib/env';
 import {
-  checkOnItsWay,
-  type IdeasAd,
+  beingChecked,
+  leftToCheck,
   type IdeasDetail,
 } from '@/lib/ideas/ideas-view';
 import {
@@ -90,7 +83,6 @@ type Drafts = components['schemas']['IdeasGenerationDrafts'];
 type Addition = components['schemas']['IdeasAddition'];
 type CallSummary = components['schemas']['IdeasCallSummary'];
 type Preview = components['schemas']['GenerationPreviewDetail'];
-type StartedImage = components['schemas']['IdeasImageStarted'];
 type Provider = components['schemas']['PrepareIdeasGeneration']['provider'];
 
 /** A pass that cannot go on: why, or that no answer arrived. */
@@ -127,8 +119,6 @@ const BUSY = new Set(['queued', 'running']);
 // A picture that may still come out. One with an unknown outcome waits here as
 // it always has: #377 gave it a state of its own; before, it read as running.
 const PICTURE_ON_ITS_WAY = new Set(['queued', 'running', 'uncertain']);
-// Why a checks quote has nothing left to start: what was sent again saw to it.
-const CHECKS_TAKEN = new Set(['nothing_to_check', 'checks_in_progress']);
 const NO_MAKE: { done: number; total: number } = { done: 0, total: 0 };
 
 function missingOf(quote: GenerationQuote): number {
@@ -175,27 +165,6 @@ function missingLike(
   return version?.missing_from.includes(base ?? '') ? 1 : 0;
 }
 
-/** What one kind of paid call may cost, as the clicked quote says it. */
-function maximaOf(quote: GenerationQuote, name: 'images' | 'checks') {
-  const step = quote.steps.find((one) => one.step === name);
-  return {
-    each: Number(step?.unit_maximum ?? 0),
-    all: Number(step?.maximum_cost ?? 0),
-  };
-}
-
-/** Amounts of one currency; adding them up may be off in the last places. */
-const above = (amount: number, maximum: number) => amount > maximum + 1e-9;
-
-/** Its check is on its way, or its image is still being looked at before it (#383). */
-const beingChecked = (ad: IdeasAd) =>
-  checkOnItsWay(ad) ||
-  (ad.reasons ?? []).some(({ code }) => code === 'image_check_in_progress');
-/** Never checked, or its newest check did not finish, and none is on its way. */
-const unchecked = (ad: IdeasAd) =>
-  (!ad.check || ad.check.state === 'failed') && !beingChecked(ad);
-const newestCheck = (ad: IdeasAd | undefined) => ad?.check?.id ?? null;
-
 /**
  * What the quotes read: the ideas' revision, ads, pictures on the way and
  * drafting call; while passing is checking also which ads are left to check,
@@ -211,7 +180,7 @@ function signatureOf(detail: IdeasDetail | undefined): string {
       .map((item) => `${item.combination_id}:${item.state}`)
       .join(','),
     call ? `${call.id}:${call.state}` : '-',
-    ...(env.passIsCheckEnabled ? [detail.ads.map(unchecked).join(',')] : []),
+    ...(env.passIsCheckEnabled ? [detail.ads.map(leftToCheck).join(',')] : []),
   ].join('|');
 }
 
@@ -506,226 +475,23 @@ export function useLadderMake(
           })
         );
 
-      // From here to `checkWhatIsLeft`: only while passing is checking (#383).
-      const passIsCheck = env.passIsCheckEnabled;
-      const said = {
-        images: maximaOf(clickedQuote, 'images'),
-        checks: maximaOf(clickedQuote, 'checks'),
-      };
-      /** What this click has started of either, at most. */
-      const taken = { images: 0, checks: 0 };
-      /** The pictures it pays for: the run that makes each, and its check. */
-      const ordered: { runId: string; check: number }[] = [];
-      const tookPicture = (sent: ImageQuote, data: unknown) => {
-        const check = Number(sent.check_maximum_cost);
-        taken.images += Number(sent.image_maximum_cost);
-        taken.checks += check;
-        const { generation_run_id: runId } = data as StartedImage;
-        ordered.push({ runId, check });
-      };
-
-      /**
-       * Starts one picture together with its check. Neither may cost more
-       * than the button said; one that nobody can check could not be passed,
-       * so it is not made. A quote that changed on the way is read once more.
-       */
-      const startPicture = async (identity: string, preview: Preview) => {
-        for (let again = false; ; again = true) {
-          const now = await answer<ImageQuote>(() =>
-            gateway.getMarketingIdeasImageQuote({
-              workspaceSlug: slug,
-              projectId,
-              previewId: preview.id,
-            })
-          );
-          if (!now.check_included)
-            throw new Stop(
-              problemOf(now.check_unavailable_reason ?? 'checks_unavailable')
-            );
-          const image = Number(now.image_maximum_cost);
-          const check = Number(now.check_maximum_cost);
-          if (
-            above(image, said.images.each) ||
-            above(check, said.checks.each) ||
-            // More may be missing by now than the button counted.
-            above(taken.images + image, said.images.all)
-          )
-            throw new Stop(problemOf('image_quote_changed'));
-          const outcome = await paid.start<StartedImage>(
-            identity,
-            (action) =>
-              gateway.startMarketingIdeasImage({
-                workspaceSlug: slug,
-                actionInstanceId: action,
-                ifMatch: preview.draft_revision,
-                projectId,
-                body: {
-                  preview_id: preview.id,
-                  preview_hash: preview.preview_hash,
-                  quote_hash: now.quote_hash,
-                },
-              }),
-            undefined,
-            now
-          );
-          if (
-            !again &&
-            outcome.kind === 'refused' &&
-            outcome.problem.code === 'image_quote_changed'
-          )
-            continue;
-          tookPicture(now, settle(outcome));
-          return;
-        }
-      };
-
-      const shown = new Map(before.ads.map((ad) => [ad.asset_version_id, ad]));
-      /** The ads made for this click, each with the check ordered for it. */
-      let own: Map<string, number> | null = null;
-      const ownAds = async () => {
-        const found = new Map<string, number>();
-        for (const { runId, check } of ordered) {
-          const page = await answer<{
-            items: { bound_asset_version_id?: string | null }[];
-          }>(() =>
-            gateway.listGenerationRunItems({ workspaceSlug: slug, runId })
-          );
-          for (const { bound_asset_version_id: id } of page.items)
-            if (id) found.set(id, check);
-        }
-        return found;
-      };
-      /**
-       * The ads of a checks quote this click pays for: those the page showed
-       * unchecked at the click, as long as nobody has checked them since, and
-       * its own pictures whose ordered check could not start, which gives its
-       * money back. Not its own ones whose check failed: that one was agreed
-       * to, and paid for, once. And not what others have added since.
-       */
-      const oursOf = async (now: ChecksQuote): Promise<IdeasAd[]> => {
-        if (now.asset_version_ids.length === 0) return [];
-        // Read after the quote, so it knows of every check the quote does.
-        const { ads } = await readIdeas();
-        const ours: IdeasAd[] = [];
-        for (const ad of ads) {
-          const id = ad.asset_version_id;
-          if (!now.asset_version_ids.includes(id)) continue;
-          const then = shown.get(id);
-          if (then) {
-            if (unchecked(then) && newestCheck(then) === newestCheck(ad))
-              ours.push(ad);
-          } else if (!ad.check && !beingChecked(ad) && ordered.length > 0) {
-            own ??= await ownAds();
-            const check = own.get(id);
-            if (check === undefined) continue;
-            taken.checks -= check;
-            own.set(id, 0);
-            ours.push(ad);
-          }
-        }
-        return ours;
-      };
-
-      /** Stops when these checks, with those ordered, are more than the button said. */
-      const holdChecks = (now: ChecksQuote) => {
-        if (above(taken.checks + Number(now.maximum_cost), said.checks.all))
-          throw new Stop(problemOf('checks_quote_changed'));
-      };
-      let changedOnce = false;
-      /**
-       * Starts what a checks quote counts, of all of these ads or of the one
-       * named. False when the quote changed on the way: it is read once more.
-       */
-      const startChecks = async (
-        now: ChecksQuote,
-        ads: IdeasAd[],
-        assetVersionId?: string
-      ): Promise<boolean> => {
-        holdChecks(now);
-        const outcome = await paid.start<unknown>(
-          assetVersionId
-            ? oneCheckName(now.quote_hash, assetVersionId)
-            : checksName,
-          (action) =>
-            gateway.startMarketingIdeasChecks({
-              workspaceSlug: slug,
-              actionInstanceId: action,
-              projectId,
-              body: {
-                execution_mode: executionMode,
-                quote_hash: now.quote_hash,
-                ...(assetVersionId ? { asset_version_id: assetVersionId } : {}),
-              },
-            })
-        );
-        if (outcome.kind === 'uncertain')
-          paid.loseChecks(ads, now.quote_hash, !assetVersionId);
-        if (outcome.kind === 'refused') {
-          const { problem: why } = outcome;
-          if (why.code === 'checks_quote_changed' && !changedOnce) {
-            changedOnce = true;
-            return false;
-          }
-          const reason = problemParams<{ reason?: string }>(why)?.reason;
-          if (
-            why.code === 'checks_unavailable' &&
-            CHECKS_TAKEN.has(reason ?? '')
-          )
-            return true;
-        }
-        settle(outcome);
-        taken.checks += Number(now.maximum_cost);
-        return true;
-      };
-      /** Whether a quote can be started; not when it has nothing left. */
-      const startable = (now: ChecksQuote): boolean => {
-        if (now.available) return now.quantity > 0;
-        const reason = now.unavailable_reason ?? 'checks_unavailable';
-        if (CHECKS_TAKEN.has(reason)) return false;
-        throw new Stop(problemOf(reason));
-      };
-      /** Its own check was sent before, and nobody answered. */
-      const sentAlone = ({ asset_version_id: id }: IdeasAd) => {
-        const lost = paid.lostChecks.get(id);
-        return (
-          lost !== undefined &&
-          !lost.withOthers &&
-          paid.get(oneCheckName(lost.hash, id)) !== undefined
-        );
-      };
-
-      /**
-       * The checks no picture of this pass brought along: under one quote
-       * when it counts no other ad, else one ad at a time.
-       */
-      const checkWhatIsLeft = async (): Promise<void> => {
-        for (;;) {
-          const now = await quoteChecks();
-          const ours = await oursOf(now);
-          if (ours.length === 0 || !startable(now)) return;
-          const whole = ours.length === now.asset_version_ids.length;
-          if (whole && paid.get(checksName)) {
-            holdChecks(now);
-            const again = await sendAgain(checksName);
-            // Another quote than before: they were taken only now, and were
-            // the checks this button counts.
-            if (again && (await quoteChecks()).quote_hash !== now.quote_hash)
-              return;
-          }
-          if (whole && !ours.some(sentAlone)) {
-            if (await startChecks(now, ours)) return;
-            continue;
-          }
-          let done = true;
-          for (const ad of ours) {
-            const one = await quoteChecks(ad.asset_version_id);
-            if (!startable(one)) continue;
-            done = await startChecks(one, [ad], ad.asset_version_id);
-            if (!done) break;
-          }
-          if (done) return;
-        }
-      };
+      const checking = env.passIsCheckEnabled
+        ? checkedPictures({
+            clicked: clickedQuote,
+            before,
+            slug,
+            projectId,
+            gateway,
+            paid,
+            checksName,
+            answer,
+            settle,
+            stop: (code) => new Stop(problemOf(code)),
+            readIdeas,
+            quoteChecks,
+            sendAgain,
+          })
+        : null;
 
       try {
         show(() => {
@@ -760,7 +526,7 @@ export function useLadderMake(
           // now, so this click pays for it.
           for (const { picture, quote, data } of resent)
             if (missingLike(now, picture) < missingLike(clickedQuote, picture))
-              tookPicture(quote, data);
+              checking?.tookPicture(quote, data);
         }
         // Something of an earlier pass was sent again and is accounted for.
         let caughtUp = onTheirWay.size > 0;
@@ -896,8 +662,8 @@ export function useLadderMake(
                   })
               )
             );
-            if (passIsCheck)
-              await startPicture(pictureName(zeroNow, item), preview);
+            if (checking)
+              await checking.startPicture(pictureName(zeroNow, item), preview);
             else
               settle(
                 await paid.start<unknown>(
@@ -932,14 +698,14 @@ export function useLadderMake(
             !read.ads.some(
               (ad) => onTheirWay.has(ad.combination_id) && beingChecked(ad)
             );
-          if (passIsCheck && !checked(out)) {
+          if (checking && !checked(out)) {
             stageTo('checking');
             await waitIdeas(checked);
           }
         }
 
         stageTo('checking');
-        if (passIsCheck) await checkWhatIsLeft();
+        if (checking) await checking.checkWhatIsLeft();
         else {
           const unanswered = paid.get(checksName) ? await quoteChecks() : null;
           const checkedAgain = (await sendAgain(checksName)) !== null;
@@ -990,7 +756,11 @@ export function useLadderMake(
         // The server may have taken what got no answer, and goes on with the
         // pictures and checks it took: the quotes follow the ideas. A read
         // that fails as well leaves the page as it is.
-        if (!(error instanceof Stop) || error.uncertain || ordered.length > 0)
+        if (
+          !(error instanceof Stop) ||
+          error.uncertain ||
+          checking?.hasOrdered()
+        )
           void readIdeas().catch(() => undefined);
       } finally {
         busy.current = false;

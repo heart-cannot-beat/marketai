@@ -251,6 +251,18 @@ export const checkOnItsWay = (ad: IdeasAd): boolean =>
   (ad.reasons ?? []).some((reason) => reason.code === 'check_in_progress');
 
 /**
+ * The same, or its generation is still looking at the image, which comes
+ * before the check that was ordered with it (#383).
+ */
+export const beingChecked = (ad: IdeasAd): boolean =>
+  checkOnItsWay(ad) ||
+  (ad.reasons ?? []).some(({ code }) => code === 'image_check_in_progress');
+
+/** Never checked, or its newest check failed, and none is on its way (#383). */
+export const leftToCheck = (ad: IdeasAd): boolean =>
+  (!ad.check || ad.check.state === 'failed') && !beingChecked(ad);
+
+/**
  * The first batch has made every image and is checking them (#197): the
  * images are on the page, their checks land one by one.
  */
