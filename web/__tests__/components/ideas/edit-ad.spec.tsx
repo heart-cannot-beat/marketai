@@ -547,6 +547,71 @@ describe('EditAd (#201)', () => {
       expect(work.queryByRole('button', { name })).toBeNull();
       expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
     });
+
+    describe('and another version of the ad is opened (U124)', () => {
+      const showOther = async () => {
+        fireEvent.click(
+          within(
+            screen.getByRole('region', { name: 'Versions (2)' })
+          ).getAllByRole('button', { name: 'Show this version' })[0]
+        );
+        await within(screen.getByRole('region', { name: 'Check' })).findByText(
+          "This image isn't checked yet."
+        );
+      };
+
+      it('for a redo, with its note', async () => {
+        await openEdit(0);
+        mockGateway.prepareMarketingIdeasFeedback.mockResolvedValue(
+          drafted('gd_old')
+        );
+        mockGateway.createGenerationPreview.mockResolvedValue(
+          preview('gp_old', '0.06')
+        );
+        const redo = () =>
+          within(screen.getByRole('region', { name: 'Redo this ad' }));
+        fireEvent.click(redo().getByRole('button', { name: 'Product bigger' }));
+        fireEvent.click(redo().getByRole('button', { name: 'Redo this one' }));
+        await redo().findByRole('button', {
+          name: 'Redo this one · up to $0.06',
+        });
+
+        await showOther();
+        expect(redo().queryByRole('button', { name: /up to/ })).toBeNull();
+        expect(
+          redo().getByLabelText('Or say it in your own words')
+        ).toHaveValue('');
+        expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+      });
+
+      // Folded tools say nothing of a new request, and the offer stands below.
+      it('for the image tools, though they are folded', async () => {
+        await openEdit(0);
+        mockGateway.prepareMarketingIdeasFeedback.mockResolvedValue(
+          drafted('gd_tool')
+        );
+        mockGateway.createGenerationPreview.mockResolvedValue(
+          preview('gp_tool', '0.08')
+        );
+        const work = () =>
+          within(screen.getByRole('region', { name: 'Work on this image' }));
+        const title = work().getByText('Upscale, remove background or erase');
+        openDetails(title);
+        fireEvent.click(
+          await work().findByRole('button', { name: 'See what it costs' })
+        );
+        const name = 'Process the image · up to $0.08';
+        await work().findByRole('button', { name });
+        const details = title.closest('details')!;
+        details.open = false;
+        fireEvent(details, new Event('toggle'));
+        expect(work().getByRole('button', { name })).toBeInTheDocument();
+
+        await showOther();
+        expect(work().queryByRole('button', { name: /up to/ })).toBeNull();
+        expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+      });
+    });
   });
 
   it('says why an ad that needs redoing cannot be processed, and why a removed fact blocks redoing', async () => {

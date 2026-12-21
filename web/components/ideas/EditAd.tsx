@@ -235,6 +235,8 @@ export function EditAd({
           </div>
 
           <ImageWork
+            // Another version is another image: no offer made for this one (#383).
+            key={ad.asset_version_id}
             ad={ad}
             detail={detail}
             commands={commands}
@@ -315,6 +317,8 @@ export function EditAd({
           )}
 
           <Redo
+            // Its note and its offers go with the image too (#383).
+            key={ad.asset_version_id}
             ad={ad}
             commands={commands}
             image={image}
