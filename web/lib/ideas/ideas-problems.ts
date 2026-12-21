@@ -60,3 +60,32 @@ export function quoteReason(t: Translate, code: string | null | undefined) {
   const own = code ? QUOTE_REASON_COPY[code] : undefined;
   return own ? t(own, { ns: 'ideas' }) : errorCodeMessage(t, code);
 }
+
+/** Why no check can run, where these screens have a sentence of their own for it. */
+const OWN_CHECKS_REASON = new Set([
+  'credential_required',
+  'nothing_to_check',
+  'checks_in_progress',
+  'qc_not_configured',
+]);
+
+/**
+ * Why no check can be made now, never as the code itself. `own`: these screens'
+ * own sentence, which stands alone; the others are the shared error copy, for
+ * a sentence that says what they keep from being done.
+ */
+export function checksReason(
+  t: Translate,
+  reason: string
+): { text: string; own: boolean } {
+  const own = OWN_CHECKS_REASON.has(reason);
+  return {
+    own,
+    text: own
+      ? t(`checks-unavailable-${reason}`, { ns: 'ideas' })
+      : t(`error-${reason}`, {
+          ns: 'common',
+          defaultValue: t('checks-unavailable', { ns: 'ideas' }),
+        }),
+  };
+}

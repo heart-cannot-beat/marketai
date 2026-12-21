@@ -29,6 +29,7 @@ import {
   qcState,
   reviewAd,
   reviewState,
+  uncheckedQuote,
 } from './fixtures';
 
 /**
@@ -59,7 +60,8 @@ const mockGateway = {
   prepareMarketingIdeasGeneration: jest.fn(),
   getGenerationDraft: jest.fn(),
   createGenerationPreview: jest.fn(),
-  submitGenerationRun: jest.fn(),
+  getMarketingIdeasImageQuote: jest.fn(),
+  startMarketingIdeasImage: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -873,6 +875,75 @@ describe('the check of one ad (#382)', () => {
     expect(
       await within(card).findByText(/Checking needs your OpenAI key/)
     ).toBeInTheDocument();
+  });
+
+  describe('says that nothing was charged for it yet (#383)', () => {
+    const NOTE = "You haven't been charged for checking this image.";
+    const failed: Partial<ReviewAd> = {
+      ...MISSING,
+      blocked_by: 'check_failed',
+    };
+
+    it.each([
+      ['generated', true],
+      ['corrected', true],
+      ['image_tool', true],
+      ['image_edit', false],
+      ['uploaded', false],
+    ] as const)(
+      'of an image the user confirmed a cost for (%s)',
+      async (origin, says) => {
+        const { card } = await renderOne(MISSING, one({ origin }));
+        const start = await within(card).findByRole('button', { name: CHECK });
+        const note = within(card).queryByText(NOTE);
+        if (!says) return expect(note).toBeNull();
+        expect(note).toHaveClass('text-xs');
+        expect(
+          start.compareDocumentPosition(note!) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+      }
+    );
+
+    it('not of one whose check did not finish, nor of an example', async () => {
+      const again = await renderOne(
+        failed,
+        one({ check: { ...check('maqc_1'), state: 'failed' } })
+      );
+      await within(again.card).findByRole('button', {
+        name: /^Check again · up to/,
+      });
+      expect(within(again.card).queryByText(NOTE)).toBeNull();
+      again.unmount();
+
+      const redone = ad('av_1', 'c1', {
+        origin: 'corrected',
+        source_asset_version_id: 'av_0',
+      });
+      const example = ad('av_0', 'c1', {
+        check: { ...check('qc_0'), execution_mode: 'mock' },
+      });
+      await renderCards(
+        ideasDetail({ ads: [redone, example], pending: [] }),
+        reviewState([reviewAd('av_1', MISSING), reviewAd('av_0')])
+      );
+      const [card] = screen.getAllByTestId('ad-card');
+      await within(card).findByRole('button', { name: CHECK });
+      expect(within(card).queryByText(NOTE)).toBeNull();
+    });
+
+    it('not once a check was started and nobody answered: it may have been', async () => {
+      const { card } = await renderOne(MISSING);
+      const start = await within(card).findByRole('button', { name: CHECK });
+      expect(within(card).getByText(NOTE)).toBeInTheDocument();
+      mockGateway.startMarketingIdeasChecks.mockResolvedValue(
+        noAnswer(504, 'gateway_timeout')
+      );
+      fireEvent.click(start);
+      await within(card).findByText(/Couldn't confirm whether that went/);
+      await waitFor(() => expect(start).toBeEnabled());
+      expect(within(card).queryByText(NOTE)).toBeNull();
+    });
   });
 
   it('checks an example image, or a version of one, as an example (U23)', async () => {
@@ -2030,6 +2101,13 @@ describe('ideas that cannot be read again (U49)', () => {
         .getAllByTestId('ad-card')
         .find((card) => within(card).queryByRole('button', { name: MAKE }))!;
 
+    // The image alone: what a check in the number adds is not at stake here.
+    beforeEach(() => {
+      mockGateway.getMarketingIdeasImageQuote.mockResolvedValue(
+        ok(uncheckedQuote('qc_not_configured', '0.05'))
+      );
+    });
+
     it('does not make an image twice from the page as it was', async () => {
       await renderOne();
       mockGateway.prepareMarketingIdeasGeneration.mockResolvedValue({
@@ -2048,7 +2126,7 @@ describe('ideas that cannot be read again (U49)', () => {
         }),
         kind: 'created',
       });
-      mockGateway.submitGenerationRun.mockResolvedValue({
+      mockGateway.startMarketingIdeasImage.mockResolvedValue({
         ...ok({ operation_id: 'op_1', generation_run_id: 'run_1' }),
         kind: 'accepted',
       });
@@ -2061,7 +2139,7 @@ describe('ideas that cannot be read again (U49)', () => {
       losses[0].lose(mockGateway.getMarketingIdeas);
       fireEvent.click(confirm);
       await within(bar()).findByText(STALE);
-      expect(mockGateway.submitGenerationRun).toHaveBeenCalledTimes(1);
+      expect(mockGateway.startMarketingIdeasImage).toHaveBeenCalledTimes(1);
 
       // Away and back: the page forgot the click, and still shows no image
       // on its way there.
@@ -2096,7 +2174,7 @@ describe('ideas that cannot be read again (U49)', () => {
           await act(async () => undefined);
       };
       const submitted = () =>
-        mockGateway.submitGenerationRun.mock.calls.map(
+        mockGateway.startMarketingIdeasImage.mock.calls.map(
           ([params]) => params.body.preview_id
         );
 
@@ -2141,7 +2219,7 @@ describe('ideas that cannot be read again (U49)', () => {
         const [second] = places();
         const confirm = await quoted(second);
         mockGateway.getMarketingIdeas.mockResolvedValue(LOST);
-        mockGateway.submitGenerationRun.mockResolvedValue(LOST);
+        mockGateway.startMarketingIdeasImage.mockResolvedValue(LOST);
         fireEvent.click(confirm);
         await within(second).findByText(
           /Couldn't confirm whether that started/
@@ -2169,7 +2247,7 @@ describe('ideas that cannot be read again (U49)', () => {
         fireEvent.click(again());
         await settle();
         mockGateway.getMarketingIdeas.mockResolvedValue(LOST);
-        mockGateway.submitGenerationRun.mockResolvedValue(LOST);
+        mockGateway.startMarketingIdeasImage.mockResolvedValue(LOST);
         fireEvent.click(confirm);
         await within(second).findByText(
           /Couldn't confirm whether that started/
@@ -2188,7 +2266,7 @@ describe('ideas that cannot be read again (U49)', () => {
         const [first, second] = places();
         const makeFirst = await quoted(first);
         const makeSecond = await quoted(second);
-        mockGateway.submitGenerationRun.mockResolvedValue({
+        mockGateway.startMarketingIdeasImage.mockResolvedValue({
           ...ok({ operation_id: 'op_1', generation_run_id: 'run_1' }),
           kind: 'accepted',
         });
@@ -2196,7 +2274,7 @@ describe('ideas that cannot be read again (U49)', () => {
         fireEvent.click(makeFirst);
         await settle();
         mockGateway.getMarketingIdeas.mockResolvedValue(LOST);
-        mockGateway.submitGenerationRun.mockResolvedValue(LOST);
+        mockGateway.startMarketingIdeasImage.mockResolvedValue(LOST);
         fireEvent.click(makeSecond);
         await settle();
         await slow(
@@ -2217,7 +2295,7 @@ describe('ideas that cannot be read again (U49)', () => {
         const { unmount } = await renderOne();
         const [second] = places();
         const confirm = await quoted(second);
-        mockGateway.submitGenerationRun.mockResolvedValue(LOST);
+        mockGateway.startMarketingIdeasImage.mockResolvedValue(LOST);
         const slow = held(mockGateway.getMarketingIdeas);
         fireEvent.click(confirm);
         await settle();

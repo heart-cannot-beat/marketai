@@ -1146,6 +1146,23 @@ export interface DomainGateway {
     assetVersionId: string;
     body: DomainOperationMap['pass_marketing_ad']['requestBody'];
   }): Promise<DomainResultFor<'pass_marketing_ad'> | ReconciliationRequired>;
+  /** What making a preview's images costs at most, one automatic check per image included when one can run (#381). */
+  getMarketingIdeasImageQuote(params: {
+    workspaceSlug: string;
+    projectId: string;
+    previewId: string;
+  }): Promise<DomainResultFor<'get_marketing_ideas_image_quote'>>;
+  /** Make a preview's images under the quote the button showed, each checked once it is made when that quote included it (#381). */
+  startMarketingIdeasImage(
+    params: {
+      workspaceSlug: string;
+      actionInstanceId: string;
+      projectId: string;
+      body: DomainOperationMap['start_marketing_ideas_image']['requestBody'];
+    } & ConditionalCommandTransport
+  ): Promise<
+    DomainResultFor<'start_marketing_ideas_image'> | ReconciliationRequired
+  >;
   /** Draft the understanding, or the ideas from it, with no fact checked yet (ADR 0018, #190). */
   startMarketingIdeasPlanning(params: {
     workspaceSlug: string;
@@ -2523,6 +2540,7 @@ function newTraceId(): string {
  */
 const PAID_STARTS: ReadonlySet<keyof DomainOperationMap> = new Set([
   'start_marketing_ideas_checks',
+  'start_marketing_ideas_image',
   'start_marketing_ideas_planning',
   'start_marketing_ladder',
   'start_marketing_ladder_round',
@@ -5512,6 +5530,45 @@ export class DefaultDomainGateway implements DomainGateway {
       params.body,
       200,
       'ok'
+    );
+  }
+
+  async getMarketingIdeasImageQuote(params: {
+    workspaceSlug: string;
+    projectId: string;
+    previewId: string;
+  }): Promise<DomainResultFor<'get_marketing_ideas_image_quote'>> {
+    return this.sendSafe<'get_marketing_ideas_image_quote'>(
+      buildBffPath('get_marketing_ideas_image_quote', {
+        slug: params.workspaceSlug,
+        project_id: params.projectId,
+        preview_id: params.previewId,
+      })
+    );
+  }
+
+  async startMarketingIdeasImage(
+    params: {
+      workspaceSlug: string;
+      actionInstanceId: string;
+      projectId: string;
+      body: DomainOperationMap['start_marketing_ideas_image']['requestBody'];
+    } & ConditionalCommandTransport
+  ): Promise<
+    DomainResultFor<'start_marketing_ideas_image'> | ReconciliationRequired
+  > {
+    return this.runCommand(
+      'start_marketing_ideas_image',
+      params.actionInstanceId,
+      buildBffPath('start_marketing_ideas_image', {
+        slug: params.workspaceSlug,
+        project_id: params.projectId,
+      }),
+      'POST',
+      params.body,
+      202,
+      'accepted',
+      { ifMatch: params.ifMatch }
     );
   }
 

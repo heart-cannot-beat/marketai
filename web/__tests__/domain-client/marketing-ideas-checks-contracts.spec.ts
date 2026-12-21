@@ -258,6 +258,70 @@ describe('ideas checks gateway', () => {
   });
 });
 
+/** An image and its automatic check under one confirmed maximum (#381, #383). */
+describe('ideas image gateway', () => {
+  const quote = {
+    preview_id: 'gp_1',
+    quantity: 1,
+    image_maximum_cost: '0.30',
+    check_included: true,
+    check_unavailable_reason: null,
+    check_maximum_cost: '0.10',
+    maximum_cost: '0.40',
+    currency: 'USD',
+    quote_hash: 'i'.repeat(64),
+  };
+
+  test('reads the quote of a preview', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(reply(200, quote));
+    await expect(
+      makeGateway(fetchMock).getMarketingIdeasImageQuote({
+        workspaceSlug: 'acme',
+        projectId: 'mp_1',
+        previewId: 'gp_1',
+      })
+    ).resolves.toMatchObject({ kind: 'ok', data: quote });
+    expect(call(fetchMock)).toEqual({
+      method: 'GET',
+      pathname: '/api/domain/v1/w/acme/marketing/ideas/mp_1/image-quotes/gp_1',
+      query: {},
+      body: undefined,
+    });
+  });
+
+  test("starts the image under that quote, on the draft's revision", async () => {
+    const started = {
+      operation_id: 'op_1',
+      generation_run_id: 'gr_1',
+      checked: true,
+    };
+    const fetchMock = jest.fn().mockResolvedValue(reply(202, started));
+    const body = {
+      preview_id: 'gp_1',
+      preview_hash: 'p'.repeat(64),
+      quote_hash: quote.quote_hash,
+    };
+    await expect(
+      makeGateway(fetchMock).startMarketingIdeasImage({
+        workspaceSlug: 'acme',
+        actionInstanceId: 'ideas-image:start:1',
+        ifMatch: 2,
+        projectId: 'mp_1',
+        body,
+      })
+    ).resolves.toMatchObject({ kind: 'accepted', data: started });
+    expect(call(fetchMock)).toEqual({
+      method: 'POST',
+      pathname: '/api/domain/v1/w/acme/marketing/ideas/mp_1/image-runs',
+      query: {},
+      body,
+    });
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
+      'If-Match': '2',
+    });
+  });
+});
+
 test('a first batch checks its images before it is done (#197)', () => {
   const validate = RESPONSE_VALIDATORS.get('get_marketing_first_batch_200')!;
   const batch = {

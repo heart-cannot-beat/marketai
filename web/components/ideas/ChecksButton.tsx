@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'next-i18next';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import { costLabel } from '@/lib/ideas/first-batch-view';
-import { ideasProblem } from '@/lib/ideas/ideas-problems';
+import { checksReason, ideasProblem } from '@/lib/ideas/ideas-problems';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
 import {
   useChecksQuote,
@@ -12,30 +12,17 @@ import { BUTTON, PRIMARY } from './PaidImageAction';
 import { ProblemNote } from './ProblemNote';
 import { SpendLimitLink, isSpendLimit } from './SpendLimitLink';
 
-const KNOWN_UNAVAILABLE = new Set([
-  'credential_required',
-  'nothing_to_check',
-  'checks_in_progress',
-  'qc_not_configured',
-]);
-
 /**
  * Why no check can be started now, in one sentence, with the way to the spend
  * limits when they are why. Shared with the check of one ad (`CheckOne`).
  */
 export function ChecksUnavailable({ reason }: { reason: string }) {
   const { t } = useTranslation('ideas');
+  const { text, own } = checksReason(t, reason);
   return (
     <>
       <p className="text-sm text-gray-700 dark:text-gray-300" role="note">
-        {KNOWN_UNAVAILABLE.has(reason)
-          ? t(`checks-unavailable-${reason}`)
-          : t('checks-unavailable-reason', {
-              reason: t(`error-${reason}`, {
-                ns: 'common',
-                defaultValue: t('checks-unavailable'),
-              }),
-            })}
+        {own ? text : t('checks-unavailable-reason', { reason: text })}
       </p>
       {isSpendLimit(reason) && <SpendLimitLink />}
     </>

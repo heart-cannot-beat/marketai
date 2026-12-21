@@ -7,8 +7,12 @@ import {
   checksQuote,
   generationCapabilities,
   ideasDetail,
+  imageQuote,
   plannerCapabilities,
   qcState,
+  reviewAd,
+  reviewState,
+  uncheckedQuote,
 } from '../../components/ideas/fixtures';
 
 /** What becomes of the next paid start whose answer does not arrive. */
@@ -57,6 +61,8 @@ export const refusal = (status: number, code: string): Reply => ({
  * - the same key gets the first answer again and spends nothing;
  * - a preview makes one image, but another preview of the same draft makes
  *   another one, also while the first is still on its way;
+ * - an image with its check in the number (#383) is refused once its quote is
+ *   not the current one, whether or not its preview was used already;
  * - a check is refused while one is on its way or once the quote is not the
  *   current one;
  * - a claim is refused on an earlier revision and while a call runs.
@@ -76,6 +82,11 @@ export class PaidServer {
   /** Off: a read shows the ideas as if nothing had been taken, as while the server is still at it. */
   showsRuns = true;
   csrfDown = false;
+  /** What one check of an image costs at most now, or why none can be made (#383). */
+  checkMaximum = '0.02';
+  noCheck: string | null = null;
+  /** The next image quotes are answered so instead; a status of 0 is no answer. */
+  readonly quoteFails: Array<[status: number, code: string]> = [];
   detail: IdeasDetail;
   /** The ideas as they were before anything was started. */
   private readonly opened: IdeasDetail;
@@ -169,7 +180,7 @@ export class PaidServer {
       ? 'checks'
       : path.endsWith('/planning')
         ? 'planning'
-        : path === 'generation/runs'
+        : path === 'generation/runs' || path.endsWith('/image-runs')
           ? 'image'
           : /\/(tests|ladder|ladder\/rounds)$/.test(path)
             ? 'test'
@@ -254,6 +265,11 @@ export class PaidServer {
       return { status: 202, body: this.detail };
     }
     const preview = String(start.body.preview_id);
+    const quote = start.path.endsWith('/image-runs')
+      ? this.imageQuote(preview)
+      : null;
+    if (quote && quote.quote_hash !== start.body.quote_hash)
+      return refusal(409, 'image_quote_changed');
     if (this.runs.has(preview))
       return refusal(409, 'preview_already_submitted');
     const run = `gr_${this.runs.size + 1}`;
@@ -269,7 +285,27 @@ export class PaidServer {
     };
     return {
       status: 202,
-      body: { operation_id: `op_${run}`, generation_run_id: run },
+      body: {
+        operation_id: `op_${run}`,
+        generation_run_id: run,
+        ...(quote ? { checked: quote.check_included } : {}),
+      },
+    };
+  }
+
+  /** An image of $0.04 and its check, as they are quoted now. */
+  private imageQuote(preview: string) {
+    const priced = this.noCheck
+      ? uncheckedQuote(this.noCheck, '0.04')
+      : imageQuote({
+          image_maximum_cost: '0.04',
+          check_maximum_cost: this.checkMaximum,
+          maximum_cost: (0.04 + Number(this.checkMaximum)).toFixed(2),
+        });
+    return {
+      ...priced,
+      preview_id: preview,
+      quote_hash: `${preview}:${this.noCheck ?? this.checkMaximum}`,
     };
   }
 
@@ -364,6 +400,20 @@ export class PaidServer {
         body: this.showsRuns ? this.detail : this.opened,
       };
     }
+    if (path.includes('/image-quotes/')) {
+      const [status, code] = this.quoteFails.shift() ?? [200, ''];
+      if (status === 0) throw new TypeError('Failed to fetch');
+      if (status !== 200) return refusal(status, code);
+      const preview = decodeURIComponent(path.split('/').pop()!);
+      return { status: 200, body: this.imageQuote(preview) };
+    }
+    if (path.endsWith('/review'))
+      return {
+        status: 200,
+        body: reviewState(
+          this.detail.ads.map((item) => reviewAd(item.asset_version_id))
+        ),
+      };
     if (path.endsWith('/qc'))
       return { status: 200, body: qcState(this.detail) };
     return refusal(404, 'not_found');

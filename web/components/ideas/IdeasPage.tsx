@@ -418,6 +418,7 @@ function IdeasProject({
         image={image}
         record={passes?.reject ?? qc.record}
         busy={passes?.marking(screen.assetVersionId)}
+        readAgain={failed ? passes?.unread?.readAgain : undefined}
         from={screen.from}
         onClose={() => {
           if (screen.from === 'ideas') setReturnTo(screen.assetVersionId);

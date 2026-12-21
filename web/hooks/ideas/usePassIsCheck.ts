@@ -23,6 +23,11 @@ export interface CheckOffer {
   one: OneCheck;
   /** Its last check did not finish: this one is another try. */
   again: boolean;
+  /**
+   * The user confirmed a cost for this image, and none of a check of it was
+   * charged: an automatic check that could not start leaves the ad so (#383).
+   */
+  uncharged: boolean;
   /** The newest check the ideas know of; a new one shows that a start went through. */
   last: string | null;
   /** What it costs at most, or why none can be started now. */
@@ -77,6 +82,13 @@ export interface PassIsCheck {
   reject: (assetVersionId: string, body: QcBody) => Promise<void>;
   unread?: Unread;
 }
+
+/** How an image the user confirmed a cost for came to be. */
+const PAID_FOR: ReadonlySet<NonNullable<IdeasAd['origin']>> = new Set([
+  'generated',
+  'corrected',
+  'image_tool',
+] as const);
 
 /** An example (Mock) image is checked as an example, which is free and needs no key. */
 const EXAMPLE_PRICE: IdeasReview['check'] = {
@@ -189,6 +201,10 @@ export function usePassIsCheck({
       price && {
         one: { assetVersionId: item.asset_version_id, executionMode },
         again,
+        uncharged:
+          !again &&
+          executionMode === 'byok' &&
+          PAID_FOR.has(item.origin ?? 'generated'),
         last: item.check?.id ?? null,
         price,
         commands,

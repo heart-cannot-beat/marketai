@@ -7,6 +7,7 @@ import type {
   Answer,
   CommandOutcome,
   GenerationPreview,
+  ImageQuote,
 } from './useIdeasCommands';
 
 type Problem = Extract<Answer<never>, { problem: ProblemDetails }>;
@@ -20,6 +21,8 @@ export interface PaidStart {
   send: Send<unknown>;
   /** What an image was confirmed at. */
   preview?: GenerationPreview;
+  /** With its automatic check in the number, while passing is checking (#383). */
+  quote?: ImageQuote | null;
   /** The server has it, though the page may not show it yet. */
   taken: boolean;
   /** The server's answer, once one arrived. */
@@ -71,7 +74,8 @@ export class PaidStarts {
   async start<T>(
     identity: string,
     send: Send<T>,
-    preview?: GenerationPreview
+    preview?: GenerationPreview,
+    quote?: ImageQuote | null
   ): Promise<CommandOutcome<T>> {
     const earlier = this.open.get(identity);
     if (earlier?.answer)
@@ -80,6 +84,7 @@ export class PaidStarts {
       action: crypto.randomUUID(),
       send,
       preview,
+      quote,
       taken: false,
     };
     this.open.set(identity, start);

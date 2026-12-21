@@ -331,6 +331,37 @@ export function checksQuote(
 }
 
 /**
+ * What an image and its automatic check cost at most together
+ * (`get_marketing_ideas_image_quote`, #383).
+ */
+export function imageQuote(
+  extra: Partial<components['schemas']['IdeasImageQuote']> = {}
+): components['schemas']['IdeasImageQuote'] {
+  return {
+    preview_id: 'gp_1',
+    quantity: 1,
+    image_maximum_cost: '0.30',
+    check_included: true,
+    check_unavailable_reason: null,
+    check_maximum_cost: '0.10',
+    maximum_cost: '0.40',
+    currency: 'USD',
+    quote_hash: 'i'.repeat(64),
+    ...extra,
+  };
+}
+
+/** The same, for an image that no check can be made of: its number is the image's alone. */
+export const uncheckedQuote = (reason: string, image = '0.30') =>
+  imageQuote({
+    image_maximum_cost: image,
+    check_included: false,
+    check_unavailable_reason: reason,
+    check_maximum_cost: '0',
+    maximum_cost: image,
+  });
+
+/**
  * A product photo the reading found (#199, #229); its id stands for the
  * content hash. Unchecked, from the fictional product page, unless told.
  */

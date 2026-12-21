@@ -4,7 +4,23 @@ import type {
   CommandOutcome,
   GenerationPreview,
   IdeasCommands,
+  ImageQuote,
 } from './useIdeasCommands';
+
+/** What the button shows, and a click on it confirms. */
+interface Offer {
+  preview: GenerationPreview;
+  /**
+   * The number while passing is checking (#383): the image and its automatic
+   * check together. None while that is off: the number is the preview's.
+   */
+  quote?: ImageQuote | null;
+  /**
+   * The server had another quote by the time the last one was confirmed, and
+   * this is that one: nothing was started, and `beforeConfirm` was done.
+   */
+  changed?: boolean;
+}
 
 /**
  * One paid image of the ideas (#200, #201): a correction, an image tool, a
@@ -15,14 +31,20 @@ import type {
  * 1. `quote(draft)` prepares the generation draft and freezes it into a
  *    preview (both free);
  * 2. `confirm()` submits that preview: the click is the confirmation.
+ *
+ * While passing is checking the number is the image quote's, which has the
+ * automatic check of the image in it (design 2026-12-18 §5.8, #383). Between
+ * the two clicks what a check costs, or whether one can be made, may change:
+ * the server then starts nothing, and the button waits with the new number.
  */
 export type PaidPhase =
   | { kind: 'idle' }
   | { kind: 'quoting' }
   /** `uncertain`: a confirmation got no answer; clicking again replays it. */
-  | { kind: 'quoted'; preview: GenerationPreview; uncertain?: boolean }
-  | { kind: 'submitting'; preview: GenerationPreview }
-  | { kind: 'started' }
+  | ({ kind: 'quoted'; uncertain?: boolean } & Offer)
+  | ({ kind: 'submitting' } & Offer)
+  /** `checked`: its automatic check was ordered with it (#383). */
+  | { kind: 'started'; checked?: boolean }
   /** `problem` null: no answer arrived; asking again replays the same command. */
   | { kind: 'problem'; problem: ProblemDetails | null };
 
@@ -36,12 +58,15 @@ export interface PaidImage {
 }
 
 export function usePaidImage(
-  commands: Pick<IdeasCommands, 'quoteDraft' | 'submitPreview' | 'held'>,
+  commands: Pick<
+    IdeasCommands,
+    'quoteDraft' | 'quoteImage' | 'submitPreview' | 'held'
+  >,
   onStarted?: () => void,
   /**
    * Runs first when the user confirms. If it says no (or throws) nothing is
    * submitted and the same quote stays, so the caller can report its own
-   * error and the user can click again.
+   * error and the user can click again. Not again for a quote that `changed`.
    */
   beforeConfirm?: () => Promise<boolean>
 ): PaidImage {
@@ -64,14 +89,16 @@ export function usePaidImage(
       try {
         const prepared = await draft();
         if (prepared.kind !== 'done') return fail(prepared);
-        const preview = await commands.quoteDraft(prepared.data);
-        if (preview.kind !== 'done') return fail(preview);
+        const quoted = await commands.quoteDraft(prepared.data);
+        if (quoted.kind !== 'done') return fail(quoted);
+        const offer: Offer = { preview: quoted.data, quote: quoted.quote };
         // This very image was confirmed before (#393): it is on its way, or
         // confirming it again sends the same start.
-        if (preview.asked === 'taken') setPhase({ kind: 'started' });
-        else if (preview.asked === 'unanswered')
-          setPhase({ kind: 'quoted', preview: preview.data, uncertain: true });
-        else setPhase({ kind: 'quoted', preview: preview.data });
+        if (quoted.asked === 'taken')
+          setPhase({ kind: 'started', checked: quoted.checked });
+        else if (quoted.asked === 'unanswered')
+          setPhase({ kind: 'quoted', ...offer, uncertain: true });
+        else setPhase({ kind: 'quoted', ...offer });
       } finally {
         busy.current = false;
       }
@@ -82,10 +109,11 @@ export function usePaidImage(
   const confirm = useCallback(async () => {
     if (busy.current || phase.kind !== 'quoted') return;
     busy.current = true;
-    const { preview } = phase;
-    setPhase({ kind: 'submitting', preview });
+    const { preview, quote, changed } = phase;
+    const offer: Offer = { preview, quote, changed };
+    setPhase({ kind: 'submitting', ...offer });
     try {
-      if (beforeConfirm) {
+      if (beforeConfirm && !changed) {
         let go = false;
         try {
           go = await beforeConfirm();
@@ -93,18 +121,29 @@ export function usePaidImage(
           go = false;
         }
         if (!go) {
-          setPhase({ kind: 'quoted', preview });
+          setPhase({ kind: 'quoted', ...offer });
           return;
         }
       }
-      const outcome = await commands.submitPreview(preview);
+      const outcome = await (quote
+        ? commands.submitPreview(preview, quote)
+        : commands.submitPreview(preview));
       if (outcome.kind === 'done') {
-        setPhase({ kind: 'started' });
+        setPhase({ kind: 'started', checked: outcome.data.checked });
         started.current?.();
       } else if (outcome.kind === 'uncertain')
         // The same preview is asked for again: never a second image.
-        setPhase({ kind: 'quoted', preview, uncertain: true });
-      else fail(outcome);
+        setPhase({ kind: 'quoted', ...offer, uncertain: true });
+      else if (quote && outcome.problem.code === 'image_quote_changed') {
+        const now = await commands.quoteImage(preview);
+        if (now.kind !== 'done') return fail(now);
+        // Unless it was cancelled meanwhile, for other words than these.
+        setPhase((shown) =>
+          shown.kind === 'submitting'
+            ? { kind: 'quoted', preview, quote: now.data, changed: true }
+            : shown
+        );
+      } else fail(outcome);
     } finally {
       busy.current = false;
     }
