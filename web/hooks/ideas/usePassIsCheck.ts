@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import env from '@/lib/env';
 import {
   checkModeOf,
@@ -27,8 +27,7 @@ export interface CheckOffer {
   /** What it costs at most, or why none can be started now. */
   price: IdeasReview['check'];
   commands: Pick<IdeasCommands, 'quoteCheck' | 'startChecks'>;
-  /** Reads the ideas and the review as they are now. */
-  readNow: () => Promise<void>;
+  readNow: PassIsCheck['readNow'];
 }
 
 /** What one ad's card and "Edit this ad" show while passing is checking (#382). */
@@ -51,6 +50,8 @@ export interface AdPass {
 }
 
 export interface PassIsCheck {
+  /** Reads the ideas and the review as they are now; always the same function. */
+  readNow: () => Promise<void>;
   of: (item: IdeasAd) => AdPass;
   markOf: (assetVersionId: string) => ReviewMark;
   /** Whether a pass or a reject of this ad is on its way. */
@@ -91,6 +92,11 @@ export function usePassIsCheck({
   // The ads whose mark is on its way. Two marks of one ad never wait together,
   // or its card could not tell which of them came last.
   const [marking, setMarking] = useState<readonly string[]>([]);
+  const { refresh: readIdeas } = commands;
+  const { refresh: readReview } = review;
+  const readNow = useCallback(async () => {
+    await Promise.all([readIdeas(), readReview()]);
+  }, [readIdeas, readReview]);
   if (!env.passIsCheckEnabled || !detail) return null;
   const ideas = detail;
 
@@ -128,14 +134,13 @@ export function usePassIsCheck({
         last: item.check?.id ?? null,
         price,
         commands,
-        readNow: async () => {
-          await Promise.all([commands.refresh(), review.refresh()]);
-        },
+        readNow,
       }
     );
   }
 
   return {
+    readNow,
     of: (item) => {
       const { review: shown, mark } = read(item);
       return {

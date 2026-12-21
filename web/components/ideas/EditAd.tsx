@@ -80,6 +80,8 @@ export interface EditAdProps {
     disabled?: boolean;
     /** Passing is checking (#382): this ad's review, in place of its findings. */
     pass?: AdPass;
+    /** Reads the ideas and the review again, while passing is checking. */
+    readNow?: () => Promise<void>;
     /** Why the last pass of this ad did not go through, said beside the buttons. */
     problem?: string | null;
     onPass: (ad: IdeasAd) => void;
@@ -126,7 +128,7 @@ export function EditAd({
   const [copySavedOn, setCopySavedOn] = useState<string | null>(null);
   const pass = qc?.pass;
   const review = pass?.review;
-  const copySeen = useCopySeen(detail, ad, review, commands.refresh);
+  const copySeen = useCopySeen(detail, ad, review, qc?.readNow);
   if (!ad)
     return (
       <div className="mx-auto max-w-5xl space-y-4" data-testid="edit-ad">

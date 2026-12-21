@@ -447,6 +447,7 @@ function IdeasProject({
                     passes?.markOf ?? ((id) => qc.states.get(id) ?? UNCHECKED),
                   disabled: qcWaiting,
                   pass: editing && passes?.of(editing),
+                  readNow: passes?.readNow,
                   problem: beside,
                   onPass: (item) => void passAd(item),
                   onReject: (item) => rejectAd(item, 'edit'),

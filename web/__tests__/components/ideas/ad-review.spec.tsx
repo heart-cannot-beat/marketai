@@ -910,8 +910,39 @@ describe('the check of one ad (#382)', () => {
     }
   });
 
-  describe('when the answer to a start is lost', () => {
+  /** The BFF's own answer when FastAPI's did not come: nobody knows how it ended. */
+  const noAnswer = (status: number, code: string) => {
+    const answer = refused(code);
+    return {
+      ...answer,
+      status,
+      problem: { ...answer.problem, status, retryable: true },
+    };
+  };
+
+  describe.each([
+    {
+      lost: 'the network',
+      lose: (start: jest.Mock) => start.mockRejectedValue(new Error('gone')),
+      sameAction: true,
+    },
+    // The gateway drops the idempotency key with every answer, so the start
+    // that follows is another command: the quote's hash is what makes it safe.
+    {
+      lost: 'a 504 of the BFF',
+      lose: (start: jest.Mock) =>
+        start.mockResolvedValue(noAnswer(504, 'gateway_timeout')),
+      sameAction: false,
+    },
+    {
+      lost: 'a 502 of the BFF',
+      lose: (start: jest.Mock) =>
+        start.mockResolvedValue(noAnswer(502, 'domain_unavailable')),
+      sameAction: false,
+    },
+  ])('when the answer to a start is lost: $lost', ({ lose, sameAction }) => {
     const LOST = /Couldn't confirm whether that went/;
+    const DEARER = /What checking costs has changed/;
     const failed = () =>
       one({
         check: { ...check('maqc_1'), state: 'failed' },
@@ -930,15 +961,14 @@ describe('the check of one ad (#382)', () => {
         ok(checksQuote({ quantity: 1, maximum_cost: '0.02', quote_hash: hash }))
       );
     const starts = () => mockGateway.startMarketingIdeasChecks.mock.calls;
+    const bodies = () => starts().map(([params]) => params.body.quote_hash[0]);
 
     it('reads what became of it before the button can be pressed again', async () => {
       const { card } = await renderOne(MISSING);
       const start = await within(card).findByRole('button', { name: CHECK });
       quoted('a'.repeat(64));
       // It was admitted, and has failed since: another start is another check.
-      mockGateway.startMarketingIdeasChecks.mockRejectedValue(
-        new Error('gone')
-      );
+      lose(mockGateway.startMarketingIdeasChecks);
       mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(failedReview()));
       const answer = held(mockGateway.getMarketingIdeas);
       fireEvent.click(start);
@@ -963,23 +993,24 @@ describe('the check of one ad (#382)', () => {
       await waitFor(() => expect(again).toBeEnabled());
       mockGateway.startMarketingIdeasChecks.mockResolvedValue(ok(checking()));
       fireEvent.click(again);
-      await waitFor(() => expect(starts()).toHaveLength(2));
+      await waitFor(() => expect(bodies()).toEqual(['a', 'b']));
     });
 
     it('sends the same start again, and no other one unseen', async () => {
       const { card } = await renderOne(MISSING);
       const start = await within(card).findByRole('button', { name: CHECK });
       quoted('a'.repeat(64));
-      mockGateway.startMarketingIdeasChecks.mockRejectedValue(
-        new Error('gone')
-      );
+      lose(mockGateway.startMarketingIdeasChecks);
       fireEvent.click(start);
       await within(card).findByText(LOST);
       await waitFor(() => expect(start).toBeEnabled());
       fireEvent.click(start);
       await waitFor(() => expect(starts()).toHaveLength(2));
-      // One action: the server makes one check of the two.
-      expect(starts()[1][0]).toEqual(starts()[0][0]);
+      const [[first], [second]] = starts();
+      expect(second.body).toEqual(first.body);
+      expect(second.actionInstanceId === first.actionInstanceId).toBe(
+        sameAction
+      );
       await within(card).findByText(LOST);
 
       // Admitted only after the page had read, it has failed since.
@@ -994,10 +1025,78 @@ describe('the check of one ad (#382)', () => {
       await waitFor(() => expect(again).toBeEnabled());
       expect(starts()).toHaveLength(2);
       // It costs what it did: the line says that the check failed, no more.
-      expect(
-        within(card).queryByText(/What checking costs has changed/)
-      ).toBeNull();
+      expect(within(card).queryByText(DEARER)).toBeNull();
     });
+
+    it('does not forget it when the same start is refused', async () => {
+      const { card } = await renderOne(MISSING);
+      const start = await within(card).findByRole('button', { name: CHECK });
+      quoted('a'.repeat(64));
+      lose(mockGateway.startMarketingIdeasChecks);
+      fireEvent.click(start);
+      await within(card).findByText(LOST);
+      await waitFor(() => expect(start).toBeEnabled());
+
+      // The first one was still being worked on: it is admitted just before
+      // the second, which is refused, and the page reads what there is.
+      const reads = mockGateway.getMarketingIdeas.mock.calls.length;
+      mockGateway.startMarketingIdeasChecks.mockResolvedValue(
+        refused('checks_unavailable', { reason: 'checks_in_progress' })
+      );
+      fireEvent.click(start);
+      await waitFor(() =>
+        expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(reads + 1)
+      );
+      await waitFor(() => expect(start).toBeEnabled());
+      expect(bodies()).toEqual(['a', 'a']);
+
+      // That read came too early as well, and the check has failed since.
+      quoted('b'.repeat(64));
+      mockGateway.getMarketingIdeas.mockResolvedValue(ok(failed()));
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(failedReview()));
+      fireEvent.click(start);
+      await within(card).findByRole('button', { name: /^Check again/ });
+      expect(bodies()).toEqual(['a', 'a']);
+    });
+
+    it('speaks of the cost only when the number on the button changed', async () => {
+      const { card } = await renderOne(MISSING);
+      const start = await within(card).findByRole('button', { name: CHECK });
+      quoted('a'.repeat(64));
+      lose(mockGateway.startMarketingIdeasChecks);
+      fireEvent.click(start);
+      await within(card).findByText(LOST);
+      await waitFor(() => expect(start).toBeEnabled());
+
+      // Nothing was admitted; something the check goes by has changed.
+      quoted('b'.repeat(64));
+      fireEvent.click(start);
+      expect(
+        await within(card).findByText(/This ad just changed/)
+      ).toBeInTheDocument();
+      expect(within(card).queryByText(DEARER)).toBeNull();
+      expect(start).toHaveTextContent('Check · up to $0.02');
+      expect(bodies()).toEqual(['a']);
+
+      await waitFor(() => expect(start).toBeEnabled());
+      mockGateway.startMarketingIdeasChecks.mockResolvedValue(ok(checking()));
+      fireEvent.click(start);
+      await waitFor(() => expect(bodies()).toEqual(['a', 'b']));
+    });
+  });
+
+  it('leaves what a server error says of the checks of all the ads', async () => {
+    await renderOne(MISSING);
+    mockGateway.startMarketingIdeasChecks.mockResolvedValue(
+      noAnswer(504, 'gateway_timeout')
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^Check 1 ad · up to/ })
+    );
+    expect(
+      await screen.findByText('The service took too long to answer. Try again.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't confirm whether that went/)).toBeNull();
   });
 
   describe('the focus, once a check has started (U42)', () => {

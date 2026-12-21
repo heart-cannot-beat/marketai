@@ -80,7 +80,8 @@ export interface IdeasCommands {
   quoteCheck: (one: OneCheck) => Promise<CommandOutcome<ChecksQuote>>;
   /**
    * Checks the ads the quote counted, confirming its maximum (#197); with
-   * `one`, the ad the quote was asked for (#382).
+   * `one`, the ad the quote was asked for (#382), and a server error is then
+   * no answer (`uncertain`): the check may have been admitted all the same.
    */
   startChecks: (
     quoteHash: string,
@@ -265,20 +266,26 @@ export function useIdeasCommands(
       const identity = one
         ? `checks:${quoteHash}:${one.assetVersionId}`
         : `checks:${quoteHash}`;
-      return store(
-        await run<IdeasDetail>(identity, (action) =>
-          gateway.startMarketingIdeasChecks({
-            workspaceSlug: slug,
-            actionInstanceId: action,
-            projectId,
-            body: {
-              execution_mode: one?.executionMode ?? 'byok',
-              quote_hash: quoteHash,
-              ...(one ? { asset_version_id: one.assetVersionId } : {}),
-            },
-          })
-        )
+      const outcome = await run<IdeasDetail>(identity, (action) =>
+        gateway.startMarketingIdeasChecks({
+          workspaceSlug: slug,
+          actionInstanceId: action,
+          projectId,
+          body: {
+            execution_mode: one?.executionMode ?? 'byok',
+            quote_hash: quoteHash,
+            ...(one ? { asset_version_id: one.assetVersionId } : {}),
+          },
+        })
       );
+      // The BFF answers 504 or 502 when it lost the server's own answer.
+      // Asked again, the start is another command (the gateway drops the
+      // idempotency key with every answer), yet never another check: the
+      // quote's hash holds the ad's last check, so the server refuses it once
+      // one was admitted.
+      if (one && outcome.kind === 'refused' && outcome.problem.status >= 500)
+        return { kind: 'uncertain' as const };
+      return store(outcome);
     },
     [gateway, projectId, run, slug, store]
   );

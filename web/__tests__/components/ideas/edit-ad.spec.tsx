@@ -987,6 +987,25 @@ describe('EditAd: passing is checking (#382)', () => {
       );
     });
 
+    it('reads the review again too, which may be the older one', async () => {
+      // The page's first reads crossed a change: the ideas have it already.
+      mockGateway.listMarketingIdeasQc.mockResolvedValue(
+        ok(qcState(upload(NEW)))
+      );
+      mockGateway.getMarketingIdeasReview
+        .mockResolvedValueOnce(ok(reviewState([{ ...now, headline: OLD }])))
+        .mockResolvedValue(ok(reviewState([now])));
+      await openEdit(0, upload(NEW));
+      const edit = screen.getByTestId('edit-ad');
+      expect(within(edit).getByText(NEW)).toBeInTheDocument();
+      await within(edit).findByText('The check found nothing wrong');
+      // Nothing else changes, and nobody comes back to the page.
+      await waitFor(() =>
+        expect(within(edit).getByRole('button', { name: 'Pass' })).toBeEnabled()
+      );
+      expect(mockGateway.getMarketingIdeasReview).toHaveBeenCalledTimes(2);
+    });
+
     it('does not ask over and over while the two still differ', async () => {
       const edit = await openOld(Promise.resolve(ok(upload(OLD))));
       for (let turn = 0; turn < 5; turn += 1) await act(async () => undefined);
