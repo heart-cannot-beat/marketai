@@ -28,10 +28,12 @@ export interface PaidStart {
 
 /** The check of one ad nobody answered for (#382). */
 export interface LostCheck {
-  /** The quote it was sent under. */
+  /** The quote it was sent under, or the one its card has shown since. */
   hash: string;
   /** The newest check the ad had then: with another one, this is over. */
   after: string | null;
+  /** Sent with the others, under a quote this ad's own never has. */
+  withOthers: boolean;
 }
 
 /**

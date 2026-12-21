@@ -98,10 +98,21 @@ export function CheckOne({
     const repriced = costCents(quote.maximum_cost) !== costCents(cost);
     // At the same number it is the ad that changed: the card is read again,
     // as it is to see what became of a lost start.
-    if (lostChecks.has(one.assetVersionId) || !repriced) await readNow();
-    lostChecks.delete(one.assetVersionId);
+    const sent = lostChecks.get(one.assetVersionId);
+    if (sent || !repriced) await readNow();
+    // The lost start may still be worked on after this read, and its check
+    // fail before the next click: that one goes by the quote shown now.
+    if (sent)
+      lostChecks.set(one.assetVersionId, {
+        hash: quote.quote_hash,
+        after: last,
+        withOthers: false,
+      });
     setQuoted({ over: price.maximum_cost, cost: quote.maximum_cost });
-    setSaid({ kind: repriced ? 'repriced' : 'changed' });
+    if (repriced) setSaid({ kind: 'repriced' });
+    // A quote of all the ads is never this one's: that says nothing of the ad.
+    else if (sent?.withOthers) setSaid({ kind: 'problem', problem: null });
+    else setSaid({ kind: 'changed' });
   }
 
   async function start() {

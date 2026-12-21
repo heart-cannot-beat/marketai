@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
@@ -7,7 +7,7 @@ import type { ReconciliationRequired } from '@/lib/domain-client/intent';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import env from '@/lib/env';
 import { DomainProblemError } from '@/lib/i18n/domain-errors';
-import type { IdeasDetail } from '@/lib/ideas/ideas-view';
+import { checkModeOf, type IdeasDetail } from '@/lib/ideas/ideas-view';
 import { ideasProjectKey, type Loaded } from './useIdeasProject';
 import { usePaidStarts, type PaidStart } from './usePaidStarts';
 
@@ -195,6 +195,13 @@ export function useIdeasCommands(
   );
   const slug = current.slug;
   const paid = usePaidStarts(projectId);
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   const run = useCallback(
     async <T>(
@@ -250,7 +257,8 @@ export function useIdeasCommands(
    * what the user has typed, and answers nothing. While passing is checking
    * the page says that it could not be read (`held`): it is then read once
    * more the usual way, which keeps what is shown, says so and tries again
-   * by itself. That also makes up for a read this one took the place of.
+   * by itself. That also makes up for a read this one took the place of. Not
+   * once the page is left: the next one may not keep what it shows.
    */
   const lookAgain = useCallback(async () => {
     try {
@@ -272,7 +280,7 @@ export function useIdeasCommands(
       );
       return loaded?.detail;
     } catch {
-      if (env.passIsCheckEnabled) await mutate(key);
+      if (env.passIsCheckEnabled && here.current) await mutate(key);
       return undefined;
     }
   }, [gateway, key, mutate, paid, projectId, slug]);
@@ -352,11 +360,16 @@ export function useIdeasCommands(
         })
       );
       if (outcome.kind === 'uncertain') {
-        for (const { asset_version_id: id, check } of ads ?? [])
-          if (!one || id === one.assetVersionId)
-            paid.lostChecks.set(id, {
+        for (const item of detail?.ads ?? [])
+          if (
+            one
+              ? item.asset_version_id === one.assetVersionId
+              : checkModeOf(detail!, item) === 'byok'
+          )
+            paid.lostChecks.set(item.asset_version_id, {
               hash: quoteHash,
-              after: check?.id ?? null,
+              after: item.check?.id ?? null,
+              withOthers: !one,
             });
         // The card of one ad reads the ideas itself, with the review.
         if (!one) void lookAgain();
@@ -366,7 +379,7 @@ export function useIdeasCommands(
       else await store(outcome);
       return outcome;
     },
-    [ads, gateway, lookAgain, paid, projectId, slug, store]
+    [detail, gateway, lookAgain, paid, projectId, slug, store]
   );
 
   const strategy = detail?.ideas?.strategy_language ?? 'en-US';

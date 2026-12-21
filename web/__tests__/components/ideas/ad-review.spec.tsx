@@ -1227,6 +1227,120 @@ describe('the check of one ad (#382)', () => {
     }
   );
 
+  it('does not forget the lost start of all the ads after one more click', async () => {
+    const checks = (state?: 'queued' | 'failed') =>
+      ideasDetail({
+        ads: ['av_1', 'av_2'].map((id, index) =>
+          ad(id, `c${index + 1}`, {
+            ...(state && { check: { ...check(`maqc_${id}`), state } }),
+            reasons: [
+              {
+                code:
+                  state === 'failed'
+                    ? 'check_failed'
+                    : state
+                      ? 'check_in_progress'
+                      : 'check_missing',
+              },
+            ],
+          })
+        ),
+        pending: [],
+      });
+    const reviewed = (code: 'check_missing' | 'check_failed') =>
+      reviewState(
+        ['av_1', 'av_2'].map((id) =>
+          reviewAd(id, {
+            blocked_by: code,
+            check_id: null,
+            reasons: [{ code }],
+          })
+        )
+      );
+    // The quote of all the ads, and the quotes of one, are never the same.
+    let round = 'b';
+    mockGateway.getMarketingIdeasChecksQuote.mockImplementation(
+      async ({ assetVersionId }: { assetVersionId?: string }) =>
+        ok(
+          checksQuote({
+            quantity: assetVersionId ? 1 : 2,
+            maximum_cost: assetVersionId ? '0.02' : '0.04',
+            quote_hash: (assetVersionId ? round : 'a').repeat(64),
+          })
+        )
+    );
+    await renderCards(checks(), reviewed('check_missing'));
+    const [card] = screen.getAllByTestId('ad-card');
+    const start = await within(card).findByRole('button', { name: CHECK });
+    mockGateway.startMarketingIdeasChecks.mockResolvedValue(
+      noAnswer(504, 'gateway_timeout')
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^Check 2 ads · up to/ })
+    );
+    await screen.findByText(/Couldn't confirm whether that went/);
+
+    // The server is still at it: nothing is known of this ad, and it says so.
+    fireEvent.click(start);
+    expect(
+      await within(card).findByText(/Couldn't confirm whether that went/)
+    ).toBeInTheDocument();
+    expect(within(card).queryByText(/This ad just changed/)).toBeNull();
+    expect(mockGateway.startMarketingIdeasChecks).toHaveBeenCalledTimes(1);
+
+    // By the next click it was admitted, and its checks have failed.
+    round = 'c';
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(checks('failed')));
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      ok(reviewed('check_failed'))
+    );
+    mockGateway.startMarketingIdeasChecks.mockResolvedValue(
+      ok(checks('queued'))
+    );
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
+    await within(card).findByRole('button', { name: /^Check again/ });
+    expect(mockGateway.startMarketingIdeasChecks).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts the check of one ad when the lost start of them all never arrived', async () => {
+    mockGateway.getMarketingIdeasChecksQuote.mockImplementation(
+      async ({ assetVersionId }: { assetVersionId?: string }) =>
+        ok(
+          checksQuote({
+            quantity: 1,
+            maximum_cost: '0.02',
+            quote_hash: (assetVersionId ? 'b' : 'a').repeat(64),
+          })
+        )
+    );
+    const { card } = await renderOne(MISSING);
+    const start = await within(card).findByRole('button', { name: CHECK });
+    mockGateway.startMarketingIdeasChecks.mockResolvedValueOnce(
+      noAnswer(504, 'gateway_timeout')
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^Check 1 ad · up to/ })
+    );
+    await screen.findByText(/Couldn't confirm whether that went/);
+    fireEvent.click(start);
+    await within(card).findByText(/Couldn't confirm whether that went/);
+    await waitFor(() => expect(start).toBeEnabled());
+    mockGateway.startMarketingIdeasChecks.mockResolvedValue(ok(checking()));
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(checking()));
+    fireEvent.click(start);
+    expect(await within(card).findByText(/^Being checked/)).toBeInTheDocument();
+    expect(
+      mockGateway.startMarketingIdeasChecks.mock.calls.map(([params]) => [
+        params.body.quote_hash[0],
+        params.body.asset_version_id,
+      ])
+    ).toEqual([
+      ['a', undefined],
+      ['b', 'av_1'],
+    ]);
+  });
+
   describe('the focus, once a check has started (U42)', () => {
     async function started(meanwhile: () => void) {
       const { card } = await renderOne(MISSING);
@@ -2097,6 +2211,21 @@ describe('ideas that cannot be read again (U49)', () => {
         );
         places().forEach((card) => expect(button(card, MAKE)).toBeDisabled());
         expect(submitted()).toEqual(['draft_c2/1', 'draft_c3/2']);
+      });
+
+      it('is not read once more after the page is left', async () => {
+        const { unmount } = await renderOne();
+        const [second] = places();
+        const confirm = await quoted(second);
+        mockGateway.submitGenerationRun.mockResolvedValue(LOST);
+        const slow = held(mockGateway.getMarketingIdeas);
+        fireEvent.click(confirm);
+        await settle();
+        unmount();
+        const reads = mockGateway.getMarketingIdeas.mock.calls.length;
+        await slow(LOST);
+        await settle();
+        expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(reads);
       });
 
       it('says it of a check too that was sent again and answered', async () => {
