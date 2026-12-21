@@ -1335,6 +1335,140 @@ describe('while passing is checking (#383)', () => {
     expect(server.cost).toBeCloseTo(0.05 + 2 * 0.25 + 2 * 0.1);
   });
 
+  it('is over once every picture has its check, not once those are over', async () => {
+    server.checkTakes = 1000;
+    const { result } = await open();
+    await click(result, 1);
+    expect(result.current).toMatchObject({
+      stage: 'done',
+      problem: null,
+      newPictures: true,
+    });
+    expect(result.current.work).toBeNull();
+    for (const id of ['av_3', 'av_4'])
+      expect(adOf(id).check?.state).toBe('queued');
+    expect(started('checks')).toEqual([]);
+  });
+
+  describe('while the pass waits', () => {
+    /** The ideas are not read so many times, from when these are drafted on. */
+    async function unread(times: number, answer: 'lost' | 504 | 403) {
+      const { result } = await open();
+      const { gateway } = server;
+      const read = gateway.getMarketingIdeas.bind(gateway);
+      let left = times;
+      gateway.getMarketingIdeas = async (params) => {
+        if (left === 0 || started('image').length < 2) return read(params);
+        left -= 1;
+        if (answer === 'lost') throw new TypeError('Failed to fetch');
+        return problem('gateway_timeout', answer) as never;
+      };
+      await click(result, 1);
+      return result;
+    }
+
+    it.each(['lost', 504] as const)(
+      'three reads in a row without an answer (%s) do not end it',
+      async (answer) => {
+        const result = await unread(3, answer);
+        expect(result.current).toMatchObject({ stage: 'done', problem: null });
+        expect(server.orderedChecks).toHaveLength(2);
+      }
+    );
+
+    it('nor do more than that, when one in between is answered', async () => {
+      server.orderTakes = 1000;
+      const { result } = await open();
+      const { gateway } = server;
+      const read = gateway.getMarketingIdeas.bind(gateway);
+      let reads = 0;
+      gateway.getMarketingIdeas = async (params) => {
+        if (started('image').length < 2) return read(params);
+        reads += 1;
+        if (reads > 8) server.orderTakes = 0;
+        if (reads > 8 || reads % 4 === 0) return read(params);
+        throw new TypeError('Failed to fetch');
+      };
+      await click(result, 1);
+      expect(result.current).toMatchObject({ stage: 'done', problem: null });
+    });
+
+    it('a fourth does', async () => {
+      const result = await unread(4, 'lost');
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        uncertain: true,
+      });
+    });
+
+    it('a refusal does', async () => {
+      const result = await unread(1, 403);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        uncertain: false,
+        problem: { code: 'gateway_timeout' },
+      });
+    });
+
+    it('one does while the switch is off, as before', async () => {
+      env.passIsCheckEnabled = false;
+      const { result } = await open();
+      const { gateway } = server;
+      const read = gateway.getMarketingIdeas.bind(gateway);
+      let lost = false;
+      gateway.getMarketingIdeas = async (params) => {
+        if (lost || started('image').length < 2) return read(params);
+        lost = true;
+        throw new TypeError('Failed to fetch');
+      };
+      await click(result, 1);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        uncertain: true,
+      });
+    });
+  });
+
+  describe('drafting is held against what the button said', () => {
+    it('and not started when it costs more', async () => {
+      server.units.planning = 9.5;
+      server.planningMaximum = '10.00';
+      const { result } = await open();
+      await click(result, 1);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        uncertain: false,
+        // As the server refuses a planner quote that changed.
+        problem: { code: 'planner_unavailable' },
+      });
+      expect(server.starts).toEqual([]);
+    });
+
+    it('and started at the very same number, or less', async () => {
+      server.planningMaximum = '0.050';
+      const { result } = await open();
+      await click(result, 1);
+      expect(result.current.stage).toBe('done');
+    });
+
+    it('also for versions of the original', async () => {
+      server = mockServer = new LadderServer('elements');
+      server.planningMaximum = '0.06';
+      const { result } = await open('elements');
+      await click(result, 1);
+      expect(result.current.problem?.code).toBe('planner_unavailable');
+      expect(server.starts).toEqual([]);
+    });
+
+    it('but not while the switch is off', async () => {
+      env.passIsCheckEnabled = false;
+      server.planningMaximum = '0.06';
+      const { result } = await open();
+      await click(result, 1);
+      expect(server.count('planning')).toBe(1);
+    });
+  });
+
   it('stops waiting for an ordered check when the page is left', async () => {
     server.orderTakes = 1000;
     const { result, unmount } = await open();
@@ -1471,6 +1605,30 @@ describe('while passing is checking (#383)', () => {
       await click(result, 0);
       expect(server.count('image')).toBe(4);
       expect(result.current.stage).toBe('done');
+    });
+
+    it('and so that no more checks are ordered than it counted, however cheap the images', async () => {
+      const { result } = await open();
+      // While this is drafted, images get cheaper and somebody else adds a
+      // way of telling: four of them would fit what two were to cost.
+      const { gateway } = server;
+      const draft = gateway.startMarketingIdeasPlanning.bind(gateway);
+      gateway.startMarketingIdeasPlanning = (params) => {
+        const ideas = server.detail.ideas!;
+        const other = { ...ideas.combinations[0], id: 'c_other' };
+        server.imageMaximum = '0.12';
+        server.detail = {
+          ...server.detail,
+          ideas: { ...ideas, combinations: [...ideas.combinations, other] },
+        };
+        return draft(params);
+      };
+      await click(result, 1);
+      expect(server.count('image')).toBe(2);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        problem: { code: 'image_quote_changed' },
+      });
     });
 
     it('and none is made that cannot be checked', async () => {
@@ -1642,6 +1800,58 @@ describe('while passing is checking (#383)', () => {
       expect(result.current.stage).toBe('done');
     });
 
+    /** Two ads the button counts, checked one by one: the failed one is not. */
+    async function twoAlone() {
+      const [first, second] = ['c1', 'c1'].map((id) => server.addUnchecked(id));
+      server.orders.push('failed');
+      const { result } = await open();
+      return { first, second, result };
+    }
+
+    it.each(['its quote is read', 'the other one is started'])(
+      'leave alone one that was checked elsewhere, and failed, while %s',
+      async (when) => {
+        const { first, second, result } = await twoAlone();
+        if (when === 'the other one is started')
+          beforeEachStart('startMarketingIdeasChecks', (nth) => {
+            if (nth === 1) server.failCheckOf(second);
+          });
+        else {
+          const { gateway } = server;
+          const quote = gateway.getMarketingIdeasChecksQuote.bind(gateway);
+          gateway.getMarketingIdeasChecksQuote = (params) => {
+            if (params.assetVersionId === second) server.failCheckOf(second);
+            return quote(params);
+          };
+        }
+        await click(result, 1);
+        expect(started('checks')[0].body.asset_version_id).toBe(first);
+        expect(adOf(second).check?.id).toBe(`qc_since_${second}`);
+        expect(server.count('checks')).toBe(1);
+        expect(result.current).toMatchObject({ stage: 'done', problem: null });
+      }
+    );
+
+    it('are started one by one though all of them at once would be over the limit', async () => {
+      const { first, second, result } = await twoAlone();
+      const { gateway } = server;
+      const quote = gateway.getMarketingIdeasChecksQuote.bind(gateway);
+      gateway.getMarketingIdeasChecksQuote = async (params) => {
+        const answer = await quote(params);
+        if (answer.kind !== 'ok' || params.assetVersionId) return answer;
+        const over = {
+          available: false,
+          unavailable_reason: 'budget_exceeded',
+        };
+        return { ...answer, data: { ...answer.data, ...over } };
+      };
+      await click(result, 1);
+      expect(
+        started('checks').map((start) => start.body.asset_version_id)
+      ).toEqual([first, second]);
+      expect(result.current).toMatchObject({ stage: 'done', problem: null });
+    });
+
     it('do not check again what was checked elsewhere since the page showed it', async () => {
       const counted = server.addUnchecked('c1');
       const { result } = await open();
@@ -1655,13 +1865,59 @@ describe('while passing is checking (#383)', () => {
       expect(server.count('checks')).toBe(1);
     });
 
-    it('are none when they are on their way or over already, which is no error', async () => {
+    it('are none when they are on their way already, which is no error', async () => {
       const counted = server.addUnchecked('c1');
       const { result } = await open();
-      server.checkAll();
-      expect(adOf(counted).check?.state).toBe('succeeded');
+      server.checkTakes = 1000;
+      server.checkElsewhere(counted);
       await click(result, 0);
       expect(started('checks')).toEqual([]);
+      expect(result.current).toMatchObject({ stage: 'done', problem: null });
+    });
+
+    it('are none, and the pass says so, when it did nothing at all', async () => {
+      server.addUnchecked('c1');
+      const { result } = await open();
+      server.checkAll();
+      await click(result, 0);
+      expect(server.starts).toEqual([]);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        uncertain: false,
+        problem: { code: 'nothing_to_check' },
+      });
+      // The page has read what became of it.
+      expect(result.current.work).toBeNull();
+    });
+
+    it('are none, which it says too, when the start finds that out', async () => {
+      server.addUnchecked('c1');
+      const { result } = await open();
+      const refused = problem('checks_unavailable');
+      const params = { reason: 'nothing_to_check' };
+      server.gateway.startMarketingIdeasChecks = async () =>
+        ({ ...refused, problem: { ...refused.problem, params } }) as never;
+      await click(result, 0);
+      expect(result.current).toMatchObject({
+        stage: 'stopped',
+        problem: { code: 'nothing_to_check' },
+      });
+    });
+
+    it('are none after the first of them, when somebody else saw to the rest, which is no error', async () => {
+      const first = server.addUnchecked('c1');
+      server.addUnchecked('c1');
+      const { result } = await open();
+      // One more since the click, so they are started one by one.
+      server.addUnchecked('c1');
+      beforeEachStart('startMarketingIdeasChecks', (nth) => {
+        if (nth !== 2) return;
+        server.finish();
+        server.checkAll();
+      });
+      await click(result, 0);
+      expect(started('checks')[0].body.asset_version_id).toBe(first);
+      expect(server.count('checks')).toBe(1);
       expect(result.current).toMatchObject({ stage: 'done', problem: null });
     });
 

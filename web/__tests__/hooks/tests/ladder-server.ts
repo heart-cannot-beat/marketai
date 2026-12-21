@@ -85,6 +85,8 @@ export class LadderServer extends PaidServer {
   readonly orderedChecks: string[] = [];
   /** So many more reads until an ordered check is started, or is not. */
   orderTakes = 0;
+  /** So many more reads until a check that was started is over. */
+  checkTakes = 0;
   private readonly failing = new Set<string>();
   /** The run behind each picture on its way, and whether its check was ordered. */
   private readonly making = new Map<object, { run: string; order: boolean }>();
@@ -116,6 +118,7 @@ export class LadderServer extends PaidServer {
     super(opened(mode));
     this.imageMaximum = money(this.units.image);
     this.checkMaximum = money(this.units.check);
+    this.planningMaximum = money(this.units.planning);
   }
 
   /** What a read shows. */
@@ -172,6 +175,21 @@ export class LadderServer extends PaidServer {
     return id;
   }
 
+  /** Somebody else has started the check of this ad. */
+  checkElsewhere(id: string) {
+    this.detail = {
+      ...this.detail,
+      ads: this.detail.ads.map((item) =>
+        item.asset_version_id === id
+          ? {
+              ...because(item, 'check_in_progress'),
+              check: { ...check(`qc_since_${id}`), state: 'queued' },
+            }
+          : item
+      ),
+    };
+  }
+
   /** This ad has another check since, which did not finish. */
   failCheckOf(id: string) {
     this.detail = {
@@ -197,11 +215,16 @@ export class LadderServer extends PaidServer {
   /** One ad a little later: its check goes on. */
   private later(item: Ad): Ad {
     const id = item.asset_version_id;
-    if (item.check?.state === 'queued')
+    if (item.check?.state === 'queued') {
+      if (this.checkTakes > 0) {
+        this.checkTakes -= 1;
+        return item;
+      }
       return this.checked(
         item,
         this.failing.delete(id) ? 'failed' : 'succeeded'
       );
+    }
     // The picture itself was looked at; then its ordered check is due.
     if (reads(item, 'image_check_in_progress'))
       return because(item, 'check_in_progress');

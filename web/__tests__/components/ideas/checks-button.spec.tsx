@@ -51,9 +51,12 @@ async function settle() {
   });
 }
 
-async function open() {
+/** With the app's own setting two reads close together may be one. */
+async function open(
+  swr: { dedupingInterval?: number } = { dedupingInterval: 0 }
+) {
   render(
-    <SWRConfig value={{ provider: () => cache as never, dedupingInterval: 0 }}>
+    <SWRConfig value={{ provider: () => cache as never, ...swr }}>
       <Page />
     </SWRConfig>
   );
@@ -96,10 +99,10 @@ afterEach(() => {
 });
 
 /** The start is lost; the server took it, or it never arrived. */
-async function lose(admitted: boolean) {
+async function lose(admitted: boolean, swr?: { dedupingInterval?: number }) {
   mockServer.losses.push({ answer: 504, admitted });
   mockServer.slow = 'checks';
-  await open();
+  await open(swr);
   await click();
   expect(screen.getByRole('alert')).toHaveTextContent(UNSURE);
   expect(checks()).toHaveLength(1);
@@ -135,6 +138,65 @@ it('shows another quote and waits, then goes ahead with it', async () => {
   expect(checks()[1].body.quote_hash).toBe(`${ad}/qc_2`);
   expect(mockServer.spent).toEqual(['checks', 'checks']);
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it("reads both again at the app's own SWR setting, however soon the next click comes", async () => {
+  await lose(true, {});
+  mockServer.catchUp();
+  mockServer.failChecks();
+  const asked = await click();
+  expect(asked.slice(0, 2)).toEqual([IDEAS, QUOTE]);
+  expect(asked).not.toContain(START);
+  expect(screen.getByRole('alert')).toHaveTextContent(CHANGED);
+  expect(mockServer.spent).toEqual(['checks']);
+  // The next one is about the check that failed.
+  await click();
+  expect(checks()[1].body.quote_hash).toBe(`${ad}/qc_2`);
+  expect(mockServer.spent).toEqual(['checks', 'checks']);
+});
+
+describe('what it says about another quote', () => {
+  /** One more ad is there to check, and the page has read it. */
+  async function oneMore() {
+    mockServer.addUnchecked('c1');
+    await act(async () => {
+      await commands.refresh();
+    });
+    await settle();
+  }
+
+  it('is over once the quote is yet another one', async () => {
+    await lose(false);
+    mockServer.addUnchecked('c1');
+    await click();
+    expect(screen.getByRole('alert')).toHaveTextContent(CHANGED);
+    await oneMore();
+    expect(
+      screen.getByRole('button', { name: 'Check 3 ads · up to $0.30' })
+    ).toBeEnabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('is over then too when the server had refused the start', async () => {
+    await open();
+    mockServer.addUnchecked('c1');
+    await click();
+    expect(checks()).toHaveLength(1);
+    expect(mockServer.spent).toEqual([]);
+    expect(screen.getByRole('alert')).toHaveTextContent(CHANGED);
+    await oneMore();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('stays while the switch is off, as before', async () => {
+    env.passIsCheckEnabled = false;
+    await open();
+    mockServer.addUnchecked('c1');
+    await click();
+    expect(screen.getByRole('alert')).toHaveTextContent(CHANGED);
+    await oneMore();
+    expect(screen.getByRole('alert')).toHaveTextContent(CHANGED);
+  });
 });
 
 it('shows the number of more ads before it checks them', async () => {

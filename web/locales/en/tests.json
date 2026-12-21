@@ -750,6 +750,7 @@
   "ladder-make-checking": "The ads are made and being checked.",
   "ladder-make-still-missing": "{{count}} ads didn't come out. You can try again.",
   "ladder-make-still-missing_one": "{{count}} ad didn't come out. You can try again.",
+  "ladder-make-nothing-to-check": "There's no image to check right now. See what each one still needs on the ideas page.",
   "ladder-make-done": "The new ads are made. Review them on the ad ideas page: only ads that pass go into the round.",
   "ladder-make-review": "Review the new ads",
   "ladder-make-openai_key_required": "Add your OpenAI key in settings before making ads.",

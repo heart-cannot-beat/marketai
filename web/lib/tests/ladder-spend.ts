@@ -5,8 +5,11 @@ type ImageQuote = components['schemas']['IdeasImageQuote'];
 type ChecksQuote = components['schemas']['IdeasChecksQuote'];
 
 /** What one kind of paid call may cost, as the clicked quote says it. */
-function maximaOf(quote: GenerationQuote, name: 'images' | 'checks') {
-  const step = quote.steps.find((one) => one.step === name);
+function maximaOf(
+  quote: GenerationQuote,
+  ...names: GenerationQuote['steps'][number]['step'][]
+) {
+  const step = quote.steps.find((one) => names.includes(one.step));
   return {
     each: Number(step?.unit_maximum ?? 0),
     all: Number(step?.maximum_cost ?? 0),
@@ -17,23 +20,29 @@ function maximaOf(quote: GenerationQuote, name: 'images' | 'checks') {
 const above = (amount: number, maximum: number) => amount > maximum + 1e-9;
 
 /**
- * What one click on the ladder may still spend on pictures and their checks
- * while passing is checking (design 2026-12-18 §5.8, #383): never more than
- * its button said. The sums only hold a start back; the page shows none.
+ * What one click on the ladder may still spend while passing is checking
+ * (design 2026-12-18 §5.8, #383): never more than its button said, on each
+ * kind of call. The sums only hold a start back; the page shows none.
  */
 export class LadderSpend {
   private readonly said: Record<
-    'images' | 'checks',
+    'drafting' | 'images' | 'checks',
     ReturnType<typeof maximaOf>
   >;
-  /** What the click has started of either, at most. */
+  /** What the click has started of these, at most. */
   private readonly taken = { images: 0, checks: 0 };
 
   constructor(clicked: GenerationQuote) {
     this.said = {
+      drafting: maximaOf(clicked, 'ways_of_telling', 'element_versions'),
       images: maximaOf(clicked, 'images'),
       checks: maximaOf(clicked, 'checks'),
     };
+  }
+
+  /** Whether drafting, once a click, may cost this much now. */
+  allowsDrafting(maximum: string): boolean {
+    return !above(Number(maximum), this.said.drafting.all);
   }
 
   /** Whether one more picture fits, with its check. */
@@ -44,8 +53,10 @@ export class LadderSpend {
     return !(
       above(image, said.images.each) ||
       above(check, said.checks.each) ||
-      // More may be missing by now than the button counted.
-      above(taken.images + image, said.images.all)
+      // More may be missing by now than the button counted, and cheaper
+      // pictures leave room for more checks than it said.
+      above(taken.images + image, said.images.all) ||
+      above(taken.checks + check, said.checks.all)
     );
   }
 

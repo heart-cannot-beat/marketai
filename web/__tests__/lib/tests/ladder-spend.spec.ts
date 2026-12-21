@@ -3,7 +3,11 @@ import { LadderSpend } from '@/lib/tests/ladder-spend';
 import { checksQuote, imageQuote } from '../../components/ideas/fixtures';
 
 /** What the clicked button said: so many of each, at most so much for one. */
-function spend(images: [number, string], checks: [number, string]) {
+function spend(
+  images: [number, string],
+  checks: [number, string],
+  drafting = '0.05'
+) {
   const step = (name: string, [quantity, unit]: [number, string]) => ({
     step: name,
     quantity,
@@ -11,7 +15,11 @@ function spend(images: [number, string], checks: [number, string]) {
     maximum_cost: String(quantity * Number(unit)),
   });
   return new LadderSpend({
-    steps: [step('images', images), step('checks', checks)],
+    steps: [
+      step('element_versions', [1, drafting]),
+      step('images', images),
+      step('checks', checks),
+    ],
   } as unknown as GenerationQuote);
 }
 const picture = (image: string, check: string) =>
@@ -34,6 +42,23 @@ describe('LadderSpend (#383)', () => {
       left.tookPicture(picture('0.1', '0.1'));
     }
     expect(left.allowsPicture(picture('0.1', '0'))).toBe(false);
+  });
+
+  it('allows no more ordered checks than the button said, however cheap the pictures', () => {
+    const left = spend([2, '0.25'], [2, '0.10']);
+    const cheap = picture('0.12', '0.10');
+    left.tookPicture(cheap);
+    expect(left.allowsPicture(cheap)).toBe(true);
+    left.tookPicture(cheap);
+    expect(left.allowsPicture(cheap)).toBe(false);
+  });
+
+  it('allows drafting at what the button said for it, and an amount it cannot read', () => {
+    const left = spend([1, '0.25'], [1, '0.1'], '9.50');
+    expect(left.allowsDrafting('9.500')).toBe(true);
+    expect(left.allowsDrafting('10.00')).toBe(false);
+    expect(left.allowsDrafting('')).toBe(true);
+    expect(left.allowsDrafting(undefined as unknown as string)).toBe(true);
   });
 
   it('allows the checks the ordered ones leave room for', () => {

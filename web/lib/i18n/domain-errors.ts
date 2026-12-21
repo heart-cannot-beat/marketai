@@ -77,6 +77,18 @@ const lookup = (
   return message === MISSING ? null : message.replace(/{{\s*[^}]+}}/g, '…');
 };
 
+/** A code's own sentence, else its family's; null when neither has one. */
+function sentenceOf(
+  t: Translate,
+  code: string,
+  params?: Record<string, unknown> | null
+): string | null {
+  const message = lookup(t, code, params);
+  if (message !== null) return message;
+  const family = familyOf(code);
+  return family ? lookup(t, family, params) : null;
+}
+
 /** The interface's sentence for one code. */
 export function errorCodeMessage(
   t: Translate,
@@ -84,13 +96,15 @@ export function errorCodeMessage(
   params?: Record<string, unknown> | null
 ): string {
   if (!code) return t('error-unknown', { ns: 'common' });
-  const message = lookup(t, code, params);
+  const message = sentenceOf(t, code, params);
   if (message !== null) return message;
-  const family = familyOf(code);
-  const familyMessage = family ? lookup(t, family, params) : null;
-  if (familyMessage !== null) return familyMessage;
   missingErrorCode(code);
   return code;
+}
+
+/** Whether a code has a sentence, so that it never has to show itself (#383). */
+export function hasErrorMessage(t: Translate, code: string): boolean {
+  return sentenceOf(t, code) !== null;
 }
 
 /** One field's message: its own code, else the request's. */

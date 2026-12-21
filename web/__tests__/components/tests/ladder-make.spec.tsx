@@ -6,6 +6,7 @@ import { LadderMake } from '@/components/tests/LadderMake';
 import type { LadderMake as MakeResult } from '@/hooks/tests/useLadderMake';
 import type { MarketingLadder } from '@/hooks/tests/useLadder';
 import type { QuoteState } from '@/hooks/tests/useTestQuote';
+import env from '@/lib/env';
 import type { GenerationQuote } from '@/lib/tests/ladder-next';
 
 /**
@@ -494,6 +495,53 @@ describe('a pass that stopped', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'No answer came. Try again; it will not be done twice.'
     );
+  });
+});
+
+/** A code without a sentence of its own is never shown (#383). */
+describe('while passing is checking', () => {
+  beforeEach(() => {
+    env.passIsCheckEnabled = true;
+  });
+  afterEach(() => {
+    env.passIsCheckEnabled = false;
+  });
+  const NOT_SET_UP =
+    'This site has not set up the AI model for checking yet, so nothing can be checked for now. Ask your administrator.';
+  const stopped = (code: string) => {
+    renderMake(made({ stage: 'stopped', problem: problemOf(code) }));
+    return screen.getByRole('alert');
+  };
+
+  it('a pass that found nothing to do says so', () => {
+    expect(stopped('nothing_to_check')).toHaveTextContent(
+      /^There's no image to check right now\. See what each one still needs on the ideas page\.$/
+    );
+  });
+
+  it('a checker that is not set up reads as elsewhere', () => {
+    expect(stopped('qc_not_configured')).toHaveTextContent(NOT_SET_UP);
+  });
+
+  it('any other reason without a sentence reads as the general one', () => {
+    expect(stopped('something_new')).toHaveTextContent(
+      'The action could not be completed. Refresh and try again.'
+    );
+  });
+
+  it('one that has a sentence keeps it', () => {
+    expect(stopped('ideas_not_ready')).toHaveTextContent(
+      'Draft the claims first.'
+    );
+  });
+
+  it('nor does a quote that cannot be used show its code', () => {
+    const quote = generation({
+      available: false,
+      unavailable_reason: 'qc_not_configured',
+    });
+    renderMake(made({ quote: okQuote(quote) }));
+    expect(screen.getByText(NOT_SET_UP)).toBeInTheDocument();
   });
 });
 

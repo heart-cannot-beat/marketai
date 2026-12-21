@@ -164,6 +164,9 @@ export function checkedPictures(pass: CheckedPass) {
     if (!spend.allowsChecks(now)) throw pass.stop('checks_quote_changed');
   };
   let changedOnce = false;
+  let started = false;
+  /** The server's last word on what is left: there is nothing to check. */
+  let nothing = false;
   /**
    * Starts what a checks quote counts, of all of these ads or of the one
    * named. False when the quote changed on the way: it is read once more.
@@ -202,10 +205,13 @@ export function checkedPictures(pass: CheckedPass) {
       if (
         problem.code === 'checks_unavailable' &&
         CHECKS_TAKEN.has(reason ?? '')
-      )
+      ) {
+        nothing = reason === 'nothing_to_check';
         return true;
+      }
     }
     settle(outcome);
+    started = true;
     spend.tookChecks(now);
     return true;
   };
@@ -226,41 +232,59 @@ export function checkedPictures(pass: CheckedPass) {
     );
   };
 
+  /** Whether all of them were started, or need not be. */
+  const startOneByOne = async (ours: IdeasAd[]): Promise<boolean> => {
+    const quoted: { ad: IdeasAd; one: ChecksQuote }[] = [];
+    for (const ad of ours)
+      quoted.push({ ad, one: await quoteChecks(ad.asset_version_id) });
+    // Read after the quotes: one that was checked since is under another
+    // check now, and that one was not agreed to. A change after this read
+    // changes its quote, which the server then refuses.
+    const { ads } = await pass.readIdeas();
+    const newest = new Map(
+      ads.map((ad) => [ad.asset_version_id, newestCheck(ad)])
+    );
+    for (const { ad, one } of quoted) {
+      const { asset_version_id: id } = ad;
+      if (newest.get(id) !== newestCheck(ad) || !startable(one)) continue;
+      if (!(await startChecks(one, [ad], id))) return false;
+    }
+    return true;
+  };
+
   /**
    * The checks no picture of this pass brought along: under one quote when it
-   * counts no other ad, else one ad at a time.
+   * counts no other ad, else one ad at a time. Says whether any was started,
+   * and whether the server had nothing to check.
    */
-  const checkWhatIsLeft = async (): Promise<void> => {
+  const checkWhatIsLeft = async () => {
     for (;;) {
       const now = await quoteChecks();
+      nothing = now.unavailable_reason === 'nothing_to_check';
       const ours = await oursOf(now);
       giveBack(ours);
-      if (ours.length === 0 || !startable(now)) return;
+      if (ours.length === 0) break;
       const whole = ours.length === now.asset_version_ids.length;
       if (whole && paid.get(pass.checksName)) {
+        if (!startable(now)) break;
         hold(now);
         const again = await pass.sendAgain(pass.checksName);
+        started ||= again !== null;
         // Another quote than before: they were taken only now, and were the
         // checks this button counts.
-        if (again && (await quoteChecks()).quote_hash !== now.quote_hash)
-          return;
+        if (again && (await quoteChecks()).quote_hash !== now.quote_hash) break;
       }
-      if (whole && !ours.some(sentAlone)) {
-        if (await startChecks(now, ours)) return;
-        continue;
-      }
-      let done = true;
-      for (const ad of ours) {
-        const one = await quoteChecks(ad.asset_version_id);
-        if (!startable(one)) continue;
-        done = await startChecks(one, [ad], ad.asset_version_id);
-        if (!done) break;
-      }
-      if (done) return;
+      const done =
+        whole && !ours.some(sentAlone)
+          ? !startable(now) || (await startChecks(now, ours))
+          : await startOneByOne(ours);
+      if (done) break;
     }
+    return { started, nothing };
   };
 
   return {
+    allowsDrafting: (maximum: string) => spend.allowsDrafting(maximum),
     startPicture,
     /** A picture sent again was taken only now, so this click pays for it. */
     tookPicture,

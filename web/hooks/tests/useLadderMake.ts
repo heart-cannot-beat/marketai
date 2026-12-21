@@ -112,6 +112,14 @@ function problemOf(code: string): ProblemDetails {
   };
 }
 
+/** How many reads in a row may go unanswered while a pass waits (#383). */
+const UNANSWERED_READS = 3;
+
+/** Nothing came back, or only that the service could not be reached. */
+const noAnswer = (error: unknown): boolean =>
+  error instanceof Stop &&
+  (error.uncertain || (error.problem?.status ?? 0) >= 500);
+
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -418,13 +426,28 @@ export function useLadderMake(
           );
         return data;
       };
-      /** Reads the ideas now and every few seconds until `done` holds. */
+      /**
+       * Reads the ideas now and every few seconds until `done` holds. While
+       * passing is checking, a few reads in a row may go unanswered (#383):
+       * what is on its way goes on without the page.
+       */
       const waitIdeas = async (
         done: (detail: IdeasDetail) => boolean
       ): Promise<IdeasDetail> => {
-        for (;;) {
-          const read = await readIdeas();
-          if (done(read)) return read;
+        for (let unanswered = 0; ; ) {
+          try {
+            const read = await readIdeas();
+            if (done(read)) return read;
+            unanswered = 0;
+          } catch (error) {
+            unanswered += 1;
+            if (
+              !env.passIsCheckEnabled ||
+              !noAnswer(error) ||
+              unanswered > UNANSWERED_READS
+            )
+              throw error;
+          }
           await sleep(IDEAS_POLL_MS);
           if (!alive.current) throw new Gone();
         }
@@ -563,6 +586,12 @@ export function useLadderMake(
                   capabilities.paid.unavailable_reason ?? 'planner_unavailable'
                 )
               );
+            // The hash confirms today's price; the button may have said less.
+            if (
+              checking &&
+              !checking.allowsDrafting(capabilities.paid.maximum_cost)
+            )
+              throw new Stop(problemOf('planner_unavailable'));
             quoteHash = capabilities.paid.quote_hash;
           }
           let call = await settleIdeas<CallSummary>(
@@ -694,9 +723,13 @@ export function useLadderMake(
                   PICTURE_ON_ITS_WAY.has(item.state)
               )
           );
+          // Until each has its check, or none is coming: not until it is over.
           const checked = (read: IdeasDetail) =>
             !read.ads.some(
-              (ad) => onTheirWay.has(ad.combination_id) && beingChecked(ad)
+              (ad) =>
+                onTheirWay.has(ad.combination_id) &&
+                !ad.check &&
+                beingChecked(ad)
             );
           if (checking && !checked(out)) {
             stageTo('checking');
@@ -705,8 +738,16 @@ export function useLadderMake(
         }
 
         stageTo('checking');
-        if (checking) await checking.checkWhatIsLeft();
-        else {
+        let idle = false;
+        if (checking) {
+          const { started, nothing } = await checking.checkWhatIsLeft();
+          idle =
+            nothing &&
+            !started &&
+            asked === 0 &&
+            !caughtUp &&
+            !checking.hasOrdered();
+        } else {
           const unanswered = paid.get(checksName) ? await quoteChecks() : null;
           const checkedAgain = (await sendAgain(checksName)) !== null;
           caughtUp ||= checkedAgain;
@@ -738,6 +779,8 @@ export function useLadderMake(
 
         const after = await readZero();
         const left = missingOf(after);
+        // A click that did nothing at all does not end as done.
+        if (idle && left === 0) throw new Stop(problemOf('nothing_to_check'));
         show(() => {
           setKept({ scope: passScope, quote: after });
           setMissing(left);
@@ -755,12 +798,10 @@ export function useLadderMake(
         }
         // The server may have taken what got no answer, and goes on with the
         // pictures and checks it took: the quotes follow the ideas. A read
-        // that fails as well leaves the page as it is.
-        if (
-          !(error instanceof Stop) ||
-          error.uncertain ||
-          checking?.hasOrdered()
-        )
+        // that fails as well leaves the page as it is. While passing is
+        // checking, any stop reads them: a picture or a check may have been
+        // sent again, or somebody else may have seen to what was left (#383).
+        if (checking || !(error instanceof Stop) || error.uncertain)
           void readIdeas().catch(() => undefined);
       } finally {
         busy.current = false;

@@ -38,7 +38,11 @@ export interface PaidStart {
 
 export type Reply = { status: number; body: unknown };
 
-export const refusal = (status: number, code: string): Reply => ({
+export const refusal = (
+  status: number,
+  code: string,
+  params?: Record<string, unknown>
+): Reply => ({
   status,
   body: {
     type: 'about:blank',
@@ -49,6 +53,7 @@ export const refusal = (status: number, code: string): Reply => ({
     code,
     trace_id: 't',
     retryable: status >= 500,
+    ...(params && { params }),
     field_errors: [],
   },
 });
@@ -75,6 +80,8 @@ export class PaidServer {
   readonly losses: Array<Loss | null> = [];
   /** Refusals the next paid starts get instead of being looked at; `null` leaves one alone. */
   readonly refusals: Array<[status: number, code: string] | null> = [];
+  /** What one drafting call costs at most now, where a test sets it. */
+  planningMaximum?: string;
   /** Every request, in the order they came. */
   readonly asked: string[] = [];
   /** While set, reads of the ideas wait for it. */
@@ -251,7 +258,10 @@ export class PaidServer {
     }
     if (start.operation === 'checks') {
       const now = this.quote(start.body.asset_version_id as string);
-      if (!now.available) return refusal(409, 'checks_unavailable');
+      if (!now.available)
+        return refusal(409, 'checks_unavailable', {
+          reason: now.unavailable_reason,
+        });
       if (start.body.quote_hash !== now.quote_hash)
         return refusal(409, 'checks_quote_changed');
       this.checksRound += 1;
@@ -399,7 +409,7 @@ export class PaidServer {
         body: { id: path.split('/')[2], status: this.ended },
       };
     if (path === 'marketing/capabilities')
-      return { status: 200, body: plannerCapabilities() };
+      return { status: 200, body: plannerCapabilities(this.planningMaximum) };
     if (path.startsWith('generation/capabilities'))
       return { status: 200, body: generationCapabilities() };
     if (/^marketing\/ideas\/[^/]+$/.test(path)) {

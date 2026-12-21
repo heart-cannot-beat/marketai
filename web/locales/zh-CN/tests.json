@@ -750,6 +750,7 @@
   "ladder-make-checking": "图出来了，正在做自动检查。",
   "ladder-make-still-missing": "还有 {{count}} 张没出来，可以再试一次。",
   "ladder-make-still-missing_one": "还有 {{count}} 张没出来，可以再试一次。",
+  "ladder-make-nothing-to-check": "现在没有能检查的图。去广告想法页看看它们还差什么。",
   "ladder-make-done": "新图出好了。到广告想法页逐张质检：通过的才会进这一轮。",
   "ladder-make-review": "去质检新图",
   "ladder-make-openai_key_required": "出图要先在设置里填上 OpenAI 的密钥。",

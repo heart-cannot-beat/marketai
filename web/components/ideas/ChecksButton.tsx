@@ -57,7 +57,8 @@ export function ChecksButton({
   const quote = useChecksQuote(projectId, detail);
   const paid = usePaidStarts(projectId);
   const [busy, setBusy] = useState(false);
-  const [changed, setChanged] = useState(false);
+  /** The quote the page said is another one than was clicked; only of it. */
+  const [changed, setChanged] = useState<string | null>(null);
   const [problem, setProblem] = useState<ProblemDetails | null | undefined>(
     undefined
   );
@@ -93,20 +94,28 @@ export function ChecksButton({
     // A quote holds the newest check of its ads: under another one, the lost
     // start of them all was taken, or never will be.
     paid.settle(CHECKS);
-    setChanged(available);
+    setChanged(available ? hash : null);
     return false;
   }
   async function start() {
     setBusy(true);
     setProblem(undefined);
-    setChanged(false);
+    setChanged(null);
     try {
       if (env.passIsCheckEnabled && unseen() && !(await holds())) return;
       const outcome = await commands.startChecks(data.quote_hash);
       if (outcome.kind === 'refused') {
-        setProblem(outcome.problem);
-        if (outcome.problem.code === 'checks_quote_changed')
-          await quote.refresh();
+        const other = outcome.problem.code === 'checks_quote_changed';
+        const now =
+          other && env.passIsCheckEnabled ? await quote.readNow() : null;
+        // Said of the quote the button shows now, and gone with it (#383).
+        // One that cannot be started gives its reason instead of the button.
+        if (now?.kind === 'ok')
+          setChanged(now.data.available ? now.data.quote_hash : null);
+        else {
+          setProblem(outcome.problem);
+          if (other && !env.passIsCheckEnabled) await quote.refresh();
+        }
       } else if (outcome.kind === 'uncertain') setProblem(null);
     } finally {
       setBusy(false);
@@ -125,7 +134,7 @@ export function ChecksButton({
           cost: costLabel(i18n.language, data.maximum_cost),
         })}
       </button>
-      {changed && (
+      {changed === data.quote_hash && (
         <p className="text-sm text-red-700 dark:text-red-300" role="alert">
           {t('ideas-refusal-checks_quote_changed')}
         </p>

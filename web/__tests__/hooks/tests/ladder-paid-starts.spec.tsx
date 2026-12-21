@@ -836,6 +836,58 @@ describe('while passing is checking (#383)', () => {
     }
   );
 
+  it('a picture sent again is something done, though the quote is late to know it', async () => {
+    lose(3, { answer: 504, admitted: true });
+    mockServer.slow = 'image';
+    const page = await open();
+    await page.click(1);
+    expect(page.make().work?.images).toBe(2);
+    const { gateway } = mockServer;
+    const quote = gateway.getMarketingLadderGenerationQuote.bind(gateway);
+    gateway.getMarketingLadderGenerationQuote = async (params) => {
+      const answer = await quote(params);
+      if (sent('image').length === 3 && mockServer.slow) {
+        mockServer.catchUp();
+        mockServer.finish();
+        mockServer.checkAll();
+      }
+      return answer;
+    };
+    await page.click(0);
+    expect(sent('image')[2]).toEqual(sent('image')[1]);
+    expect(mockServer.count('image')).toBe(2);
+    expect(sent('checks')).toEqual([]);
+    expect(page.make()).toMatchObject({ stage: 'done', problem: null });
+  });
+
+  it('a picture sent again is shown though the pass stops right after it', async () => {
+    lose(2, { answer: 504, admitted: false });
+    const page = await open();
+    await page.click(1);
+    const { gateway } = mockServer;
+    const quote = gateway.getMarketingLadderGenerationQuote.bind(gateway);
+    let refused = false;
+    gateway.getMarketingLadderGenerationQuote = async (params) => {
+      if (refused || sent('image').length < 2) return quote(params);
+      refused = true;
+      return {
+        kind: 'problem',
+        status: 403,
+        problem: { code: 'image_run_forbidden' },
+      } as never;
+    };
+    const reads = () =>
+      mockServer.asked.filter((one) =>
+        /^GET marketing\/ideas\/[^/]+$/.test(one)
+      );
+    const before = reads().length;
+    await page.click(0);
+    expect(page.make().problem?.code).toBe('image_run_forbidden');
+    // It was taken, so the page looks at the ideas from here on.
+    expect(mockServer.spent).toEqual(['planning', 'image']);
+    expect(reads().length).toBeGreaterThan(before);
+  });
+
   it('a picture that did not arrive before its price changed is quoted anew', async () => {
     lose(2, { answer: 504, admitted: false });
     const page = await open();
