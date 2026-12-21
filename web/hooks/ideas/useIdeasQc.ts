@@ -43,15 +43,19 @@ export interface UseIdeasQcResult {
   record: (assetVersionId: string, body: QcBody) => Promise<void>;
 }
 
-type Loaded =
+/** The SWR key of one project's quality marks; a pass that is the check (`useIdeasReview`) writes its mark here too. */
+export const ideasQcKey = (workspaceId: string, projectId: string) =>
+  ['marketing-ideas-qc', workspaceId, projectId] as const;
+
+export type LoadedQc =
   | { qc: IdeasQc; problem?: undefined }
   | { qc?: undefined; problem: ProblemDetails };
 
 function useIdeasQcQuery(projectId: string, enabled: boolean) {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
-  return useSWR<Loaded>(
-    enabled ? ['marketing-ideas-qc', current.workspaceId, projectId] : null,
+  return useSWR<LoadedQc>(
+    enabled ? ideasQcKey(current.workspaceId, projectId) : null,
     async () => {
       const result = await gateway.listMarketingIdeasQc({
         workspaceSlug: current.slug,

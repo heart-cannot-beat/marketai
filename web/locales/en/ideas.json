@@ -833,5 +833,17 @@
   "qc-bar-failed": "We couldn't load which images you've reviewed. Your earlier passes and rejects are still saved.",
   "qc-reject-cant-redo-upload": "This is an image you uploaded, so it can't be redone here; you can reject it only.",
   "qc-reject-cant-redo-settings": "No image model is set up, so it can't be redone here; you can reject it only.",
-  "qc-reject-cant-redo-changed": "A fact it cites was removed or the claims changed, so it can't be redone here; you can reject it only."
+  "qc-reject-cant-redo-changed": "A fact it cites was removed or the claims changed, so it can't be redone here; you can reject it only.",
+  "review-problem-file_valid": "The image can't be opened or isn't this version",
+  "review-problem-product_fidelity": "The product doesn't match its photo",
+  "review-problem-facts_supported": "The image makes a claim no fact supports",
+  "review-problem-proposition_clear": "The claim isn't clear",
+  "review-problem-expression_realized": "The image doesn't show its way of telling",
+  "review-problem-copy_consistent": "The words in the image differ from the copy",
+  "review-problem-language_correct": "The text is in the wrong language",
+  "review-problem-brand_style": "It doesn't follow the brand rules",
+  "review-problem-text_readable": "Some text can't be read",
+  "review-problem-fallback": "One thing didn't pass the check. Look at the image",
+  "review-unsure-fallback": "The check wasn't sure about one thing. Look at the image",
+  "review-changed": "This ad just changed. The latest version is shown, so look again"
 }

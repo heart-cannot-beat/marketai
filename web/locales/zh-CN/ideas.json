@@ -833,5 +833,17 @@
   "qc-bar-failed": "没能读到哪些图已经质检过。之前的通过和打回都还在。",
   "qc-reject-cant-redo-upload": "这是你上传的图，不能在这里重出，可以只打回。",
   "qc-reject-cant-redo-settings": "还没有设置出图模型，不能在这里重出，可以只打回。",
-  "qc-reject-cant-redo-changed": "它引用的事实已经删掉，或者主张改过，不能在这里重出，可以只打回。"
+  "qc-reject-cant-redo-changed": "它引用的事实已经删掉，或者主张改过，不能在这里重出，可以只打回。",
+  "review-problem-file_valid": "图片打不开，或不是这一版",
+  "review-problem-product_fidelity": "产品画得和参考图不一样",
+  "review-problem-facts_supported": "图里有说法找不到事实支持",
+  "review-problem-proposition_clear": "主张说得不清楚",
+  "review-problem-expression_realized": "讲法没有画出来",
+  "review-problem-copy_consistent": "图里的字和文案不一样",
+  "review-problem-language_correct": "图里的文字语言不对",
+  "review-problem-brand_style": "和品牌要求不一致",
+  "review-problem-text_readable": "图里有字看不清",
+  "review-problem-fallback": "有一处没通过检查，请对着图看一下",
+  "review-unsure-fallback": "有一处检查拿不准，请对着图看一下",
+  "review-changed": "这张刚刚有变化，已经换成最新的，请再看一眼"
 }

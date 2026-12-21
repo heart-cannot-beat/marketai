@@ -388,3 +388,49 @@ export function qcState(
     passed_claim_count: new Set(passed.map((item) => item.angle_id)).size,
   };
 }
+
+type IdeasReview = components['schemas']['IdeasReview'];
+type ReviewAd = components['schemas']['IdeasReviewAd'];
+
+/**
+ * What the QC card of one ad reads (#382): checked, nothing found, on a fact
+ * nobody checked yet, and not passed -- unless told.
+ */
+export function reviewAd(id: string, extra: Partial<ReviewAd> = {}): ReviewAd {
+  return {
+    asset_version_id: id,
+    pass_state: 'none',
+    blocked_by: null,
+    headline: 'Plug in. Go to bed.',
+    body_copy: 'Plug in. Go to bed. Acme Charge Home.',
+    copy_hash: `${id}:`.padEnd(64, 'c'),
+    check_id: `check_${id}`,
+    problems: [],
+    unsure: [],
+    facts: [
+      {
+        id: 'f1',
+        statement: 'Schedule charging in the Acme Charge app',
+        source_quote: 'Schedule charging from the Acme Charge app.',
+        checked: false,
+      },
+    ],
+    exportable: false,
+    reasons: [{ code: 'not_passed' }],
+    ...extra,
+  };
+}
+
+/** The review of these ads (`get_marketing_ideas_review`), with the price of checking one. */
+export function reviewState(
+  ads: ReviewAd[],
+  extra: Partial<IdeasReview> = {}
+): IdeasReview {
+  return {
+    project_id: 'mp_secret',
+    revision: 3,
+    check: { available: true, unavailable_reason: null, maximum_cost: '0.02' },
+    ads,
+    ...extra,
+  };
+}
