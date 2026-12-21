@@ -232,6 +232,25 @@ describe('ReadingPage (#195)', () => {
     await waitFor(() => expect(mockRefreshProducts).toHaveBeenCalled());
   });
 
+  it('gives the note of unchecked facts its warning look only while the switch is off (U45, #382)', async () => {
+    const off = await renderPage(batch({ ...READ, state: 'ideas' }));
+    expect(
+      await screen.findByText(/^None of these is checked yet/)
+    ).toHaveClass('border-amber-200', 'bg-amber-50', 'text-amber-900');
+    off.unmount();
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+    try {
+      await renderPage(batch({ ...READ, state: 'ideas' }));
+      const note = await screen.findByText(/^None of these is checked yet/);
+      expect(note).toHaveClass('text-gray-600', 'dark:text-gray-400');
+      expect(note.className).not.toMatch(/amber/);
+    } finally {
+      env.testLadderEnabled = false;
+      env.passIsCheckEnabled = false;
+    }
+  });
+
   it('says passing an ad checks the facts it uses, while passing is checking (U43, #382)', async () => {
     env.testLadderEnabled = true;
     env.passIsCheckEnabled = true;

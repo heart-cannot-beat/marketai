@@ -2,6 +2,7 @@ import { useId } from 'react';
 import { useTranslation } from 'next-i18next';
 import classNames from 'classnames';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
+import { CheckedByPass } from './CheckedByPass';
 
 type Understanding = components['schemas']['Understanding'];
 
@@ -83,11 +84,7 @@ export function ProductPanel({
                       })}
                     </p>
                   )}
-                  {passIsCheck && checked && (
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {t('profile-fact-checked-by-pass')}
-                    </p>
-                  )}
+                  <CheckedByPass fact={fact} passIsCheck={passIsCheck} />
                 </li>
               );
             })}
@@ -95,7 +92,13 @@ export function ProductPanel({
         )}
       </section>
       {facts.some((fact) => fact.confirmation !== 'confirmed') && (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+        <p
+          className={
+            passIsCheck
+              ? 'text-sm text-gray-600 dark:text-gray-400'
+              : 'rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200'
+          }
+        >
           {t(
             passIsCheck
               ? 'profile-facts-intro-pass'

@@ -804,6 +804,7 @@
   "profile-audience-form-note": "保存以后，要重新核对。",
   "profile-unsourced-title": "没有出处的说法（{{number}}）",
   "profile-unsourced-intro": "AI 读到了这些说法，但资料里找不到原文依据，所以不会用在任何主张和广告里。补上出处，它就变成一条事实，还要你核对。",
+  "profile-unsourced-intro-pass": "AI 读到了这些说法，但资料里找不到原文依据，所以不会用在任何主张和广告里。补上出处，它就变成一条事实。",
   "profile-unsourced-source": "补充出处",
   "profile-unsourced-source-label": "给“{{claim}}”补充出处",
   "profile-unsourced-drop": "不用了",

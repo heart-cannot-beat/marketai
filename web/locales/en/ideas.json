@@ -804,6 +804,7 @@
   "profile-audience-form-note": "Once saved, it needs checking again.",
   "profile-unsourced-title": "Claims without a source ({{number}})",
   "profile-unsourced-intro": "The AI read these, but the material has no source for them, so no claim or ad uses them. Add a source and one becomes a fact, still for you to check.",
+  "profile-unsourced-intro-pass": "The AI read these, but the material has no source for them, so no claim or ad uses them. Add a source and one becomes a fact.",
   "profile-unsourced-source": "Add a source",
   "profile-unsourced-source-label": "Add a source for “{{claim}}”",
   "profile-unsourced-drop": "Don't need it",

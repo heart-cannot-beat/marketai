@@ -28,6 +28,7 @@ import {
   type FactText,
   type Understanding,
 } from '@/lib/ideas/profile-view';
+import { CheckedByPass } from './CheckedByPass';
 import { ProfileBrand, ProfilePhotos } from './ProfileAssets';
 import { ProfileSource } from './ProfileSource';
 
@@ -358,11 +359,7 @@ function Facts({
                     {t('profile-fact-used', { count: use.ads })}
                   </p>
                 )}
-                {passIsCheck && checked && (
-                  <p className="text-xs text-gray-600 dark:text-gray-400">
-                    {t('profile-fact-checked-by-pass')}
-                  </p>
-                )}
+                <CheckedByPass fact={fact} passIsCheck={passIsCheck} />
               </div>
               {!editing && !deleting && (
                 <div className="flex flex-wrap gap-2">
@@ -1026,7 +1023,11 @@ function Unsourced({
   return (
     <Section
       title={t('profile-unsourced-title', { number: claims.length })}
-      intro={t('profile-unsourced-intro')}
+      intro={t(
+        env.passIsCheckEnabled
+          ? 'profile-unsourced-intro-pass'
+          : 'profile-unsourced-intro'
+      )}
       testId="profile-unsourced"
     >
       <ul role="list" className="space-y-3">

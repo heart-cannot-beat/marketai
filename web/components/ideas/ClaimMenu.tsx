@@ -17,6 +17,7 @@ import {
   type EditClaimBody,
 } from '@/lib/ideas/claim-edit';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
+import { CheckedByPass } from './CheckedByPass';
 import { BUTTON } from './PaidImageAction';
 
 type Angle = components['schemas']['Angle'];
@@ -47,6 +48,7 @@ export function ClaimMenu({
   panel,
   onPanelChange,
   passed,
+  passIsCheck,
 }: {
   angle: Angle;
   /** The claim's number on the page, 1-based. */
@@ -60,6 +62,8 @@ export function ClaimMenu({
    * downloading lists passed ones only, so deleting says nothing about kept ones.
    */
   passed?: boolean;
+  /** Passing an ad checks the facts it uses (#382): none here waits for the user. */
+  passIsCheck?: boolean;
 }) {
   const { t } = useTranslation('ideas');
   return (
@@ -97,6 +101,7 @@ export function ClaimMenu({
           number={number}
           detail={detail}
           commands={commands}
+          passIsCheck={passIsCheck}
           onClose={() => onPanelChange(null)}
         />
       )}
@@ -201,12 +206,14 @@ function ClaimForm({
   number,
   detail,
   commands,
+  passIsCheck,
   onClose,
 }: {
   angle: Angle;
   number: number;
   detail: IdeasDetail;
   commands: IdeasCommands;
+  passIsCheck?: boolean;
   onClose: () => void;
 }) {
   const { t } = useTranslation('ideas');
@@ -325,18 +332,21 @@ function ClaimForm({
                     />
                     <span className="min-w-0 flex-1">
                       {fact.statement}{' '}
-                      <span
-                        className={classNames(
-                          'inline-block rounded-full px-2 py-px text-xs font-semibold',
-                          checked
-                            ? 'bg-emerald-100 text-emerald-900'
-                            : 'bg-amber-100 text-amber-900'
-                        )}
-                      >
-                        {checked
-                          ? t('profile-fact-checked')
-                          : t('profile-fact-unchecked')}
-                      </span>
+                      {!passIsCheck && (
+                        <span
+                          className={classNames(
+                            'inline-block rounded-full px-2 py-px text-xs font-semibold',
+                            checked
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : 'bg-amber-100 text-amber-900'
+                          )}
+                        >
+                          {checked
+                            ? t('profile-fact-checked')
+                            : t('profile-fact-unchecked')}
+                        </span>
+                      )}
+                      <CheckedByPass fact={fact} passIsCheck={passIsCheck} />
                     </span>
                   </label>
                 </li>

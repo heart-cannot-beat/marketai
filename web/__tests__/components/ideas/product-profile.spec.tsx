@@ -1003,6 +1003,17 @@ describe('ProductProfile: passing is checking (#382)', () => {
     ).toBeInTheDocument();
   });
 
+  it('a claim without a source asks for a source, not for a check (U44)', async () => {
+    await renderProfile(detailWithCheckedUse());
+    const block = screen.getByTestId('profile-unsourced');
+    expect(
+      within(block).getByText(
+        'The AI read these, but the material has no source for them, so no claim or ad uses them. Add a source and one becomes a fact.'
+      )
+    ).toBeInTheDocument();
+    expect(block).not.toHaveTextContent(/check/i);
+  });
+
   it('without a product photo, says to look closely before passing (U43)', async () => {
     await renderProfile();
     expect(
@@ -1031,6 +1042,9 @@ describe('ProductProfile: passing is checking (#382)', () => {
     ).toHaveLength(2);
     expect(within(factRow(BALANCING)).getByText('Checked')).toBeInTheDocument();
     expect(screen.queryByText(BY_PASS)).toBeNull();
+    expect(screen.getByTestId('profile-unsourced')).toHaveTextContent(
+      'Add a source and one becomes a fact, still for you to check.'
+    );
     expect(
       screen.getByRole('region', { name: 'Product photos' })
     ).toHaveTextContent(

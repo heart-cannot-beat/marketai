@@ -1585,6 +1585,23 @@ describe('IdeasPage: passing is checking, switch on (#382)', () => {
     ).toHaveAttribute('href', '#ideas-product-panel');
   });
 
+  it('gives none of it the look of a warning (U45, U46)', async () => {
+    await renderReviewed();
+    const note = panel().getByText(NOTE);
+    expect(note).toHaveClass('text-gray-600', 'dark:text-gray-400');
+    expect(note.className).not.toMatch(/amber/);
+    expect(panel().getByText(TICKED)).toHaveClass(
+      'text-gray-600',
+      'dark:text-gray-400'
+    );
+    // Still plainly a link, and as easy to tap.
+    const jump = screen.getByRole('link', {
+      name: 'See what the AI read about the product.',
+    });
+    expect(jump).toHaveClass('min-h-11', 'underline', 'border-gray-200');
+    expect(jump.className).not.toMatch(/amber/);
+  });
+
   it('says nothing of checking facts once every one is checked', async () => {
     const base = ideasDetail();
     await renderReviewed({
@@ -1632,14 +1649,14 @@ describe('IdeasPage: passing is checking, switch on (#382)', () => {
       panel().getByText(
         'Before downloading, you check once the facts the ads that passed review use.'
       )
-    ).toBeInTheDocument();
+    ).toHaveClass('border-amber-200', 'bg-amber-50', 'text-amber-900');
     expect(panel().queryByText(TICKED)).toBeNull();
     expect(panel().queryByText(NOTE)).toBeNull();
-    expect(
-      screen.getByRole('link', {
-        name: 'See what the AI read about the product, and which facts are still to check.',
-      })
-    ).toBeInTheDocument();
+    const jump = screen.getByRole('link', {
+      name: 'See what the AI read about the product, and which facts are still to check.',
+    });
+    expect(jump).toHaveClass('min-h-11', 'border-amber-200', 'bg-amber-50');
+    expect(jump).not.toHaveClass('underline');
   });
 });
 
