@@ -7,12 +7,17 @@ import type { ReconciliationRequired } from '@/lib/domain-client/intent';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
 import { ideasProjectKey, type Loaded } from './useIdeasProject';
+import { usePaidStarts, type PaidStart } from './usePaidStarts';
 
 /**
  * The commands of the ideas page, the check before downloading and the
  * edit screen (ADR 0018, #198, #200, #201). Each carries the revision the
  * user saw where the server asks for one (If-Match); an answer that is the
  * project is written into the ideas page's cache, so every view agrees.
+ *
+ * The three that are paid for (`startChecks`, `addIdeas`, `submitPreview`) go
+ * through `usePaidStarts` (#393): one whose answer was lost is not refused,
+ * and the next click sends it again instead of a second one.
  */
 
 export type IdeasDownload = components['schemas']['IdeasDownload'];
@@ -51,14 +56,31 @@ export type CommandOutcome<T> =
   /** No answer arrived; asking again repeats the same command. */
   | { kind: 'uncertain' };
 
-type Answer<T> =
+/** The gateway's answer to a command. */
+export type Answer<T> =
   | { kind: 'ok'; data: T }
   /** A 201 answer (`create_*`, `prepare_*`, `download_*`, `place_*`). */
   | { kind: 'created'; data: T }
   | { kind: 'accepted'; data: T }
-  | { kind: 'problem'; problem: ProblemDetails }
+  | { kind: 'problem'; status: number; problem: ProblemDetails }
   | ReconciliationRequired
   | { kind: string };
+
+/** A preview, or that this very image was confirmed before (#393). */
+export type QuoteOutcome = CommandOutcome<GenerationPreview> & {
+  /**
+   * `taken`: the server has it, though the page may not show it yet.
+   * `unanswered`: nobody knows; confirming `data` sends the same start again.
+   */
+  asked?: 'taken' | 'unanswered';
+};
+
+/** The final states of a run: with an image, and without one. */
+const MADE = new Set(['succeeded', 'partially_succeeded']);
+const NOT_MADE = new Set(['failed', 'cancelled']);
+
+/** The name of an image's paid start: one per draft, whatever preview confirms it. */
+const imageOf = (draftId: string) => `image:${draftId}`;
 
 /** The largest amount a preview may cost (#200: the confirmed number). */
 export function previewCost(preview: GenerationPreview): string {
@@ -99,8 +121,11 @@ export interface IdeasCommands {
       combinationId: string
     ) => void
   ) => Promise<CommandOutcome<string>>;
-  /** Freezes a draft into a preview: the maximum cost to confirm. */
-  quoteDraft: (draftId: string) => Promise<CommandOutcome<GenerationPreview>>;
+  /**
+   * Freezes a draft into a preview: the maximum cost to confirm. While an
+   * image of this draft may be on its way, it says so instead (#393).
+   */
+  quoteDraft: (draftId: string) => Promise<QuoteOutcome>;
   /** Confirms a preview's maximum and makes the image. */
   submitPreview: (
     preview: GenerationPreview
@@ -139,11 +164,13 @@ export function useIdeasCommands(
   // again after a lost reply replays the same command (idempotency).
   const actions = useRef(new Map<string, string>());
   const revision = detail?.revision;
+  const ads = detail?.ads;
   const key = useMemo(
     () => ideasProjectKey(current.workspaceId, projectId),
     [current.workspaceId, projectId]
   );
   const slug = current.slug;
+  const paid = usePaidStarts(projectId);
 
   const run = useCallback(
     async <T>(
@@ -193,6 +220,35 @@ export function useIdeasCommands(
     await mutate(key);
   }, [key, mutate]);
 
+  /**
+   * Reads the ideas after a paid start whose answer was lost: the server may
+   * have taken it. A read that fails as well leaves the page as it is, with
+   * what the user has typed, and answers nothing.
+   */
+  const lookAgain = useCallback(async () => {
+    let seen: IdeasDetail | undefined;
+    await mutate<Loaded>(
+      key,
+      async (shown) => {
+        const read = paid.reading();
+        try {
+          const result = await gateway.getMarketingIdeas({
+            workspaceSlug: slug,
+            projectId,
+          });
+          if (result.kind !== 'ok') return shown;
+          read();
+          seen = result.data;
+          return { detail: seen };
+        } catch {
+          return shown;
+        }
+      },
+      { revalidate: false }
+    );
+    return seen;
+  }, [gateway, key, mutate, paid, projectId, slug]);
+
   const verify = useCallback(
     async (body: VerifyBody) =>
       store(
@@ -225,25 +281,30 @@ export function useIdeasCommands(
   );
 
   const startChecks = useCallback(
-    async (quoteHash: string) =>
-      store(
-        await run<IdeasDetail>(`checks:${quoteHash}`, (action) =>
-          gateway.startMarketingIdeasChecks({
-            workspaceSlug: slug,
-            actionInstanceId: action,
-            projectId,
-            body: { execution_mode: 'byok', quote_hash: quoteHash },
-          })
-        )
-      ),
-    [gateway, projectId, run, slug, store]
+    async (quoteHash: string) => {
+      const again = paid.get('checks') !== undefined;
+      const outcome = await paid.start<IdeasDetail>('checks', (action) =>
+        gateway.startMarketingIdeasChecks({
+          workspaceSlug: slug,
+          actionInstanceId: action,
+          projectId,
+          body: { execution_mode: 'byok', quote_hash: quoteHash },
+        })
+      );
+      if (outcome.kind === 'uncertain') void lookAgain();
+      // Sent again, it may get the first answer: the ideas as they were then.
+      else if (outcome.kind === 'done' && again) await lookAgain();
+      else await store(outcome);
+      return outcome;
+    },
+    [gateway, lookAgain, paid, projectId, slug, store]
   );
 
   const strategy = detail?.ideas?.strategy_language ?? 'en-US';
   const addIdeas = useCallback(
     async (addition: IdeasAddition, quoteHash: string) => {
-      const outcome = await run<CallSummary>(
-        `add:${revision}:${quoteHash}:${JSON.stringify(addition)}`,
+      const outcome = await paid.start<CallSummary>(
+        `add:${JSON.stringify(addition)}`,
         (action) =>
           gateway.startMarketingIdeasPlanning({
             workspaceSlug: slug,
@@ -260,9 +321,10 @@ export function useIdeasCommands(
           })
       );
       if (outcome.kind === 'done') await refresh();
+      else if (outcome.kind === 'uncertain') void lookAgain();
       return outcome;
     },
-    [gateway, projectId, refresh, revision, run, slug, strategy]
+    [gateway, lookAgain, paid, projectId, refresh, revision, slug, strategy]
   );
 
   const prepareFeedback = useCallback(
@@ -340,8 +402,55 @@ export function useIdeasCommands(
     [gateway, projectId, revision, run, slug]
   );
 
+  /**
+   * What became of a confirmed image nobody answered for: its preview knows
+   * the run it became. `over`: the page has shown how it ended, so asking for
+   * the image again is asking for another one.
+   */
+  const whatBecameOf = useCallback(
+    async (start: PaidStart): Promise<'unanswered' | 'taken' | 'over'> => {
+      if (start.taken || !start.preview) return 'taken';
+      let status: string;
+      try {
+        const preview = await gateway.getGenerationPreview({
+          workspaceSlug: slug,
+          previewId: start.preview.id,
+        });
+        const runId =
+          preview.kind === 'ok' && 'submitted_run_id' in preview.data
+            ? preview.data.submitted_run_id
+            : null;
+        if (!runId) return 'unanswered';
+        const made = await gateway.getGenerationRun({
+          workspaceSlug: slug,
+          runId,
+        });
+        status = made.kind === 'ok' ? made.data.status : '';
+      } catch {
+        return 'unanswered';
+      }
+      if (NOT_MADE.has(status)) return 'over';
+      // From here on it is an image the page has yet to show, until it is read.
+      start.taken = true;
+      const now = await lookAgain();
+      const known = new Set(ads?.map((item) => item.asset_version_id));
+      return MADE.has(status) &&
+        now?.ads.every((item) => known.has(item.asset_version_id))
+        ? 'over'
+        : 'taken';
+    },
+    [ads, gateway, lookAgain, slug]
+  );
+
   const quoteDraft = useCallback(
-    async (draftId: string): Promise<CommandOutcome<GenerationPreview>> => {
+    async (draftId: string): Promise<QuoteOutcome> => {
+      const asked = paid.get(imageOf(draftId));
+      if (asked?.preview) {
+        const became = await whatBecameOf(asked);
+        if (became !== 'over')
+          return { kind: 'done', data: asked.preview, asked: became };
+        paid.settle(imageOf(draftId));
+      }
       let draft;
       try {
         draft = await gateway.getGenerationDraft({
@@ -366,13 +475,13 @@ export function useIdeasCommands(
           })
       );
     },
-    [gateway, run, slug]
+    [gateway, paid, run, slug, whatBecameOf]
   );
 
   const submitPreview = useCallback(
     async (preview: GenerationPreview) => {
-      const outcome = await run<OperationRef>(
-        `submit:${preview.id}`,
+      const outcome = await paid.start<OperationRef>(
+        imageOf(preview.draft_id),
         (action) =>
           gateway.submitGenerationRun({
             workspaceSlug: slug,
@@ -382,12 +491,14 @@ export function useIdeasCommands(
               preview_id: preview.id,
               preview_hash: preview.preview_hash,
             },
-          })
+          }),
+        preview
       );
       if (outcome.kind === 'done') await refresh();
+      else if (outcome.kind === 'uncertain') void lookAgain();
       return outcome;
     },
-    [gateway, refresh, run, slug]
+    [gateway, lookAgain, paid, refresh, slug]
   );
 
   const editImage = useCallback(

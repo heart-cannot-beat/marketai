@@ -13,7 +13,11 @@ import type {
 import type { components } from './generated/domain-v1';
 import type { DomainOperationMap } from './generated/operation-map';
 import { CsrfTokenManager } from './csrf';
-import { IntentTracker, type ReconciliationRequired } from './intent';
+import {
+  IntentTracker,
+  settlesCommand,
+  type ReconciliationRequired,
+} from './intent';
 
 type IdentityProbeResponse = components['schemas']['IdentityProbeResponse'];
 type OperationDetailResponse = components['schemas']['OperationDetailResponse'];
@@ -2498,6 +2502,18 @@ function newTraceId(): string {
 }
 
 /**
+ * The starts the customer pays for with their own supplier key: a second one
+ * is a second charge, so an answer that does not say whether the first was
+ * taken keeps its intent (#393). Listed one by one: any other command would
+ * need its callers to handle an intent that outlives its answer.
+ */
+const PAID_STARTS: ReadonlySet<keyof DomainOperationMap> = new Set([
+  'start_marketing_ideas_checks',
+  'start_marketing_ideas_planning',
+  'submit_generation_run',
+] as const);
+
+/**
  * `fetch` is injectable so a caller (or a future test) can drive this
  * class without a real browser `fetch` global — production code never
  * passes it and gets the same-origin `window.fetch`.
@@ -2753,8 +2769,10 @@ export class DefaultDomainGateway implements DomainGateway {
         csrfToken = await this.csrf.getToken();
       } catch (error) {
         // No command was dispatched. Do not turn a rejected preflight into
-        // an ambiguous mutation that eventually requires reconciliation.
-        this.intents.resolve(params.intent);
+        // an ambiguous mutation that eventually requires reconciliation; one
+        // whose earlier send got no answer stays ambiguous (#393).
+        if (!this.intents.isRetained(params.intent.actionInstanceId))
+          this.intents.resolve(params.intent);
         throw error;
       }
       try {
@@ -2797,6 +2815,9 @@ export class DefaultDomainGateway implements DomainGateway {
    * below — the parsed body is re-cast to `DomainResultFor<K>` regardless,
    * so a precise `TData` only matters for the three original call sites
    * that still specify it explicitly.
+   *
+   * With `keepIntent` a problem leaves the intent as it is: the answer does
+   * not say whether the command was taken (`settlesCommand`).
    */
   private async finishMutating<
     K extends keyof DomainOperationMap,
@@ -2806,12 +2827,13 @@ export class DefaultDomainGateway implements DomainGateway {
     response: Response,
     consumedProblem: ProblemDetails | null,
     successStatus: number,
-    successKind: 'ok' | 'created' | 'accepted'
+    successKind: 'ok' | 'created' | 'accepted',
+    keepIntent = false
   ): Promise<DomainResultFor<K>> {
     const meta = readResponseMeta(response);
 
     if (consumedProblem !== null) {
-      this.intents.resolve(intent);
+      if (!keepIntent) this.intents.resolve(intent);
       return {
         kind: 'problem',
         status: response.status,
@@ -2851,7 +2873,7 @@ export class DefaultDomainGateway implements DomainGateway {
     }
 
     const problem = (await response.json()) as ProblemDetails;
-    this.intents.resolve(intent);
+    if (!keepIntent) this.intents.resolve(intent);
     return {
       kind: 'problem',
       status: response.status,
@@ -2925,6 +2947,7 @@ export class DefaultDomainGateway implements DomainGateway {
     transport?: CommandTransport
   ): Promise<DomainResultFor<K> | ReconciliationRequired> {
     return this.intents.deduplicateInflight(actionInstanceId, async () => {
+      const sentBefore = this.intents.isRetained(actionInstanceId);
       const acquired = this.intents.acquire(actionInstanceId, operationId);
       if ('kind' in acquired) {
         return acquired;
@@ -2938,12 +2961,17 @@ export class DefaultDomainGateway implements DomainGateway {
         ifMatch: transport?.ifMatch,
       });
 
+      // Kept until an answer that says what became of it has been read, so
+      // the next send carries the same `Idempotency-Key` (#393).
+      const paid = PAID_STARTS.has(operationId);
+      if (paid) this.intents.retain(acquired);
       return this.finishMutating<K>(
         acquired,
         response,
         consumedProblem,
         successStatus,
-        successKind
+        successKind,
+        paid && !settlesCommand(response.status, sentBefore)
       );
     });
   }

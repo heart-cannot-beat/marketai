@@ -64,7 +64,12 @@ export function usePaidImage(
         if (prepared.kind !== 'done') return fail(prepared);
         const preview = await commands.quoteDraft(prepared.data);
         if (preview.kind !== 'done') return fail(preview);
-        setPhase({ kind: 'quoted', preview: preview.data });
+        // This very image was confirmed before (#393): it is on its way, or
+        // confirming it again sends the same start.
+        if (preview.asked === 'taken') setPhase({ kind: 'started' });
+        else if (preview.asked === 'unanswered')
+          setPhase({ kind: 'quoted', preview: preview.data, uncertain: true });
+        else setPhase({ kind: 'quoted', preview: preview.data });
       } finally {
         busy.current = false;
       }
