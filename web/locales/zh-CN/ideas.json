@@ -799,6 +799,7 @@
   "edit-change-claim": "改这个主张",
   "profile-audience-note": "核对之前，产品资料里的受众写的是你选的投放市场。",
   "profile-audience-note-checked": "核对过的受众会写进发布的产品资料；产品资料要等你核对过至少一条事实或一张照片才会发布。改了文字要重新核对。",
+  "profile-audience-note-checked-pass": "核对过的受众会写进发布的产品资料；产品资料要等你通过一张广告、或核对一张照片以后才会发布。改了文字要重新核对。",
   "profile-audience-edit": "改",
   "profile-audience-edit-label": "改“可能卖给谁”",
   "profile-audience-form-note": "保存以后，要重新核对。",
@@ -854,6 +855,7 @@
   "review-problem-language_correct": "图里的文字语言不对",
   "review-problem-brand_style": "和品牌要求不一致",
   "review-problem-text_readable": "图里有字看不清",
+  "review-problem-item": "没做到：{{item}}",
   "review-problem-fallback": "有一处没通过检查，请对着图看一下",
   "review-unsure-fallback": "有一处检查拿不准，请对着图看一下",
   "review-changed": "这张刚刚有变化，已经换成最新的，请再看一眼",
@@ -879,6 +881,7 @@
   "review-blocked-planning_in_progress": "AI 正在写新的广告，写完再点通过",
   "review-unchecked-hint": "有图还没检查，检查完才能通过。可以一次都检查，也可以在卡片上一张一张来。",
   "review-failed": "没能读到检查结果，现在还不能点“通过”。之前的通过和打回都还在。",
+  "review-reread-failed": "没能读到最新的情况，这里是刚才读到的",
   "check-one": "检查 · 最多 {{cost}}",
   "check-again": "再检查一次 · 最多 {{cost}}"
 }

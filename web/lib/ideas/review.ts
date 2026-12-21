@@ -70,7 +70,8 @@ function exactLine(
  * One line for a finding that did not pass: the exact words, else what is
  * wrong for a check the page knows, else the finding's own `description`. The
  * review does not carry that one: for an item of the ad's own checklist it is
- * in the ad's check (`IdeasCheckFinding.description`). Never an id.
+ * in the ad's check (`IdeasCheckFinding.description`). It says what should
+ * be, so the line says that this was not met. Never an id.
  */
 export function problemLine(
   t: Translate,
@@ -78,12 +79,14 @@ export function problemLine(
   finding: ReviewFinding,
   description?: string
 ): string {
-  return (
-    exactLine(t, uiLanguage, finding) ??
-    (KNOWN_CHECKS.has(finding.check_id)
-      ? t(`review-problem-${finding.check_id}`)
-      : description?.trim() || t('review-problem-fallback'))
-  );
+  const exact = exactLine(t, uiLanguage, finding);
+  if (exact !== null) return exact;
+  if (KNOWN_CHECKS.has(finding.check_id))
+    return t(`review-problem-${finding.check_id}`);
+  const item = description?.trim();
+  return item
+    ? t('review-problem-item', { item })
+    : t('review-problem-fallback');
 }
 
 /**

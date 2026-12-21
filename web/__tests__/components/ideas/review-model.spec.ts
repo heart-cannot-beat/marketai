@@ -98,15 +98,30 @@ describe('problemLine (D5)', () => {
     );
   });
 
-  it("says an ad's own checklist item as it is written", () => {
+  it("says that an ad's own checklist item was not met (U47)", () => {
+    // The item says what should be: on its own it would read as if it were.
     expect(
       problemLine(
         inEnglish,
         'en',
         found('intent_1'),
+        ' The charger looks like the product photo. '
+      )
+    ).toBe('Not met: The charger looks like the product photo.');
+    expect(
+      problemLine(inChinese, 'zh-CN', found('intent_1'), '产品外观与资料一致')
+    ).toBe('没做到：产品外观与资料一致');
+  });
+
+  it("leaves the check's own sentence about such an item as it is", () => {
+    expect(
+      problemLine(
+        inEnglish,
+        'en',
+        found('intent_1', { text: SAID }),
         'The charger looks like the product photo.'
       )
-    ).toBe('The charger looks like the product photo.');
+    ).toBe(SAID);
   });
 
   it('never says an id: a finding nobody can name reads as one thing to look at', () => {

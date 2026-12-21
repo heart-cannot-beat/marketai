@@ -14,7 +14,7 @@ import {
   type ReviewMark,
 } from '@/lib/ideas/review';
 import type { IdeasCommands, OneCheck } from './useIdeasCommands';
-import type { QcBody, UseIdeasQcResult } from './useIdeasQc';
+import { QcFailed, type QcBody, type UseIdeasQcResult } from './useIdeasQc';
 import { useIdeasReview } from './useIdeasReview';
 
 /** The check the user can start from one ad's card (`CheckOne`). */
@@ -26,8 +26,19 @@ export interface CheckOffer {
   last: string | null;
   /** What it costs at most, or why none can be started now. */
   price: IdeasReview['check'];
-  commands: Pick<IdeasCommands, 'quoteCheck' | 'startChecks'>;
+  commands: Pick<IdeasCommands, 'quoteCheck' | 'startChecks' | 'held'>;
   readNow: PassIsCheck['readNow'];
+}
+
+/** What could not be read, for the page to say where ads are passed. */
+export interface Unread {
+  /**
+   * Without the review nothing can be passed; without the newest ideas the
+   * page goes on with those it read before.
+   */
+  line: 'review-failed' | 'review-reread-failed';
+  /** Reads the ideas and the review again. */
+  readAgain: () => void;
 }
 
 /** What one ad's card and "Edit this ad" show while passing is checking (#382). */
@@ -45,8 +56,10 @@ export interface AdPass {
   renew: boolean;
   /** Where a product photo is confirmed. */
   photoHref: string;
-  /** Only when the review could not be read: reads it again. */
-  onReadAgain?: () => void;
+  /** Why its last pass did not go through, which its card says until its next mark. */
+  refused?: QcFailed;
+  /** Only when the review or the ideas could not be read. */
+  unread?: Unread;
 }
 
 export interface PassIsCheck {
@@ -59,7 +72,7 @@ export interface PassIsCheck {
   /** Both throw `QcFailed` when the mark is not saved. */
   pass: (assetVersionId: string) => Promise<void>;
   reject: (assetVersionId: string, body: QcBody) => Promise<void>;
-  onReadAgain?: () => void;
+  unread?: Unread;
 }
 
 /** An example (Mock) image is checked as an example, which is free and needs no key. */
@@ -78,12 +91,15 @@ const EXAMPLE_PRICE: IdeasReview['check'] = {
 export function usePassIsCheck({
   projectId,
   detail,
+  ideasFailed,
   qc,
   commands,
   photoHref,
 }: {
   projectId: string;
   detail: IdeasDetail | undefined;
+  /** The ideas could not be read; `detail` is then the reading before that. */
+  ideasFailed: boolean;
   qc: Pick<UseIdeasQcResult, 'states' | 'record'>;
   commands: IdeasCommands;
   photoHref: string;
@@ -92,6 +108,12 @@ export function usePassIsCheck({
   // The ads whose mark is on its way. Two marks of one ad never wait together,
   // or its card could not tell which of them came last.
   const [marking, setMarking] = useState<readonly string[]>([]);
+  // The ads whose last pass did not go through, and why: a pass takes one
+  // click, so several are on their way before the first is answered, and the
+  // page's one problem line can only say the latest (U51).
+  const [refusals, setRefusals] = useState<ReadonlyMap<string, QcFailed>>(
+    () => new Map()
+  );
   const { refresh: readIdeas } = commands;
   const { refresh: readReview } = review;
   const readNow = useCallback(async () => {
@@ -100,12 +122,19 @@ export function usePassIsCheck({
   if (!env.passIsCheckEnabled || !detail) return null;
   const ideas = detail;
 
-  const onReadAgain = review.failed ? () => void review.refresh() : undefined;
+  const unread: Unread | undefined =
+    review.failed || ideasFailed
+      ? {
+          line: review.failed ? 'review-failed' : 'review-reread-failed',
+          readAgain: () => void readNow(),
+        }
+      : undefined;
   const isMarking = (assetVersionId: string) =>
     marking.includes(assetVersionId);
 
   async function marked(assetVersionId: string, send: () => Promise<void>) {
     setMarking((ids) => [...ids, assetVersionId]);
+    settle([assetVersionId]);
     try {
       await send();
     } finally {
@@ -121,6 +150,31 @@ export function usePassIsCheck({
       mark: reviewMark(shown, qc.states.get(item.asset_version_id)),
     };
   };
+
+  function settle(ids: readonly string[]) {
+    setRefusals((now) =>
+      ids.some((id) => now.has(id))
+        ? new Map(Array.from(now).filter(([id]) => !ids.includes(id)))
+        : now
+    );
+  }
+
+  // The card has something else to say by now, or there is no card: what was
+  // said is over for good, so it does not come back when that passes.
+  const over = Array.from(refusals.keys()).filter((id) => {
+    const item = ideas.ads.find((other) => other.asset_version_id === id);
+    const mark = item && read(item).mark;
+    return !mark || mark.state === 'passed' || mark.blockedBy !== null;
+  });
+  if (over.length > 0) settle(over);
+
+  /** "The latest version is shown" is not true while it could not be read. */
+  function refusalOf(assetVersionId: string) {
+    const refusal = refusals.get(assetVersionId);
+    return unread && refusal?.problem?.code === 'ad_changed'
+      ? undefined
+      : refusal;
+  }
 
   function offer(item: IdeasAd, mark: ReviewMark): CheckOffer | undefined {
     const again = mark.blockedBy === 'check_failed';
@@ -151,7 +205,8 @@ export function usePassIsCheck({
         check: offer(item, mark),
         renew: mark.blockedBy === 'needs_redo' && renewRestores(ideas, item),
         photoHref,
-        onReadAgain,
+        refused: refusalOf(item.asset_version_id),
+        unread,
       };
     },
     markOf: (assetVersionId) => {
@@ -164,7 +219,15 @@ export function usePassIsCheck({
     },
     marking: isMarking,
     pass: (assetVersionId) =>
-      marked(assetVersionId, () => review.pass(assetVersionId)),
+      marked(assetVersionId, async () => {
+        try {
+          await review.pass(assetVersionId);
+        } catch (error) {
+          const why = error instanceof QcFailed ? error : new QcFailed(null);
+          setRefusals((now) => new Map(now).set(assetVersionId, why));
+          throw why;
+        }
+      }),
     reject: (assetVersionId, body) =>
       marked(assetVersionId, async () => {
         await qc.record(assetVersionId, body);
@@ -173,6 +236,6 @@ export function usePassIsCheck({
         void commands.refresh();
         await review.refresh();
       }),
-    onReadAgain,
+    unread,
   };
 }

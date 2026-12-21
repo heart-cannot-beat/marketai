@@ -938,6 +938,12 @@ describe('ProductProfile: passing is checking (#382)', () => {
     fireEvent.click(audience.getByRole('button', { name: 'This is right' }));
     expect(await audience.findByText('Checked')).toBeInTheDocument();
     expect(audience.queryByText(BY_PASS)).toBeNull();
+    // Nobody checks a fact by hand any more: passing an ad publishes (U52).
+    expect(
+      audience.getByText(
+        "A checked audience goes into the product's published details; those are published once you have passed an ad or checked a photo. Change the words and it needs checking again."
+      )
+    ).toBeInTheDocument();
   });
 
   it('changing a checked fact drops the line and says which ads need making again', async () => {

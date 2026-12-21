@@ -28,13 +28,15 @@ export type PaidPhase =
 
 export interface PaidImage {
   phase: PaidPhase;
+  /** No new image is asked for now (`IdeasCommands.held`); a quoted one may still be confirmed. */
+  held?: boolean;
   quote: (draft: () => Promise<CommandOutcome<string>>) => Promise<void>;
   confirm: () => Promise<void>;
   cancel: () => void;
 }
 
 export function usePaidImage(
-  commands: Pick<IdeasCommands, 'quoteDraft' | 'submitPreview'>,
+  commands: Pick<IdeasCommands, 'quoteDraft' | 'submitPreview' | 'held'>,
   onStarted?: () => void,
   /**
    * Runs first when the user confirms. If it says no (or throws) nothing is
@@ -105,5 +107,5 @@ export function usePaidImage(
 
   const cancel = useCallback(() => setPhase({ kind: 'idle' }), []);
 
-  return { phase, quote, confirm, cancel };
+  return { phase, held: commands.held, quote, confirm, cancel };
 }

@@ -27,7 +27,7 @@ import type { UseImageSettings } from '@/hooks/ideas/useImageSettings';
 import { usePaidImage } from '@/hooks/ideas/usePaidImage';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import { AdImage, AdThumbnail } from './AdCard';
-import { AdReview, ReviewFailed } from './AdReview';
+import { AdReview, UnreadNote } from './AdReview';
 import { ChecksButton } from './ChecksButton';
 import { FindingList } from './FindingList';
 import { EditCopy } from './EditCopy';
@@ -200,9 +200,7 @@ export function EditAd({
               </span>
               {t(`ideas-ad-origin-${ad.origin ?? 'generated'}`)}
             </p>
-            {pass?.onReadAgain && (
-              <ReviewFailed onReadAgain={pass.onReadAgain} />
-            )}
+            {pass?.unread && <UnreadNote unread={pass.unread} />}
             {pass && review && (
               <AdReview
                 // Another version's folded lines start closed.
@@ -683,6 +681,7 @@ function ImageWork({
                 assetVersionId={ad.asset_version_id}
                 mode="byok"
                 busy={
+                  tools.held ||
                   tools.phase.kind === 'quoting' ||
                   tools.phase.kind === 'submitting'
                 }

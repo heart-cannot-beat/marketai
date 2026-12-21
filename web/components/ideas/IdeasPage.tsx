@@ -135,8 +135,10 @@ function IdeasProject({
   const { t, i18n } = useTranslation('ideas');
   const { current } = useWorkspace();
   const products = useWorkspaceProducts();
-  const { detail, failed, isLoading, refresh, setKept } =
-    useIdeasProject(projectId);
+  const { detail, failed, isLoading, refresh, setKept } = useIdeasProject(
+    projectId,
+    env.passIsCheckEnabled
+  );
   // The quality check replaces keeping while the test ladder is on; the hook
   // asks for nothing while it is off.
   const ladder = env.testLadderEnabled;
@@ -149,7 +151,11 @@ function IdeasProject({
     ladder ? setQcProblem(text ? { text } : null) : setKeepProblem(text);
   // The picture whose Reject button gets the focus back after the reject screen.
   const [returnTo, setReturnTo] = useState<string | null>(null);
-  const commands = useIdeasCommands(projectId, detail);
+  const commands = useIdeasCommands(
+    projectId,
+    detail,
+    env.passIsCheckEnabled && failed
+  );
   const image = useImageSettings(projectId, detail);
   const view = useMemo(() => (detail ? ideasView(detail) : null), [detail]);
   const [busyAd, setBusyAd] = useState<string | null>(null);
@@ -256,13 +262,14 @@ function IdeasProject({
   const passes = usePassIsCheck({
     projectId,
     detail,
+    ideasFailed: failed,
     qc,
     commands,
     photoHref: renewHref,
   });
   // "The latest version is shown" is not true while it could not be read.
   const markProblem =
-    passes?.onReadAgain && qcProblem?.code === 'ad_changed' ? null : qcProblem;
+    passes?.unread && qcProblem?.code === 'ad_changed' ? null : qcProblem;
   // Done, or (S9) every ad made and being checked: nothing to point back to.
   const notice = firstBatch && !adsMade(firstBatch) && (
     <FirstBatchNotice
@@ -280,7 +287,11 @@ function IdeasProject({
       </div>
     );
 
-  if (failed || !detail || !view)
+  // While passing is checking, every mark reads the ideas again: one such
+  // reading that fails leaves the ads and what is typed where they are, and
+  // `passes.unread` says so (#382). Without ideas there is nothing to leave.
+  const keptOnScreen = !!passes && !!detail?.ideas;
+  if (!detail || !view || (failed && !keptOnScreen))
     return (
       <div className="space-y-3">
         <p className="text-sm">{t('ideas-problem')}</p>
@@ -750,7 +761,7 @@ function IdeasProject({
         <QcBar
           counts={qc.counts}
           problem={markProblem?.text ?? null}
-          onReadReview={passes?.onReadAgain}
+          unread={passes?.unread}
           loading={qc.isLoading}
           failed={qc.failed}
           onRetry={() => void qc.refresh()}

@@ -12,6 +12,7 @@ import { GuardedLink } from '@/components/workspace/GuardedLink';
 import type { AdPass } from '@/hooks/ideas/usePassIsCheck';
 import { photoGone } from '@/lib/ideas/photos';
 import type { QcMark } from '@/lib/ideas/qc';
+import { qcProblemCopy } from '@/lib/ideas/qc-problem';
 import { AdCopy, AdReview } from './AdReview';
 import { useFindingTitle } from './FindingList';
 import { QcButtons } from './QcButtons';
@@ -271,6 +272,9 @@ export function AdCard({
               busy={busy}
               disabled={qc.disabled}
               pass={qc.pass}
+              // The bar says it too, and is the one that is announced (#382).
+              problem={qc.pass?.refused && qcProblemCopy(t, qc.pass.refused)}
+              quiet
               onPass={() => qc.onPass(slot.ad)}
               onReject={() => qc.onReject(slot.ad)}
             />

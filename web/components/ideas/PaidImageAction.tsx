@@ -129,7 +129,7 @@ export function PaidImageAction({
         <button
           type="button"
           className={style}
-          disabled={disabled || phase.kind === 'quoting'}
+          disabled={disabled || paid.held || phase.kind === 'quoting'}
           onClick={onStart}
         >
           {phase.kind === 'quoting' ? t('paid-quoting') : startLabel}

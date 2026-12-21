@@ -502,6 +502,31 @@ describe('useIdeasReview.pass', () => {
     // Answered: passing it once more is a new action.
     expect(later).not.toBe(lost);
   });
+
+  it('is as uncertain when no answer arrives at all (U50)', async () => {
+    const view = setup();
+    await waitFor(() => expect(view.result.current.isLoading).toBe(false));
+    mockGateway.passMarketingAd.mockRejectedValueOnce(
+      new TypeError('Failed to fetch')
+    );
+    let caught: unknown;
+    await act(async () => {
+      await view.result.current.pass('av_1').catch((error) => (caught = error));
+    });
+    expect(caught).toBeInstanceOf(QcFailed);
+    expect((caught as QcFailed).uncertain).toBe(true);
+    expect((caught as QcFailed).problem).toBeNull();
+    expect(view.result.current.byAd.get('av_1')?.pass_state).toBe('none');
+
+    // Passed again, it is the same command.
+    mockGateway.passMarketingAd.mockResolvedValue(ok(reviewPassed()));
+    await act(async () => view.result.current.pass('av_1'));
+    const [lost, again] = mockGateway.passMarketingAd.mock.calls.map(
+      ([params]) => params
+    );
+    expect(again).toEqual(lost);
+    expect(view.result.current.byAd.get('av_1')?.pass_state).toBe('counts');
+  });
 });
 
 describe('passes and rejects of one project (U31)', () => {

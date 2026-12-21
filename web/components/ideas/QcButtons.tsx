@@ -6,6 +6,15 @@ import { CheckOne } from './CheckOne';
 import { BUTTON, HELD, PRESSED } from './PaidImageAction';
 
 /**
+ * Two cards stand side by side on a phone, and Pass and Reject side by side
+ * in each: a label has about 60 px there, and would break inside its button
+ * (U48). The padding is replaced, not added to: of two, the stylesheet would
+ * choose.
+ */
+const onOneLine = (style: string) =>
+  style.replace('px-4', 'whitespace-nowrap px-1');
+
+/**
  * The quality check of one picture (test ladder, design §5.2): Pass records
  * a pass; Reject always opens the reject screen. A picture the automatic
  * check stopped cannot be passed until it is redone. Shared by the ad card
@@ -23,6 +32,7 @@ export function QcButtons({
   disabled = false,
   pass,
   problem,
+  quiet = false,
   onPass,
   onReject,
 }: {
@@ -36,8 +46,10 @@ export function QcButtons({
   disabled?: boolean;
   /** Passing is checking: its `mark` is the one shown, and `blocked` is not asked. */
   pass?: AdPass;
-  /** Why the last pass did not go through, where the page does not say it. */
+  /** Why the last pass of this picture did not go through. */
   problem?: string | null;
+  /** The page announces the problem: here it is only read. */
+  quiet?: boolean;
   onPass: () => void;
   onReject: () => void;
 }) {
@@ -47,6 +59,7 @@ export function QcButtons({
   const rejected = mark.state === 'rejected';
   const blockedBy = pass?.mark.blockedBy;
   const confirmAgain = !!pass?.mark.confirmAgain;
+  const style = (base: string) => (pass ? onOneLine(base) : base);
   const held = pass ? !!blockedBy : blocked;
   const checking = blockedBy === 'check_in_progress';
   const why = blockedBy
@@ -83,7 +96,7 @@ export function QcButtons({
           aria-disabled={passed || held ? true : undefined}
           aria-describedby={why ? line : undefined}
           disabled={busy || disabled || pass?.waiting}
-          className={passed ? PRESSED : pass && held ? HELD : BUTTON}
+          className={style(passed ? PRESSED : pass && held ? HELD : BUTTON)}
           onClick={passed || held ? undefined : onPass}
         >
           {passed
@@ -97,14 +110,17 @@ export function QcButtons({
           type="button"
           disabled={busy || disabled}
           data-qc-reject={adId}
-          className={rejected ? PRESSED : BUTTON}
+          className={style(rejected ? PRESSED : BUTTON)}
           onClick={onReject}
         >
           {rejected ? t('qc-rejected') : t('qc-reject')}
         </button>
       </div>
       {problem && (
-        <p className="text-sm text-red-700 dark:text-red-300" role="alert">
+        <p
+          className="text-sm text-red-700 dark:text-red-300"
+          role={quiet ? undefined : 'alert'}
+        >
           {problem}
         </p>
       )}

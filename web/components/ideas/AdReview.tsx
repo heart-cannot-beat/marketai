@@ -2,6 +2,7 @@ import { useTranslation } from 'next-i18next';
 import { ExclamationTriangleIcon } from '@heroicons/react/24/outline';
 import classNames from 'classnames';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
+import type { Unread } from '@/hooks/ideas/usePassIsCheck';
 import type { IdeasAd } from '@/lib/ideas/ideas-view';
 import {
   problemLine,
@@ -164,14 +165,15 @@ export function AdReview({
 }
 
 /**
- * The review could not be read: nothing can be passed until it is. In the
- * page's bottom bar (`onDark`) and beside the Pass button of "Edit this ad".
+ * The review or the ideas could not be read, and the way to read them again.
+ * In the page's bottom bar (`onDark`) and beside the Pass button of "Edit
+ * this ad".
  */
-export function ReviewFailed({
-  onReadAgain,
+export function UnreadNote({
+  unread,
   onDark = false,
 }: {
-  onReadAgain: () => void;
+  unread: Unread;
   onDark?: boolean;
 }) {
   const { t } = useTranslation('ideas');
@@ -181,12 +183,12 @@ export function ReviewFailed({
         className={onDark ? 'text-red-200' : 'text-red-700 dark:text-red-300'}
         role="alert"
       >
-        {t('review-failed')}
+        {t(unread.line)}
       </p>
       <button
         type="button"
         className="min-h-11 font-medium underline"
-        onClick={onReadAgain}
+        onClick={unread.readAgain}
       >
         {t('ideas-retry')}
       </button>

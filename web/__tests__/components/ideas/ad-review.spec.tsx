@@ -13,6 +13,8 @@ import {
 import { SWRConfig } from 'swr';
 import env from '@/lib/env';
 import { IdeasPage } from '@/components/ideas/IdeasPage';
+import { BUTTON, PRESSED } from '@/components/ideas/PaidImageAction';
+import { IDEAS_POLL_MS } from '@/hooks/ideas/useIdeasProject';
 import type { ReviewAd, ReviewFinding } from '@/lib/ideas/review';
 import {
   ad,
@@ -54,6 +56,10 @@ const mockGateway = {
   recordMarketingAdQc: jest.fn(),
   getMarketingIdeasReview: jest.fn(),
   passMarketingAd: jest.fn(),
+  prepareMarketingIdeasGeneration: jest.fn(),
+  getGenerationDraft: jest.fn(),
+  createGenerationPreview: jest.fn(),
+  submitGenerationRun: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -98,6 +104,16 @@ function refused(code: string, params?: Record<string, unknown>) {
     meta: {},
   };
 }
+
+/** The BFF's own answer when FastAPI's did not come: nobody knows how it ended. */
+const noAnswer = (status: number, code: string) => {
+  const answer = refused(code);
+  return {
+    ...answer,
+    status,
+    problem: { ...answer.problem, status, retryable: true },
+  };
+};
 
 function Fresh({ children }: { children: ReactNode }) {
   return (
@@ -260,7 +276,7 @@ describe('the card of an ad, passing is checking (#382)', () => {
         .map((item) => item.textContent)
     ).toEqual([
       'The plug is not the one in the photo.',
-      'The charger looks like the product photo.',
+      'Not met: The charger looks like the product photo.',
       "Some text can't be read",
     ]);
     // The old list of things to look at is gone (U15).
@@ -622,6 +638,44 @@ describe('the card of an ad, passing is checking (#382)', () => {
   });
 });
 
+describe('the labels of Pass and Reject (U48)', () => {
+  it('stay on one line where two cards stand side by side on a phone', async () => {
+    for (const [extra, marks, names] of [
+      [{}, {}, ['Pass', 'Reject']],
+      [{ pass_state: 'counts' }, {}, ['Passed', 'Reject']],
+      [{ pass_state: 'confirm_again' }, {}, ['Confirm pass', 'Reject']],
+      [MISSING, {}, ['Pass', 'Reject']],
+      [
+        { pass_state: 'rejected', reasons: [{ code: 'rejected' }] },
+        { av_1: { state: 'rejected', reasons: ['unusable'] } },
+        ['Pass', 'Rejected'],
+      ],
+    ] as Array<[Partial<ReviewAd>, Parameters<typeof qcState>[1], string[]]>) {
+      const view = await renderCards(
+        one(),
+        reviewState([reviewAd('av_1', extra)]),
+        marks
+      );
+      const [card] = screen.getAllByTestId('ad-card');
+      for (const name of names) {
+        const label = await within(card).findByRole('button', { name });
+        expect(label).toHaveClass('whitespace-nowrap', 'px-1', 'min-h-11');
+        // Two paddings on one element would leave the winner to the stylesheet.
+        expect(label).not.toHaveClass('px-4');
+      }
+      view.unmount();
+    }
+  });
+
+  it('keep their look while the switch is off', async () => {
+    env.passIsCheckEnabled = false;
+    await renderCards(one(), undefined, { av_1: { state: 'passed' } });
+    const [card] = screen.getAllByTestId('ad-card');
+    expect((await within(card).findByText('Passed')).className).toBe(PRESSED);
+    expect(button(card, 'Reject').className).toBe(BUTTON);
+  });
+});
+
 describe('the check of one ad (#382)', () => {
   it('offers a check only where one can be asked for, and starts it at the number shown', async () => {
     const { card } = await renderOne(MISSING);
@@ -909,16 +963,6 @@ describe('the check of one ad (#382)', () => {
       view.unmount();
     }
   });
-
-  /** The BFF's own answer when FastAPI's did not come: nobody knows how it ended. */
-  const noAnswer = (status: number, code: string) => {
-    const answer = refused(code);
-    return {
-      ...answer,
-      status,
-      problem: { ...answer.problem, status, retryable: true },
-    };
-  };
 
   describe.each([
     {
@@ -1354,6 +1398,551 @@ describe('marks on their way (#382)', () => {
     expect(button(card, PASS)).toBeDisabled();
     await answer(ok(reviewState([reviewAd('av_1')])));
     expect(button(card, PASS)).toBeEnabled();
+  });
+});
+
+describe('a pass that did not go through, on its own card (U51)', () => {
+  const three = () =>
+    ideasDetail({
+      ads: [ad('av_1', 'c1'), ad('av_2', 'c2'), ad('av_3', 'c3')],
+      pending: [],
+    });
+  const CHANGED = /This ad just changed/;
+  const settle = async () => {
+    for (let turn = 0; turn < 10; turn += 1) await act(async () => undefined);
+  };
+
+  /** Three ads on a server that refuses the passes of `av_2`, until told not to. */
+  async function refusingSecond(code = 'ad_changed') {
+    const detail = three();
+    const server = {
+      ads: new Map(
+        detail.ads.map((item) => [
+          item.asset_version_id,
+          reviewAd(item.asset_version_id),
+        ])
+      ),
+      refuses: true,
+    };
+    const review = () => ok(reviewState(Array.from(server.ads.values())));
+    await renderCards(detail);
+    const cards = screen.getAllByTestId('ad-card').slice(0, 3);
+    await waitFor(() => expect(button(cards[0], PASS)).toBeEnabled());
+    mockGateway.getMarketingIdeasReview.mockImplementation(async () =>
+      review()
+    );
+    mockGateway.passMarketingAd.mockImplementation(
+      async ({ assetVersionId }: { assetVersionId: string }) => {
+        if (assetVersionId === 'av_2' && server.refuses) return refused(code);
+        server.ads.set(
+          assetVersionId,
+          reviewAd(assetVersionId, { pass_state: 'counts', reasons: [] })
+        );
+        return review();
+      }
+    );
+    /** Reads the review once more, as the ads now are. */
+    const reread = async (change: Partial<ReviewAd>) => {
+      server.ads.set('av_2', reviewAd('av_2', change));
+      // Its answer is the review of every ad.
+      fireEvent.click(button(cards[0], PASS));
+      await settle();
+    };
+    return { cards, server, reread };
+  }
+
+  it('is said until that ad is passed again, whatever happens to the others', async () => {
+    const { cards, server } = await refusingSecond();
+    const bar = screen.getByTestId('ideas-qc-bar');
+    for (const card of cards) fireEvent.click(button(card, PASS));
+    await settle();
+    expect(button(cards[0], 'Passed')).toBeInTheDocument();
+    expect(button(cards[2], 'Passed')).toBeInTheDocument();
+    const said = within(cards[1]).getByText(CHANGED);
+    // Beside the buttons: after them, before the way to the edit page.
+    expect(
+      button(cards[1], 'Reject').compareDocumentPosition(said) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      said.compareDocumentPosition(button(cards[1], 'Edit')) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    for (const other of [cards[0], cards[2]])
+      expect(within(other).queryByText(CHANGED)).toBeNull();
+    // The bar says the latest one, and is the one that is announced.
+    expect(within(bar).getByText(CHANGED)).toHaveAttribute('role', 'alert');
+    expect(said).not.toHaveAttribute('role');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+
+    server.refuses = false;
+    fireEvent.click(button(cards[1], PASS));
+    expect(within(cards[1]).queryByText(CHANGED)).toBeNull();
+    await settle();
+    expect(button(cards[1], 'Passed')).toBeInTheDocument();
+    expect(screen.queryByText(CHANGED)).toBeNull();
+  });
+
+  it('stays when another ad is passed later, and the bar has gone on', async () => {
+    const { cards } = await refusingSecond();
+    fireEvent.click(button(cards[1], PASS));
+    await settle();
+    fireEvent.click(button(cards[2], PASS));
+    await settle();
+    expect(within(cards[1]).getByText(CHANGED)).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('ideas-qc-bar')).queryByText(CHANGED)
+    ).toBeNull();
+    expect(screen.queryAllByRole('alert')).toEqual([]);
+  });
+
+  it('goes when that ad is rejected, not when the reject screen is only opened', async () => {
+    const { cards } = await refusingSecond();
+    fireEvent.click(button(cards[1], PASS));
+    await settle();
+    fireEvent.click(button(cards[1], 'Reject'));
+    const back = await screen.findByRole('button', {
+      name: '← Back to the ad ideas',
+    });
+    fireEvent.click(back);
+    const second = () => screen.getAllByTestId('ad-card')[1];
+    expect(within(second()).getByText(CHANGED)).toBeInTheDocument();
+
+    fireEvent.click(button(second(), 'Reject'));
+    fireEvent.click(
+      await screen.findByRole('checkbox', {
+        name: /The product is drawn wrong/,
+      })
+    );
+    const rejected = ok(
+      qcState(three(), {
+        av_2: { state: 'rejected', reasons: ['product_wrong'] },
+      })
+    );
+    mockGateway.recordMarketingAdQc.mockResolvedValue(rejected);
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(rejected);
+    fireEvent.click(
+      screen.getByRole('button', { name: "Reject only, don't redo" })
+    );
+    await waitFor(() => expect(screen.queryByTestId('qc-reject')).toBeNull());
+    expect(button(second(), 'Rejected')).toBeInTheDocument();
+    expect(within(second()).queryByText(CHANGED)).toBeNull();
+  });
+
+  it('goes when the ad cannot be passed for a reason of its own, for good', async () => {
+    const { cards, reread } = await refusingSecond();
+    fireEvent.click(button(cards[1], PASS));
+    await settle();
+    expect(within(cards[1]).getByText(CHANGED)).toBeInTheDocument();
+    await reread({
+      blocked_by: 'planning_in_progress',
+      reasons: [{ code: 'facts_unverified' }],
+    });
+    expect(within(cards[1]).getByText(/AI is writing/)).toBeInTheDocument();
+    expect(within(cards[1]).queryByText(CHANGED)).toBeNull();
+
+    // The draft is done: what was said before it is over all the same.
+    mockGateway.passMarketingAd.mockResolvedValue(
+      ok(
+        reviewState([
+          reviewAd('av_1', { pass_state: 'counts' }),
+          reviewAd('av_2'),
+          reviewAd('av_3', { pass_state: 'counts' }),
+        ])
+      )
+    );
+    fireEvent.click(button(cards[2], PASS));
+    await settle();
+    expect(within(cards[1]).queryByText(/AI is writing/)).toBeNull();
+    expect(within(cards[1]).queryByText(CHANGED)).toBeNull();
+  });
+
+  it('goes when the pass nobody answered turns out to have been recorded', async () => {
+    const { cards, reread } = await refusingSecond();
+    mockGateway.passMarketingAd.mockRejectedValueOnce(
+      new TypeError('Failed to fetch')
+    );
+    fireEvent.click(button(cards[1], PASS));
+    await settle();
+    const lost = "We couldn't confirm this review. Click again.";
+    expect(within(cards[1]).getByText(lost)).toBeInTheDocument();
+    await reread({ pass_state: 'counts', reasons: [] });
+    expect(button(cards[1], 'Passed')).toBeInTheDocument();
+    expect(within(cards[1]).queryByText(lost)).toBeNull();
+  });
+
+  it('says that the latest version is shown only once it is', async () => {
+    const { cards } = await refusingSecond();
+    const review = mockGateway.getMarketingIdeasReview.getMockImplementation()!;
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      refused('workspace_unavailable')
+    );
+    fireEvent.click(button(cards[1], PASS));
+    await settle();
+    expect(screen.queryByText(CHANGED)).toBeNull();
+    mockGateway.getMarketingIdeasReview.mockImplementation(review);
+    fireEvent.click(
+      within(screen.getByTestId('ideas-qc-bar')).getByRole('button', {
+        name: 'Try again',
+      })
+    );
+    expect(await within(cards[1]).findByText(CHANGED)).toBeInTheDocument();
+  });
+
+  it('is said in the bar only while the switch is off', async () => {
+    env.passIsCheckEnabled = false;
+    await renderCards(three());
+    const [first] = screen.getAllByTestId('ad-card');
+    await waitFor(() => expect(button(first, PASS)).toBeEnabled());
+    mockGateway.recordMarketingAdQc.mockResolvedValue(refused('ad_changed'));
+    fireEvent.click(button(first, PASS));
+    const said = await screen.findByText(CHANGED);
+    expect(screen.getByTestId('ideas-qc-bar')).toContainElement(said);
+    expect(first).not.toHaveTextContent(CHANGED);
+  });
+});
+
+describe('ideas that cannot be read again (U49)', () => {
+  const STALE = "We couldn't load the latest. This is what we read before";
+  const UNREAD = /We couldn't load what the check found/;
+  const GONE = "Couldn't load the ad ideas.";
+  const passed = () =>
+    reviewState([reviewAd('av_1', { pass_state: 'counts', reasons: [] })]);
+  const losses = [
+    {
+      how: 'a 504 of the BFF',
+      lose: (read: jest.Mock) =>
+        read.mockResolvedValue(noAnswer(504, 'gateway_timeout')),
+    },
+    {
+      how: 'the network',
+      lose: (read: jest.Mock) =>
+        read.mockRejectedValue(new TypeError('Failed to fetch')),
+    },
+  ];
+  const bar = () => screen.getByTestId('ideas-qc-bar');
+  const again = () => within(bar()).getByRole('button', { name: 'Try again' });
+
+  /** One ad, passed; the ideas its pass asks for again do not come. */
+  async function passedThenLost(
+    lose = losses[0].lose,
+    detail = one()
+  ): Promise<HTMLElement> {
+    const { card } = await renderOne({}, detail);
+    await waitFor(() => expect(button(card, PASS)).toBeEnabled());
+    mockGateway.passMarketingAd.mockResolvedValue(ok(passed()));
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(passed()));
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(detail, { av_1: { state: 'passed' } }))
+    );
+    lose(mockGateway.getMarketingIdeas);
+    fireEvent.click(button(card, PASS));
+    await within(bar()).findByText(STALE);
+    return card;
+  }
+
+  /** The page on ideas it keeps asking for; the test moves the clock. */
+  async function renderPolling(detail: Detail) {
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(detail));
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      ok(reviewState(detail.ads.map((item) => reviewAd(item.asset_version_id))))
+    );
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    render(
+      <Fresh>
+        <IdeasPage product={product()} />
+      </Fresh>
+    );
+    await act(async () => jest.advanceTimersByTimeAsync(0));
+  }
+
+  it.each(losses)(
+    'keeps the cards, the bar and the pass, and says so: $how',
+    async ({ lose }) => {
+      const card = await passedThenLost(lose);
+      expect(screen.getAllByTestId('ad-card')[0]).toBe(card);
+      expect(button(card, 'Passed')).toBeInTheDocument();
+      expect(
+        await within(bar()).findByText('1 passed review, comparing 1 claim')
+      ).toBeInTheDocument();
+      expect(within(bar()).getByText(STALE)).toHaveAttribute('role', 'alert');
+      expect(screen.queryByText(GONE)).toBeNull();
+      expect(screen.queryByText(UNREAD)).toBeNull();
+
+      // "Try again" reads the ideas and the review.
+      const ideas = mockGateway.getMarketingIdeas.mock.calls.length;
+      const reviews = mockGateway.getMarketingIdeasReview.mock.calls.length;
+      mockGateway.getMarketingIdeas.mockResolvedValue(ok(one()));
+      fireEvent.click(again());
+      await waitFor(() => expect(screen.queryByText(STALE)).toBeNull());
+      expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(ideas + 1);
+      expect(mockGateway.getMarketingIdeasReview).toHaveBeenCalledTimes(
+        reviews + 1
+      );
+      expect(button(card, 'Passed')).toBeInTheDocument();
+    }
+  );
+
+  it('says only that the review could not be read when neither could', async () => {
+    const card = await passedThenLost();
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      noAnswer(504, 'gateway_timeout')
+    );
+    fireEvent.click(again());
+    expect(await within(bar()).findByText(UNREAD)).toBeInTheDocument();
+    expect(screen.queryByText(STALE)).toBeNull();
+    expect(screen.getAllByTestId('ad-card')[0]).toBe(card);
+
+    // Its "Try again" reads both too.
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(one()));
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(ok(passed()));
+    fireEvent.click(again());
+    await waitFor(() => expect(screen.queryByText(UNREAD)).toBeNull());
+    expect(screen.queryByText(STALE)).toBeNull();
+    expect(button(card, 'Passed')).toBeInTheDocument();
+  });
+
+  it('does not say that the latest version is shown', async () => {
+    const { card } = await renderOne();
+    await waitFor(() => expect(button(card, PASS)).toBeEnabled());
+    mockGateway.passMarketingAd.mockResolvedValue(refused('ad_changed'));
+    losses[0].lose(mockGateway.getMarketingIdeas);
+    fireEvent.click(button(card, PASS));
+    await within(bar()).findByText(STALE);
+    await waitFor(() => expect(button(card, 'Reject')).toBeEnabled());
+    expect(screen.queryByText(/This ad just changed/)).toBeNull();
+  });
+
+  it.each([true, false])(
+    'still shows the page to try again when the first read fails, switch on: %s',
+    async (on) => {
+      env.passIsCheckEnabled = on;
+      const detail = one();
+      mockGateway.getMarketingIdeas.mockResolvedValue(
+        noAnswer(504, 'gateway_timeout')
+      );
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(
+        ok(reviewState([reviewAd('av_1')]))
+      );
+      mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+      render(
+        <Fresh>
+          <IdeasPage product={product()} />
+        </Fresh>
+      );
+      expect(await screen.findByText(GONE)).toBeInTheDocument();
+      expect(screen.queryByText(STALE)).toBeNull();
+      expect(screen.queryByTestId('ideas-qc-bar')).toBeNull();
+      mockGateway.getMarketingIdeas.mockResolvedValue(ok(detail));
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByTestId('ideas-qc-bar')).toBeInTheDocument();
+      expect(screen.queryByText(GONE)).toBeNull();
+    }
+  );
+
+  it('still shows it before there are ideas, where nothing would say so', async () => {
+    jest.useFakeTimers();
+    try {
+      const drafting = ideasDetail({
+        ideas: null,
+        ads: [],
+        pending: [],
+        latest_call: { ...ideasDetail().latest_call!, state: 'running' },
+      });
+      await renderPolling(drafting);
+      expect(screen.queryByText(GONE)).toBeNull();
+      losses[0].lose(mockGateway.getMarketingIdeas);
+      await act(async () => jest.advanceTimersByTimeAsync(IDEAS_POLL_MS));
+      expect(screen.getByText(GONE)).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(losses)(
+    'shows the page to try again as before while the switch is off: $how',
+    async ({ lose }) => {
+      env.passIsCheckEnabled = false;
+      jest.useFakeTimers();
+      try {
+        await renderPolling(one({}, { pending: ideasDetail().pending }));
+        expect(screen.getByTestId('ideas-qc-bar')).toBeInTheDocument();
+        lose(mockGateway.getMarketingIdeas);
+        await act(async () => jest.advanceTimersByTimeAsync(IDEAS_POLL_MS));
+        expect(screen.getByText(GONE)).toBeInTheDocument();
+        expect(screen.queryAllByTestId('ad-card')).toEqual([]);
+        expect(screen.queryByText(STALE)).toBeNull();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+  );
+
+  it('asks no more often than before while the switch is off', async () => {
+    env.passIsCheckEnabled = false;
+    jest.useFakeTimers();
+    try {
+      await renderPolling(one({}, { pending: ideasDetail().pending }));
+      losses[0].lose(mockGateway.getMarketingIdeas);
+      await act(async () => jest.advanceTimersByTimeAsync(IDEAS_POLL_MS));
+      expect(screen.getByText(GONE)).toBeInTheDocument();
+      // A refused read ends the asking until "Try again".
+      const asked = mockGateway.getMarketingIdeas.mock.calls.length;
+      await act(async () => jest.advanceTimersByTimeAsync(60_000));
+      expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(asked);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('goes on asking by itself while images are being made', async () => {
+    jest.useFakeTimers();
+    try {
+      const making = one({}, { pending: ideasDetail().pending });
+      const made = ideasDetail({
+        ads: [ad('av_1', 'c1'), ad('av_5', 'c5')],
+        pending: [],
+      });
+      await renderPolling(making);
+      mockGateway.getMarketingIdeas
+        .mockResolvedValueOnce(noAnswer(504, 'gateway_timeout'))
+        .mockResolvedValueOnce(ok(making))
+        .mockResolvedValue(ok(made));
+      await act(async () => jest.advanceTimersByTimeAsync(IDEAS_POLL_MS));
+      expect(within(bar()).getByText(STALE)).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { level: 2, name: /1 ad$/ })
+      ).toBeInTheDocument();
+      // SWR asks again 5 to 10 seconds after an error, with nobody clicking.
+      await act(async () => jest.advanceTimersByTimeAsync(10_000));
+      expect(screen.queryByText(STALE)).toBeNull();
+      await act(async () => jest.advanceTimersByTimeAsync(IDEAS_POLL_MS));
+      expect(
+        screen.getByRole('heading', { level: 2, name: /2 ads$/ })
+      ).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  describe('what is paid for', () => {
+    const MAKE = 'Make this ad';
+    const place = () =>
+      screen
+        .getAllByTestId('ad-card')
+        .find((card) => within(card).queryByRole('button', { name: MAKE }))!;
+
+    it('does not make an image twice from the page as it was', async () => {
+      await renderOne();
+      mockGateway.prepareMarketingIdeasGeneration.mockResolvedValue({
+        ...ok({ drafts: [{ combination_id: 'c2', draft_id: 'draft_2' }] }),
+        kind: 'created',
+      });
+      mockGateway.getGenerationDraft.mockResolvedValue(
+        ok({ id: 'draft_2', revision: 1 })
+      );
+      mockGateway.createGenerationPreview.mockResolvedValue({
+        ...ok({
+          id: 'preview_2',
+          preview_hash: 'h',
+          draft_revision: 1,
+          maximum_cost: { amount: '0.05', currency: 'USD' },
+        }),
+        kind: 'created',
+      });
+      mockGateway.submitGenerationRun.mockResolvedValue({
+        ...ok({ operation_id: 'op_1', generation_run_id: 'run_1' }),
+        kind: 'accepted',
+      });
+      const second = place();
+      await waitFor(() => expect(button(second, MAKE)).toBeEnabled());
+      fireEvent.click(button(second, MAKE));
+      const confirm = await within(second).findByRole('button', {
+        name: 'Make this ad · up to $0.05',
+      });
+      losses[0].lose(mockGateway.getMarketingIdeas);
+      fireEvent.click(confirm);
+      await within(bar()).findByText(STALE);
+      expect(mockGateway.submitGenerationRun).toHaveBeenCalledTimes(1);
+
+      // Away and back: the page forgot the click, and still shows no image
+      // on its way there.
+      fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+      fireEvent.click(
+        await screen.findByRole('button', { name: '← Back to the ad ideas' })
+      );
+      expect(button(place(), MAKE)).toBeDisabled();
+
+      mockGateway.getMarketingIdeas.mockResolvedValue(
+        ok(one({}, { pending: [{ combination_id: 'c2', state: 'running' }] }))
+      );
+      fireEvent.click(again());
+      await waitFor(() => expect(screen.queryByText(STALE)).toBeNull());
+      expect(button(place(), MAKE)).toBeEnabled();
+      expect(
+        within(screen.getAllByTestId('ad-card')[1]).queryByRole('button', {
+          name: MAKE,
+        })
+      ).toBeNull();
+    });
+
+    it('says that the ad to check is shown as it is now only once it is', async () => {
+      const { card } = await renderOne(MISSING);
+      const start = await within(card).findByRole('button', { name: CHECK });
+      mockGateway.getMarketingIdeasChecksQuote.mockResolvedValue(
+        ok(checksQuote({ quantity: 1, maximum_cost: '0.02' }))
+      );
+      mockGateway.startMarketingIdeasChecks.mockResolvedValue(
+        refused('checks_quote_changed')
+      );
+      losses[0].lose(mockGateway.getMarketingIdeas);
+      fireEvent.click(start);
+      await within(bar()).findByText(STALE);
+      for (let turn = 0; turn < 10; turn += 1) await act(async () => undefined);
+      expect(start).toBeDisabled();
+      expect(within(card).queryByText(/This ad just changed/)).toBeNull();
+      mockGateway.getMarketingIdeas.mockResolvedValue(ok(one()));
+      fireEvent.click(again());
+      expect(
+        await within(card).findByText(/This ad just changed/)
+      ).toBeInTheDocument();
+      expect(start).toBeEnabled();
+    });
+
+    it('holds the check of one ad until the ideas are read, and does not forget a lost start', async () => {
+      const { card } = await renderOne(MISSING);
+      const start = await within(card).findByRole('button', { name: CHECK });
+      const quoted = (hash: string) =>
+        mockGateway.getMarketingIdeasChecksQuote.mockResolvedValue(
+          ok(
+            checksQuote({ quantity: 1, maximum_cost: '0.02', quote_hash: hash })
+          )
+        );
+      quoted('a'.repeat(64));
+      losses[0].lose(mockGateway.startMarketingIdeasChecks);
+      losses[0].lose(mockGateway.getMarketingIdeas);
+      fireEvent.click(start);
+      await within(bar()).findByText(STALE);
+      await act(async () => undefined);
+      expect(start).toBeDisabled();
+
+      // It was admitted and has failed since: the page says so first.
+      quoted('b'.repeat(64));
+      mockGateway.getMarketingIdeas.mockResolvedValue(
+        ok(
+          one({
+            check: { ...check('maqc_1'), state: 'failed' },
+            reasons: [{ code: 'check_failed' }],
+          })
+        )
+      );
+      fireEvent.click(again());
+      const anew = await within(card).findByRole('button', {
+        name: /^Check again · up to/,
+      });
+      await waitFor(() => expect(anew).toBeEnabled());
+      expect(mockGateway.startMarketingIdeasChecks).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

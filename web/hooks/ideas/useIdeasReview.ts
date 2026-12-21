@@ -140,13 +140,19 @@ export function useIdeasReview(
       const identity = `${projectId}:${assetVersionId}:${JSON.stringify(body)}`;
       const action = actions.current.get(identity) ?? crypto.randomUUID();
       actions.current.set(identity, action);
-      const result = await gateway.passMarketingAd({
-        workspaceSlug: current.slug,
-        actionInstanceId: action,
-        projectId,
-        assetVersionId,
-        body,
-      });
+      let result;
+      try {
+        result = await gateway.passMarketingAd({
+          workspaceSlug: current.slug,
+          actionInstanceId: action,
+          projectId,
+          assetVersionId,
+          body,
+        });
+      } catch {
+        // No answer arrived: it may have been recorded all the same.
+        throw new QcFailed(null, true);
+      }
       if (result.kind === 'ok') {
         actions.current.delete(identity);
         // A pass can check a fact, which moves the ideas on a revision, and

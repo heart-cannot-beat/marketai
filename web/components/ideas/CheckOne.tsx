@@ -142,14 +142,16 @@ export function CheckOne({
         type="button"
         // A card is half a phone wide: the label takes two lines there.
         className={`${BUTTON} w-full py-2 text-center`}
-        disabled={busy}
+        disabled={busy || commands.held}
         onClick={() => void start()}
       >
         {t(again ? 'check-again' : 'check-one', {
           cost: costLabel(i18n.language, cost),
         })}
       </button>
-      {(said?.kind === 'repriced' || said?.kind === 'changed') && (
+      {(said?.kind === 'repriced' ||
+        // "The latest version is shown" is not true while it was not read.
+        (said?.kind === 'changed' && !commands.held)) && (
         <p className="text-sm" role="alert">
           {t(
             said.kind === 'repriced'

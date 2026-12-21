@@ -141,11 +141,18 @@ export interface IdeasCommands {
   ) => Promise<CommandOutcome<IdeasDetail>>;
   /** Asks the server for the ideas again. */
   refresh: () => Promise<void>;
+  /**
+   * The ideas could not be read again (#382), so the page may not show an
+   * image or a check already asked for: nothing that is paid for is started
+   * from it. The server does not know a second image from a wanted one.
+   */
+  held?: boolean;
 }
 
 export function useIdeasCommands(
   projectId: string,
-  detail: IdeasDetail | undefined
+  detail: IdeasDetail | undefined,
+  held = false
 ): IdeasCommands {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
@@ -548,6 +555,7 @@ export function useIdeasCommands(
     deleteClaim,
     editCopy,
     refresh,
+    held,
   };
 }
 

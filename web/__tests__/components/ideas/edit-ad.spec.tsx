@@ -1108,6 +1108,93 @@ describe('EditAd: passing is checking (#382)', () => {
     });
   });
 
+  it('keeps what is typed when the ideas cannot be read again (U49)', async () => {
+    const edit = await openReviewed(0, [reviewAd('av_1')]);
+    const pass = within(edit).getByRole('button', { name: 'Pass' });
+    await waitFor(() => expect(pass).toBeEnabled());
+    const headline = within(edit).getByLabelText('Headline');
+    const typed = 'My new headline, not saved yet.';
+    fireEvent.change(headline, { target: { value: typed } });
+    openDetails(within(edit).getByText('Upscale, remove background or erase'));
+    const paid = () => [
+      within(edit).getByRole('button', { name: 'Make it again as it is' }),
+      within(edit).getByRole('button', { name: 'See what it costs' }),
+    ];
+    await waitFor(() => paid().forEach((start) => expect(start).toBeEnabled()));
+    const passed = ok(
+      reviewState([reviewAd('av_1', { pass_state: 'counts', reasons: [] })])
+    );
+    mockGateway.passMarketingAd.mockResolvedValue(passed);
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(passed);
+    mockGateway.getMarketingIdeas.mockResolvedValue({
+      kind: 'problem',
+      status: 504,
+      problem: { status: 504, title: 'x', code: 'gateway_timeout' },
+      meta: {},
+    });
+    fireEvent.click(pass);
+    const stale = await within(edit).findByText(
+      "We couldn't load the latest. This is what we read before"
+    );
+    expect(stale).toHaveAttribute('role', 'alert');
+    // Beside the buttons, and only there.
+    expect(screen.getAllByText(stale.textContent!)).toHaveLength(1);
+    expect(
+      stale.compareDocumentPosition(
+        within(edit).getByRole('button', { name: 'Passed' })
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(within(edit).getByLabelText('Headline')).toBe(headline);
+    expect(headline).toHaveValue(typed);
+    // An image asked for from an old page could be made twice.
+    for (const start of paid()) expect(start).toBeDisabled();
+
+    const ideas = mockGateway.getMarketingIdeas.mock.calls.length;
+    const reviews = mockGateway.getMarketingIdeasReview.mock.calls.length;
+    mockGateway.getMarketingIdeas.mockResolvedValue(
+      ok({ ...editDetail(), revision: 4 })
+    );
+    fireEvent.click(within(edit).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(stale).not.toBeInTheDocument());
+    expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(ideas + 1);
+    expect(
+      mockGateway.getMarketingIdeasReview.mock.calls.length
+    ).toBeGreaterThan(reviews);
+    expect(within(edit).getByLabelText('Headline')).toBe(headline);
+    expect(headline).toHaveValue(typed);
+    for (const start of paid()) expect(start).toBeEnabled();
+  });
+
+  it("does not bring a card's refused pass along (U42, U51)", async () => {
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(
+      ok(qcState(editDetail()))
+    );
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      ok(reviewState([reviewAd('av_1')]))
+    );
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(editDetail()));
+    render(
+      <Fresh>
+        <IdeasPage product={product()} />
+      </Fresh>
+    );
+    await screen.findByRole('heading', { level: 2, name: /claims/ });
+    const [first] = screen.getAllByTestId('ad-card');
+    const pass = within(first).getByRole('button', { name: 'Pass' });
+    await waitFor(() => expect(pass).toBeEnabled());
+    mockGateway.passMarketingAd.mockResolvedValue({
+      kind: 'problem',
+      status: 409,
+      problem: { status: 409, title: 'x', code: 'ad_changed' },
+      meta: {},
+    });
+    fireEvent.click(pass);
+    await within(first).findByText(/This ad just changed/);
+    fireEvent.click(within(first).getByRole('button', { name: 'Edit' }));
+    await screen.findByTestId('edit-ad');
+    expect(screen.queryByText(/This ad just changed/)).toBeNull();
+  });
+
   it('says beside Pass that the review could not be read (U34)', async () => {
     mockGateway.listMarketingIdeasQc.mockResolvedValue(
       ok(qcState(editDetail()))

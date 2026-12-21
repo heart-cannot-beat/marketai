@@ -938,7 +938,11 @@ function Audience({
           </p>
           <p className="text-xs text-gray-600 dark:text-gray-400">
             {checked
-              ? t('profile-audience-note-checked')
+              ? t(
+                  env.passIsCheckEnabled
+                    ? 'profile-audience-note-checked-pass'
+                    : 'profile-audience-note-checked'
+                )
               : t('profile-audience-note')}
           </p>
           <div className="flex flex-wrap gap-2">
