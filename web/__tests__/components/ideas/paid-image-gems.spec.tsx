@@ -109,6 +109,21 @@ describe('PaidImageAction: who makes the image (#377)', () => {
   });
 });
 
+describe('PaidImageAction for a supplier that bills in dollars', () => {
+  it('shows only the dollar ceiling when Krea makes the image', () => {
+    show(quoted('krea', '0.0645'));
+    expect(
+      screen.getByRole('button', { name: 'Redo this one · up to $0.07' })
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('paid-maker').textContent).toContain('Krea');
+  });
+
+  it('has the supplier name in both languages', () => {
+    expect(en['image-provider-name-krea']).toBe('Krea');
+    expect(zh['image-provider-name-krea']).toBe('Krea');
+  });
+});
+
 describe('Mage in the locale files', () => {
   it('has its supplier name and Gem wording in both languages', () => {
     expect(en['image-provider-name-mage']).toBe('Mage');

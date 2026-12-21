@@ -8423,6 +8423,7 @@
                     "openai",
                     "seedream",
                     "mage",
+                    "krea",
                     "mock"
                   ],
                   "type": "string"
@@ -47570,6 +47571,7 @@
               "openai",
               "seedream",
               "mage",
+              "krea",
               "mock"
             ]
           },
@@ -47609,6 +47611,7 @@
               "openai",
               "seedream",
               "mage",
+              "krea",
               "mock"
             ]
           },
@@ -47674,6 +47677,7 @@
               "openai",
               "seedream",
               "mage",
+              "krea",
               "mock"
             ]
           },
@@ -47711,6 +47715,7 @@
               "openai",
               "seedream",
               "mage",
+              "krea",
               "mock"
             ]
           },
@@ -51899,6 +51904,7 @@
                   "openai",
                   "seedream",
                   "mage",
+                  "krea",
                   "mock"
                 ]
               },

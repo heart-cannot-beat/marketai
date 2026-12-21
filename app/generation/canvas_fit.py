@@ -15,7 +15,7 @@ Of the providers whose canvas is known beforehand, only the pairs in ``RENDERED_
 (``plan``). Other providers render the ratio they are asked for, other GPT-Image ratios keep the provider's
 canvas, and image-tool edits are already resized to their source by ``image_tools.finish``.
 
-Providers in ``FIT_TO_OUTPUT`` (Mage, #365) do not promise their pixels: the returned image is measured and fitted
+Providers in ``FIT_TO_OUTPUT`` (Mage, #365; Krea, #368) do not promise their pixels: the returned image is measured and fitted
 (``plan_for_output``) only when it is more than ``RATIO_TOLERANCE`` off the chosen ratio.
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ POLICY = "blur-pad-v1"
 RENDERED_CANVAS: dict[tuple[str, str], tuple[int, int]] = {("openai", "4:5"): (1024, 1536)}
 
 #: Providers whose pixel size is not known beforehand: the image that came back is measured (#365).
-FIT_TO_OUTPUT = frozenset({"mage"})
+FIT_TO_OUTPUT = frozenset({"mage", "krea"})
 
 #: An output whose ratio is within this fraction of the chosen one is delivered as it came.
 RATIO_TOLERANCE = 0.01

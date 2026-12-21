@@ -912,6 +912,38 @@ describe('ReadingPage (#195)', () => {
       expect(document.body.textContent).not.toMatch(new RegExp(code));
     });
 
+    it.each([
+      [
+        'quota_exhausted',
+        "Krea's API balance is too low, so these images were not accepted and nothing was charged. The API balance is separate from the credits on Krea's website; top it up on Krea's API billing page, then try again.",
+      ],
+      [
+        'krea_upload_failed',
+        'The product photos could not be handed to Krea, so no image was requested and nothing was charged. Try again; if it fails the same way, tell the administrator.',
+      ],
+      [
+        'krea_429',
+        'Krea said this account already has as many images in the making as it allows, so these were not accepted and nothing was charged. Try again once its other images are done.',
+      ],
+      [
+        'krea_422',
+        'Krea turned the image request down, so nothing was made and nothing was charged. If trying again fails the same way, tell the administrator.',
+      ],
+    ])('Krea: %s names Krea', async (code, why) => {
+      await renderPage(refused(code, 'krea'));
+      const stop = screen.getByTestId('reading-stop');
+      expect(within(stop).getByText(why)).toBeInTheDocument();
+      expect(stop.textContent).not.toMatch(/OpenAI|Mage/);
+      expect(document.body.textContent).not.toMatch(new RegExp(code));
+    });
+
+    it("Krea's empty-balance sentence is Krea's alone", async () => {
+      await renderPage(refused('quota_exhausted', 'mage'));
+      expect(screen.getByTestId('reading-stop').textContent).not.toMatch(
+        /API balance is separate/
+      );
+    });
+
     it('images the platform took and then failed never say that nothing was charged (#364)', async () => {
       await renderPage(refused('provider_reported_failure'));
       const stop = screen.getByTestId('reading-stop');

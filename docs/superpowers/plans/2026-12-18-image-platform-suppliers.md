@@ -10,7 +10,7 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-18-image-platform-suppliers-design.md`](../specs/2026-12-18-image-platform-suppliers-design.md)
 
-**这份计划怎么用：** 拆成 8 块。一块对应一个 GitHub Issue、一个分支、一个 PR，按顺序做，不并行（它们改同一批清单）。本文给出全部分块、块与块之间的接口，以及 P0–P3 的逐步计划（P2 一节在 #365 开工时按官方页面的核对结果重写过，P3 一节在 #366 开工时写）；P4–P6 和 Z 在开工时再写逐步计划，写的时候以本文“各块说明”和 P1 定下的接口为准。设计 §7 的第 1 步在这里是 P1 加 P2 两块：共用办法单独一块，可以不依赖任何真实平台先合并。
+**这份计划怎么用：** 拆成 8 块。一块对应一个 GitHub Issue、一个分支、一个 PR，按顺序做，不并行（它们改同一批清单）。本文给出全部分块、块与块之间的接口，以及 P0–P3 和 P5 的逐步计划（P2 一节在 #365 开工时按官方页面的核对结果重写过，P3 一节在 #366 开工时写，P5 一节在 #368 开工时写）；P4、P6 和 Z 在开工时再写逐步计划，写的时候以本文“各块说明”和 P1 定下的接口为准。设计 §7 的第 1 步在这里是 P1 加 P2 两块：共用办法单独一块，可以不依赖任何真实平台先合并。
 
 ## Global Constraints
 
@@ -51,7 +51,7 @@
 | P2 | #365 | Mage 供应商：官方页面核对、收发格式、登记、画布、`@` 检查、Key 检查、设置页、上线门槛 | P1 | §3.2、§5.2–§5.8、§5.10、§5.14 |
 | P3 | #366 | 首批用谁出图可以选；梯子测试的新图跟首批 | P2 | §5.9 |
 | P4 | #367 | Lovart 供应商；费用例外的 ADR 和费用契约修订 | P3 | §4.4、§5.6–§5.8、§5.10 |
-| P5 | #368 | Krea 供应商 | P4（只依赖 P1 的接口；排在后面是为了不并行） | §3.2、§5.8 |
+| P5 | #368 | Krea 供应商 | P3（P4 搁置中；只依赖 P1 的接口，排在后面是为了不并行） | §3.2、§5.8 |
 | P6 | #369 | Leonardo 供应商 | P5（同上） | §3.2、§5.8 |
 | Z | #370 | 上线清单、进度、回滚写进 `docs/product/ai-marketing-production-release.md` | 各平台块 | §5.14 |
 
@@ -142,7 +142,7 @@ class DeferredImageProvider(ImageProvider):
 ### P5 Krea、P6 Leonardo
 
 - 各自一个 `app/providers/<平台>.py`，实现 D2；登记的地方和 P2 的 Task 2.3 相同。
-- Krea：每个模型一个提交地址，`job_id` 作请求号，`GET /jobs/{job_id}` 查；参考图随请求送；不报扣费，成功按上限结算，失败 `charge="none"`（文档写明失败不收费，P5 的真实调用要核对）；价格按“带满参考图”配置。
+- Krea：每个模型一个提交地址，`job_id` 作请求号，`GET /jobs/{job_id}` 查；参考图先上传再引用（第一版写的是随请求送，#368 核对后改）；不报扣费，成功按上限结算，失败 `charge="none"`（文档写明失败不收费，还没有用账单核对）；价格按“带满参考图”配置。逐步计划在文末“P5：Krea 供应商”。
 - Leonardo：参考图先上传拿到图片 id；`generationId` 作请求号；响应里的 `cost` 进 `reported["charge"]`。
 - 每块的第一个任务都是“真实调用核对”，和 Task 2.1 同一个做法。
 
@@ -841,3 +841,192 @@ def plan_for_output(provider: str | None, aspect_ratio: str | None, content: byt
 
 - [x] 设计 §5.9、§9 和本文“各块说明”对齐实际做法；上线文档“出图平台：Mage”的“已知的限制”把 20 个请求那一条改成实际做法，另加“首批用谁出图（#366）”一节（现状、要看的日志、已知的限制、回滚）。
 - [x] `make verify`、`npm run verify`。提交，开 PR。
+
+---
+
+## P5：Krea 供应商
+
+这一节在 #368 开工时（2026-12-21）写。开工前按维护者的规则先做了真实对比（记录只在本地 `data/measurements/`），维护者看过后决定接；对比同时就是这一块的真实调用核对（Task 5.1）。P4（Lovart）搁置中，这一块接在 P3 后面。
+
+**这一块合并以后线上行为不变**：生产环境不配 `krea` 的价格，它就不进供应商名单，设置页也不显示 Krea 区块（和 Mage 同一条规则，Task 5.6）。
+
+### 这一块的共同决定
+
+**K1 先上架一个模型。** 设计 §5.2 写的是每个平台 2 到 3 个；维护者看过真实对比后定先上一个，其余的要加时各自先过一次真实调用。
+
+| 我们的模型 id | 提交地址 | 每一档固定送的参数 | 收得下的比例 |
+| --- | --- | --- | --- |
+| `nano-banana-3`（默认） | `/generate/image/google/nano-banana-3` | `{"resolution": "1K"}`、`{"resolution": "2K"}` | `1:1`、`4:5`、`9:16`、`16:9`（平台的清单更长，这里只列我们会选的） |
+
+**K2 参考图先上传再引用**（和设计第一版不同，已写回设计 §3.2、§5.5）。`image_urls` 每一项是链接、最长 1024 个字符，放不下 base64。每张参考图：`POST {KREA_BASE_URL}/assets`，带 Key，`multipart/form-data`，字段名 `file`，文件名 `reference-<序号>.<扩展名>`，类型是这张图自己的（JPEG、PNG、WebP 原样送，不转码）；回答 `200`，取 `image_url`。它必须是 `https` 开头、不超过 1024 个字符，否则算上传失败。上传失败一律 `not_dispatched`，不提交生成：`401` 是 `credential_rejected`，`402` 是 `quota_exhausted`，其余是 `krea_upload_failed`。**上传得到的链接不带 Key 就能打开**（真实调用里看到的），所以它只出现在提交的请求体里，不进 `handle`、`metadata`、`diagnostics`、异常的文字和日志。
+
+**K3 提交。** `POST {KREA_BASE_URL}{提交地址}`，头 `Authorization: Bearer <key>`、`Accept: application/json`；请求体正好是 `prompt`、`aspect_ratio`、这一档的参数，有参考图时加 `image_urls`（顺序和 `request.reference_inputs` 一样）。平台拒绝不认识的字段，所以一个都不能多。没有幂等键：不带这个头，`idempotency_key_accepted is False`，`capabilities` 里 `accepts_idempotency_key=False`、`supports_result_lookup_by_request_id=True`。比例不在 K1 那一列里时，什么都不发，`not_dispatched`，`error_code == "krea_aspect_ratio_unsupported"`。
+
+| 平台的回答 | 归类 | `error_code` |
+| --- | --- | --- |
+| `200`、`201`、`202`，`job_id` 是可用的请求号（`[A-Za-z0-9_-]{1,100}`，最长 100 个字符，因为存进 `provider_attempt_events.request_id`） | 受理 | |
+| `2xx`，没有可用的 `job_id` | `may_have_dispatched` | |
+| `401` | `not_dispatched` | `credential_rejected` |
+| `402`（真实调用里看到的：API 余额为空，`{"status": 402, "message": …}`） | `not_dispatched` | `quota_exhausted` |
+| `408`、`409`、`425` | `may_have_dispatched` | |
+| 其余 `4xx`（`400`、`403`、`404`、`410`、`422`、`429`…） | `not_dispatched` | `krea_<状态码>` |
+| `5xx`、超时、连接错误、其他状态码 | `may_have_dispatched` | |
+
+`ProviderDispatchError` 一律用关键字参数，`message` 是固定的英文短句。`diagnostics` 只留 `http_status` 和平台的短错误码（回答里的 `code` 或 `error.code` 是 `[A-Za-z0-9_]{1,64}` 时），不留平台的原话。
+
+**K4 查结果。** `handle == {"job_id": <请求号>}`。`collect` 先再检查一次请求号的形状，不符合就不发请求；然后 `GET {KREA_BASE_URL}/jobs/{job_id}`，带 Key。Key 只发给 `KREA_BASE_URL`。
+
+| 状态 | 返回 |
+| --- | --- |
+| `backlogged`、`queued`、`scheduled`、`processing`、`sampling`、`intermediate-complete`、`finalizing` | `CollectPending(3.0)` |
+| `completed`，`result.urls` 的第一项是 `https` 链接 | 下载这张图（**不带 Key**），`CollectFinished` |
+| `completed`，没有图（没有 `result`、`urls` 为空） | `CollectFailed(code="krea_no_image", said="", charge="unknown")` |
+| `failed` | `CollectFailed(code="krea_<error.code>", charge="none")`，`error.code` 不是短标识时是 `krea_failed`；`said` 是去掉地址、最多 300 字的 `error.message` |
+| `cancelled` | `CollectFailed(code="krea_cancelled", said="", charge="none")` |
+| 其余（`401`、`402`、`403`、`404`、`5xx`、网络问题、读不懂的回答、不认识的状态、第一项不是 `https` 链接、下载失败、下载到的不是图片或超过 50 MB） | 抛 `ProviderDispatchError`：这次没查到，下次再查 |
+
+`reported == {"model": None, "outputs": <urls 的个数>, "charge": None}`：Krea 不报模型也不报扣费，所以没有 `usage_reported` 事件，成功按上限结算（D5）。失败按文档“失败和取消的任务不收费”记 `charge="none"`、释放预留；**这一条还没有用账单核对过**（上线门槛 1）。结果图的地址不进 `handle`、`metadata`、`reported`、`said`、异常和日志。
+
+**K5 等待。** `single_wait_seconds = 0.0`，没出完时建议 3 秒后再查，`total_wait_seconds = 1800.0`（真实调用里 12 到 41 秒出完；结果链接保留多久文档没写，所以一查到完成就下载）。
+
+**K6 同时在等的图。** `max_in_flight = 4`。Krea 的并发上限按模型、按账号、按套餐定，数字没有公布；超过时回 `429`（`not_dispatched`，不自动重发）。4 是保守的数，真实调用核对并发以后再调。
+
+**K7 画布。** `canvas_fit.FIT_TO_OUTPUT` 加 `krea`：真实调用里 1K 的 4:5 回来是 895×1120（差不到 1%，原样交付），别的模型回过 912×1152，所以按拿回来的图量。发给 Krea 的说明里不加写给 OpenAI 的 `Frame:` 画布说明。
+
+**K8 保存 Key 时一定检查**（`CHECKED_PROVIDERS`、`ALWAYS_CHECKED` 都加 `krea`）：`GET {KREA_BASE_URL}/jobs?limit=1`，带 Key，是不花钱的读取。`200` 且回答是 JSON → `valid`；`401` → `rejected` / `key_invalid`；`403` → `rejected` / `access_denied`；超时、连接错误、`429`、`5xx`、其余 → `unavailable`。Krea 没有查余额的接口，所以这次检查说明不了余额够不够；设置页把这一点和“API 余额和网页端额度分开”写明。
+
+**K9 钱和显示。** 美元计价，`web/lib/ideas/platform-units.ts` 不加 Krea。价格只在部署配置里（`MARKETAI_GENERATION_MAX_COSTS_JSON["krea"]["nano-banana-3"]["1K" | "2K"]`），按“带满参考图”量到的扣费定；`.env.example` 的例子加一段 `krea`，写明数字只是例子。
+
+### Review Focus（这一块）
+
+1. **API 余额为空**（和网页端额度分开，客户最容易撞上）：提交回 `402` → 没有发出、预留释放，页面的说法点名 Krea 的 API 余额。测试在 Task 5.3、Task 5.5。
+2. **参考图传到一半失败**：第二张上传失败时不提交生成，是“没有发出”。测试在 Task 5.2。
+3. **拿回来的图不是 4:5，或是 WebP**：量比例后适配；WebP 能照常存下来。测试在 Task 5.2、Task 5.3。
+4. **平台说完成了，但没有图，或链接不是 `https`**：前者是终局失败（`krea_no_image`），后者下次再查。测试在 Task 5.2。
+5. **等结果期间令牌失效**（个人令牌的主人离开了 Krea 工作区）：`collect` 得到 `401` 不是失败，接着查到总时限。测试在 Task 5.2。
+
+### Task 5.1：真实调用核对（已完成）
+
+- [x] 2026-12-21，维护者同意后：上传 2 张参考图，4 个模型各提交 2 次（每个请求只发一次），7 张出图、1 张平台回答失败（`content_policy`）。对照设计 §3.2 的结果记在 #368 的评论里，不相符的地方已写回设计（§3.2 表和表后、§5.2、§5.5、§5.7）和本节。
+- [ ] **没有核对的**（上线门槛 1，见 Task 5.6）：每张图的实际扣费、失败的任务是否不收费、带满参考图（5 张）时的价格、并发上限，以及适配代码自己的第一次真实调用（上面的核对是用单独的本地脚本做的，那时 `app/providers/krea.py` 还不存在）。
+
+### Task 5.2：收发格式
+
+**Files:**
+- Create: `app/providers/krea.py`
+- Modify: `app/config.py`（`KREA_BASE_URL = os.getenv("KREA_BASE_URL", "https://api.krea.ai").rstrip("/")`，放在 `MAGE_BASE_URL` 下面）、`.env.example`（一行注释掉的 `KREA_BASE_URL` 例子）
+- Test: `tests/test_provider_krea.py`（搭法照 `tests/test_provider_mage.py`：`httpx.MockTransport`，记下收到的每个请求）
+
+**Interfaces:**
+- Consumes: D2（`app/providers/deferred.py`）、`ProviderCallRequest`、`ProviderDispatchError`、`ProviderCapabilities`（`app/providers/adapter.py`）、`validated_reference_inputs` 和 `reference_delivery_metadata`（`app/providers/base.py`）。先读 `app/providers/mage.py`：结构、超时、`_refuse`、`_picture`、`said` 的清理照它的做法。
+- Produces：
+
+```python
+@dataclass(frozen=True)
+class KreaModel:
+    path: str                       # 提交地址（K1）
+    params: dict[str, dict]         # {"1K": {...}, "2K": {...}}
+    aspect_ratios: frozenset[str]   # K1 的最后一列
+
+MODELS: dict[str, KreaModel]        # 只有 "nano-banana-3"
+POLL_SECONDS = 3.0
+
+class KreaProvider(DeferredImageProvider):
+    name = "krea"; label = "Krea"; supports_ref = True
+    models = list(MODELS); default_model = "nano-banana-3"
+    single_wait_seconds = 0.0; total_wait_seconds = 1800.0; max_in_flight = 4
+    def __init__(self, transport: httpx.AsyncBaseTransport | None = None): ...
+    def available(self) -> bool: return False     # 只用工作区绑定的 Key
+```
+
+- [x] **Step 1：写失败的测试。**
+  - `test_submit_sends_bearer_key_and_exactly_the_listed_fields`：`POST {base}/generate/image/google/nano-banana-3`；`Authorization: Bearer <key>`；没有 `Idempotency-Key` 头；请求体正好是 `prompt`、`aspect_ratio`、`resolution`（没有参考图时没有 `image_urls`）；`SubmittedCall.request_id` 是 `job_id`，`handle == {"job_id": …}`，`idempotency_key_accepted is False`，`metadata == reference_delivery_metadata(request.reference_inputs)`。
+  - `test_each_tier_sends_its_own_resolution`：1K、2K。
+  - `test_references_are_uploaded_then_referenced_in_order`：两张 JPEG 加一张 PNG。每张一次 `POST /assets`，multipart 里只有一个字段 `file`，内容是这张图的原始字节、类型是它自己的，带 Key；生成请求的 `image_urls` 是三次回答里的 `image_url`，顺序不变。
+  - `test_a_webp_reference_is_uploaded_as_it_is`：WebP 原样上传（`image/webp`），`metadata` 里的哈希是原始字节的。
+  - `test_a_failed_upload_is_not_dispatched_and_no_generation_is_sent`（Review Focus 2）：参数化：第二张上传回 `401`（`credential_rejected`）、`402`（`quota_exhausted`）、`500`、连接错误、回答缺 `image_url`、`image_url` 不是 `https`、超过 1024 个字符（后五种是 `krea_upload_failed`）。每种都是 `not_dispatched`，传输层没有收到 `/generate/`。
+  - `test_an_unlisted_aspect_ratio_is_refused_before_any_request`：`aspect_ratio="3:2"` → `not_dispatched`，`krea_aspect_ratio_unsupported`，一次请求都没有。
+  - `test_submit_refusals_are_not_dispatched`：K3 表里每一行 `not_dispatched`，核对 `error_code` 和 `diagnostics`（有 `http_status`；回答带短错误码时有它；没有平台的原话）。`402` 用真实调用里看到的回答形状。
+  - `test_a_lost_or_broken_submit_may_have_dispatched`：超时、连接错误、`500`、`502` 回的不是 JSON、`200` 但没有 `job_id`、`200` 但 `job_id` 里有 `/`、`302`、`409`。
+  - `test_collect_maps_states`：K4 表逐行。`completed`：下载请求没有 `Authorization` 头，`output_bytes` 是下载到的字节，`reported == {"model": None, "outputs": 1, "charge": None}`。`failed`（真实调用里看到的 `{"code": "content_policy", "message": …}`）：`code == "krea_content_policy"`，`charge == "none"`。`cancelled`：`krea_cancelled`。`completed` 但没有 `result`、`urls` 是空数组（Review Focus 4）：`krea_no_image`，`charge == "unknown"`。
+  - `test_said_keeps_the_platforms_words_without_addresses`：`error.message` 里有 `https://…` 时 `said` 里没有它，长度不超过 300。
+  - `test_collect_download_failure_is_not_a_failure`：状态是 `completed`，但下载超时、`503`、回的是空内容、回的不是图片、第一项不是 `https` 链接（Review Focus 4）→ 抛 `ProviderDispatchError`。
+  - `test_collect_lookup_problems_are_raised_not_answered`（Review Focus 5）：`401`、`402`、`403`、`404`、`500`、连接错误、回的不是 JSON、状态是不认识的词。
+  - `test_collect_never_sends_a_request_for_a_malformed_job_id`：`handle` 里的 `job_id` 带 `/` 或不是字符串时抛 `ProviderDispatchError`，传输层没有收到请求。
+  - `test_a_webp_picture_is_delivered`（Review Focus 3）：平台回的是 WebP 时 `CollectFinished`。先看主路径存图时认哪些类型（`paid_execution` 里交付那一段）：认 WebP 就原样返回；不认就在 `collect` 里转成 PNG，并让这条测试核对转出来的像素和原图一样。
+  - `test_key_and_addresses_never_leave_the_request`：跑一遍带参考图的受理、完成、失败和各种拒绝，把 `handle`、`metadata`、`reported`、`said`、每个异常的 `str()`、`diagnostics` 和这期间的日志拼成一段文字：里面没有 Key、没有上传得到的链接、没有结果图的链接。
+  - `test_image_tool_request_is_refused`、`test_without_a_key_nothing_is_sent`：照 Mage 的同名测试。
+  - `test_krea_has_no_platform_key_and_waits_by_deferring`：`available() is False`，`deferred is True`，`single_wait_seconds == 0.0`，`total_wait_seconds == 1800.0`，`max_in_flight == 4`，`default_model == "nano-banana-3"`，`capabilities.accepts_idempotency_key is False`。
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现 `app/providers/krea.py`。** `httpx.AsyncClient(transport=self._transport, trust_env=False, follow_redirects=False)`；调接口的超时 30 秒，上传和下载 60 秒；下载超过 50 MB 当作下载失败。测试里的假 Key 写成 `b"fixture-krea-key"` 这类字节（CI 的密钥扫描会拦像真的字符串）。模块开头的说明写清 K2、K3、K4。
+- [x] **Step 4：跑，预期通过。再跑 `cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts`。提交。**
+
+### Task 5.3：登记成可选的供应商；画布；首批
+
+**Files:**
+- Modify: `app/providers/router.py`、`app/generation/selection.py`（`PROVIDERS`）、`app/generation/canvas_fit.py`（`FIT_TO_OUTPUT`）、`app/marketing/api.py`、`app/marketing/feedback.py`、`app/marketing/ideas_contracts.py`（三处）、`app/marketing/first_batch_api.py`、`app/schemas.py`（注释）、`.env.example`（价格例子加 `krea`）
+- Modify（生成的）：`contracts/openapi/marketai-domain-v1.json`、`web/lib/domain-client/generated/`（用 `scripts/generate_all.sh`，先读它；它跑完之前不要开始前端的检查）
+- Test: 新建 `tests/test_krea_image_path.py`（搭法照 `tests/test_mage_image_path.py`，Key 绑在 `provider="krea"` 上，价格配置里加 `krea`，平台用 `KreaProvider(transport=假传输)`）；`tests/test_marketing_provider_choice.py`、`tests/test_generation_selection.py`、`tests/test_generation_canvas_fit.py` 里列举供应商的地方
+
+- [x] **Step 1：写失败的测试**（每条照 `tests/test_mage_image_path.py` 里对应的那条，名字里的 `mage` 换成 `krea`）：
+  - `test_krea_is_offered_only_with_a_bound_key_and_a_price`；`test_krea_cannot_use_another_workspaces_key`；`test_member_cannot_bind_a_krea_key`。
+  - `test_krea_is_not_on_the_other_image_path`：`PLATFORM_ADAPTER_REGISTRY` 里没有 `krea`；`GET /api/providers` 里没有；`POST /api/runs` 带 `provider="krea"` 被拒绝。
+  - `test_krea_preview_is_admitted_without_joining_the_registry`；OpenAI 和 Mage 的预览和以前逐字节一样。
+  - `test_krea_draft_runs_through_the_deferred_path`：第一次运行上传参考图、提交并抛 `StillWaiting`（等 3 秒）；第二次运行取回图片，条目 `succeeded`；全程只有一次 `/generate/`，没有 `Idempotency-Key`；证据里供应商是 `krea`、有 `job_id`；没有 `usage_reported` 事件。
+  - `test_an_empty_api_balance_releases_the_reservation`（Review Focus 1）：提交回 `402` → 条目 `failed`，`error_summary` 以 `provider_rejected: quota_exhausted` 开头，预留释放。
+  - `test_a_failed_krea_generation_releases_the_reservation`：`failed`、`content_policy` → `error_summary == "provider_reported_failure: krea_content_policy"`，预留释放。
+  - `test_correction_with_krea_sends_the_ad_image_as_a_reference`；`test_krea_offers_no_image_tools`；`test_a_retried_krea_item_is_never_submitted_twice`。
+  - `test_a_krea_picture_off_the_chosen_ratio_is_fitted_and_recorded`（912×1152 → 适配并留证据）；`test_a_krea_picture_within_one_percent_is_stored_byte_for_byte`（895×1120）；`test_the_text_sent_to_krea_has_no_frame_note`（Review Focus 3）。
+  - `test_a_first_batch_can_be_quoted_and_started_with_krea`：照 #366 给 Mage 写的那条（先 `grep -n "mage" tests/test_marketing_first_batch*.py tests/test_first_batch*.py`）；没有 Key 或没有价格时拒绝并说明缺什么。
+  - `tests/test_generation_canvas_fit.py`：`test_only_listed_providers_are_measured` 的清单加 `krea`。
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现。** `router._PROVIDERS` 加 `KreaProvider()`（放在 `MageProvider()` 后面）；名单各加 `"krea"`（放在 `"mage"` 后面）。`selection.has_prompt_rule` 不动：Krea 没有关于说明文字的规则。
+- [x] **Step 4：跑，预期通过。`rm -rf data` 以后跑 `tests/test_krea_image_path.py`、`tests/test_mage_image_path.py`、`tests/test_deferred_image_call.py` 和上面改过的测试文件。重新生成接口说明和前端的领域客户端，生成结果一起提交。跑 `cd web && npx jest __tests__/locales/error-codes.spec.ts __tests__/lib/i18n/domain-errors.spec.ts`。提交。**
+
+### Task 5.4：保存 Key 时检查
+
+**Files:**
+- Modify: `app/entitlements/provider_key_check.py`
+- Test: `tests/test_provider_key_check.py`，以及测 Key 保存接口的现有测试（先 `grep -rln "mage" tests | xargs grep -ln "provider_key_rejected"`）
+
+- [x] **Step 1：写失败的测试**（照文件里 Mage 的几条）：K8 的每一种回答；Key 里有请求头装不下的字符 → `rejected` / `key_invalid`，没有请求发出；日志和审计证据里没有 Key、没有 Krea 的原话，`provider` 是 `krea`；接口：Member 保存或更换 Krea 的 Key 在检查之前就被拒绝；保存 `provider="krea"` 的 Key 不带 `verify` 也检查，被拒绝时回 `422 provider_key_rejected`、`params == {"provider": "krea", "reason": …}`、什么都没存，查不了时回 `503 provider_key_check_unavailable`、什么都没存。OpenAI、Gemini、Seedream、Mage 的行为不变。
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现 `_check_krea`；`check_key` 多一个分支；两份名单加 `krea`。**
+- [x] **Step 4：跑，预期通过；跑前端的错误码检查。提交。**
+
+### Task 5.5：设置页、出图设置和按 Krea 说话的原因
+
+**Files:**
+- Modify: `web/components/workspace/ProviderCredentialsSection.tsx`（`PROVIDERS` 加 `{ provider: 'krea', credentialKey: 'krea_api_key', copyKey: 'provider-krea', bindingScope: 'generation' }`；显示规则和按原因说话的地方照 Mage 的做法扩到 Krea）、`web/components/workspace/MarketingWorkspace.tsx`（供应商的类型）、`web/components/ideas/ReadingPage.tsx`（`STEP_FAILED_WHY`）、`web/lib/i18n/domain-errors.ts`（如果 Mage 的码在里面登记过）、`web/locales/{zh-CN,en}/{settings,common,ideas}.json`
+- Test: 这几个组件现有的测试文件（`web/__tests__/components/workspace/ProviderCredentialsSection.spec.tsx` 等）；`web/__tests__/lib/ideas/platform-units.spec.ts` 加一条“Krea 没有换算单位”
+
+文案（中文；英文一一对应）：
+
+- `provider-krea`：“Krea”；`provider-krea-add`：“添加 Krea 密钥”；`provider-krea-source`：“你的 Krea 账号”。
+- `provider-krea-terms`：“用你自己的 Krea 账号出图。图片和产品照片会进入你的 Krea 账号，Krea 怎么使用这些内容见它的<terms>使用条款</terms>。”，链接 `https://www.krea.ai/terms`（新窗口，`rel="noreferrer noopener"`）。
+- `provider-krea-hint`：“在 Krea 的 API Keys 页创建令牌。Krea 的接口用单独的 API 余额，和网页端的额度分开，要先在 Krea 的 API 账单页充值。保存时会向 Krea 查一次令牌（不花钱），查不出余额够不够。”
+- `krea-key-invalid`：“Krea 不认识这个密钥，没有保存。请确认粘贴的是完整的令牌。”；`krea-key-access-denied`：“Krea 拒绝了这个账号的访问，没有保存。请确认这个 Krea 工作区已经开通 API 访问。”；`krea-key-check-unavailable`：“暂时查不了这个密钥，没有保存。请稍后再试。”
+- `image-provider-name-krea`：“Krea”。
+- `error-krea_upload_failed`：“产品照片没能传给 Krea，所以这张图没有发出，也没有扣费。可以重出；还是这样的话，请告诉管理员。”
+- 余额不足（Review Focus 1）：页面在首批停下的原因上用键 `stop-why-krea-quota`，文字：“Krea 的 API 余额不足，所以这些图没有被受理，也没有扣费。API 余额和 Krea 网页端的额度是分开的；在 Krea 的 API 账单页充值后可以重试。”单张图失败时仍然用通用的说法：页面在那里不知道是哪个供应商，也没有让任何回答多一个字段。
+
+- [x] **Step 1：写失败的测试。** 设置页出现 Krea 区块（文案和链接如上）；部署没配 Krea 的价格、工作区也没有 Krea 的 Key 时不显示（照 Mage 的同一条测试）；已绑定 Krea 密钥时显示更换和移除、没有输入框（密钥这一栏只给 Owner 画，所以原先写的“Member 看到已绑定”换成了这一条；Member 不能绑定或更换 Krea 的 Key，由 API 一层证明，见 Task 5.3 和 5.4）；保存被拒绝时按原因说话（三种）；出图设置选了 Krea 时只显示美元、没有换算的单位；两套文案键一一对应，都有 `image-provider-name-krea`；首批因为 Krea 的余额不足或上传失败停下时，页面的原因点名 Krea。
+- [x] **Step 2：跑，预期失败。**
+- [x] **Step 3：实现。**
+- [x] **Step 4：`npm run verify`、`npm run inventory:licenses:check`，预期通过。提交。**
+
+### Task 5.6：上线文档和三道门槛
+
+**Files:**
+- Modify: `docs/product/ai-marketing-production-release.md`（“出图平台：Mage（#365）”后面加“出图平台：Krea（#368）”）
+
+- [x] **Step 1：写这一节。** 现状（不配价格就不可选，线上行为不变）；三道门槛的状态：1 真实调用核对**过了一部分**（2026-12-21：上传、提交、轮询、下载、余额为空的 `402`、平台回答失败都见过；没核对的五项见 Task 5.1），2 条款**没有过**，3 价格**没有过**（按 Krea 用量页上“带满参考图”的实际扣费定，1K、2K 各一个数；按意见重出多一张参考图）；部署后验证；要看的日志和告警（和 Mage 相同的三条）；已知的限制（Krea 不报扣费，成功按上限结算；失败按“不收费”释放预留，这一条没用账单核对过；上传的产品照片和结果图的链接不带 Key 就能打开；API 余额和网页端额度分开，查不了余额；并发上限没有公布，同时在等的图最多 4 张；个人令牌的主人离开 Krea 工作区后令牌失效；Krea 账号如果开了自动充值，余额不足时 Krea 会扣客户的卡；Run 页“重试失败条目”和 Mage 一样用不了）；回滚（把 `krea` 从价格配置里拿掉）。
+- [ ] **Step 2：`make verify`、`npm run verify`。提交，开 PR。**
+
+### 做的过程中定下的
+
+- 请求号最长 100 个字符，和 `provider_attempt_events.request_id` 一致（已写进 K3）。
+- `krea_aspect_ratio_unsupported` 没有对应的页面文字：产品只提供 K1 列出的四种比例，用户选不到别的。
+- Task 5.5 的“Member 看到已绑定而没有输入框”换成“已绑定 Krea 密钥时显示更换和移除、没有输入框”，因为密钥这一栏只给 Owner 画；Member 不能绑定或更换 Krea 的 Key 由 API 一层证明（Task 5.3、5.4）。
+- 不让图片平台的日志行带出私有地址的过滤器现在放在 `app/providers/private_log.py`，Mage 和 Krea 共用，不论先导入哪一个都只装一次。
+- `_key`、`_download`、`_picture`（和它们周围的小函数）在 `mage.py` 和 `krea.py` 里各有一份，Krea 的路径测试也借用 Mage 的测试脚手架；这两处都要在做下一个平台（#369）时合并成共用的，在那之前改了一份要在另一份里同样改。

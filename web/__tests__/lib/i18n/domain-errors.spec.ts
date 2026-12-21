@@ -119,6 +119,9 @@ describe('errorMessage', () => {
     expect(errorCodeMessage(tIn('en'), 'mage_429')).toBe(
       en['error-provider_http_error']
     );
+    expect(errorCodeMessage(tIn('en'), 'krea_429')).toBe(
+      en['error-provider_http_error']
+    );
     expect(missing).toEqual([]);
   });
 

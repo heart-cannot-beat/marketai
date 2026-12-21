@@ -23,6 +23,8 @@ describe('platformUnits', () => {
 
   it('knows nothing of other suppliers or unreadable amounts', () => {
     expect(platformUnits('openai', '0.2')).toBeNull();
+    // Krea bills in US dollars: no unit beside the ceiling.
+    expect(platformUnits('krea', '0.2')).toBeNull();
     expect(platformUnits('mage', '')).toBeNull();
     expect(platformUnits('mage', 'abc')).toBeNull();
     expect(platformUnits('mage', '-0.1')).toBeNull();
