@@ -26,7 +26,7 @@
 | `src/` | 代码（只读部署密钥拉的），compose 文件在 `src/deploy/vps/compose.yml` |
 | `web.env`、`api.env`、`worker.env`、`dispatcher.env`、`release.env`、`postgres.env` | 各服务自己的环境变量，权限 600。哪个服务能拿什么，照 `deploy/railway/env/*.env.contract` |
 | `r2.env` | R2 桶的令牌，只给 `api`、`worker`、`release` |
-| `build.env` | 打包时写进网页的 `NEXT_PUBLIC_*`（存储地址、新开头开关、梯子开关）和 `ADS_DOMAIN`；梯子开关的同一个值也交给 API（`MARKETAI_TEST_LADDER`，#340） |
+| `build.env` | 打包时写进网页的 `NEXT_PUBLIC_*`（存储地址、新开头开关、梯子开关、通过就算核对开关）和 `ADS_DOMAIN`；后两个开关的同一个值也交给 API（`MARKETAI_TEST_LADDER`，#340；`MARKETAI_PASS_IS_CHECK`，#380） |
 | `backup.sh` | 每日备份钩子（`deploy/vps/backup-hook.sh` 的副本） |
 
 `NEXTAUTH_SECRET`、`MFA_ENCRYPTION_KEY`、`DELEGATED_SIGNING_KEY_ENCRYPTION_KEY`、授权签名密钥、`MARKETAI_CREDENTIAL_LOCAL_KMS_SECRET`、`MARKETAI_TENANT_CONTEXT_SECRET` **不能换**：换了的话登录、MFA、已经签过的东西、用户填的密钥都会失效。这些文件每天跟着数据库一起加密备份到 R2。
