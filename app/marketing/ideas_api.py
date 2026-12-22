@@ -252,8 +252,11 @@ def get_ideas_checks_quote(project_id: str, execution_mode: Literal["byok", "moc
                            ctx: TenantContext = Depends(request_tenant_context)):
     """What checking the unchecked ads of these ideas costs at most: one single-image check per image (#197).
 
-    With ``asset_version_id`` only that ad is counted (#381); one that needs no check, is being checked or was made in
-    the other mode is quoted with a quantity of 0. 404 ``ad_not_found`` for an ad that is not of these ideas."""
+    An ad that has to be made again, or that the user rejected, is not counted: its check would lead to nothing (#401).
+
+    With ``asset_version_id`` only that ad is counted (#381), also when it is one of those; one that needs no check, is
+    being checked or was made in the other mode is quoted with a quantity of 0. 404 ``ad_not_found`` for an ad that is
+    not of these ideas."""
     from . import ideas_checks
     with tenant_session(ctx) as session:
         row = ideas.get_ideas_project(session, ctx, project_id)

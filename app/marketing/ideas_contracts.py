@@ -681,7 +681,8 @@ class IdeasChecksQuote(Document):
 
     Only images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real
     check. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is
-    one whose check was ordered with it and is about to start (#381)."""
+    one whose check was ordered with it and is about to start (#381). Without a named ad, neither is an image nobody
+    can use any more (#401): one that has to be made again, or, with the test ladder on, one the user rejected."""
     available: bool
     unavailable_reason: str | None = None
     execution_mode: Literal["byok", "mock"]
@@ -699,7 +700,7 @@ class StartIdeasChecks(Document):
     """Check the ads the quote counted, confirming its maximum."""
     execution_mode: Literal["byok", "mock"]
     quote_hash: str = Field(min_length=64, max_length=64)
-    # The one ad to check (#381), as the quote was asked for. Left out: every unchecked ad, as before.
+    # The one ad to check (#381), as the quote was asked for. Left out: every unchecked ad that can still be used (#401).
     asset_version_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 

@@ -8,11 +8,13 @@ import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import env from '@/lib/env';
 import { DomainProblemError } from '@/lib/i18n/domain-errors';
 import {
+  checkLeadsOn,
   checkModeOf,
   leftToCheck,
   type IdeasDetail,
 } from '@/lib/ideas/ideas-view';
 import { ideasProjectKey, type Loaded } from './useIdeasProject';
+import { useRejectedAds } from './useIdeasQc';
 import {
   CHECKS,
   oneCheckName,
@@ -772,9 +774,11 @@ export type Quote<T> =
 
 /**
  * What checking these ideas' unchecked ads costs at most (#197). Asked again
- * whenever the ads or their checks change, so the button's number is the
- * one the server would accept now. While passing is checking that is also when
- * a check ordered with its image could not start, and is left to ask for (#383).
+ * whenever the ads or their checks change, and when an ad is rejected or has
+ * to be made again, or no longer (#401): the quote leaves those out. So the
+ * button's number is the one the server would accept now. While passing is
+ * checking that is also when a check ordered with its image could not start,
+ * and is left to ask for (#383).
  */
 export function useChecksQuote(
   projectId: string,
@@ -787,11 +791,13 @@ export function useChecksQuote(
 } {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
+  const rejected = useRejectedAds(projectId);
   const signature = (detail?.ads ?? [])
     .map((item) =>
       [
         item.asset_version_id,
         item.check?.state ?? '-',
+        checkLeadsOn(item, rejected.has(item.asset_version_id)),
         ...(env.passIsCheckEnabled ? [leftToCheck(item)] : []),
       ].join(':')
     )

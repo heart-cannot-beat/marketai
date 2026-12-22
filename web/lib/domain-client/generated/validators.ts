@@ -8132,7 +8132,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'skipped',
     ],
     description:
-      "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is\none whose check was ordered with it and is about to start (#381).",
+      "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is\none whose check was ordered with it and is about to start (#381). Without a named ad, neither is an image nobody\ncan use any more (#401): one that has to be made again, or, with the test ladder on, one the user rejected.",
   },
   IdeasChecksSkipped: {
     properties: {
@@ -23238,7 +23238,7 @@ const SCHEMAS: Record<string, object> = {
       'skipped',
     ],
     description:
-      "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is\none whose check was ordered with it and is about to start (#381).",
+      "What checking these ideas' unchecked ads costs at most (#197): one single-image check per image.\n\nOnly images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real\ncheck. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is\none whose check was ordered with it and is about to start (#381). Without a named ad, neither is an image nobody\ncan use any more (#401): one that has to be made again, or, with the test ladder on, one the user rejected.",
   },
   get_marketing_ideas_image_quote_200: {
     properties: {

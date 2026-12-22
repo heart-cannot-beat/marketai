@@ -28,6 +28,7 @@ import { errorMessage } from '@/lib/i18n/domain-errors';
 import { adsMade, costLabel, costsMore } from '@/lib/ideas/first-batch-view';
 import { firstBatchHref } from '@/lib/workspace-navigator';
 import {
+  checkLeadsOn,
   checkView,
   firstBatchChecking,
   ideasView,
@@ -603,8 +604,14 @@ function IdeasProject({
     );
   };
 
+  // What "Check N ads" counts: a rejected image, or one to make again, asks
+  // for no check (#401).
+  const markOf =
+    passes?.markOf ?? ((id: string) => qc.states.get(id) ?? UNCHECKED);
   const unchecked = detail.ads.some(
-    (item) => checkView(item, detail) === 'unchecked'
+    (item) =>
+      checkView(item, detail) === 'unchecked' &&
+      checkLeadsOn(item, markOf(item.asset_version_id).state === 'rejected')
   );
   const call = detail.latest_call;
   const addingNow =

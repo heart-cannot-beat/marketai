@@ -35,7 +35,9 @@ export function ChecksUnavailable({ reason }: { reason: string }) {
  * "Check N ads · up to $X" (#197, #200): new versions are not checked by
  * themselves, so the user starts their check. The number is the checks
  * quote's; clicking confirms it (`quote_hash`). The quote counts every ad of
- * the ideas without a finished check, which is what the button says.
+ * the ideas without a finished check that somebody can still use, not the
+ * rejected ones nor those to make again (#401). With none left there is no
+ * button.
  *
  * While passing is checking (#383): a check of one of these ads whose answer
  * was lost may have been taken, and may have failed since, without the page
