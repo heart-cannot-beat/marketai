@@ -469,6 +469,151 @@ describe('EditAd (#201)', () => {
     );
   });
 
+  describe('a paid offer goes when what it was quoted for changes (#383)', () => {
+    const drafted = (draftId: string) =>
+      ok(
+        {
+          id: `mfd_${draftId}`,
+          project_id: 'mp_secret',
+          draft_id: draftId,
+          source_asset_version_id: 'av_1',
+          combination_id: 'c1',
+          kind: 'correction',
+          finding_ids: [],
+        },
+        201
+      );
+
+    it.each([
+      ['on', 'Make it daytime'],
+      ['off', 'Product bigger'],
+    ])('when a quick note is switched %s', async (_, name) => {
+      await openEdit(0);
+      mockGateway.prepareMarketingIdeasFeedback
+        .mockResolvedValueOnce(drafted('gd_old'))
+        .mockResolvedValueOnce(drafted('gd_new'));
+      mockGateway.createGenerationPreview
+        .mockResolvedValueOnce(preview('gp_old', '0.06'))
+        .mockResolvedValueOnce(preview('gp_new', '0.07'));
+      const redo = within(screen.getByRole('region', { name: 'Redo this ad' }));
+      fireEvent.click(redo.getByRole('button', { name: 'Product bigger' }));
+      fireEvent.click(redo.getByRole('button', { name: 'Redo this one' }));
+      await redo.findByRole('button', { name: 'Redo this one · up to $0.06' });
+
+      fireEvent.click(redo.getByRole('button', { name }));
+      expect(redo.queryByRole('button', { name: /up to/ })).toBeNull();
+      fireEvent.click(redo.getByRole('button', { name: 'Redo this one' }));
+      fireEvent.click(
+        await redo.findByRole('button', { name: 'Redo this one · up to $0.07' })
+      );
+      await waitFor(() =>
+        expect(mockGateway.submitGenerationRun).toHaveBeenCalledTimes(1)
+      );
+      expect(mockGateway.submitGenerationRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: { preview_id: 'gp_new', preview_hash: 'gp_new_hash' },
+        })
+      );
+    });
+
+    it('when another process of the image is chosen, and not when the tools are folded', async () => {
+      await openEdit(0);
+      mockGateway.prepareMarketingIdeasFeedback.mockResolvedValue(
+        drafted('gd_tool')
+      );
+      mockGateway.createGenerationPreview.mockResolvedValue(
+        preview('gp_tool', '0.08')
+      );
+      const work = within(
+        screen.getByRole('region', { name: 'Work on this image' })
+      );
+      const title = work.getByText('Upscale, remove background or erase');
+      openDetails(title);
+      fireEvent.click(
+        await work.findByRole('button', { name: 'See what it costs' })
+      );
+      const name = 'Process the image · up to $0.08';
+      await work.findByRole('button', { name });
+
+      const details = title.closest('details')!;
+      details.open = false;
+      fireEvent(details, new Event('toggle'));
+      openDetails(title);
+      expect(work.getByRole('button', { name })).toBeInTheDocument();
+
+      fireEvent.change(work.getByRole('combobox', { name: 'Enlarge by' }), {
+        target: { value: '4' },
+      });
+      expect(work.queryByRole('button', { name })).toBeNull();
+      expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+    });
+
+    describe('and another version of the ad is opened (U124)', () => {
+      const showOther = async () => {
+        fireEvent.click(
+          within(
+            screen.getByRole('region', { name: 'Versions (2)' })
+          ).getAllByRole('button', { name: 'Show this version' })[0]
+        );
+        await within(screen.getByRole('region', { name: 'Check' })).findByText(
+          "This image isn't checked yet."
+        );
+      };
+
+      it('for a redo, with its note', async () => {
+        await openEdit(0);
+        mockGateway.prepareMarketingIdeasFeedback.mockResolvedValue(
+          drafted('gd_old')
+        );
+        mockGateway.createGenerationPreview.mockResolvedValue(
+          preview('gp_old', '0.06')
+        );
+        const redo = () =>
+          within(screen.getByRole('region', { name: 'Redo this ad' }));
+        fireEvent.click(redo().getByRole('button', { name: 'Product bigger' }));
+        fireEvent.click(redo().getByRole('button', { name: 'Redo this one' }));
+        await redo().findByRole('button', {
+          name: 'Redo this one · up to $0.06',
+        });
+
+        await showOther();
+        expect(redo().queryByRole('button', { name: /up to/ })).toBeNull();
+        expect(
+          redo().getByLabelText('Or say it in your own words')
+        ).toHaveValue('');
+        expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+      });
+
+      // Folded tools say nothing of a new request, and the offer stands below.
+      it('for the image tools, though they are folded', async () => {
+        await openEdit(0);
+        mockGateway.prepareMarketingIdeasFeedback.mockResolvedValue(
+          drafted('gd_tool')
+        );
+        mockGateway.createGenerationPreview.mockResolvedValue(
+          preview('gp_tool', '0.08')
+        );
+        const work = () =>
+          within(screen.getByRole('region', { name: 'Work on this image' }));
+        const title = work().getByText('Upscale, remove background or erase');
+        openDetails(title);
+        fireEvent.click(
+          await work().findByRole('button', { name: 'See what it costs' })
+        );
+        const name = 'Process the image · up to $0.08';
+        await work().findByRole('button', { name });
+        const details = title.closest('details')!;
+        details.open = false;
+        fireEvent(details, new Event('toggle'));
+        expect(work().getByRole('button', { name })).toBeInTheDocument();
+
+        await showOther();
+        expect(work().queryByRole('button', { name: /up to/ })).toBeNull();
+        expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   it('says why an ad that needs redoing cannot be processed, and why a removed fact blocks redoing', async () => {
     // Its claim still names the deleted fact f9 (#224).
     const detail = editDetail();

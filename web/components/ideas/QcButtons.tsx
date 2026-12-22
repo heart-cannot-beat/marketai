@@ -37,7 +37,7 @@ export function QcButtons({
   onReject,
 }: {
   mark: QcMark;
-  /** The picture's id: the Reject button carries it so the page can return focus to it. */
+  /** The picture's id: its buttons carry it so the page can put the focus there. */
   adId?: string;
   /** The automatic check stopped this picture (`needs_redo`). */
   blocked?: boolean;
@@ -63,7 +63,9 @@ export function QcButtons({
   const held = pass ? !!blockedBy : blocked;
   const checking = blockedBy === 'check_in_progress';
   const why = blockedBy
-    ? t(`review-blocked-${pass?.renew ? 'renew' : blockedBy}`)
+    ? t(
+        `review-blocked-${blockedBy === 'needs_redo' && pass?.renew ? 'renew' : blockedBy}`
+      )
     : confirmAgain
       ? t('review-confirm-again')
       : held
@@ -96,6 +98,7 @@ export function QcButtons({
           aria-disabled={passed || held ? true : undefined}
           aria-describedby={why ? line : undefined}
           disabled={busy || disabled || pass?.waiting}
+          data-qc-pass={pass && adId}
           className={style(passed ? PRESSED : pass && held ? HELD : BUTTON)}
           onClick={passed || held ? undefined : onPass}
         >

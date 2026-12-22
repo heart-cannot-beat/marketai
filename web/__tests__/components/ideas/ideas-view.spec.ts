@@ -4,6 +4,7 @@ import {
   stillWorking,
   withKept,
 } from '@/lib/ideas/ideas-view';
+import env from '@/lib/env';
 import { ad, check, ideasDetail } from './fixtures';
 
 /** How the ideas page reads `get_marketing_ideas` (#196). */
@@ -111,6 +112,27 @@ describe('ideasView', () => {
     drafting.latest_call = { ...drafting.latest_call!, state: 'running' };
     expect(stillWorking(drafting)).toBe(true);
     expect(stillWorking(undefined)).toBe(false);
+  });
+
+  it('waits for an image its generation still looks at, while passing is checking (#383)', () => {
+    // Its ordered check comes only after that; until then none is on its way.
+    const looked = ad('av_1', 'c1', {
+      reasons: [{ code: 'image_check_in_progress' }, { code: 'check_missing' }],
+    });
+    const detail = ideasDetail({ ads: [looked], pending: [] });
+    expect(stillWorking(detail)).toBe(false);
+    env.passIsCheckEnabled = true;
+    try {
+      expect(stillWorking(detail)).toBe(true);
+      const missing = ad('av_1', 'c1', {
+        reasons: [{ code: 'check_missing' }],
+      });
+      expect(stillWorking(ideasDetail({ ads: [missing], pending: [] }))).toBe(
+        false
+      );
+    } finally {
+      env.passIsCheckEnabled = false;
+    }
   });
 
   it('waits for a check ordered with the image before the check itself is there (#382)', () => {

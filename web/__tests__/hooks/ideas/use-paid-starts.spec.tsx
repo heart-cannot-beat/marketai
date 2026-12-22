@@ -10,6 +10,7 @@ import {
   type GenerationPreview,
   type IdeasCommands,
 } from '@/hooks/ideas/useIdeasCommands';
+import env from '@/lib/env';
 import { ideasDetail } from '../../components/ideas/fixtures';
 import { PaidServer, type Loss, type PaidStart } from './paid-server';
 
@@ -204,5 +205,173 @@ describe('the cost of an image whose start got no answer', () => {
     const next = await send(quote);
     expect(next).toMatchObject({ kind: 'done', data: { draft_id: 'gd/c6/3' } });
     expect(next).not.toHaveProperty('asked');
+  });
+});
+
+/** The number of the button has the automatic check in it (design 2026-12-18 §5.8). */
+describe('an image while passing is checking (#383)', () => {
+  const DRAFT = 'gd/c6/3';
+  const cost = async (send: ReturnType<typeof mount>['send']) => {
+    const outcome = await send((commands) => commands.quoteDraft(DRAFT));
+    if (outcome.kind !== 'done') throw new Error(outcome.kind);
+    return outcome;
+  };
+  const confirm =
+    ({ data, quote }: Awaited<ReturnType<typeof cost>>) =>
+    (commands: IdeasCommands) =>
+      commands.submitPreview(data, quote);
+
+  beforeEach(() => {
+    env.passIsCheckEnabled = true;
+  });
+  afterEach(() => {
+    env.passIsCheckEnabled = false;
+  });
+
+  it("is quoted with its check, and confirmed with that quote's hash", async () => {
+    const { send } = mount();
+    const quoted = await cost(send);
+    expect(quoted.quote).toMatchObject({
+      preview_id: quoted.data.id,
+      check_included: true,
+      maximum_cost: '0.06',
+    });
+    expect(await send(confirm(quoted))).toMatchObject({
+      kind: 'done',
+      data: { generation_run_id: 'gr_1', checked: true },
+    });
+    expect(mockServer.starts).toEqual([
+      expect.objectContaining({
+        operation: 'image',
+        path: `marketing/ideas/${PROJECT}/image-runs`,
+        ifMatch: '1',
+        body: {
+          preview_id: quoted.data.id,
+          preview_hash: quoted.data.preview_hash,
+          quote_hash: quoted.quote!.quote_hash,
+        },
+      }),
+    ]);
+  });
+
+  it.each([
+    [409, 'refused'],
+    [0, 'uncertain'],
+  ])(
+    'whose quote does not come (%s) has no number, and can be asked for again',
+    async (status, kind) => {
+      mockServer.quoteFails.push([status, 'pass_is_check_off']);
+      const { send } = mount();
+      const outcome = await send((commands) => commands.quoteDraft(DRAFT));
+      expect(outcome.kind).toBe(kind);
+      expect((await cost(send)).quote).toMatchObject({ maximum_cost: '0.06' });
+      expect(mockServer.starts).toEqual([]);
+    }
+  );
+
+  it('that got no answer keeps its number and its hash, though the price changed since', async () => {
+    mockServer.losses.push({ answer: 504, admitted: true });
+    mockServer.showsRuns = false;
+    const { send } = mount();
+    const quoted = await cost(send);
+    await send(confirm(quoted));
+    mockServer.checkMaximum = '0.09';
+    // The server has the first one, so sent again it gets the first answer.
+    expect(await send(confirm(quoted))).toMatchObject({
+      kind: 'done',
+      data: { checked: true },
+    });
+    const [first, ...later] = mockServer.starts;
+    expect(later).toEqual([first]);
+    expect(mockServer.spent).toEqual(['image']);
+  });
+
+  it('that did not arrive before the price changed is quoted again for the same preview', async () => {
+    mockServer.losses.push({ answer: 504, admitted: false });
+    const { send } = mount();
+    const quoted = await cost(send);
+    await send(confirm(quoted));
+    mockServer.checkMaximum = '0.09';
+
+    // Asked for again, after a cancel or from another screen.
+    const kept = await cost(send);
+    expect(kept).toEqual({ ...quoted, asked: 'unanswered' });
+    expect(await send(confirm(kept))).toMatchObject({
+      kind: 'refused',
+      problem: { code: 'image_quote_changed' },
+    });
+    const now = await send((commands) => commands.quoteImage(kept.data));
+    expect(now).toMatchObject({
+      kind: 'done',
+      data: { preview_id: quoted.data.id, maximum_cost: '0.13' },
+    });
+    if (now.kind !== 'done') return;
+    expect((await send(confirm({ ...kept, quote: now.data }))).kind).toBe(
+      'done'
+    );
+
+    const [first, again, next] = mockServer.starts;
+    expect(again).toEqual(first);
+    expect(next.intent).not.toBe(first.intent);
+    expect(next.body).toEqual({
+      ...first.body,
+      quote_hash: now.data.quote_hash,
+    });
+    expect(mockServer.spent).toEqual(['image']);
+  });
+
+  it.each([null, 'credential_required'])(
+    'that is on its way says whether its check was ordered (no check: %s)',
+    async (reason) => {
+      mockServer.noCheck = reason;
+      const checked = reason === null;
+      // Its answer was lost: what it was confirmed with says so.
+      mockServer.losses.push({ answer: 504, admitted: true });
+      mockServer.showsRuns = false;
+      const lost = mount();
+      await lost.send(confirm(await cost(lost.send)));
+      expect(await cost(lost.send)).toMatchObject({ asked: 'taken', checked });
+
+      // Its answer is at hand, and the page still waits to be read.
+      const other = 'gd/c5/3';
+      const quoted = await lost.send((commands) => commands.quoteDraft(other));
+      if (quoted.kind !== 'done') throw new Error(quoted.kind);
+      await lost.send(confirm(quoted));
+      const now = await lost.send((commands) => commands.quoteDraft(other));
+      expect(now).toMatchObject({ asked: 'taken', checked });
+    }
+  );
+
+  it('is not started without a quote of both', async () => {
+    const { send } = mount();
+    const { data } = await cost(send);
+    for (const quote of [undefined, null])
+      expect(
+        await send((commands) => commands.submitPreview(data, quote))
+      ).toMatchObject({
+        kind: 'refused',
+        problem: { code: 'preview_expired' },
+      });
+    expect(mockServer.starts).toEqual([]);
+  });
+
+  it('is quoted and submitted as before while the switch is off', async () => {
+    env.passIsCheckEnabled = false;
+    mockServer.quoteFails.push([500, 'internal_error']);
+    const { send } = mount();
+    const quoted = await cost(send);
+    expect(quoted.quote ?? null).toBeNull();
+    expect((await send(confirm(quoted))).kind).toBe('done');
+    // Nobody asked for a quote.
+    expect(mockServer.quoteFails).toHaveLength(1);
+    expect(mockServer.starts).toEqual([
+      expect.objectContaining({
+        path: 'generation/runs',
+        body: {
+          preview_id: quoted.data.id,
+          preview_hash: quoted.data.preview_hash,
+        },
+      }),
+    ]);
   });
 });

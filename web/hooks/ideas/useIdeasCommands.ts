@@ -7,9 +7,18 @@ import type { ReconciliationRequired } from '@/lib/domain-client/intent';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import env from '@/lib/env';
 import { DomainProblemError } from '@/lib/i18n/domain-errors';
-import { checkModeOf, type IdeasDetail } from '@/lib/ideas/ideas-view';
+import {
+  checkModeOf,
+  leftToCheck,
+  type IdeasDetail,
+} from '@/lib/ideas/ideas-view';
 import { ideasProjectKey, type Loaded } from './useIdeasProject';
-import { usePaidStarts, type PaidStart } from './usePaidStarts';
+import {
+  CHECKS,
+  oneCheckName,
+  usePaidStarts,
+  type PaidStart,
+} from './usePaidStarts';
 
 /**
  * The commands of the ideas page, the check before downloading and the
@@ -30,12 +39,16 @@ export type PrepareFeedback = components['schemas']['PrepareIdeasFeedback'];
 export type IdeasAddition = components['schemas']['IdeasAddition'];
 export type ImageEditBody = components['schemas']['CreateIdeasImageEdit'];
 export type ChecksQuote = components['schemas']['IdeasChecksQuote'];
+/** What a previewed image and its automatic check cost at most together (#381). */
+export type ImageQuote = components['schemas']['IdeasImageQuote'];
 type VerifyBody = components['schemas']['VerifyIdeas'];
 type EditClaimBody = components['schemas']['EditIdeasClaim'];
 type EditCopyBody = components['schemas']['EditIdeasCopy'];
 type CallSummary = components['schemas']['IdeasCallSummary'];
 type Drafts = components['schemas']['IdeasGenerationDrafts'];
-type OperationRef = components['schemas']['OperationRef'];
+/** An image on its way; `checked`: its automatic check was ordered with it (#383). */
+type StartedImage = components['schemas']['OperationRef'] &
+  Partial<Pick<components['schemas']['IdeasImageStarted'], 'checked'>>;
 
 /** The image settings an ad of these ideas is made with (design §5.3, "出图设置"). */
 export interface ImageSettings {
@@ -81,6 +94,10 @@ export type QuoteOutcome = CommandOutcome<GenerationPreview> & {
    * `unanswered`: nobody knows; confirming `data` sends the same start again.
    */
   asked?: 'taken' | 'unanswered';
+  /** Of one that is `taken`: whether its check was ordered with it (#383). */
+  checked?: boolean;
+  /** The number to confirm, while passing is checking (#383); none while it is off. */
+  quote?: ImageQuote | null;
 };
 
 /** The final states of a run: with an image, and without one. */
@@ -89,6 +106,22 @@ const NOT_MADE = new Set(['failed', 'cancelled']);
 
 /** The name of an image's paid start: one per draft, whatever preview confirms it. */
 const imageOf = (draftId: string) => `image:${draftId}`;
+
+/** A refusal of the page's own, without asking the server. */
+const refusedHere = (code: string, status: number) => ({
+  kind: 'refused' as const,
+  problem: {
+    type: 'about:blank',
+    title: '',
+    status,
+    detail: '',
+    instance: '',
+    code,
+    trace_id: '',
+    retryable: false,
+    field_errors: [],
+  },
+});
 
 /** The largest amount a preview may cost (#200: the confirmed number). */
 export function previewCost(preview: GenerationPreview): string {
@@ -140,13 +173,24 @@ export interface IdeasCommands {
   ) => Promise<CommandOutcome<string>>;
   /**
    * Freezes a draft into a preview: the maximum cost to confirm. While an
-   * image of this draft may be on its way, it says so instead (#393).
+   * image of this draft may be on its way, it says so instead (#393). While
+   * passing is checking the number is the image quote's, with the automatic
+   * check in it; without that quote there is nothing to confirm (#383).
    */
   quoteDraft: (draftId: string) => Promise<QuoteOutcome>;
-  /** Confirms a preview's maximum and makes the image. */
-  submitPreview: (
+  /** The image quote of a preview as it is now; nothing is spent (#383). */
+  quoteImage: (
     preview: GenerationPreview
-  ) => Promise<CommandOutcome<OperationRef>>;
+  ) => Promise<CommandOutcome<ImageQuote>>;
+  /**
+   * Confirms a preview's maximum and makes the image; with `quote`, that
+   * quote's maximum, and the image is checked once it is made when the quote
+   * included it (#383). While passing is checking nothing starts without one.
+   */
+  submitPreview: (
+    preview: GenerationPreview,
+    quote?: ImageQuote | null
+  ) => Promise<CommandOutcome<StartedImage>>;
   /** Crop and rotate one ad: a free new version (#200). */
   editImage: (body: ImageEditBody) => Promise<CommandOutcome<IdeasDetail>>;
   /** Places an uploaded image under one ad of the ideas (#200). */
@@ -338,14 +382,9 @@ export function useIdeasCommands(
 
   const startChecks = useCallback(
     async (quoteHash: string, one?: OneCheck) => {
-      // The quote of the only unchecked ad has the hash of the quote of them
-      // all: the ad makes it another command. Its hash stays in the name: it
-      // holds the ad's last check, so a check asked for again once the lost
-      // one has shown up as failed is another one, and the server takes only
-      // one of two quotes.
       const identity = one
-        ? `checks:${quoteHash}:${one.assetVersionId}`
-        : 'checks';
+        ? oneCheckName(quoteHash, one.assetVersionId)
+        : CHECKS;
       const again = paid.get(identity) !== undefined;
       const outcome = await paid.start<IdeasDetail>(identity, (action) =>
         gateway.startMarketingIdeasChecks({
@@ -360,17 +399,12 @@ export function useIdeasCommands(
         })
       );
       if (outcome.kind === 'uncertain') {
-        for (const item of detail?.ads ?? [])
-          if (
-            one
-              ? item.asset_version_id === one.assetVersionId
-              : checkModeOf(detail!, item) === 'byok'
-          )
-            paid.lostChecks.set(item.asset_version_id, {
-              hash: quoteHash,
-              after: item.check?.id ?? null,
-              withOthers: !one,
-            });
+        const sent = (detail?.ads ?? []).filter((item) =>
+          one
+            ? item.asset_version_id === one.assetVersionId
+            : checkModeOf(detail!, item) === 'byok'
+        );
+        paid.loseChecks(sent, quoteHash, !one);
         // The card of one ad reads the ideas itself, with the review.
         if (!one) void lookAgain();
       }
@@ -466,20 +500,7 @@ export function useIdeasCommands(
       );
       return draft
         ? { kind: 'done', data: draft.draft_id }
-        : {
-            kind: 'refused',
-            problem: {
-              type: 'about:blank',
-              title: '',
-              status: 404,
-              detail: '',
-              instance: '',
-              code: 'combination_not_found',
-              trace_id: '',
-              retryable: false,
-              field_errors: [],
-            },
-          };
+        : refusedHere('combination_not_found', 404);
     },
     [gateway, projectId, revision, run, slug]
   );
@@ -524,13 +545,45 @@ export function useIdeasCommands(
     [ads, gateway, lookAgain, slug]
   );
 
+  const quoteImage = useCallback(
+    async (preview: GenerationPreview): Promise<CommandOutcome<ImageQuote>> => {
+      try {
+        const quote = await gateway.getMarketingIdeasImageQuote({
+          workspaceSlug: slug,
+          projectId,
+          previewId: preview.id,
+        });
+        if (quote.kind === 'ok') return { kind: 'done', data: quote.data };
+        if (quote.kind === 'problem')
+          return { kind: 'refused', problem: quote.problem };
+      } catch {
+        /* no answer arrived */
+      }
+      return { kind: 'uncertain' };
+    },
+    [gateway, projectId, slug]
+  );
+
   const quoteDraft = useCallback(
     async (draftId: string): Promise<QuoteOutcome> => {
       const asked = paid.get(imageOf(draftId));
       if (asked?.preview) {
         const became = await whatBecameOf(asked);
-        if (became !== 'over')
-          return { kind: 'done', data: asked.preview, asked: became };
+        if (became !== 'over') {
+          const { preview, quote, answer } = asked;
+          return {
+            kind: 'done',
+            data: preview!,
+            asked: became,
+            quote,
+            // The server's word where it is at hand, else what was confirmed.
+            checked:
+              became === 'taken'
+                ? ((answer?.data as StartedImage | undefined)?.checked ??
+                  quote?.check_included)
+                : undefined,
+          };
+        }
         paid.settle(imageOf(draftId));
       }
       let draft;
@@ -546,7 +599,7 @@ export function useIdeasCommands(
         return { kind: 'refused', problem: draft.problem };
       if (draft.kind !== 'ok') return { kind: 'uncertain' };
       const draftRevision = draft.data.revision;
-      return run<GenerationPreview>(
+      const preview = await run<GenerationPreview>(
         `preview:${draftId}:${draftRevision}`,
         (action) =>
           gateway.createGenerationPreview({
@@ -556,31 +609,48 @@ export function useIdeasCommands(
             ifMatch: draftRevision,
           })
       );
+      if (!env.passIsCheckEnabled || preview.kind !== 'done') return preview;
+      const quote = await quoteImage(preview.data);
+      return quote.kind === 'done' ? { ...preview, quote: quote.data } : quote;
     },
-    [gateway, paid, run, slug, whatBecameOf]
+    [gateway, paid, quoteImage, run, slug, whatBecameOf]
   );
 
   const submitPreview = useCallback(
-    async (preview: GenerationPreview) => {
-      const outcome = await paid.start<OperationRef>(
+    async (preview: GenerationPreview, quote?: ImageQuote | null) => {
+      // Never the start of an image alone, whose check nobody has ordered: the
+      // user is told to ask for the cost again (#383).
+      if (env.passIsCheckEnabled && !quote)
+        return refusedHere('preview_expired', 409);
+      const confirmed = {
+        preview_id: preview.id,
+        preview_hash: preview.preview_hash,
+      };
+      const outcome = await paid.start<StartedImage>(
         imageOf(preview.draft_id),
         (action) =>
-          gateway.submitGenerationRun({
-            workspaceSlug: slug,
-            actionInstanceId: action,
-            ifMatch: preview.draft_revision,
-            body: {
-              preview_id: preview.id,
-              preview_hash: preview.preview_hash,
-            },
-          }),
-        preview
+          quote
+            ? gateway.startMarketingIdeasImage({
+                workspaceSlug: slug,
+                actionInstanceId: action,
+                ifMatch: preview.draft_revision,
+                projectId,
+                body: { ...confirmed, quote_hash: quote.quote_hash },
+              })
+            : gateway.submitGenerationRun({
+                workspaceSlug: slug,
+                actionInstanceId: action,
+                ifMatch: preview.draft_revision,
+                body: confirmed,
+              }),
+        preview,
+        quote
       );
       if (outcome.kind === 'done') await refresh();
       else if (outcome.kind === 'uncertain') void lookAgain();
       return outcome;
     },
-    [gateway, lookAgain, paid, refresh, slug]
+    [gateway, lookAgain, paid, projectId, refresh, slug]
   );
 
   const editImage = useCallback(
@@ -683,6 +753,7 @@ export function useIdeasCommands(
     prepareFeedback,
     draftFor,
     quoteDraft,
+    quoteImage,
     submitPreview,
     editImage,
     placeUpload,
@@ -702,18 +773,42 @@ export type Quote<T> =
 /**
  * What checking these ideas' unchecked ads costs at most (#197). Asked again
  * whenever the ads or their checks change, so the button's number is the
- * one the server would accept now.
+ * one the server would accept now. While passing is checking that is also when
+ * a check ordered with its image could not start, and is left to ask for (#383).
  */
 export function useChecksQuote(
   projectId: string,
   detail: IdeasDetail | undefined,
   enabled = true
-): Quote<ChecksQuote> & { refresh: () => Promise<void> } {
+): Quote<ChecksQuote> & {
+  refresh: () => Promise<void>;
+  /** Reads it now, for a click to go by (#383); null when no answer arrives. */
+  readNow: () => Promise<Quote<ChecksQuote> | null>;
+} {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
   const signature = (detail?.ads ?? [])
-    .map((item) => `${item.asset_version_id}:${item.check?.state ?? '-'}`)
+    .map((item) =>
+      [
+        item.asset_version_id,
+        item.check?.state ?? '-',
+        ...(env.passIsCheckEnabled ? [leftToCheck(item)] : []),
+      ].join(':')
+    )
     .join(',');
+  const read = useCallback(async () => {
+    const result = await gateway.getMarketingIdeasChecksQuote({
+      workspaceSlug: current.slug,
+      projectId,
+      executionMode: 'byok',
+    });
+    return result.kind === 'ok'
+      ? ({ kind: 'ok', data: result.data } as const)
+      : ({
+          kind: 'problem',
+          problem: (result as { problem: ProblemDetails }).problem,
+        } as const);
+  }, [current.slug, gateway, projectId]);
   const query = useSWR(
     enabled && detail
       ? [
@@ -723,25 +818,20 @@ export function useChecksQuote(
           signature,
         ]
       : null,
-    async () => {
-      const result = await gateway.getMarketingIdeasChecksQuote({
-        workspaceSlug: current.slug,
-        projectId,
-        executionMode: 'byok',
-      });
-      return result.kind === 'ok'
-        ? ({ kind: 'ok', data: result.data } as const)
-        : ({
-            kind: 'problem',
-            problem: (result as { problem: ProblemDetails }).problem,
-          } as const);
-    }
+    read
   );
   const { mutate } = query;
   const refresh = useCallback(async () => {
     await mutate();
   }, [mutate]);
-  return { ...(query.data ?? { kind: 'loading' as const }), refresh };
+  const readNow = useCallback(async () => {
+    try {
+      return (await mutate(read(), { revalidate: false })) ?? null;
+    } catch {
+      return null;
+    }
+  }, [mutate, read]);
+  return { ...(query.data ?? { kind: 'loading' as const }), refresh, readNow };
 }
 
 type PlannerQuote = components['schemas']['PlannerCapabilities']['paid'];

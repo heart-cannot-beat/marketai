@@ -3,6 +3,7 @@
  */
 import { useEffect, type ReactNode } from 'react';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -321,6 +322,75 @@ describe('Changing the copy (#228)', () => {
     );
     expect(await copyRegion().findByText(/^Started\./)).toBeVisible();
     expect(mockGateway.editMarketingIdeasCopy).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the image of the copy saved last, not of one changed since (#383)', async () => {
+    await openEdit(0);
+    const priced = (id: string, amount: string) =>
+      ok(
+        {
+          id,
+          preview_hash: `${id}_hash`,
+          draft_revision: 1,
+          maximum_cost: { amount, currency: 'USD' },
+        },
+        201
+      );
+    // The price of the first copy's image is slow to arrive.
+    let arrives: () => void = () => undefined;
+    mockGateway.createGenerationPreview
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          arrives = () => resolve(priced('gp_first', '0.04'));
+        })
+      )
+      .mockResolvedValueOnce(priced('gp_last', '0.05'));
+    const save = async (detail: ReturnType<typeof savedDetail>) => {
+      mockGateway.editMarketingIdeasCopy.mockResolvedValueOnce(ok(detail));
+      mockGateway.getMarketingIdeas.mockResolvedValue(ok(detail));
+      fireEvent.click(
+        copyRegion().getByRole('button', { name: 'Save the copy' })
+      );
+      await waitFor(() =>
+        expect(
+          mockGateway.prepareMarketingIdeasGeneration
+        ).toHaveBeenLastCalledWith(
+          expect.objectContaining({ expectedRevision: detail.revision })
+        )
+      );
+    };
+    type('Headline', NEW.headline);
+    type('Body text', NEW.body_copy);
+    await save(savedDetail());
+    await waitFor(() =>
+      expect(mockGateway.createGenerationPreview).toHaveBeenCalledTimes(1)
+    );
+
+    const headline = 'Charge while you sleep';
+    type('Headline', headline);
+    const first = savedDetail();
+    await save({
+      ...first,
+      revision: 5,
+      ideas: {
+        ...first.ideas!,
+        combinations: first.ideas!.combinations.map((c) =>
+          c.id === 'c1' ? { ...c, headline } : c
+        ),
+      },
+    });
+    const confirm = await copyRegion().findByRole('button', {
+      name: 'Make one with the new copy · up to $0.05',
+    });
+    await act(async () => arrives());
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(mockGateway.submitGenerationRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: { preview_id: 'gp_last', preview_hash: 'gp_last_hash' },
+        })
+      )
+    );
   });
 
   it('names the words no fact of this ad supports, and where a source is added', async () => {

@@ -61,6 +61,14 @@ const PAID: Record<string, Send> = {
       projectId: 'mkt_1',
       body: { execution_mode: 'byok', quote_hash: 'h' },
     }),
+  start_marketing_ideas_image: (gateway) =>
+    gateway.startMarketingIdeasImage({
+      workspaceSlug: 'acme',
+      actionInstanceId: 'action_1',
+      ifMatch: 1,
+      projectId: 'mkt_1',
+      body: { preview_id: 'gp_1', preview_hash: 'h', quote_hash: 'q' },
+    }),
   start_marketing_ideas_planning: (gateway) =>
     gateway.startMarketingIdeasPlanning({
       workspaceSlug: 'acme',

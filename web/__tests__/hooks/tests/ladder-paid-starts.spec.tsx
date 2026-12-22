@@ -11,12 +11,14 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
+import { CheckOne } from '@/components/ideas/CheckOne';
 import { LadderMake as LadderMakeCard } from '@/components/tests/LadderMake';
-import { IDEAS_POLL_MS } from '@/hooks/ideas/useIdeasProject';
+import { IDEAS_POLL_MS, useIdeasProject } from '@/hooks/ideas/useIdeasProject';
 import { useIdeasCommands } from '@/hooks/ideas/useIdeasCommands';
 import { usePaidStarts } from '@/hooks/ideas/usePaidStarts';
 import type { MarketingLadder } from '@/hooks/tests/useLadder';
 import { useLadderMake } from '@/hooks/tests/useLadderMake';
+import env from '@/lib/env';
 import type { LadderElement } from '@/lib/tests/ladder-next';
 import type { Loss, PaidStart } from '../ideas/paid-server';
 import { LadderServer } from './ladder-server';
@@ -741,4 +743,331 @@ it('the card says no answer came, and its button goes on with the same start', a
   expect(screen.queryByRole('alert')).toBeNull();
   expect(mockServer.starts[1]).toEqual(mockServer.starts[0]);
   expect(mockServer.count('planning')).toBe(1);
+});
+
+/** A picture and its check are one start, and one number (design 2026-12-18 §5.8). */
+describe('while passing is checking (#383)', () => {
+  const PICTURES = ['planning', 'image', 'image'];
+  beforeEach(() => {
+    env.passIsCheckEnabled = true;
+  });
+  afterEach(() => {
+    env.passIsCheckEnabled = false;
+  });
+  const BOTH = LOST.flatMap((answer) => [
+    { answer, admitted: true },
+    { answer, admitted: false },
+  ]);
+
+  it.each(BOTH)(
+    'a picture nobody answered for ($answer, taken: $admitted) is sent again as it was, and made and checked once',
+    async (loss) => {
+      lose(2, loss);
+      const page = await open();
+      await page.click(1);
+      expect(page.make()).toMatchObject({ stage: 'stopped', uncertain: true });
+      expect(mockServer.starts).toHaveLength(2);
+      const lost = mockServer.starts[1];
+      expect(lost.path).toMatch(/\/image-runs$/);
+
+      await page.click(0);
+      expect(mockServer.starts[2]).toEqual(lost);
+      expect(sent('image')).toHaveLength(3);
+      expect(mockServer.spent).toEqual(PICTURES);
+      expect(mockServer.orderedChecks).toHaveLength(2);
+      expect(page.make()).toMatchObject({ stage: 'done', problem: null });
+      expect(page.make().work).toBeNull();
+    }
+  );
+
+  it('a picture the server is still at is not made a second time', async () => {
+    lose(3, { answer: 504, admitted: true });
+    mockServer.slow = 'image';
+    const page = await open();
+    await page.click(1);
+    // The page cannot see either of them.
+    expect(page.make().work?.images).toBe(2);
+    const { gateway } = mockServer;
+    const start = gateway.startMarketingIdeasImage.bind(gateway);
+    gateway.startMarketingIdeasImage = (params) => {
+      mockServer.catchUp();
+      return start(params);
+    };
+    await page.click(0);
+    expect(sent('image')[2]).toEqual(sent('image')[1]);
+    expect(mockServer.spent).toEqual(PICTURES);
+    expect(mockServer.orderedChecks).toHaveLength(2);
+    expect(page.make().stage).toBe('done');
+  });
+
+  it.each([
+    ['a way of telling', null],
+    ['a version of the original', 'scene' as const],
+  ])(
+    'a picture of %s that is only made now counts among what the button said',
+    async (_, element) => {
+      mockServer = new LadderServer(element ? 'elements' : 'expressions');
+      lose(2, { answer: 504, admitted: false });
+      const page = await open(element);
+      await page.click(1);
+      expect(page.make().work?.images).toBe(2);
+      // While it is sent again, somebody else adds more to make pictures of.
+      const { gateway } = mockServer;
+      const start = gateway.startMarketingIdeasImage.bind(gateway);
+      let added = false;
+      gateway.startMarketingIdeasImage = (params) => {
+        const ideas = mockServer.detail.ideas!;
+        const combinations = [...ideas.combinations];
+        if (!added)
+          combinations.push({ ...combinations.at(-1)!, id: 'c_other' });
+        added = true;
+        mockServer.detail = {
+          ...mockServer.detail,
+          ideas: { ...ideas, combinations },
+        };
+        return start(params);
+      };
+      await page.click(0);
+      expect(mockServer.spent).toEqual(PICTURES);
+      expect(page.make()).toMatchObject({
+        stage: 'stopped',
+        problem: { code: 'image_quote_changed' },
+      });
+    }
+  );
+
+  it('a picture sent again is something done, though the quote is late to know it', async () => {
+    lose(3, { answer: 504, admitted: true });
+    mockServer.slow = 'image';
+    const page = await open();
+    await page.click(1);
+    expect(page.make().work?.images).toBe(2);
+    const { gateway } = mockServer;
+    const quote = gateway.getMarketingLadderGenerationQuote.bind(gateway);
+    gateway.getMarketingLadderGenerationQuote = async (params) => {
+      const answer = await quote(params);
+      if (sent('image').length === 3 && mockServer.slow) {
+        mockServer.catchUp();
+        mockServer.finish();
+        mockServer.checkAll();
+      }
+      return answer;
+    };
+    await page.click(0);
+    expect(sent('image')[2]).toEqual(sent('image')[1]);
+    expect(mockServer.count('image')).toBe(2);
+    expect(sent('checks')).toEqual([]);
+    expect(page.make()).toMatchObject({ stage: 'done', problem: null });
+  });
+
+  it('a picture sent again is shown though the pass stops right after it', async () => {
+    lose(2, { answer: 504, admitted: false });
+    const page = await open();
+    await page.click(1);
+    const { gateway } = mockServer;
+    const quote = gateway.getMarketingLadderGenerationQuote.bind(gateway);
+    let refused = false;
+    gateway.getMarketingLadderGenerationQuote = async (params) => {
+      if (refused || sent('image').length < 2) return quote(params);
+      refused = true;
+      return {
+        kind: 'problem',
+        status: 403,
+        problem: { code: 'image_run_forbidden' },
+      } as never;
+    };
+    const reads = () =>
+      mockServer.asked.filter((one) =>
+        /^GET marketing\/ideas\/[^/]+$/.test(one)
+      );
+    const before = reads().length;
+    await page.click(0);
+    expect(page.make().problem?.code).toBe('image_run_forbidden');
+    // It was taken, so the page looks at the ideas from here on.
+    expect(mockServer.spent).toEqual(['planning', 'image']);
+    expect(reads().length).toBeGreaterThan(before);
+  });
+
+  it('a picture that did not arrive before its price changed is quoted anew', async () => {
+    lose(2, { answer: 504, admitted: false });
+    const page = await open();
+    await page.click(1);
+    mockServer.checkMaximum = '0.08';
+    await page.click(0);
+    const [lost, again, anew] = sent('image');
+    expect(again).toEqual(lost);
+    expect(anew.intent).not.toBe(lost.intent);
+    expect(anew.body.quote_hash).toMatch(/:0\.08$/);
+    expect(mockServer.spent).toEqual(PICTURES);
+    expect(page.make().stage).toBe('done');
+  });
+
+  it.each(LOST)(
+    'checks of all that is left nobody answered for (%s) are sent again as they were',
+    async (answer) => {
+      mockServer.orders.push('refused', 'refused');
+      lose(4, { answer, admitted: false });
+      const page = await open();
+      await page.click(1);
+      expect(page.make()).toMatchObject({ stage: 'stopped', uncertain: true });
+      await page.click(0);
+      const [lost, again, ...more] = sent('checks');
+      expect(lost.body).not.toHaveProperty('asset_version_id');
+      expect(again).toEqual(lost);
+      expect(more).toEqual([]);
+      expect(mockServer.count('checks')).toBe(1);
+      expect(page.make()).toMatchObject({ stage: 'done', problem: null });
+    }
+  );
+
+  it('lost checks are not sent again at more than the button says now', async () => {
+    mockServer.orders.push('refused', 'refused');
+    lose(4, { answer: 504, admitted: false });
+    const { gateway } = mockServer;
+    const start = gateway.startMarketingIdeasChecks.bind(gateway);
+    gateway.startMarketingIdeasChecks = (params) =>
+      start(params).finally(() => {
+        // Cheaper for a while, which is when the button is read.
+        mockServer.units.check = 0.08;
+      });
+    const page = await open();
+    await page.click(1);
+    expect(page.make().zero).toMatchObject({ data: { maximum_cost: '0.16' } });
+    gateway.startMarketingIdeasChecks = start;
+    mockServer.units.check = 0.1;
+    await page.click(0);
+    expect(sent('checks')).toHaveLength(1);
+    expect(page.make()).toMatchObject({
+      stage: 'stopped',
+      problem: { code: 'checks_quote_changed' },
+    });
+    await page.click(0);
+    expect(sent('checks')[1]).toEqual(sent('checks')[0]);
+    expect(mockServer.count('checks')).toBe(1);
+  });
+
+  it('checks that were taken and failed since are only paid for again once the button counts them', async () => {
+    mockServer.orders.push('refused', 'refused');
+    lose(4, { answer: 504, admitted: true });
+    mockServer.slow = 'checks';
+    const page = await open();
+    await page.click(1);
+    // The page read its button before the server was done with them.
+    expect(page.make().work).toEqual({ images: 0, checks: 2 });
+    mockServer.catchUp();
+    mockServer.failChecks();
+    await page.click(0);
+    expect(mockServer.count('checks')).toBe(1);
+    expect(page.make()).toMatchObject({ stage: 'done', problem: null });
+    // Now it is about the failed ones, and says so to the server.
+    await page.click(0);
+    expect(mockServer.count('checks')).toBe(2);
+  });
+
+  it.each(BOTH)(
+    'the check of one ad nobody answered for ($answer, taken: $admitted) is not paid for twice',
+    async (loss) => {
+      const counted = mockServer.addUnchecked('c1');
+      mockServer.orders.push('failed');
+      lose(4, loss);
+      const page = await open();
+      await page.click(1);
+      expect(page.make()).toMatchObject({ stage: 'stopped', uncertain: true });
+      const [lost] = sent('checks');
+      expect(lost.body.asset_version_id).toBe(counted);
+
+      // The next click is about the picture whose own check failed, too.
+      await page.click(0);
+      const later = sent('checks').slice(1);
+      if (loss.admitted) expect(later).toHaveLength(1);
+      else {
+        expect(later).toHaveLength(2);
+        expect(later[0]).toEqual(lost);
+      }
+      expect(mockServer.count('checks')).toBe(2);
+      const states = mockServer.detail.ads.map((item) => item.check?.state);
+      expect(states).not.toContain('failed');
+      expect(page.make().stage).toBe('done');
+    }
+  );
+
+  describe('a card of the ideas page', () => {
+    /** One ad's "Check", as its card offers it, in the same tab. */
+    function Card({ id }: { id: string }) {
+      const { detail } = useIdeasProject(PROJECT);
+      const commands = useIdeasCommands(PROJECT, detail);
+      const { lostChecks } = usePaidStarts(PROJECT);
+      const item = detail?.ads.find((one) => one.asset_version_id === id);
+      return item ? (
+        <CheckOne
+          one={{ assetVersionId: id, executionMode: 'byok' }}
+          again={false}
+          uncharged={false}
+          last={item.check?.id ?? null}
+          price={{
+            available: true,
+            unavailable_reason: null,
+            maximum_cost: '0.10',
+          }}
+          commands={commands}
+          lostChecks={lostChecks}
+          readNow={commands.refresh}
+        />
+      ) : null;
+    }
+    async function press() {
+      const button = await screen.findByRole('button', { name: /^Check · / });
+      await waitFor(() => expect(button).toBeEnabled());
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      await tick();
+    }
+
+    it.each([
+      ['of all that is left', false],
+      ['of one ad', true],
+    ])(
+      'asks before a second check, once one %s was lost on the ladder',
+      async (_, alone) => {
+        const id = alone ? mockServer.addUnchecked('c1') : 'av_3';
+        mockServer.orders.push(
+          ...(alone
+            ? ['failed' as const]
+            : ['refused' as const, 'refused' as const])
+        );
+        lose(4, { answer: 504, admitted: true });
+        mockServer.slow = 'checks';
+        const page = await open();
+        await page.click(1);
+        expect(sent('checks')).toHaveLength(1);
+        page.unmount();
+        render(<Card id={id} />, { wrapper });
+        await tick();
+        // It was taken after all, and failed, and the card does not know yet.
+        mockServer.catchUp();
+        mockServer.failChecks();
+        await press();
+        expect(sent('checks')).toHaveLength(1);
+        // It has read what became of that one, and the next press is about it.
+        await press();
+        expect(mockServer.count('checks')).toBe(2);
+      }
+    );
+
+    it('sends the check of its ad again as the ladder sent it', async () => {
+      const id = mockServer.addUnchecked('c1');
+      mockServer.orders.push('failed');
+      lose(4, { answer: 504, admitted: false });
+      const page = await open();
+      await page.click(1);
+      page.unmount();
+      render(<Card id={id} />, { wrapper });
+      await tick();
+      await press();
+      const [lost, again] = sent('checks');
+      expect(again).toEqual(lost);
+      expect(mockServer.count('checks')).toBe(1);
+    });
+  });
 });

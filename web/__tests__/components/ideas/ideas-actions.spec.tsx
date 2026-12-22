@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import {
   fireEvent,
   render,
@@ -17,6 +17,7 @@ import {
   checksQuote,
   generationCapabilities,
   ideasDetail,
+  imageQuote,
   plannerCapabilities,
   product,
   qcState,
@@ -56,6 +57,10 @@ const mockGateway = {
   placeMarketingIdeasUpload: jest.fn(),
   listMarketingIdeasQc: jest.fn(),
   getMarketingIdeasReview: jest.fn(),
+  prepareMarketingIdeasFeedback: jest.fn(),
+  recordMarketingAdQc: jest.fn(),
+  getMarketingIdeasImageQuote: jest.fn(),
+  startMarketingIdeasImage: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -64,8 +69,20 @@ jest.mock('@/components/workspace/useMarketingImageSource', () => ({
   useMarketingImageSource: (id: string) => ({
     imageUrl: `blob:image-${id}`,
     imageFailed: false,
+    preview: { error: null, mutate: jest.fn() },
     onImageError: jest.fn(),
   }),
+}));
+jest.mock('@/components/workspace/ImageSelectionCanvas', () => ({
+  CHECKERBOARD: {},
+  ImageSelectionCanvas: ({
+    onLoad,
+  }: {
+    onLoad?: (size: { width: number; height: number }) => void;
+  }) => {
+    useEffect(() => onLoad?.({ width: 1024, height: 1280 }), [onLoad]);
+    return <div data-testid="canvas" />;
+  },
 }));
 jest.mock('@/lib/domain-client/upload-deps', () => ({
   useBlobTransferClient: () => ({ downloadBlob: jest.fn() }),
@@ -850,4 +867,181 @@ describe('the upload form with the quality check on (test ladder)', () => {
       env.passIsCheckEnabled = false;
     }
   });
+});
+
+/**
+ * Every button that pays for one image goes through the same steps
+ * (`usePaidImage`): while passing is checking its number has the image's
+ * automatic check in it (design 2026-12-18 §5.8, #383).
+ */
+describe('the paid image buttons (#383)', () => {
+  const press = async (name: string | RegExp, where = document.body) => {
+    const button = await within(where).findByRole('button', { name });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+  };
+  const place = (index: number) =>
+    within(claim(3)).getAllByTestId('ad-card')[index];
+  const edit = async () => {
+    await press('Edit', screen.getAllByTestId('ad-card')[0]);
+    return screen.findByTestId('edit-ad');
+  };
+
+  /** Each one up to its number: how it is asked for, and what its button says. */
+  const BUTTONS: Record<string, [ask: () => Promise<void>, says: string]> = {
+    'make this one': [() => press('Make this ad', place(0)), 'Make this ad'],
+    'try again': [() => press('Try again', place(1)), 'Try again'],
+    'redo from feedback': [
+      async () => {
+        const screenOf = await edit();
+        await press('Product bigger', screenOf);
+        await press('Redo this one', screenOf);
+      },
+      'Redo this one',
+    ],
+    'reject and redo': [
+      async () => {
+        await press('Reject', screen.getAllByTestId('ad-card')[0]);
+        fireEvent.click(
+          await screen.findByLabelText(/The product is drawn wrong/)
+        );
+        await press('Reject and redo');
+      },
+      'Reject and redo',
+    ],
+    'a paid image tool': [
+      async () => {
+        const screenOf = await edit();
+        const tools = within(screenOf)
+          .getByText('Upscale, remove background or erase')
+          .closest('details')!;
+        tools.open = true;
+        fireEvent(tools, new Event('toggle'));
+        await press('See what it costs', screenOf);
+      },
+      'Process the image',
+    ],
+  };
+
+  beforeEach(() => {
+    window.scrollTo = jest.fn();
+    env.testLadderEnabled = true;
+    const detail = ideasDetail({
+      ads: [ad('av_1', 'c1')],
+      pending: [{ combination_id: 'c6', state: 'failed' }],
+    });
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    mockGateway.recordMarketingAdQc.mockResolvedValue(
+      ok(qcState(detail, { av_1: { state: 'rejected' } }))
+    );
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      ok(reviewState([reviewAd('av_1')]))
+    );
+    mockGateway.prepareMarketingIdeasGeneration.mockResolvedValue(
+      ok(
+        {
+          drafts: ['c5', 'c6'].map((id) => ({
+            combination_id: id,
+            draft_id: `gd_${id}`,
+          })),
+        },
+        201
+      )
+    );
+    mockGateway.prepareMarketingIdeasFeedback.mockResolvedValue(
+      ok({ id: 'mfd_1', draft_id: 'gd_fix' }, 201)
+    );
+    mockGateway.createGenerationPreview.mockImplementation(
+      async ({ draftId }) =>
+        ok(
+          {
+            id: 'gp_1',
+            draft_id: draftId,
+            draft_revision: 1,
+            preview_hash: 'h1',
+            maximum_cost: { amount: '0.30', currency: 'USD' },
+          },
+          201
+        )
+    );
+    mockGateway.getMarketingIdeasImageQuote.mockResolvedValue(ok(imageQuote()));
+    mockGateway.startMarketingIdeasImage.mockResolvedValue(
+      ok(
+        { operation_id: 'op_1', generation_run_id: 'run_1', checked: true },
+        202
+      )
+    );
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+    env.passIsCheckEnabled = false;
+  });
+
+  const open = () =>
+    renderPage(
+      ideasDetail({
+        ads: [ad('av_1', 'c1')],
+        pending: [{ combination_id: 'c6', state: 'failed' }],
+      })
+    );
+
+  it.each(Object.entries(BUTTONS))(
+    'every paid button goes through it: %s',
+    async (_, [ask, says]) => {
+      env.passIsCheckEnabled = true;
+      await open();
+      await ask();
+      const confirm = await screen.findByRole('button', {
+        name: `${says} · up to $0.40 (check included)`,
+      });
+      expect(mockGateway.getMarketingIdeasImageQuote.mock.calls).toEqual([
+        [{ workspaceSlug: 'acme', projectId: 'mp_secret', previewId: 'gp_1' }],
+      ]);
+      expect(mockGateway.startMarketingIdeasImage).not.toHaveBeenCalled();
+      fireEvent.click(confirm);
+      await waitFor(() =>
+        expect(mockGateway.startMarketingIdeasImage.mock.calls).toEqual([
+          [
+            {
+              workspaceSlug: 'acme',
+              actionInstanceId: expect.any(String),
+              ifMatch: 1,
+              projectId: 'mp_secret',
+              body: {
+                preview_id: 'gp_1',
+                preview_hash: 'h1',
+                quote_hash: 'i'.repeat(64),
+              },
+            },
+          ],
+        ])
+      );
+      expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(Object.entries(BUTTONS))(
+    'keeps the old submit while the switch is off: %s',
+    async (_, [ask, says]) => {
+      await open();
+      await ask();
+      fireEvent.click(
+        await screen.findByRole('button', { name: `${says} · up to $0.30` })
+      );
+      await waitFor(() =>
+        expect(mockGateway.submitGenerationRun.mock.calls).toEqual([
+          [
+            {
+              workspaceSlug: 'acme',
+              actionInstanceId: expect.any(String),
+              ifMatch: 1,
+              body: { preview_id: 'gp_1', preview_hash: 'h1' },
+            },
+          ],
+        ])
+      );
+      expect(mockGateway.getMarketingIdeasImageQuote).not.toHaveBeenCalled();
+      expect(mockGateway.startMarketingIdeasImage).not.toHaveBeenCalled();
+    }
+  );
 });

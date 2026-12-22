@@ -3,10 +3,12 @@ import { useSWRConfig } from 'swr';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { settlesCommand } from '@/lib/domain-client/intent';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
+import type { IdeasDetail } from '@/lib/ideas/ideas-view';
 import type {
   Answer,
   CommandOutcome,
   GenerationPreview,
+  ImageQuote,
 } from './useIdeasCommands';
 
 type Problem = Extract<Answer<never>, { problem: ProblemDetails }>;
@@ -20,6 +22,8 @@ export interface PaidStart {
   send: Send<unknown>;
   /** What an image was confirmed at. */
   preview?: GenerationPreview;
+  /** With its automatic check in the number, while passing is checking (#383). */
+  quote?: ImageQuote | null;
   /** The server has it, though the page may not show it yet. */
   taken: boolean;
   /** The server's answer, once one arrived. */
@@ -35,6 +39,19 @@ export interface LostCheck {
   /** Sent with the others, under a quote this ad's own never has. */
   withOthers: boolean;
 }
+
+/** The name of the checks of every ad a quote counts: one at a time. */
+export const CHECKS = 'checks';
+
+/**
+ * The name of one ad's check. The quote of the only unchecked ad has the hash
+ * of the quote of them all: the ad makes it another command. Its hash stays
+ * in the name: it holds the ad's last check, so a check asked for again once
+ * the lost one has shown up as failed is another one, and the server takes
+ * only one of two quotes.
+ */
+export const oneCheckName = (quoteHash: string, assetVersionId: string) =>
+  `${CHECKS}:${quoteHash}:${assetVersionId}`;
 
 /**
  * The paid starts of one product's ideas nobody has answered yet (#393). The
@@ -59,6 +76,19 @@ export class PaidStarts {
     return this.open.get(identity);
   }
 
+  /**
+   * Nobody answered for the check of these ads, as the page shows them, sent
+   * under this quote. The ideas page and the ladder say so alike (#383).
+   */
+  loseChecks(ads: IdeasDetail['ads'], quoteHash: string, withOthers: boolean) {
+    for (const ad of ads)
+      this.lostChecks.set(ad.asset_version_id, {
+        hash: quoteHash,
+        after: ad.check?.id ?? null,
+        withOthers,
+      });
+  }
+
   /** What became of it is known: the next one is another start. */
   settle(identity: string) {
     this.open.delete(identity);
@@ -71,7 +101,8 @@ export class PaidStarts {
   async start<T>(
     identity: string,
     send: Send<T>,
-    preview?: GenerationPreview
+    preview?: GenerationPreview,
+    quote?: ImageQuote | null
   ): Promise<CommandOutcome<T>> {
     const earlier = this.open.get(identity);
     if (earlier?.answer)
@@ -80,6 +111,7 @@ export class PaidStarts {
       action: crypto.randomUUID(),
       send,
       preview,
+      quote,
       taken: false,
     };
     this.open.set(identity, start);

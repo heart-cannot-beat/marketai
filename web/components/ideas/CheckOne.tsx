@@ -36,10 +36,15 @@ type Said =
  * sent again without saying more: under another quote it would be a second
  * check, paid again. A refusal does not settle it, for the first start may
  * still be worked on; nor does leaving the card (`lostChecks`).
+ *
+ * An image the user confirmed a cost for with its check in it (#383) can still
+ * be here, when that check could not start: the card says that nothing was
+ * charged for it, as long as that is certain.
  */
 export function CheckOne({
   one,
   again,
+  uncharged,
   last,
   price,
   commands,
@@ -153,12 +158,18 @@ export function CheckOne({
         // A card is half a phone wide: the label takes two lines there.
         className={`${BUTTON} w-full py-2 text-center`}
         disabled={busy || commands.held}
+        data-qc-check={one.assetVersionId}
         onClick={() => void start()}
       >
         {t(again ? 'check-again' : 'check-one', {
           cost: costLabel(i18n.language, cost),
         })}
       </button>
+      {uncharged && !lostChecks.has(one.assetVersionId) && (
+        <p className="text-xs text-gray-600 dark:text-gray-400">
+          {t('check-one-not-charged')}
+        </p>
+      )}
       {(said?.kind === 'repriced' ||
         // "The latest version is shown" is not true while it was not read.
         (said?.kind === 'changed' && !commands.held)) && (

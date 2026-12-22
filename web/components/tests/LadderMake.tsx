@@ -10,8 +10,18 @@ import {
 } from '@/hooks/tests/useLadderMake';
 import type { MarketingLadder } from '@/hooks/tests/useLadder';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
-import { errorCodeMessage, errorMessage } from '@/lib/i18n/domain-errors';
+import env from '@/lib/env';
+import {
+  errorCodeMessage,
+  errorMessage,
+  hasErrorMessage,
+} from '@/lib/i18n/domain-errors';
 import { costLabel } from '@/lib/ideas/first-batch-view';
+import {
+  ideasProblem,
+  QUOTE_REASON_COPY,
+  quoteReason,
+} from '@/lib/ideas/ideas-problems';
 import {
   LADDER_ELEMENTS,
   workOf,
@@ -97,6 +107,34 @@ function useButtonText(
   };
 }
 
+/**
+ * While passing is checking, a code without a sentence is never shown (#383):
+ * the ones of the paid quotes read as on the ideas page, any other as the
+ * general one. Null when its shared copy does.
+ */
+function ownText(
+  t: ReturnType<typeof useTranslation>['t'],
+  code: string | null | undefined
+): string | null {
+  if (!env.passIsCheckEnabled || !code) return null;
+  if (QUOTE_REASON_COPY[code]) return quoteReason(t, code);
+  return hasErrorMessage(t, code) ? null : errorCodeMessage(t, null);
+}
+
+/** Why a pass stopped. */
+function stopText(
+  t: ReturnType<typeof useTranslation>['t'],
+  problem: ProblemDetails
+): string {
+  if (env.passIsCheckEnabled) {
+    if (problem.code === 'nothing_to_check')
+      return t('ladder-make-nothing-to-check');
+    // The shared sentence speaks of a configuration to refresh.
+    if (problem.code === 'planner_unavailable') return ideasProblem(t, problem);
+  }
+  return ownText(t, problem.code) ?? errorMessage(t, problem);
+}
+
 /** Why a quote cannot be used, in the card's words. */
 function reasonText(
   t: ReturnType<typeof useTranslation>['t'],
@@ -116,7 +154,7 @@ function reasonText(
   // Only the elements quote gives it (#334): no service refuses with it.
   if (reason === 'original_pictures_too_many')
     return t('ladder-make-original_pictures_too_many');
-  return errorCodeMessage(t, reason);
+  return ownText(t, reason) ?? errorCodeMessage(t, reason);
 }
 
 /**
@@ -444,7 +482,7 @@ function Progress({
   if (stage === 'stopped' && make.problem)
     return (
       <p className="text-sm text-red-700 dark:text-red-300" role="alert">
-        {errorMessage(t, make.problem)}
+        {stopText(t, make.problem)}
       </p>
     );
   return null;

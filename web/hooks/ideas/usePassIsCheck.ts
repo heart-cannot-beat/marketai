@@ -6,10 +6,14 @@ import {
   type IdeasDetail,
 } from '@/lib/ideas/ideas-view';
 import { renewRestores } from '@/lib/ideas/photos';
+import type { QcCounts } from '@/lib/ideas/qc';
 import {
   besideIdeas,
+  downloadSplit,
   reviewMark,
+  whyLeftOut,
   type IdeasReview,
+  type LeftOut,
   type ReviewAd,
   type ReviewMark,
 } from '@/lib/ideas/review';
@@ -23,6 +27,11 @@ export interface CheckOffer {
   one: OneCheck;
   /** Its last check did not finish: this one is another try. */
   again: boolean;
+  /**
+   * The user confirmed a cost for this image, and none of a check of it was
+   * charged: an automatic check that could not start leaves the ad so (#383).
+   */
+  uncharged: boolean;
   /** The newest check the ideas know of; a new one shows that a start went through. */
   last: string | null;
   /** What it costs at most, or why none can be started now. */
@@ -55,7 +64,7 @@ export interface AdPass {
   waiting: boolean;
   /** Absent where no check can be asked for. */
   check?: CheckOffer;
-  /** It cannot be passed, and renewing its photo is all it needs (#233). */
+  /** Renewing its photo is all it needs (#233), as the bar has it too. */
   renew: boolean;
   /** Where a product photo is confirmed. */
   photoHref: string;
@@ -63,6 +72,24 @@ export interface AdPass {
   refused?: QcFailed;
   /** Only when the review or the ideas could not be read. */
   unread?: Unread;
+}
+
+/** What the bottom bar says of the ads, out of the same review as their cards (#383). */
+export interface PassBar {
+  counts: QcCounts;
+  /** The passed ads a download takes now, in the ideas' order. */
+  ready: string[];
+  /** The passed ads that stay behind, and why. */
+  left: LeftOut[];
+  /** A mark is on its way: its ad is in neither list, and a download waits. */
+  waiting: boolean;
+  /** The review is being read for the first time. */
+  reading: boolean;
+  /**
+   * `ready` and `left` as one string, to tell whether they changed; `null`
+   * while a mark is on its way or they could not be read.
+   */
+  lists: string | null;
 }
 
 export interface PassIsCheck {
@@ -75,8 +102,16 @@ export interface PassIsCheck {
   /** Both throw `QcFailed` when the mark is not saved. */
   pass: (assetVersionId: string) => Promise<void>;
   reject: (assetVersionId: string, body: QcBody) => Promise<void>;
+  bar: PassBar;
   unread?: Unread;
 }
+
+/** How an image the user confirmed a cost for came to be. */
+const PAID_FOR: ReadonlySet<NonNullable<IdeasAd['origin']>> = new Set([
+  'generated',
+  'corrected',
+  'image_tool',
+] as const);
 
 /** An example (Mock) image is checked as an example, which is free and needs no key. */
 const EXAMPLE_PRICE: IdeasReview['check'] = {
@@ -155,6 +190,16 @@ export function usePassIsCheck({
     };
   };
 
+  /**
+   * Whether renewing its photo is all an ad needs: one answer for the bar, its
+   * card and its edit page (#383). `renewRestores` knows the photos only; the
+   * ad may have to be made again all the same. By the ideas' own reasons while
+   * its review is not read.
+   */
+  const renews = (item: IdeasAd) =>
+    renewRestores(ideas, item) &&
+    whyLeftOut((read(item).review ?? item).reasons ?? [], true) === 'photo';
+
   function settle(ids: readonly string[]) {
     setRefusals((now) =>
       ids.some((id) => now.has(id))
@@ -189,6 +234,10 @@ export function usePassIsCheck({
       price && {
         one: { assetVersionId: item.asset_version_id, executionMode },
         again,
+        uncharged:
+          !again &&
+          executionMode === 'byok' &&
+          PAID_FOR.has(item.origin ?? 'generated'),
         last: item.check?.id ?? null,
         price,
         commands,
@@ -198,8 +247,49 @@ export function usePassIsCheck({
     );
   }
 
+  function bar(): PassBar {
+    const passed = ideas.ads.filter(
+      (item) => read(item).mark.state === 'passed'
+    );
+    const last = ideas.ads.flatMap((item) => {
+      const { review: shown, mark } = read(item);
+      // A reject comes before a review that does not know of it (`reviewMark`).
+      return !shown ||
+        mark.state === 'rejected' ||
+        isMarking(shown.asset_version_id)
+        ? []
+        : [shown];
+    });
+    const split = downloadSplit(
+      last,
+      new Set(ideas.ads.filter(renews).map((item) => item.asset_version_id))
+    );
+    const waiting = marking.length > 0;
+    return {
+      counts: {
+        passed: passed.length,
+        claims: new Set(passed.map((item) => item.angle_id).filter(Boolean))
+          .size,
+        unchecked: ideas.ads.filter((item) => {
+          const { review: shown, mark } = read(item);
+          // An ad newer than the review has not been looked at either.
+          return (
+            mark.state !== 'rejected' &&
+            (shown?.pass_state ?? 'none') === 'none'
+          );
+        }).length,
+      },
+      ...split,
+      waiting,
+      reading: review.isLoading,
+      lists:
+        waiting || unread || review.isLoading ? null : JSON.stringify(split),
+    };
+  }
+
   return {
     readNow,
+    bar: bar(),
     of: (item) => {
       const { review: shown, mark } = read(item);
       return {
@@ -208,7 +298,7 @@ export function usePassIsCheck({
         busy: isMarking(item.asset_version_id),
         waiting: review.failed || !shown,
         check: offer(item, mark),
-        renew: mark.blockedBy === 'needs_redo' && renewRestores(ideas, item),
+        renew: renews(item),
         photoHref,
         refused: refusalOf(item.asset_version_id),
         unread,

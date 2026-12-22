@@ -9,6 +9,7 @@ import type { UseImageSettings } from '@/hooks/ideas/useImageSettings';
 import type { QcBody } from '@/hooks/ideas/useIdeasQc';
 import { usePaidImage } from '@/hooks/ideas/usePaidImage';
 import { AdImage } from './AdCard';
+import { UnreadNote } from './AdReview';
 import { BUTTON, PaidImageAction } from './PaidImageAction';
 
 const SENTENCE_LIMIT = 500;
@@ -29,6 +30,11 @@ export interface QcRejectProps {
   record: (assetVersionId: string, body: QcBody) => Promise<void>;
   /** A mark of this ad is still on its way: a reject waits for it (#382). */
   busy?: boolean;
+  /**
+   * The ideas could not be read again, which holds the redo back
+   * (`commands.held`): reads them now (#383).
+   */
+  readAgain?: () => void;
   /** Where the user came from, for the way back's label. */
   from?: 'ideas' | 'check' | 'edit';
   /** Back to where the user came from. */
@@ -48,6 +54,7 @@ export function QcReject({
   image,
   record,
   busy = false,
+  readAgain,
   from = 'ideas',
   onClose,
 }: QcRejectProps) {
@@ -204,6 +211,11 @@ export function QcReject({
           </div>
 
           <div className="space-y-3">
+            {canRedo && readAgain && (
+              <UnreadNote
+                unread={{ line: 'review-reread-failed', readAgain }}
+              />
+            )}
             {canRedo && settings ? (
               <PaidImageAction
                 paid={paid}

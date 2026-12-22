@@ -89,7 +89,7 @@ beforeEach(() => {
   });
 });
 
-async function setup(width = 80, height = 60) {
+async function setup(width = 80, height = 60, onRequestChange?: () => void) {
   const onPrepare = jest.fn();
   render(
     <SWRConfig value={{ provider: () => new Map() }}>
@@ -98,6 +98,7 @@ async function setup(width = 80, height = 60) {
         mode="byok"
         busy={false}
         onPrepare={onPrepare}
+        onRequestChange={onRequestChange}
       />
     </SWRConfig>
   );
@@ -283,4 +284,54 @@ test('brush strokes are committed on pointer-up, undoable and frozen in the draf
   expect(onPrepare).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Clear strokes' }));
   expect(prepare).toBeDisabled();
+});
+
+describe('says that the request is another one (#383)', () => {
+  const change = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it('when what it is made of changes', async () => {
+    const changed = jest.fn();
+    await setup(80, 60, changed);
+    changed.mockClear();
+    const says = (apply: () => void) => {
+      apply();
+      expect(changed).toHaveBeenCalledTimes(1);
+      changed.mockClear();
+    };
+    says(() => change('Enlarge by', '4'));
+    says(() => change('Image provider', 'openai'));
+    says(() => change('Model version', 'gpt-image-1.5'));
+    says(() => change('Edit action', 'erase'));
+    says(() => change('From left (%)', '25'));
+    // An area that is no area is another one too.
+    says(() => change('From left (%)', ''));
+    says(() => change('Selection tool', 'brush'));
+  });
+
+  it('when a stroke is finished, undone, redone or cleared, not while it is drawn', async () => {
+    window.PointerEvent = MouseEvent as typeof PointerEvent;
+    const changed = jest.fn();
+    await setup(80, 60, changed);
+    change('Edit action', 'erase');
+    change('Selection tool', 'brush');
+    const image = screen.getByAltText('Original image');
+    Object.defineProperty(image, 'naturalWidth', { value: 80 });
+    Object.defineProperty(image, 'naturalHeight', { value: 60 });
+    fireEvent.load(image);
+    const canvas = screen.getByRole('group', { name: 'Brush' });
+    canvas.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 400, height: 300 }) as DOMRect;
+    changed.mockClear();
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '9' } });
+    fireEvent.pointerDown(canvas, { clientX: 100, clientY: 75, button: 0 });
+    fireEvent.pointerMove(canvas, { clientX: 200, clientY: 150 });
+    expect(changed).not.toHaveBeenCalled();
+    fireEvent.pointerUp(canvas, { clientX: 200, clientY: 150 });
+    expect(changed).toHaveBeenCalledTimes(1);
+    ['Undo stroke', 'Redo stroke', 'Clear strokes'].forEach((name, index) => {
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(changed).toHaveBeenCalledTimes(index + 2);
+    });
+  });
 });

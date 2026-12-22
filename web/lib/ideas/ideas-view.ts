@@ -1,4 +1,5 @@
 import type { components } from '@/lib/domain-client/generated/domain-v1';
+import env from '@/lib/env';
 
 /**
  * What the ad ideas page shows (ADR 0018, design §5.3, #196), read from
@@ -224,14 +225,16 @@ export function ideasView(detail: IdeasDetail): IdeasView {
 /**
  * True while something the page shows is still on its way: an image being
  * made, a drafting call, a check (#197), a crop (#200), or a first batch that
- * is still making or checking its ads.
+ * is still making or checking its ads. While passing is checking, also an image
+ * its generation still looks at: the check ordered with it comes next (#383).
  */
 export function stillWorking(detail: IdeasDetail | undefined): boolean {
   if (!detail) return false;
   if (detail.pending.some(onItsWay)) return true;
   const call = detail.latest_call?.state;
   if (call === 'queued' || call === 'running') return true;
-  if (detail.ads.some(checkOnItsWay)) return true;
+  if (detail.ads.some(env.passIsCheckEnabled ? beingChecked : checkOnItsWay))
+    return true;
   if ((detail.image_edits ?? []).some((edit) => edit.state === 'queued'))
     return true;
   return firstBatchChecking(detail);
@@ -249,6 +252,18 @@ export const checkOnItsWay = (ad: IdeasAd): boolean =>
   ad.check?.state === 'queued' ||
   ad.check?.state === 'running' ||
   (ad.reasons ?? []).some((reason) => reason.code === 'check_in_progress');
+
+/**
+ * The same, or its generation is still looking at the image, which comes
+ * before the check that was ordered with it (#383).
+ */
+export const beingChecked = (ad: IdeasAd): boolean =>
+  checkOnItsWay(ad) ||
+  (ad.reasons ?? []).some(({ code }) => code === 'image_check_in_progress');
+
+/** Never checked, or its newest check failed, and none is on its way (#383). */
+export const leftToCheck = (ad: IdeasAd): boolean =>
+  (!ad.check || ad.check.state === 'failed') && !beingChecked(ad);
 
 /**
  * The first batch has made every image and is checking them (#197): the

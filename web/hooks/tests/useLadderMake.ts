@@ -6,12 +6,19 @@ import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import { IDEAS_POLL_MS, ideasProjectKey } from '@/hooks/ideas/useIdeasProject';
 import { useIdeasProject } from '@/hooks/ideas/useIdeasProject';
-import { usePaidStarts } from '@/hooks/ideas/usePaidStarts';
+import { CHECKS, usePaidStarts } from '@/hooks/ideas/usePaidStarts';
+import type { ChecksQuote, ImageQuote } from '@/hooks/ideas/useIdeasCommands';
+import { CHECKS_TAKEN, checkedPictures } from '@/hooks/tests/checkedPictures';
 import type { MarketingLadder } from '@/hooks/tests/useLadder';
 import { useLadderGenerationQuote } from '@/hooks/tests/useLadderNext';
 import { useRunner, type TestCommandOutcome } from '@/hooks/tests/useTestStart';
 import type { QuoteState } from '@/hooks/tests/useTestQuote';
-import type { IdeasDetail } from '@/lib/ideas/ideas-view';
+import env from '@/lib/env';
+import {
+  beingChecked,
+  leftToCheck,
+  type IdeasDetail,
+} from '@/lib/ideas/ideas-view';
 import {
   generationQueryOf,
   newPicturesOf,
@@ -105,6 +112,14 @@ function problemOf(code: string): ProblemDetails {
   };
 }
 
+/** How many reads in a row may go unanswered while a pass waits (#383). */
+const UNANSWERED_READS = 3;
+
+/** Nothing came back, or only that the service could not be reached. */
+const noAnswer = (error: unknown): boolean =>
+  error instanceof Stop &&
+  (error.uncertain || (error.problem?.status ?? 0) >= 500);
+
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -112,8 +127,6 @@ const BUSY = new Set(['queued', 'running']);
 // A picture that may still come out. One with an unknown outcome waits here as
 // it always has: #377 gave it a state of its own; before, it read as running.
 const PICTURE_ON_ITS_WAY = new Set(['queued', 'running', 'uncertain']);
-// Why a checks quote has nothing left to start: what was sent again saw to it.
-const CHECKS_TAKEN = new Set(['nothing_to_check', 'checks_in_progress']);
 const NO_MAKE: { done: number; total: number } = { done: 0, total: 0 };
 
 function missingOf(quote: GenerationQuote): number {
@@ -125,13 +138,13 @@ function missingOf(quote: GenerationQuote): number {
     : quote.ways_of_telling.reduce((sum, way) => sum + way.missing, 0);
 }
 
+type MissingPicture = Pick<PictureToMake, 'combinationId' | 'base'>;
+
 /**
  * The pictures a quote counts as missing: per way of telling, or per version
  * and the picture it is made from.
  */
-function missingPicturesOf(
-  quote: GenerationQuote
-): Pick<PictureToMake, 'combinationId' | 'base'>[] {
+function missingPicturesOf(quote: GenerationQuote): MissingPicture[] {
   return quote.kind === 'elements'
     ? (quote.versions ?? []).flatMap((version) =>
         version.missing_from.map((base) => ({
@@ -144,7 +157,27 @@ function missingPicturesOf(
         .map((way) => ({ combinationId: way.combination_id }));
 }
 
-/** What the quotes read: the ideas' revision, ads, pictures on the way and drafting call. */
+/** How many pictures like this one a quote counts as missing. */
+function missingLike(
+  quote: GenerationQuote,
+  { combinationId, base }: MissingPicture
+): number {
+  if (quote.kind !== 'elements')
+    return (
+      quote.ways_of_telling.find((way) => way.combination_id === combinationId)
+        ?.missing ?? 0
+    );
+  const version = (quote.versions ?? []).find(
+    (one) => one.combination_id === combinationId
+  );
+  return version?.missing_from.includes(base ?? '') ? 1 : 0;
+}
+
+/**
+ * What the quotes read: the ideas' revision, ads, pictures on the way and
+ * drafting call; while passing is checking also which ads are left to check,
+ * for checks then start and end without a click (#383).
+ */
 function signatureOf(detail: IdeasDetail | undefined): string {
   if (!detail) return '';
   const call = detail.latest_call;
@@ -155,6 +188,7 @@ function signatureOf(detail: IdeasDetail | undefined): string {
       .map((item) => `${item.combination_id}:${item.state}`)
       .join(','),
     call ? `${call.id}:${call.state}` : '-',
+    ...(env.passIsCheckEnabled ? [detail.ads.map(leftToCheck).join(',')] : []),
   ].join('|');
 }
 
@@ -174,6 +208,11 @@ const scopeOf = (kind: string, element: LadderElement | null) =>
  * The three that are paid for (drafting, a picture, the checks) go through
  * `usePaidStarts` (#395): one whose answer was lost is sent again by the next
  * pass that would pay for the same thing, as it was, instead of a second one.
+ *
+ * While passing is checking (design 2026-12-18 §5.8, #383) a picture is
+ * started together with its automatic check, under one quote of both, held
+ * against what the clicked button said of each. The pass waits for those
+ * checks too, and then starts only the ones no picture brought along.
  */
 export function useLadderMake(
   ladder: MarketingLadder,
@@ -189,7 +228,7 @@ export function useLadderMake(
   const projectId = ladder.source_project_id;
   const paid = usePaidStarts(projectId);
   const slug = current.slug;
-  const ideas = useIdeasProject(projectId);
+  const ideas = useIdeasProject(projectId, env.passIsCheckEnabled);
   const detail = ideas.detail;
   const live = useMemo(() => signatureOf(detail), [detail]);
 
@@ -347,6 +386,14 @@ export function useLadderMake(
         read();
         return data;
       };
+      /** Reads them for the page; the pass goes on whether they come or not. */
+      const showIdeas = async () => {
+        try {
+          await readIdeas();
+        } catch (error) {
+          if (error instanceof Gone) throw error;
+        }
+      };
       /**
        * A command confirmed with the ideas' revision: a stale refusal reads
        * the ideas again before it stops the pass, so the next click has the
@@ -358,17 +405,12 @@ export function useLadderMake(
         if (
           outcome.kind === 'refused' &&
           outcome.problem.code === 'stale_marketing_revision'
-        ) {
-          try {
-            await readIdeas();
-          } catch (error) {
-            if (error instanceof Gone) throw error;
-          }
-        }
+        )
+          await showIdeas();
         return settle(outcome);
       };
-      const readZero = async (): Promise<GenerationQuote> => {
-        const data = await answer<GenerationQuote>(() =>
+      const askZero = () =>
+        answer<GenerationQuote>(() =>
           gateway.getMarketingLadderGenerationQuote({
             workspaceSlug: slug,
             testId,
@@ -379,19 +421,36 @@ export function useLadderMake(
             }),
           })
         );
+      const readZero = async (): Promise<GenerationQuote> => {
+        const data = await askZero();
         if (!data.available)
           throw new Stop(
             problemOf(data.unavailable_reason ?? 'ideas_not_ready')
           );
         return data;
       };
-      /** Reads the ideas now and every few seconds until `done` holds. */
+      /**
+       * Reads the ideas now and every few seconds until `done` holds. While
+       * passing is checking, a few reads in a row may go unanswered (#383):
+       * what is on its way goes on without the page.
+       */
       const waitIdeas = async (
         done: (detail: IdeasDetail) => boolean
       ): Promise<IdeasDetail> => {
-        for (;;) {
-          const read = await readIdeas();
-          if (done(read)) return read;
+        for (let unanswered = 0; ; ) {
+          try {
+            const read = await readIdeas();
+            if (done(read)) return read;
+            unanswered = 0;
+          } catch (error) {
+            unanswered += 1;
+            if (
+              !env.passIsCheckEnabled ||
+              !noAnswer(error) ||
+              unanswered > UNANSWERED_READS
+            )
+              throw error;
+          }
           await sleep(IDEAS_POLL_MS);
           if (!alive.current) throw new Gone();
         }
@@ -399,17 +458,18 @@ export function useLadderMake(
 
       /**
        * Sends a paid start nobody answered again, as it was: the server
-       * answers it once, whether it took it or not. False when there is none,
+       * answers it once, whether it took it or not. Null when there is none,
        * or when it was refused for good, so the pass goes on without it; no
        * answer, or a refusal that does not tell, stops the pass.
        */
-      const sendAgain = async (identity: string): Promise<boolean> => {
+      const sendAgain = async (
+        identity: string
+      ): Promise<{ data: unknown } | null> => {
         const open = paid.get(identity);
-        if (!open) return false;
+        if (!open) return null;
         const outcome = await paid.start<unknown>(identity, open.send);
-        if (outcome.kind === 'refused' && !paid.get(identity)) return false;
-        settle(outcome);
-        return true;
+        if (outcome.kind === 'refused' && !paid.get(identity)) return null;
+        return { data: settle(outcome) };
       };
       /**
        * Named by what the picture shows, not by its draft, which is another
@@ -417,7 +477,7 @@ export function useLadderMake(
        */
       const pictureName = (
         by: GenerationQuote,
-        { combinationId, base }: Pick<PictureToMake, 'combinationId' | 'base'>
+        { combinationId, base }: MissingPicture
       ) =>
         [
           'ladder-image',
@@ -428,6 +488,36 @@ export function useLadderMake(
           combinationId,
           base ?? '',
         ].join(':');
+      // The ideas page starts the same checks under the same name.
+      const checksName =
+        executionMode === 'byok' ? CHECKS : `${CHECKS}:${executionMode}`;
+      const quoteChecks = (assetVersionId?: string) =>
+        answer<ChecksQuote>(() =>
+          gateway.getMarketingIdeasChecksQuote({
+            workspaceSlug: slug,
+            projectId,
+            executionMode,
+            ...(assetVersionId ? { assetVersionId } : {}),
+          })
+        );
+
+      const checking = env.passIsCheckEnabled
+        ? checkedPictures({
+            clicked: clickedQuote,
+            before,
+            slug,
+            projectId,
+            gateway,
+            paid,
+            checksName,
+            answer,
+            settle,
+            stop: (code) => new Stop(problemOf(code)),
+            readIdeas,
+            quoteChecks,
+            sendAgain,
+          })
+        : null;
 
       try {
         show(() => {
@@ -440,11 +530,29 @@ export function useLadderMake(
         // Pictures nobody answered go first, and only those the button counts:
         // the quote then has them, and nothing is made twice.
         const onTheirWay = new Set<string>();
+        const resent: {
+          picture: MissingPicture;
+          quote: ImageQuote;
+          data: unknown;
+        }[] = [];
         for (const picture of missingPicturesOf(clickedQuote)) {
           const identity = pictureName(clickedQuote, picture);
-          if (!paid.get(identity)) continue;
+          const lost = paid.get(identity);
+          if (!lost) continue;
           stageTo('preparing');
-          if (await sendAgain(identity)) onTheirWay.add(picture.combinationId);
+          const again = await sendAgain(identity);
+          if (!again) continue;
+          onTheirWay.add(picture.combinationId);
+          if (lost.quote)
+            resent.push({ picture, quote: lost.quote, data: again.data });
+        }
+        if (resent.length > 0) {
+          const now = await askZero();
+          // One the button counted, and the quote no longer: it was taken only
+          // now, so this click pays for it.
+          for (const { picture, quote, data } of resent)
+            if (missingLike(now, picture) < missingLike(clickedQuote, picture))
+              checking?.tookPicture(quote, data);
         }
         // Something of an earlier pass was sent again and is accounted for.
         let caughtUp = onTheirWay.size > 0;
@@ -481,6 +589,12 @@ export function useLadderMake(
                   capabilities.paid.unavailable_reason ?? 'planner_unavailable'
                 )
               );
+            // The hash confirms today's price; the button may have said less.
+            if (
+              checking &&
+              !checking.allowsDrafting(capabilities.paid.maximum_cost)
+            )
+              throw new Stop(problemOf('planner_unavailable'));
             quoteHash = capabilities.paid.quote_hash;
           }
           let call = await settleIdeas<CallSummary>(
@@ -580,26 +694,31 @@ export function useLadderMake(
                   })
               )
             );
-            settle(
-              await paid.start<unknown>(pictureName(zeroNow, item), (action) =>
-                gateway.submitGenerationRun({
-                  workspaceSlug: slug,
-                  actionInstanceId: action,
-                  ifMatch: preview.draft_revision,
-                  body: {
-                    preview_id: preview.id,
-                    preview_hash: preview.preview_hash,
-                  },
-                })
-              )
-            );
+            if (checking)
+              await checking.startPicture(pictureName(zeroNow, item), preview);
+            else
+              settle(
+                await paid.start<unknown>(
+                  pictureName(zeroNow, item),
+                  (action) =>
+                    gateway.submitGenerationRun({
+                      workspaceSlug: slug,
+                      actionInstanceId: action,
+                      ifMatch: preview.draft_revision,
+                      body: {
+                        preview_id: preview.id,
+                        preview_hash: preview.preview_hash,
+                      },
+                    })
+                )
+              );
             onTheirWay.add(item.combinationId);
             show(() => setMade({ done: index + 1, total: items.length }));
           }
         }
         if (onTheirWay.size > 0) {
           stageTo('waiting');
-          await waitIdeas(
+          const out = await waitIdeas(
             (read) =>
               !read.pending.some(
                 (item) =>
@@ -607,50 +726,66 @@ export function useLadderMake(
                   PICTURE_ON_ITS_WAY.has(item.state)
               )
           );
+          // Until each has its check, or none is coming: not until it is over.
+          const checked = (read: IdeasDetail) =>
+            !read.ads.some(
+              (ad) =>
+                onTheirWay.has(ad.combination_id) &&
+                !ad.check &&
+                beingChecked(ad)
+            );
+          if (checking && !checked(out)) {
+            stageTo('checking');
+            await waitIdeas(checked);
+          }
         }
 
         stageTo('checking');
-        // The ideas page starts the same checks under the same name.
-        const checksName =
-          executionMode === 'byok' ? 'checks' : `checks:${executionMode}`;
-        const quoteChecks = () =>
-          answer<components['schemas']['IdeasChecksQuote']>(() =>
-            gateway.getMarketingIdeasChecksQuote({
-              workspaceSlug: slug,
-              projectId,
-              executionMode,
-            })
-          );
-        const unanswered = paid.get(checksName) ? await quoteChecks() : null;
-        const checkedAgain = await sendAgain(checksName);
-        caughtUp ||= checkedAgain;
-        const checks = await quoteChecks();
-        // Another quote than before: they were taken only now, and were the
-        // checks this button counts. Another start could pay for them twice.
-        const takenNow =
-          checkedAgain && unanswered?.quote_hash !== checks.quote_hash;
-        if (!takenNow) {
-          const reason = checks.unavailable_reason ?? 'checks_unavailable';
-          if (!checks.available && !(caughtUp && CHECKS_TAKEN.has(reason)))
-            throw new Stop(problemOf(reason));
-          if (checks.available && checks.quantity > 0)
-            settle(
-              await paid.start<unknown>(checksName, (action) =>
-                gateway.startMarketingIdeasChecks({
-                  workspaceSlug: slug,
-                  actionInstanceId: action,
-                  projectId,
-                  body: {
-                    execution_mode: executionMode,
-                    quote_hash: checks.quote_hash,
-                  },
-                })
-              )
-            );
+        let idle = false;
+        if (checking) {
+          const { started, nothing } = await checking.checkWhatIsLeft();
+          // They go on without the pass, and the page follows what it shows.
+          if (started) await showIdeas();
+          idle =
+            nothing &&
+            !started &&
+            asked === 0 &&
+            !caughtUp &&
+            !checking.hasOrdered();
+        } else {
+          const unanswered = paid.get(checksName) ? await quoteChecks() : null;
+          const checkedAgain = (await sendAgain(checksName)) !== null;
+          caughtUp ||= checkedAgain;
+          const checks = await quoteChecks();
+          // Another quote than before: they were taken only now, and were the
+          // checks this button counts. Another start could pay for them twice.
+          const takenNow =
+            checkedAgain && unanswered?.quote_hash !== checks.quote_hash;
+          if (!takenNow) {
+            const reason = checks.unavailable_reason ?? 'checks_unavailable';
+            if (!checks.available && !(caughtUp && CHECKS_TAKEN.has(reason)))
+              throw new Stop(problemOf(reason));
+            if (checks.available && checks.quantity > 0)
+              settle(
+                await paid.start<unknown>(checksName, (action) =>
+                  gateway.startMarketingIdeasChecks({
+                    workspaceSlug: slug,
+                    actionInstanceId: action,
+                    projectId,
+                    body: {
+                      execution_mode: executionMode,
+                      quote_hash: checks.quote_hash,
+                    },
+                  })
+                )
+              );
+          }
         }
 
         const after = await readZero();
         const left = missingOf(after);
+        // A click that did nothing at all does not end as done.
+        if (idle && left === 0) throw new Stop(problemOf('nothing_to_check'));
         show(() => {
           setKept({ scope: passScope, quote: after });
           setMissing(left);
@@ -666,9 +801,12 @@ export function useLadderMake(
           setUncertain(true);
           setStage('stopped');
         }
-        // The server may have taken what got no answer: the quotes follow the
-        // ideas. A read that fails as well leaves the page as it is.
-        if (!(error instanceof Stop) || error.uncertain)
+        // The server may have taken what got no answer, and goes on with the
+        // pictures and checks it took: the quotes follow the ideas. A read
+        // that fails as well leaves the page as it is. While passing is
+        // checking, any stop reads them: a picture or a check may have been
+        // sent again, or somebody else may have seen to what was left (#383).
+        if (checking || !(error instanceof Stop) || error.uncertain)
           void readIdeas().catch(() => undefined);
       } finally {
         busy.current = false;

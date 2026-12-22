@@ -17,9 +17,12 @@ import {
   ad,
   generationCapabilities,
   ideasDetail,
+  imageQuote,
   plannerCapabilities,
   product,
   qcState,
+  reviewAd,
+  reviewState,
 } from './fixtures';
 
 /**
@@ -45,6 +48,9 @@ const mockGateway = {
   getGenerationDraft: jest.fn(),
   createGenerationPreview: jest.fn(),
   submitGenerationRun: jest.fn(),
+  getMarketingIdeasReview: jest.fn(),
+  getMarketingIdeasImageQuote: jest.fn(),
+  startMarketingIdeasImage: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -55,6 +61,9 @@ jest.mock('@/components/workspace/useMarketingImageSource', () => ({
     imageFailed: false,
     onImageError: jest.fn(),
   }),
+}));
+jest.mock('@/lib/domain-client/upload-deps', () => ({
+  useBlobTransferClient: () => ({ downloadBlob: jest.fn() }),
 }));
 jest.mock('@/hooks/products/useWorkspaceProducts', () => ({
   useWorkspaceProducts: () => ({ refresh: jest.fn() }),
@@ -573,5 +582,151 @@ describe('QcReject: while something is on its way', () => {
     expect(
       mockGateway.recordMarketingAdQc.mock.invocationCallOrder[1]
     ).toBeLessThan(mockGateway.submitGenerationRun.mock.invocationCallOrder[0]);
+  });
+});
+
+describe('QcReject: passing is checking (#383)', () => {
+  const CONFIRM = 'Reject and redo · up to $0.16 (check included)';
+  const DEARER = 'Reject and redo · up to $0.21 (check included)';
+  const STALE = "We couldn't load the latest. This is what we read before";
+  const started = {
+    kind: 'accepted',
+    status: 202,
+    data: { operation_id: 'op_1', generation_run_id: 'run_1', checked: true },
+    meta: {},
+  };
+
+  /** The reject screen of the first ad, at the number of its redo. */
+  async function quoted() {
+    await openReject();
+    quoteMocks();
+    fireEvent.click(screen.getByLabelText(REASON.claim));
+    fireEvent.click(redo()!);
+    return screen.findByRole('button', { name: CONFIRM });
+  }
+
+  /** The server has another quote for the same preview by the time it is confirmed. */
+  async function changed() {
+    const confirm = await quoted();
+    mockGateway.startMarketingIdeasImage.mockResolvedValueOnce(
+      refused('image_quote_changed')
+    );
+    mockGateway.getMarketingIdeasImageQuote.mockResolvedValue(
+      ok(imageQuote({ maximum_cost: '0.21', quote_hash: 'j'.repeat(64) }))
+    );
+    fireEvent.click(confirm);
+    return screen.findByRole('button', { name: DEARER });
+  }
+
+  beforeEach(() => {
+    env.passIsCheckEnabled = true;
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      ok(
+        reviewState(
+          ideasDetail().ads.map((item) => reviewAd(item.asset_version_id))
+        )
+      )
+    );
+    mockGateway.getMarketingIdeasImageQuote.mockResolvedValue(
+      ok(imageQuote({ image_maximum_cost: '0.06', maximum_cost: '0.16' }))
+    );
+    mockGateway.startMarketingIdeasImage.mockResolvedValue(started);
+  });
+  afterEach(() => {
+    env.passIsCheckEnabled = false;
+  });
+
+  it('confirms what the image and its check cost together, once the reject is recorded', async () => {
+    fireEvent.click(await quoted());
+    await waitFor(() =>
+      expect(mockGateway.startMarketingIdeasImage).toHaveBeenCalledWith({
+        workspaceSlug: 'acme',
+        actionInstanceId: expect.any(String),
+        ifMatch: 2,
+        projectId: 'mp_secret',
+        body: {
+          preview_id: 'gp_1',
+          preview_hash: 'ph_1',
+          quote_hash: 'i'.repeat(64),
+        },
+      })
+    );
+    expect(
+      mockGateway.recordMarketingAdQc.mock.invocationCallOrder[0]
+    ).toBeLessThan(
+      mockGateway.startMarketingIdeasImage.mock.invocationCallOrder[0]
+    );
+    expect(mockGateway.submitGenerationRun).not.toHaveBeenCalled();
+    await screen.findByRole('heading', { level: 2, name: /claims/ });
+  });
+
+  it('records the reject once, though the quote changed before the redo was started', async () => {
+    const dearer = await changed();
+    expect(
+      screen.getByText(/^The cost or the automatic check changed\./)
+    ).toBeInTheDocument();
+    expect(mockGateway.startMarketingIdeasImage).toHaveBeenCalledTimes(1);
+    fireEvent.click(dearer);
+    await screen.findByRole('heading', { level: 2, name: /claims/ });
+    expect(mockGateway.recordMarketingAdQc).toHaveBeenCalledTimes(1);
+    const [first, second] = mockGateway.startMarketingIdeasImage.mock.calls.map(
+      ([sent]) => sent
+    );
+    expect(second.body).toEqual({
+      ...first.body,
+      quote_hash: 'j'.repeat(64),
+    });
+    expect(second.actionInstanceId).not.toBe(first.actionInstanceId);
+    // The same preview: nothing was drafted or previewed again.
+    expect(mockGateway.createGenerationPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it('records other reasons when they were chosen after that', async () => {
+    await changed();
+    fireEvent.click(screen.getByLabelText(REASON.text));
+    expect(screen.queryByRole('button', { name: DEARER })).toBeNull();
+    fireEvent.click(redo()!);
+    fireEvent.click(await screen.findByRole('button', { name: DEARER }));
+    await screen.findByRole('heading', { level: 2, name: /claims/ });
+    expect(
+      mockGateway.recordMarketingAdQc.mock.calls.map(
+        ([sent]) => sent.body.reasons
+      )
+    ).toEqual([['unsupported_claim'], ['unsupported_claim', 'text_wrong']]);
+  });
+
+  it('says why the redo is held when the page could not be read again, and reads it', async () => {
+    const confirm = await quoted();
+    expect(screen.queryByText(STALE)).toBeNull();
+    // Recording the reject reads the ideas again.
+    mockGateway.getMarketingIdeas.mockResolvedValue(
+      refused('gateway_timeout', 504)
+    );
+    mockGateway.startMarketingIdeasImage.mockResolvedValue(
+      refused('budget_exceeded')
+    );
+    fireEvent.click(confirm);
+    expect(await screen.findByText(STALE)).toHaveAttribute('role', 'alert');
+    await waitFor(() => expect(redo()).toBeDisabled());
+    // Rejecting alone costs nothing and is not held.
+    expect(only()).toBeEnabled();
+
+    mockGateway.getMarketingIdeas.mockResolvedValue(ok(ideasDetail()));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(STALE)).toBeNull());
+    expect(redo()).toBeEnabled();
+  });
+
+  it('says nothing of a review that could not be read: no button here waits for it', async () => {
+    mockGateway.getMarketingIdeasReview.mockResolvedValue(
+      refused('gateway_timeout', 504)
+    );
+    await openReject();
+    fireEvent.click(screen.getByLabelText(REASON.claim));
+    await waitFor(() => expect(redo()).toBeEnabled());
+    expect(
+      screen.queryByText(/We couldn't load what the check found/)
+    ).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 });

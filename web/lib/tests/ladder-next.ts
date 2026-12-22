@@ -34,6 +34,25 @@ const ELEMENTS = {
 // asks for its words).
 export const LADDER_ELEMENTS = Object.keys(ELEMENTS) as LadderElement[];
 
+/**
+ * Which of a round's ads it carries as an earlier round was frozen with them
+ * (#383): rejecting one ends that way on (`ads_not_passed`), and a new image
+ * is not taken in its place. The top two again are all such ads. A round of
+ * elements carries its original, the quote's first group, and what no group
+ * has; the groups after it are versions, which are ads like any other.
+ */
+export function carriedOver(
+  kind: NextKind,
+  quote: Pick<RoundQuote, 'subjects'> | null
+): (assetVersionId: string) => boolean {
+  if (kind === 'rerun_top_two') return () => true;
+  if (kind !== 'elements') return () => false;
+  const versions = new Set(
+    quote?.subjects.slice(1).flatMap((group) => group.asset_version_ids)
+  );
+  return (assetVersionId) => !versions.has(assetVersionId);
+}
+
 /** What the user typed for the next round: its money, its days and the claims added back. */
 export interface RoundForm {
   budget: string;

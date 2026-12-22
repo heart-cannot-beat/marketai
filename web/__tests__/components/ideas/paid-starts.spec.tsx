@@ -13,6 +13,7 @@ import {
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { IdeasPage } from '@/components/ideas/IdeasPage';
+import env from '@/lib/env';
 import { PaidServer, type Loss } from '../../hooks/ideas/paid-server';
 import { ad, ideasDetail, product } from './fixtures';
 
@@ -416,4 +417,166 @@ it('the ads are checked once, though the check had failed before the next click'
   expect(screen.queryByText('Still being checked…')).toBeNull();
   await check();
   await waitFor(() => expect(mockServer.spent).toEqual(['checks', 'checks']));
+});
+
+/** The number of an image has its automatic check in it (design 2026-12-18 §5.8). */
+describe('an image while passing is checking (#383)', () => {
+  const MAKE = 'Try again · up to $0.06 (check included)';
+  const DEARER = 'Try again · up to $0.13 (check included)';
+  const CHECKED = /^Started\. The new image is checked automatically/;
+  const CHANGED = /^The cost or the automatic check changed\./;
+  const paths = () => mockServer.starts.map((start) => start.path);
+
+  beforeEach(() => {
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+  });
+  afterEach(() => {
+    env.testLadderEnabled = false;
+    env.passIsCheckEnabled = false;
+  });
+
+  async function quote() {
+    await open();
+    await press('Try again', failedAd);
+    await within(failedAd()).findByRole('button', { name: MAKE });
+  }
+  /** Started, and nobody answered; the server was still at it, or never got it. */
+  async function loseImage(admitted: boolean) {
+    lose(admitted);
+    await quote();
+    await press(MAKE, failedAd);
+    await screen.findByText(UNSURE);
+  }
+  /** Leaves the page and comes back to the same button. */
+  async function comeBack() {
+    cleanup();
+    await open();
+    await press('Try again', failedAd);
+  }
+
+  it('is started once, under the quote its button shows', async () => {
+    await quote();
+    expect(mockServer.starts).toEqual([]);
+    const [button] = within(failedAd()).getAllByRole('button', { name: MAKE });
+    // A double click.
+    await act(async () => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    expect(
+      await within(claim(3)).findByText('Making this ad…')
+    ).toBeInTheDocument();
+    expect(mockServer.spent).toEqual(['image']);
+    expect(paths()).toEqual(['marketing/ideas/mp_secret/image-runs']);
+  });
+
+  it.each(LOST)(
+    'whose answer was lost (%s) is sent again as the same command',
+    async (answer) => {
+      mockServer.losses.push({ answer, admitted: false });
+      await quote();
+      await press(MAKE, failedAd);
+      await screen.findByText(UNSURE);
+      await lookAgain();
+      await press(MAKE, failedAd);
+      await waitFor(() => expect(mockServer.spent).toEqual(['image']));
+      const [first, ...later] = mockServer.starts;
+      expect(later).toEqual([first]);
+    }
+  );
+
+  it('that the server took is not paid for twice, though the price changed before the next click', async () => {
+    await loseImage(true);
+    mockServer.checkMaximum = '0.09';
+    await lookAgain();
+    await press(MAKE, failedAd);
+    expect(await screen.findByText(CHECKED)).toBeInTheDocument();
+    const [first, ...later] = mockServer.starts;
+    expect(later).toEqual([first]);
+    expect(mockServer.spent).toEqual(['image']);
+  });
+
+  it('says so when it is asked for again from the page as it was left', async () => {
+    await loseImage(true);
+    mockServer.checkMaximum = '0.09';
+    await comeBack();
+    expect(await screen.findByText(CHECKED)).toBeInTheDocument();
+    expect(mockServer.starts).toHaveLength(1);
+  });
+
+  it('that did not arrive shows its own number again, and then the new one', async () => {
+    await loseImage(false);
+    mockServer.checkMaximum = '0.09';
+    await comeBack();
+    // What was confirmed, and may be on its way: the click repeats that.
+    expect(await screen.findByText(UNSURE)).toBeInTheDocument();
+    await press(MAKE, failedAd);
+    expect(await screen.findByText(CHANGED)).toBeInTheDocument();
+    expect(mockServer.spent).toEqual([]);
+
+    await press(DEARER, failedAd);
+    expect(await screen.findByText(CHECKED)).toBeInTheDocument();
+    const [first, again, next] = mockServer.starts;
+    expect(again).toEqual(first);
+    expect(next.intent).not.toBe(first.intent);
+    expect(next.body.preview_id).toBe(first.body.preview_id);
+    expect(next.body.quote_hash).not.toBe(first.body.quote_hash);
+    expect(mockServer.spent).toEqual(['image']);
+    expect(mockServer.starts).toHaveLength(3);
+  });
+
+  it('says that nothing was started when the new number does not come', async () => {
+    await quote();
+    mockServer.checkMaximum = '0.09';
+    mockServer.quoteFails.push([0, '']);
+    await press(MAKE, failedAd);
+    expect(await within(failedAd()).findByRole('alert')).toHaveTextContent(
+      /^The cost or the automatic check changed, so nothing was started\. Try again\.$/
+    );
+    expect(screen.queryByText(UNSURE)).toBeNull();
+    expect(mockServer.spent).toEqual([]);
+    await press('Try again', failedAd);
+    await press(DEARER, failedAd);
+    await waitFor(() => expect(mockServer.spent).toEqual(['image']));
+  });
+
+  it('is still made when its check became impossible, once the user has seen why', async () => {
+    await quote();
+    mockServer.noCheck = 'credential_required';
+    await press(MAKE, failedAd);
+    await screen.findByText(CHANGED);
+    expect(
+      screen.getByText(/^This image can't be checked automatically: Checking/)
+    ).toBeInTheDocument();
+    expect(mockServer.spent).toEqual([]);
+    mockServer.showsRuns = false;
+    await press('Try again · up to $0.04', failedAd);
+    expect(await screen.findByText(STARTED)).toHaveTextContent(
+      'as a draft that needs checking'
+    );
+    expect(mockServer.spent).toEqual(['image']);
+  });
+
+  it.each([
+    [409, 'pass_is_check_off', /^This can't be done right now\./],
+    [504, 'gateway_timeout', /^The service took too long to answer\./],
+    [0, '', /^Couldn't confirm whether that went through\./],
+  ])(
+    'whose quote does not come (%s) costs nothing, and can be asked for again',
+    async (status, code, says) => {
+      mockServer.quoteFails.push([status, code]);
+      await open();
+      await press('Try again', failedAd);
+      expect(await within(failedAd()).findByRole('alert')).toHaveTextContent(
+        says
+      );
+      expect(
+        within(failedAd()).queryByRole('button', { name: /up to/ })
+      ).toBeNull();
+      await press('Try again', failedAd);
+      await within(failedAd()).findByRole('button', { name: MAKE });
+      expect(mockServer.starts).toEqual([]);
+    }
+  );
 });
