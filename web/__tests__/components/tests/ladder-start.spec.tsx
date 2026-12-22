@@ -305,6 +305,11 @@ describe('ladder quote panel', () => {
       '/w/acme/p/prod_home/ideas'
     );
     expect(note.getByRole('link')).toBeInTheDocument();
+    // White in the dark theme too, so its words are dark in both (#384).
+    expect(note.getByRole('link')).toHaveClass(
+      'text-gray-900',
+      'hover:bg-gray-100'
+    );
   });
 
   it('says the ads that passed review cannot be used yet, and links to the check', () => {
@@ -1205,7 +1210,7 @@ describe('passed ads that cannot be used, while the switch is off', () => {
     await answer();
     expect((await screen.findByTestId('test-unavailable')).innerHTML).toBe(
       '<p class="min-w-0 flex-1 basis-48">2 ads that passed review can\'t be used yet. Do the check before downloading first.</p>' +
-        '<a class="btn btn-sm min-h-11 bg-white" href="/w/acme/p/prod_home/ideas?check=1">Check them</a>'
+        '<a class="btn btn-sm min-h-11 bg-white text-gray-900 hover:bg-gray-100" href="/w/acme/p/prod_home/ideas?check=1">Check them</a>'
     );
     expect(mockGateway.getMarketingIdeas).toHaveBeenCalledTimes(1);
   });

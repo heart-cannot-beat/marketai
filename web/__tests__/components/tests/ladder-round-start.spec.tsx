@@ -508,6 +508,11 @@ describe('when the round cannot start', () => {
   ] as const)('%s says why and links to the ad ideas', (code) => {
     const note = open({ unavailable_reason: code });
     expect(within(note).getByRole('link')).toHaveAttribute('href', IDEAS);
+    // White in the dark theme too, so its words are dark in both (#384).
+    expect(within(note).getByRole('link')).toHaveClass(
+      'text-gray-900',
+      'hover:bg-gray-100'
+    );
     expect(note.textContent).not.toMatch(/^error-/);
     expect(note.textContent?.length).toBeGreaterThan(20);
   });
@@ -667,7 +672,7 @@ describe('passed ads that cannot be used, while the switch is off', () => {
     fill();
     expect(screen.getByTestId('test-unavailable').innerHTML).toBe(
       '<p class="min-w-0 flex-1 basis-48">2 ads that passed review can\'t be used yet. Do the check before downloading first.</p>' +
-        `<a class="btn btn-sm min-h-11 bg-white" href="${IDEAS}?check=1">Check them</a>`
+        `<a class="btn btn-sm min-h-11 bg-white text-gray-900 hover:bg-gray-100" href="${IDEAS}?check=1">Check them</a>`
     );
   });
 

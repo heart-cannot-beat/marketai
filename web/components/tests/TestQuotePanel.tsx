@@ -350,7 +350,10 @@ function Unavailable({
       count: quote.not_exportable.length,
     });
     action = (
-      <GuardedLink href={checkHref} className="btn btn-sm min-h-11 bg-white">
+      <GuardedLink
+        href={checkHref}
+        className="btn btn-sm min-h-11 bg-white text-gray-900 hover:bg-gray-100"
+      >
         {t('take-go-check')}
       </GuardedLink>
     );
@@ -362,7 +365,10 @@ function Unavailable({
     sentence = errorCodeMessage(t, reason);
     if (reason === 'no_kept_ads' || reason === 'ideas_not_ready')
       action = (
-        <GuardedLink href={ideasHref} className="btn btn-sm min-h-11 bg-white">
+        <GuardedLink
+          href={ideasHref}
+          className="btn btn-sm min-h-11 bg-white text-gray-900 hover:bg-gray-100"
+        >
           {t('take-back-to-ideas')}
         </GuardedLink>
       );

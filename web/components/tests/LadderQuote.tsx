@@ -210,7 +210,10 @@ function Unavailable({
   // The landing page question itself says what is missing.
   if (reason === 'landing_page_required') return null;
   const link = (href: string, label: string) => (
-    <GuardedLink href={href} className="btn btn-sm min-h-11 bg-white">
+    <GuardedLink
+      href={href}
+      className="btn btn-sm min-h-11 bg-white text-gray-900 hover:bg-gray-100"
+    >
       {label}
     </GuardedLink>
   );

@@ -457,10 +457,24 @@ describe('TakeToTest: the three questions and the quote (#256)', () => {
     expect(note).toHaveTextContent(
       'One of the kept ads can’t go into an ad package yet.'.replace('’', "'")
     );
-    expect(
-      within(note).getByRole('link', { name: 'Check them' })
-    ).toHaveAttribute('href', '/w/acme/p/prod_home/ideas?check=1');
+    const link = within(note).getByRole('link', { name: 'Check them' });
+    expect(link).toHaveAttribute('href', '/w/acme/p/prod_home/ideas?check=1');
+    // White in the dark theme too, so its words are dark in both (#384).
+    expect(link).toHaveClass('text-gray-900', 'hover:bg-gray-100');
     expect(startButton()).toBeDisabled();
+  });
+
+  it('sends a test without a kept ad back to the ad ideas', async () => {
+    mockGateway.getMarketingTestQuote.mockResolvedValue(
+      ok(quote({ available: false, unavailable_reason: 'no_kept_ads' }))
+    );
+    renderScreen();
+    await answer();
+    const link = within(
+      await screen.findByTestId('test-unavailable')
+    ).getByRole('link', { name: 'Back to the ad ideas' });
+    expect(link).toHaveAttribute('href', '/w/acme/p/prod_home/ideas');
+    expect(link).toHaveClass('text-gray-900', 'hover:bg-gray-100');
   });
 
   it('kept ads changed since the quote: says so and refreshes on request', async () => {
@@ -477,7 +491,9 @@ describe('TakeToTest: the three questions and the quote (#256)', () => {
     );
     const ideasReads = mockGateway.getMarketingIdeas.mock.calls.length;
     const quoteReads = mockGateway.getMarketingTestQuote.mock.calls.length;
-    fireEvent.click(within(changed).getByRole('button', { name: 'Refresh' }));
+    const again = within(changed).getByRole('button', { name: 'Refresh' });
+    expect(again).toHaveClass('text-gray-900', 'hover:bg-gray-100');
+    fireEvent.click(again);
     await waitFor(() =>
       expect(mockGateway.getMarketingIdeas.mock.calls.length).toBeGreaterThan(
         ideasReads

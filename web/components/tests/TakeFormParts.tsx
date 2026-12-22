@@ -80,7 +80,7 @@ export function StartNotice({
         <p>{t(changed.copy)}</p>
         <button
           type="button"
-          className="btn btn-sm min-h-11 bg-white"
+          className="btn btn-sm min-h-11 bg-white text-gray-900 hover:bg-gray-100"
           onClick={onRefresh}
         >
           {t('take-refresh')}
