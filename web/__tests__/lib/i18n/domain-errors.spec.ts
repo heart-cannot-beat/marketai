@@ -1,6 +1,7 @@
 import { getI18n } from 'react-i18next';
 import en from '../../../locales/en/common.json';
 import zhCN from '../../../locales/zh-CN/common.json';
+import env from '@/lib/env';
 import {
   apiErrorMessage,
   DomainProblemError,
@@ -8,8 +9,9 @@ import {
   errorMessage,
   errorMessageOf,
   fieldErrorMessage,
-  onMissingErrorCode,
+  PASS_IS_CHECK_CODES,
 } from '@/lib/i18n/domain-errors';
+import { onMissingErrorCode } from '@/lib/i18n/missing-error-code';
 
 /**
  * #253: the page renders a refusal by its code in the interface language,
@@ -123,6 +125,76 @@ describe('errorMessage', () => {
       en['error-provider_http_error']
     );
     expect(missing).toEqual([]);
+  });
+
+  describe('while passing is checking (#384)', () => {
+    beforeEach(() => {
+      env.passIsCheckEnabled = true;
+    });
+    afterEach(() => {
+      env.passIsCheckEnabled = false;
+    });
+
+    it('reads a code that names the old check by its own wording for passing', () => {
+      const refusal = { code: 'ads_not_exportable', params: { count: 1 } };
+      expect(errorMessage(tIn('en'), refusal)).toBe(
+        "These ads can't be used yet. Sort them out on the ad ideas page first: look at the ones you haven't passed and pass them, confirm or renew the product photo where that's what is missing, and remake the ones that can't be used any more."
+      );
+      expect(errorMessage(tIn('zh-CN'), refusal)).toBe(
+        '这些广告还不能用。先到广告想法页处理：还没通过的，看过图再通过；产品照片没确认或过期的，去确认或续期；不能用了的，重出。'
+      );
+      for (const code of Array.from(PASS_IS_CHECK_CODES))
+        expect(errorCodeMessage(tIn('en'), code)).toBe(
+          (en as Record<string, string>)[`error-${code}-pass`]
+        );
+      // One field's code reads the same way.
+      expect(
+        fieldErrorMessage(tIn('en'), {
+          field: 'body.asset_version_id',
+          code: 'ad_not_reusable',
+        })
+      ).toBe(en['error-ad_not_reusable-pass']);
+      expect(missing).toEqual([]);
+    });
+
+    it('asks for that wording with the same params', () => {
+      const t = jest.fn(() => 'said');
+      const params = { count: 2 };
+      errorMessage(t as never, { code: 'ads_not_exportable', params });
+      expect(t).toHaveBeenCalledTimes(1);
+      expect(t).toHaveBeenCalledWith(
+        'error-ads_not_exportable-pass',
+        expect.objectContaining({ ns: 'common', replace: params })
+      );
+    });
+
+    it('reads every other code as before, asking for no wording of its own', () => {
+      expect(errorMessage(tIn('en'), quota)).toBe(en['error-budget_exceeded']);
+      expect(errorCodeMessage(tIn('en'), 'openai_502')).toBe(
+        en['error-provider_http_error']
+      );
+      expect(missing).toEqual([]);
+      expect(errorCodeMessage(tIn('en'), 'brand_new_code')).toBe(
+        'brand_new_code'
+      );
+      expect(missing).toEqual(['brand_new_code']);
+      const t = jest.fn(() => 'said');
+      errorMessage(t as never, quota);
+      expect(t.mock.calls.map(([key]: unknown[]) => key)).toEqual([
+        'error-budget_exceeded',
+      ]);
+    });
+  });
+
+  it('reads the same codes as today while the switch is off (#384)', () => {
+    for (const code of Array.from(PASS_IS_CHECK_CODES)) {
+      expect(errorCodeMessage(tIn('en'), code)).toBe(
+        (en as Record<string, string>)[`error-${code}`]
+      );
+      expect(errorCodeMessage(tIn('zh-CN'), code)).toBe(
+        (zhCN as Record<string, string>)[`error-${code}`]
+      );
+    }
   });
 
   it('has a sentence for no problem and no code', () => {

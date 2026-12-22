@@ -1,4 +1,5 @@
 import { useTranslation } from 'next-i18next';
+import env from '@/lib/env';
 
 interface SelectionBarProps {
   count: number;
@@ -39,7 +40,12 @@ export function SelectionBar({
           className="text-xs text-warning-content bg-warning/20 rounded px-2 py-1"
           data-testid="selection-export-blocked"
         >
-          {t('export-block-selection', { count: blockedCount })}
+          {t(
+            env.passIsCheckEnabled
+              ? 'export-block-selection-pass'
+              : 'export-block-selection',
+            { count: blockedCount }
+          )}
         </p>
       )}
 

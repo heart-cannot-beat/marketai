@@ -1,4 +1,6 @@
 import type { useTranslation } from 'next-i18next';
+import env from '@/lib/env';
+import { reportMissingErrorCode } from './missing-error-code';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -49,17 +51,20 @@ export function familyOf(code: string): string | undefined {
   return CODE_FAMILIES.find(([pattern]) => pattern.test(code))?.[1];
 }
 
-const MISSING = '\u0000missing';
-
-let missingErrorCode: (code: string) => void = () => undefined;
-
 /**
- * Called with a code that has no `error-<code>` copy. The interface then
- * shows the code itself; the Jest setup makes it fail the test instead.
+ * The codes whose sentence sends people to the check before downloading.
+ * While passing is checking there is no such step (#384), so each has a
+ * second one, `error-<code>-pass`, read in its place.
  */
-export function onMissingErrorCode(handler: (code: string) => void) {
-  missingErrorCode = handler;
-}
+export const PASS_IS_CHECK_CODES: ReadonlySet<string> = new Set([
+  'ads_not_exportable',
+  'ad_not_reusable',
+  'ad_regenerate_on_ideas_page',
+  'ad_edit_on_ideas_page',
+  'test_review_by_checks',
+]);
+
+const MISSING = '\u0000missing';
 
 const lookup = (
   t: Translate,
@@ -83,7 +88,13 @@ function sentenceOf(
   code: string,
   params?: Record<string, unknown> | null
 ): string | null {
-  const message = lookup(t, code, params);
+  const message = lookup(
+    t,
+    env.passIsCheckEnabled && PASS_IS_CHECK_CODES.has(code)
+      ? `${code}-pass`
+      : code,
+    params
+  );
   if (message !== null) return message;
   const family = familyOf(code);
   return family ? lookup(t, family, params) : null;
@@ -98,7 +109,7 @@ export function errorCodeMessage(
   if (!code) return t('error-unknown', { ns: 'common' });
   const message = sentenceOf(t, code, params);
   if (message !== null) return message;
-  missingErrorCode(code);
+  reportMissingErrorCode(code);
   return code;
 }
 

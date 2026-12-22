@@ -4,7 +4,7 @@
 import '@testing-library/jest-dom';
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import { onMissingErrorCode } from './lib/i18n/domain-errors';
+import { onMissingErrorCode } from './lib/i18n/missing-error-code';
 import common from './locales/en/common.json';
 import assets from './locales/en/assets.json';
 import products from './locales/en/products.json';

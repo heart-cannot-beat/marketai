@@ -12,6 +12,7 @@ import {
 } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { IdeasPage } from '@/components/ideas/IdeasPage';
+import env from '@/lib/env';
 import {
   ad,
   check,
@@ -21,6 +22,9 @@ import {
   ideasDetail,
   plannerCapabilities,
   product,
+  qcState,
+  reviewAd,
+  reviewState,
 } from './fixtures';
 
 /**
@@ -52,6 +56,8 @@ const mockGateway = {
   createGenerationPreview: jest.fn(),
   submitGenerationRun: jest.fn(),
   startMarketingIdeasPlanning: jest.fn(),
+  listMarketingIdeasQc: jest.fn(),
+  getMarketingIdeasReview: jest.fn(),
 };
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
@@ -270,6 +276,28 @@ describe('Changing the copy (#228)', () => {
     expect(mockGateway.editMarketingIdeasCopy).not.toHaveBeenCalled();
     for (const id of ['av_1', 'c1', 'a1', 'mp_secret'])
       expect(container.textContent).not.toContain(id);
+  });
+
+  it('says nothing of kept images while passing is checking (#384)', async () => {
+    env.testLadderEnabled = true;
+    env.passIsCheckEnabled = true;
+    try {
+      const detail = copyDetail();
+      mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+      mockGateway.getMarketingIdeasReview.mockResolvedValue(
+        ok(
+          reviewState(detail.ads.map((item) => reviewAd(item.asset_version_id)))
+        )
+      );
+      await openEdit(0, detail);
+      type('Headline', NEW.headline);
+      expect(copyRegion().getByRole('note').textContent).toBe(
+        'Once saved, the 2 images already made for this way of telling need making again with the new copy before they can be downloaded.'
+      );
+    } finally {
+      env.testLadderEnabled = false;
+      env.passIsCheckEnabled = false;
+    }
   });
 
   it('saves for free, then offers one image with the new copy at the preview maximum', async () => {

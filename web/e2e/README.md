@@ -19,8 +19,13 @@ pull request they get only `npm run check-types:e2e` and the copy guard
 | `competitors`                                  | `page.route` doubles; three specs need a real API¹ | `chromium` project                                           |
 | `assets`, `generation`                         | `page.route` doubles and a signed-in page          | `chromium` project                                           |
 | `onboarding`                                   | Compose stack                                      | `onboarding` project                                         |
+| `ads-first`                                    | Compose stack, Controlled Mock                     | `make ads-first-e2e` and two more targets²                   |
 
 ¹ With `C31_REAL_BACKEND` or `C32_REAL_BACKEND` set.
+
+² `make ads-first-e2e`, `make test-ladder-e2e` and `make pass-is-check-e2e`,
+one for each set of build switches. On a GitHub runner:
+`.github/workflows/ads-first-e2e-manual.yml`, started by hand.
 
 Without `--project`, the `chromium`, `tablet-chromium` and `mobile-chromium`
 projects each run every spec, so a real-backend suite seeds three times. The

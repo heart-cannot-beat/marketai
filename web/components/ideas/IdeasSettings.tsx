@@ -7,6 +7,7 @@ import {
   MAX_VARIANTS,
   type UseImageSettings,
 } from '@/hooks/ideas/useImageSettings';
+import env from '@/lib/env';
 import { BUTTON } from './PaidImageAction';
 
 type GuidingQuestion = components['schemas']['GuidingQuestion'];
@@ -173,7 +174,7 @@ export function ImageSettingsPanel({
             </div>
           )}
           <p className="text-xs text-gray-600 dark:text-gray-400">
-            {t('settings-note')}
+            {t(env.passIsCheckEnabled ? 'settings-note-pass' : 'settings-note')}
           </p>
         </>
       )}

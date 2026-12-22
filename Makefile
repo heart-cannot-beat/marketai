@@ -71,7 +71,7 @@ restore-rehearsal:
 verify-all: verify web-verify
 
 # -------------------------------------------------------------- compose ------
-.PHONY: compose-up compose-down compose-smoke compose-logs compose-security compose-rehearsal compose-redaction golden-path-e2e ads-first-e2e test-ladder-e2e
+.PHONY: compose-up compose-down compose-smoke compose-logs compose-security compose-rehearsal compose-redaction golden-path-e2e ads-first-e2e test-ladder-e2e pass-is-check-e2e
 
 compose-up:
 	docker compose --env-file deploy/docker/.env.compose up -d --build --wait
@@ -167,6 +167,36 @@ test-ladder-e2e:
 	  ENTITLEMENT_SNAPSHOT_SIGNING_KEY=compose-entitlement-signing-key-32-bytes-minimum \
 	  ENTITLEMENT_SNAPSHOT_SIGNING_KEY_ID=compose-beta-v1 \
 	  npx playwright test --project ads-first --workers 1 --reporter=list e2e/ads-first/test-ladder.spec.ts
+
+# Passing is checking (design 2026-12-18, #384): the test ladder's stack with the
+# web and the API also given NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK=true (a pass
+# checks the ad, no check before download, every new image checked by itself),
+# Controlled Mock only. Only pass-is-check.spec.ts runs: the test ladder's own
+# scenario is the one with this switch off.
+# Tear down with `docker compose -p pass-is-check down -v --rmi local`.
+PASS_IS_CHECK_COMPOSE = docker compose -p pass-is-check -f docker-compose.yml -f docker-compose.ads-first.yml --env-file deploy/docker/.env.compose
+
+pass-is-check-e2e:
+	NEXT_PUBLIC_MARKETAI_TEST_LADDER=true NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK=true $(PASS_IS_CHECK_COMPOSE) up -d --build --wait
+	scripts/compose-wait.sh 180 pass-is-check
+	cd web && \
+	  CONTROL_PLANE_DATABASE_URL='postgresql://marketai_control_owner:compose_control_owner@localhost:5432/marketai_control' \
+	  DOMAIN_OWNER_DATABASE_URL='postgresql://marketai_domain_owner:compose_domain_owner@localhost:5432/marketai_domain' \
+	  MARKETAI_DATABASE_URL='postgresql+psycopg://marketai_domain_owner:compose_domain_owner@localhost:5432/marketai_domain' \
+	  MARKETAI_TENANT_CONTEXT_SECRET=compose-tenant-context-secret-32-bytes-min \
+	  MFA_ENCRYPTION_KEY=Y29tcG9zZS1tZmEtZW5jcnlwdGlvbi1rZXktMzJiISE= \
+	  E2E_DOMAIN_BASE_URL='http://localhost:8787' \
+	  E2E_BASE_URL='http://localhost:4002' \
+	  E2E_COMPOSE_PROJECT=pass-is-check \
+	  E2E_COMPOSE_FILE='$(CURDIR)/docker-compose.yml' \
+	  E2E_COMPOSE_OVERRIDE_FILE='$(CURDIR)/docker-compose.ads-first.yml' \
+	  E2E_ADS_FIRST=true \
+	  E2E_TEST_LADDER=true \
+	  E2E_PASS_IS_CHECK=true \
+	  CONTROL_PLANE_TO_DOMAIN_ENTITLEMENT_TOKEN=compose-entitlement-inbox-token \
+	  ENTITLEMENT_SNAPSHOT_SIGNING_KEY=compose-entitlement-signing-key-32-bytes-minimum \
+	  ENTITLEMENT_SNAPSHOT_SIGNING_KEY_ID=compose-beta-v1 \
+	  npx playwright test --project ads-first --workers 1 --reporter=list e2e/ads-first/pass-is-check.spec.ts
 
 compose-logs:
 	docker compose logs --no-color

@@ -38,6 +38,7 @@ jest.mock('@/components/assets/RegenerationPanel', () => ({
 }));
 
 import { LightboxModal } from '@/components/assets/LightboxModal';
+import env from '@/lib/env';
 
 function makeDetail(overrides: Record<string, unknown> = {}) {
   return {
@@ -79,6 +80,9 @@ function makeDetail(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockUseAssetImageUrl.mockReturnValue({ blobUrl: null, isLoading: false });
+});
+afterEach(() => {
+  env.passIsCheckEnabled = false;
 });
 
 describe('LightboxModal', () => {
@@ -328,6 +332,33 @@ describe('LightboxModal', () => {
     );
     expect(screen.getByTestId('review-panel')).toBeInTheDocument();
   });
+
+  it.each([
+    [false, 'the new image also needs checking before it can be exported.'],
+    [true, "the new image can't be exported until you pass it."],
+  ])(
+    'says what the new image waits for (passing is checking: %s, #384)',
+    (passIsCheck, ending) => {
+      mockUseDomainQuery.mockReturnValue({
+        data: makeDetail({
+          allowed_actions: [
+            {
+              action: 'regenerate',
+              allowed: false,
+              reason_code: 'ad_regenerate_on_ideas_page',
+            },
+          ],
+        }),
+        isLoading: false,
+        problem: undefined,
+      });
+      env.passIsCheckEnabled = passIsCheck;
+      render(<LightboxModal versionId="v1" onClose={jest.fn()} />);
+      expect(screen.getByTestId('regenerate-on-ideas-page').textContent).toBe(
+        `This image is an ad in your ad ideas, so it can't be regenerated here. To change it, use “Edit this ad” in your ad ideas; ${ending}`
+      );
+    }
+  );
 
   it('says nothing about the ad ideas when regenerating is refused for another reason', () => {
     mockUseDomainQuery.mockReturnValue({

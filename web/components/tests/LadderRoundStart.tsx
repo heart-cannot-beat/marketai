@@ -441,7 +441,10 @@ function Unavailable({
   const reason = quote.unavailable_reason;
   if (quote.available || !reason) return null;
   const link = (href: string, label: string): ReactNode => (
-    <GuardedLink href={href} className="btn btn-sm min-h-11 bg-white">
+    <GuardedLink
+      href={href}
+      className="btn btn-sm min-h-11 bg-white text-gray-900 hover:bg-gray-100"
+    >
       {label}
     </GuardedLink>
   );

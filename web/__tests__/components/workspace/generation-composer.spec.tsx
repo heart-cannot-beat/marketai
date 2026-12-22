@@ -2,6 +2,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { GenerationComposer } from '@/components/workspace/GenerationComposer';
 import { MainActionProvider } from '@/components/workspace/marketing-focus';
+import env from '@/lib/env';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 const messages: Record<string, string> = JSON.parse(
@@ -137,6 +138,9 @@ beforeEach(() => {
     data: { operation_id: 'op_1', generation_run_id: 'run_1' },
   });
   gateway.getGenerationDraft.mockResolvedValue({ kind: 'ok', data: saved });
+});
+afterEach(() => {
+  env.passIsCheckEnabled = false;
 });
 
 test('a reload checks the server preview before repeating an interrupted submission', async () => {
@@ -464,6 +468,31 @@ describe('saving a run image', () => {
     fireEvent.click(button);
     expect(await screen.findByRole('alert')).toHaveTextContent(
       messages['error-ads_not_exportable']
+    );
+  });
+
+  test('while passing is checking, a draft and a refusal send the user to the ad ideas page (#384)', async () => {
+    env.passIsCheckEnabled = true;
+    runItems = [run];
+    runAssets = [
+      image('av_was_exportable'),
+      image('av_draft', {
+        status: 'draft',
+        reasons: [{ code: 'not_passed' }],
+      }),
+    ];
+    gateway.createGenerationAssetVersionDownloadIntent.mockResolvedValue({
+      kind: 'problem',
+      problem: { code: 'ads_not_exportable' },
+    });
+    const [plain, draft] = open();
+    expect(draft).toBeDisabled();
+    expect(screen.getByTestId('generation-download-blocked').textContent).toBe(
+      "This ad draft can't be downloaded yet. Sort it out on the ad ideas page first."
+    );
+    fireEvent.click(plain);
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "These ads can't be used yet. Sort them out on the ad ideas page first: look at the ones you haven't passed and pass them, confirm or renew the product photo where that's what is missing, and remake the ones that can't be used any more."
     );
   });
 
