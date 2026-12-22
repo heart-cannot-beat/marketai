@@ -40,12 +40,19 @@ export function adsFirstEnabled(): boolean {
 export const LADDER_SKIP_REASON =
   'Needs the web built with NEXT_PUBLIC_MARKETAI_TEST_LADDER=true as well (make test-ladder-e2e).';
 
+export const PASS_IS_CHECK_SKIP_REASON =
+  'Needs the web built with NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK=true as well (make pass-is-check-e2e).';
+
 /** The "keep" suites and the test ladder's suite cannot share one web build: it has either Keep or QC. */
 export const KEEP_FLOW_SKIP_REASON =
   'This suite is for the "keep" flow; the web built for the test ladder has QC instead (E2E_TEST_LADDER=true).';
 
 export function testLadderEnabled(): boolean {
   return process.env.E2E_TEST_LADDER === 'true';
+}
+
+export function passIsCheckEnabled(): boolean {
+  return process.env.E2E_PASS_IS_CHECK === 'true';
 }
 
 export function provisionAdsFirst(suffix: string): Promise<AdsFirstWorkspace> {
@@ -119,15 +126,58 @@ export async function useControlledMock(page: Page) {
 }
 
 /**
+ * Lets the ideas page redo an ad in Controlled Mock (#384). The page offers
+ * only suppliers that work with the customer's own key, so in a Workspace
+ * without one it has no "Reject and redo". The server's own example supplier
+ * is among the suppliers it lists (`execution_mode: "mock"`): in the answer
+ * the page gets, that one reads as a customer-key supplier. Only this label
+ * changes: the page then asks for `provider: "mock"` by itself, and the
+ * draft, the preview, the quote, the start, the image and its check are the
+ * server's own Controlled Mock. No key, no supplier and no money.
+ *
+ * A page that is open keeps what it read: load it again after this. Returns
+ * how to put the answer back as it is.
+ */
+export async function offerControlledMockRedo(
+  page: Page
+): Promise<() => Promise<void>> {
+  const capabilities = '**/generation/capabilities';
+  await page.route(capabilities, async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const answer = await response.json();
+    return route.fulfill({
+      response,
+      json: {
+        ...answer,
+        provider_options: (answer.provider_options ?? []).map(
+          (option: { execution_mode?: string }) =>
+            option.execution_mode === 'mock'
+              ? { ...option, execution_mode: 'byok' }
+              : option
+        ),
+      },
+    });
+  });
+  return () => page.unroute(capabilities);
+}
+
+/**
  * With `E2E_ADS_FIRST_SHOTS` set to a folder, keeps a screenshot of a screen
  * for the tutorial (#204, #259); otherwise does nothing. The view a person
  * sees from the top of the page, or from `at` when the part that matters is
  * further down: a full-page capture misplaces the sticky sidebar and bars.
+ * `height` is for a part that is taller than one screen (#384).
  */
-export async function shot(page: Page, name: string, at?: Locator) {
+export async function shot(
+  page: Page,
+  name: string,
+  at?: Locator,
+  height = 1100
+) {
   const dir = process.env.E2E_ADS_FIRST_SHOTS;
   if (!dir) return;
-  await page.setViewportSize({ width: 1280, height: 1100 });
+  await page.setViewportSize({ width: 1280, height });
   if (at)
     await at.evaluate((element) => element.scrollIntoView({ block: 'start' }));
   else await page.evaluate(() => window.scrollTo(0, 0));
