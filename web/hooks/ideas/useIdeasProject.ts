@@ -4,6 +4,7 @@ import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import { DomainProblemError } from '@/lib/i18n/domain-errors';
+import { readableIdeas } from '@/lib/ideas/fact-ids';
 import {
   stillWorking,
   withKept,
@@ -145,7 +146,10 @@ export function useIdeasProject(
     [send]
   );
 
-  const answered = query.data?.detail;
+  // Every page reads the ideas here, so this is where the ids the AI wrote
+  // into its sentences are taken out (#403).
+  const stored = query.data?.detail;
+  const answered = useMemo(() => stored && readableIdeas(stored), [stored]);
   const detail = useMemo(
     () =>
       answered &&

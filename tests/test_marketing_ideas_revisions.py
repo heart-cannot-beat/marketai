@@ -541,8 +541,9 @@ class AdditionTests(RevisionFixtures):
 
 
 #: The one-way addition prompt. L6 (#317) left it as it was; #354 added only the sentence that asks for what the
-#: user reads in the strategy language (``planner.strategy_text``), which the prompt is rebuilt with when a call runs.
-ONE_WAY_PROMPT_DIGEST = "a28f5f1a84cdcf4fcd3f4e986bfe3331d44616bf3d35c8d4c27d153f744ba6ba"
+#: user reads in the strategy language (``planner.strategy_text``), which the prompt is rebuilt with when a call runs,
+#: and #403 only the one there that keeps the facts' ids out of it.
+ONE_WAY_PROMPT_DIGEST = "e39c2eed6451e6fc3ae9b2a3eae58d8dc4cfeaecaaa0b51e3675d9dc0c678303"
 
 
 class SeveralWaysTests(RevisionFixtures):

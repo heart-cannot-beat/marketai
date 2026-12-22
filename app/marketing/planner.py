@@ -356,15 +356,19 @@ STRATEGY_FIELDS = {
 
 
 def strategy_text(strategy_language, parts):
-    """The sentence that asks for these ``STRATEGY_FIELDS`` in the strategy language, in that language."""
+    """The sentence that asks for these ``STRATEGY_FIELDS`` in the strategy language, in that language.
+
+    It also keeps the ids the AI cites facts by out of them: nothing on the page carries one (#403)."""
     if strategy_language == "zh-CN":
         names = [STRATEGY_FIELDS[part]["zh-CN"] for part in parts]
         listed = names[0] if len(names) == 1 else "，".join(names[:-1]) + "，以及" + names[-1] + "，"
         return (listed + "都用简体中文书写，品牌名和产品/型号标识按原样写；"
+                "这些是给用户读的，用户看不到编号，引用事实时把事实说出来，不要写f1、i2这样的编号；"
                 "image_brief.checks是另外一份给出图模型的英文，不能拿来代替它们。")
     names = [STRATEGY_FIELDS[part]["en-US"] for part in parts]
     listed = names[0] if len(names) == 1 else "; ".join(names[:-1]) + "; and " + names[-1]
-    return (f"Write {listed} in English, quoting brand names and product/model identifiers exactly; "
+    return (f"Write {listed} in English, quoting brand names and product/model identifiers exactly. "
+            "The user reads these texts and never sees an id: say the fact in words, never write an id such as f1 or i2; "
             "image_brief.checks are a separate English copy for the image model and do not replace them. ")
 
 
