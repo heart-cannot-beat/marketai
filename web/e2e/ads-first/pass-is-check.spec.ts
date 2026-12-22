@@ -177,6 +177,11 @@ async function expectPicturesDrawn(at: Locator) {
       { message: 'every picture is drawn', timeout: 60_000 }
     )
     .toBe(true);
+  // A picture that failed to load has no `img` for the poll above to see; it
+  // says so instead, and only once its load is over.
+  await expect(
+    at.getByText(en('ideas', 'ideas-ad-image-unavailable'))
+  ).toHaveCount(0);
 }
 
 /** The ideas page with its reviews read. */
@@ -517,8 +522,11 @@ test('pass two, reject one → download the two → redo it, checked by itself �
     page.on('download', (file) => files.push(file));
     context.on('page', (other) => opened.push(other));
 
-    const answer = await answerTo(page, '/download-intent', () =>
-      download.click()
+    // With the ideas in the path: each picture's own request ends the same way.
+    const answer = await answerTo(
+      page,
+      `/ideas/${projectId}/download-intent`,
+      () => download.click()
     );
     await expect(page.getByTestId('check-sheet')).toHaveCount(0);
     // By their ids, not by their pictures: two ads may be the same bytes in
@@ -615,10 +623,19 @@ test('pass two, reject one → download the two → redo it, checked by itself �
       );
     await expect
       .poll(
-        async () => (await fresh()).map((ad) => ad.blocked_by ?? 'can pass'),
+        async () => {
+          // A thrown error would end the wait: one failed read is only a
+          // value that does not match, and the next read decides.
+          try {
+            return (await fresh()).map((ad) => ad.blocked_by ?? 'can pass');
+          } catch (error) {
+            return String(error);
+          }
+        },
         {
           message:
             'with no page open, one new image is made and its check comes in',
+          intervals: [1000, 3000],
           timeout: 300_000,
         }
       )
@@ -639,6 +656,7 @@ test('pass two, reject one → download the two → redo it, checked by itself �
     ).toBeVisible({ timeout: 300_000 });
     await expectMarks(page, { passed, rejected: [rejected] });
     await expect(cardOf(page, rejected)).toBeVisible();
+    await expectPicturesDrawn(card);
     await expectPicturesDrawn(page.locator('main'));
     await expectNoInternalIds(page);
     await shot(page, '34-new-picture', claimOf(card));
@@ -740,5 +758,18 @@ test('pass two, reject one → download the two → redo it, checked by itself �
       ),
       'from the paste to round 1 no page ever started a check'
     ).toEqual([]);
+    // A resume can start checks too, when a batch stopped at its checks step.
+    expect(
+      sent
+        .filter(
+          ({ method, path }) =>
+            method !== 'GET' && /^first-batch(\/|$)/.test(path)
+        )
+        .map(({ path }) => path),
+      'the pages sent the first batch its start and the one resume that chooses the model, and nothing else'
+    ).toEqual([
+      'first-batch',
+      expect.stringMatching(/^first-batch\/[^/]+\/resume$/),
+    ]);
   });
 });

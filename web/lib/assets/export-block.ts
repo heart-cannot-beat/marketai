@@ -128,7 +128,8 @@ function sentenceKeysWhilePassing(codes: string[]): string[] {
 }
 
 /**
- * The block's reasons as sentences, each once and in the server's order. A
+ * The block's reasons as sentences, each once and in the server's order; while
+ * passing is checking, the pass's sentence may come after a check's (#384). A
  * code this page has no sentence for reads as "something isn't checked yet"
  * rather than as the code itself.
  */

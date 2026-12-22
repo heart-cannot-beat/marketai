@@ -284,7 +284,8 @@ describe('the reasons an ad may not be exported', () => {
     });
 
     it('offers no second check of an ad checked against older facts', () => {
-      const OUTDATED = 'It was checked against facts that have changed since';
+      const OUTDATED =
+        'It was checked against facts that have changed since, so it needs making again';
       expect(read('check_outdated')).toEqual([OUTDATED]);
       expect(read('facts_unverified', 'check_outdated')).toEqual([OUTDATED]);
       expect(read('facts_changed', 'check_outdated')).toEqual([
@@ -322,7 +323,7 @@ describe('the reasons an ad may not be exported', () => {
     it('has both of its own sentences in both languages', () => {
       for (const [key, zh] of [
         ['needs_pass', '要在广告想法页看过图再通过'],
-        ['check_outdated-pass', '检查时用的事实后来变了'],
+        ['check_outdated-pass', '检查时用的事实后来变了，要重出'],
       ]) {
         expect(
           (enAssets as Record<string, string>)[`export-block-reason-${key}`]
@@ -545,7 +546,7 @@ describe('the export dialog', () => {
       /^Ad draftIt needs to be looked at and passed on the ad ideas page$/
     );
     expect(rows[1]).toHaveTextContent(
-      /^Ad that needs redoingA fact it cites was changed after the image was made; It was checked against facts that have changed since$/
+      /^Ad that needs redoingA fact it cites was changed after the image was made; It was checked against facts that have changed since, so it needs making again$/
     );
     expect(refused).toHaveTextContent(
       "Sort them out on the ad ideas page: look at the ones you haven't passed and pass them, and remake the ones that can't be used any more. You can also deselect them and export the rest."

@@ -79,9 +79,11 @@ export async function signUpOwner(
   const secret = (await page.locator('code').first().innerText()).trim();
   await page.getByLabel('Authenticator code').fill(totpCode(secret));
   await page.getByRole('button', { name: 'Confirm MFA' }).click();
+  // The server hashes each recovery code before it answers: about 2.2 s on a
+  // quiet computer, more than Playwright's 5 s on a busy one.
   await expect(
     page.getByText(/Save these one-time recovery codes/)
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 30_000 });
   await provisioned.dispatchCurrentSnapshot(
     ws.workspaceId,
     `e2e-af-initial-${suffix}`
