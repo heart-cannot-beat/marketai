@@ -457,8 +457,10 @@ def check_frozen_selection(session: Session, ctx: TenantContext, recipe: dict):
             raise SelectionError("image_tool_format_changed", "编辑配方不完整，请重新准备草稿。")
     intent = frozen.get("marketing_intent")
     if intent and intent.get("flow") == "ads_first":
-        from app.marketing.ideas import check_intent
-        check_intent(session, ctx, intent, frozen.get("product_references", []))
+        from app.marketing.ideas import assert_original_usable, check_intent
+        project = check_intent(session, ctx, intent, frozen.get("product_references", []))
+        if frozen.get("source_image") and not frozen.get("marketing_feedback"):  # a version's picture (#321)
+            assert_original_usable(session, ctx, project, intent)
     elif intent:
         from app.marketing.service import get_project
         project = get_project(session, ctx, intent["project_id"])

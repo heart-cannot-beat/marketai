@@ -765,6 +765,7 @@
   "ladder-image-supplier-seedream": "Seedream (Volcengine Ark)",
   "ladder-image-supplier-mage": "Mage",
   "ladder-image-supplier-fallback": "that image platform",
+  "ladder-make-stopped-ads_not_exportable": "Stopped: the original's ads can't be used right now, so this round couldn't start.",
   "ladder-make-original_pictures_too_many": "The winning way of telling's original had more than 4 ads in the last round. Versions are made from 4 at most, so this test can't take this step.",
   "ladder-round-start-title": "Start round {{ordinal}}",
   "ladder-round-start-budget": "This round’s budget",

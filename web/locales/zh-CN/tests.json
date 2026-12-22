@@ -765,6 +765,7 @@
   "ladder-image-supplier-seedream": "Seedream（火山方舟）",
   "ladder-image-supplier-mage": "Mage",
   "ladder-image-supplier-fallback": "那家出图平台",
+  "ladder-make-stopped-ads_not_exportable": "出图停下了：原样的图现在不能用，这一轮开始不了。",
   "ladder-make-original_pictures_too_many": "赢的这种讲法的原样在上一轮里有 4 张以上的图，版本最多从 4 张图做，所以这个测试走不了这一步。",
   "ladder-round-start-title": "开始第 {{ordinal}} 轮",
   "ladder-round-start-budget": "这一轮花多少",

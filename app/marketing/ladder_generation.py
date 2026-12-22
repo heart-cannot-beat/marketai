@@ -3,7 +3,8 @@
 When a claim has won, the page adds new ways of telling to it and gives each way of telling two pictures. It does so
 with the paid calls the ideas page already has -- a drafting call, one picture each time, one check each -- each
 admitted by the API under its own quote and reservation. This quote only adds their maxima into the number on the
-button; no command confirms it, so it has no hash. Reads only.
+button; no command confirms it, so it has no hash. Reads only. The drafting and the pictures of versions therefore
+ask ``refuse_versions`` themselves whether the round they are for could start (#398).
 """
 from __future__ import annotations
 
@@ -31,13 +32,16 @@ def quote(session, ctx, test, answers) -> dict:
     (``ads_not_passed``, as starting the elements round would answer), the original has more pictures than versions
     are made from (``original_pictures_too_many``, over ``MAX_BASE_PICTURES``), an original picture is an upload
     (``external_creative_not_regenerable``) or shows what the ideas no longer hold under its ad (``ideas_changed``,
-    as preparing its versions' pictures would answer); the key of the supplier that makes the pictures is not bound
+    as preparing its versions' pictures would answer), or it may not be exported (``ads_not_exportable``, as starting
+    the elements round would answer, #398: the round carries the original's pictures as they are, so no version makes
+    up for one); the key of the supplier that makes the pictures is not bound
     (``openai_key_required``, or ``image_key_required`` for another supplier); a price, a drafting or a check is not
     available (their codes); or, in
     BYOK, the paid calls are refused (``authorize_paid``, the dearest call over the per-call cap or the total over
     the Workspace's budget: ``check_budget`` and ``check_guardrail`` codes). The first four leave the claim (the
     fourth: the winner) and the lists empty; later ones still say what each step would cost, with a maximum of
-    ``"0"``. A test that is not a ladder is ``marketing_ladder_not_found``."""
+    ``"0"``. For ``elements``, ``not_exportable`` names the original's pictures that may not be exported, each with its
+    status and reasons, whatever the reason given. A test that is not a ladder is ``marketing_ladder_not_found``."""
     from app.generation.credential_binding import resolve_generation_credential
     service.ensure_active(session, ctx)
     ladder.ensure_ladder(test)
@@ -66,6 +70,7 @@ def quote(session, ctx, test, answers) -> dict:
     angle = next((a for a in doc.angles if a.id == claim_id), None) if doc is not None and claim_id else None
     original = ladder_rounds.original_pictures(session, ctx, ideas_row, doc, held, won) if elements and angle is not None else None
     bases = [version.id for version, _ in original.ads] if original is not None else []
+    back = held_back(session, ctx, ideas_row, original) if bases else {"unavailable_reason": None, "not_exportable": []}
     if reason is None and (angle is None or (elements and (not bases or all(e.id != expression_id for e in angle.expressions)))):
         reason = "ideas_not_ready"
     elif reason is None and ideas.first_batch_running(session, ctx, ideas_row):
@@ -76,7 +81,7 @@ def quote(session, ctx, test, answers) -> dict:
     elif reason is None and count > 0 and (len(doc.combinations) + count > ideas.MAX_COMBINATIONS if elements
                                            else ideas.expressions_full(doc, angle, count)):
         reason = "ideas_full"
-    elif reason is None and elements and set(original.images) - {v.id for v, _ in ideas_qc.passed_ads(session, ctx, ideas_row)}:
+    elif reason is None and back["unavailable_reason"] == "ads_not_passed":
         reason = "ads_not_passed"  # the elements round would refuse to start without them (#334)
     elif reason is None and elements and len(bases) > MAX_BASE_PICTURES:
         reason = "original_pictures_too_many"  # versions are made from at most that many (#334)
@@ -84,8 +89,10 @@ def quote(session, ctx, test, answers) -> dict:
         reason = "external_creative_not_regenerable"
     elif reason is None and elements and not current(ideas_row, original.ads):
         reason = "ideas_changed"
+    elif reason is None:
+        reason = back["unavailable_reason"]
     kept = {"expression_id": expression_id, "element": element, "base_asset_version_ids": bases,
-            "images_each": len(bases) if elements else ladder.IMAGES_PER_WAY}
+            "not_exportable": back["not_exportable"], "images_each": len(bases) if elements else ladder.IMAGES_PER_WAY}
     if reason is not None and reason in ("ladder_ended", "round_not_evaluated", "step_not_available", "ideas_not_ready"):
         return answer(test, answers, claim_id, reason, mode, image, [], [], Decimal("0"), **kept)
     if elements:
@@ -128,14 +135,54 @@ def quote(session, ctx, test, answers) -> dict:
 
 
 def answer(test, answers, claim_id, reason, mode, image, ways, steps, total, *, expression_id=None, element=None,
-           base_asset_version_ids=(), versions=(), images_each=None) -> dict:
+           base_asset_version_ids=(), not_exportable=(), versions=(), images_each=None) -> dict:
     return {"test_id": test.id, "kind": answers.kind, "claim_id": claim_id, "expression_id": expression_id,
             "element": element, "base_asset_version_ids": list(base_asset_version_ids), "count": answers.count,
             "images_each": ladder.IMAGES_PER_WAY if images_each is None else images_each,
-            "available": reason is None, "unavailable_reason": reason,
+            "available": reason is None, "unavailable_reason": reason, "not_exportable": list(not_exportable),
             "execution_mode": mode, "maximum_cost": money(total) if reason is None else "0", "currency": "USD",
             "image_provider": image["provider"], "image_model": image["model"], "ways_of_telling": ways,
             "versions": list(versions), "steps": steps}
+
+
+def held_back(session, ctx, ideas_row, original) -> dict:
+    """Whether the original's pictures (``ladder_rounds.original_pictures``) keep the elements round from starting, by
+    the round's own judgement and in the keys its refusal reads (``ladder_rounds.refuse``): ``unavailable_reason`` is
+    ``ads_not_passed`` (each in ``not_passed``), ``ads_not_exportable`` (each in ``not_exportable``) or None.
+
+    No reason is left to the paid step. The only ones it could settle are a missing and a failed check, and a picture a
+    round was frozen with has a finished check, which is never made again. The others are put right for free: the fact
+    or the photo as it was, or the pass confirmed again."""
+    passed = {version.id for version, _ in ideas_qc.passed_ads(session, ctx, ideas_row)}
+    not_passed = [image for image in original.images if image not in passed]
+    refused = ad_tests.not_exportable(session, ctx, ideas_row, original.ads, [ad_tests.kept_ad(*pair) for pair in original.ads])
+    return {"unavailable_reason": "ads_not_passed" if not_passed else "ads_not_exportable" if refused else None,
+            "not_passed": not_passed, "not_exportable": refused}
+
+
+def refuse_versions(session, ctx, ideas_row, angle_id: str, expression_id: str) -> None:
+    """Refuse to pay for versions of this way of telling, or for a picture of one, when the elements round they are for
+    could not start with the original's pictures (#398). The refusal is the one starting that round gives, so a quote
+    read before a fact, a photo or a pass changed cannot be paid.
+
+    They are for the product's test in progress when it is a ladder from these ideas, its result offers a round of
+    elements and this way of telling is the one that won. Any other versions are not refused here."""
+    test = ad_tests.in_progress(session, ctx, ideas_row.product_id)
+    if test is None or not ladder.is_ladder(test) or test.source_project_id != ideas_row.id:
+        return
+    now = ladder.latest(session, ctx, test)
+    if "elements" not in ladder.next_steps(now.view)[0]:
+        return
+    held, won = ladder_rounds.winning_ways(session, ctx, now.rows)
+    _, doc = ladder_rounds.source(session, ctx, test)
+    if won is None or doc is None:
+        return
+    original = ladder_rounds.original_pictures(session, ctx, ideas_row, doc, held, won)
+    if original.combination_id != ladder_rounds.original_of(doc).get((angle_id, expression_id)):
+        return
+    back = held_back(session, ctx, ideas_row, original)
+    if back["unavailable_reason"] is not None:
+        ladder_rounds.refuse(back)
 
 
 def uploaded(ads) -> bool:

@@ -840,6 +840,9 @@ class MarketingLadderGenerationQuote(Document):
     images_each: int
     available: bool
     unavailable_reason: str | None
+    #: ``elements``: the original's pictures that may not be exported, with why, as the round's own quote names them
+    #: (#398). One is enough to stop the round, and no new picture takes its place. Empty for ``expressions``.
+    not_exportable: list[MarketingTestRefusedAd] = Field(default_factory=list)
     execution_mode: Literal["byok", "mock"]
     maximum_cost: str
     currency: Literal["USD"]

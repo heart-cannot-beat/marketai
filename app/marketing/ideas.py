@@ -426,6 +426,16 @@ def assert_photos_usable(session, ctx, project, references) -> None:
         raise SelectionError("product_reference_changed", "这张广告用到的产品照片已被否定或已不可用，请按当前的照片重新准备。")
 
 
+def assert_original_usable(session, ctx, project, intent) -> None:
+    """No picture of a version is priced or paid for while the original's pictures keep the round it is for from
+    starting (#398, ``ladder_generation.refuse_versions``)."""
+    from .ladder_generation import refuse_versions
+    try:
+        refuse_versions(session, ctx, project, intent["combination"]["angle_id"], intent["combination"]["expression_id"])
+    except service.MarketingError as exc:
+        raise SelectionError(exc.code, exc.detail, params=exc.params) from None
+
+
 def _prompt(combo, intent, kit, *, logo: bool, references: bool, policy: str | None) -> str:
     """The image prompt the application writes for one ad of the ideas under ``policy``: nothing a client supplies.
 
@@ -470,7 +480,8 @@ def element_selection_intent(session, ctx, project, record, draft) -> dict:
 
     As ``selection_intent``: the draft stays valid while the version's content equals the ideas, and its prompt
     must be the one ``element_prompt`` writes. Besides, its edit source must still be the original picture it was
-    prepared on (``record``, a ``MarketingElementDraftRecord``), and that picture still an ad of these ideas."""
+    prepared on (``record``, a ``MarketingElementDraftRecord``), and that picture still an ad of these ideas; and the
+    round it is for could still start (``assert_original_usable``)."""
     from . import brand_kits
     selectors = draft.selectors_json or {}
     stored = selectors.get("marketing_intent") or {}
@@ -480,6 +491,7 @@ def element_selection_intent(session, ctx, project, record, draft) -> dict:
     current = _current_intent(project, stored)
     if record.base_asset_version_id not in {version.id for version, _ in project_ads(session, ctx, project)}:
         raise SelectionError("ideas_changed", "原样图已不是这些广告想法的广告，请重新准备这个版本。")
+    assert_original_usable(session, ctx, project, current)
     doc, combo, *_ = _ad_parts(project, record.combination_id)
     try:
         kit = brand_kits.resolve_ref(session, ctx, doc.brand_kit) if doc.brand_kit else None
@@ -827,7 +839,8 @@ def start_addition(session, ctx, row, revision, mode, quote_hash, addition):
     The result is merged by the Worker under new ids, so no ad made so far changes content or status. It
     is an ordinary paid planning call (one job, one reservation, the confirmed planner quote) and an
     explicit retry carries the last refused addition of the same kind and claim. Refused while the
-    product's first batch is still running: its own image step makes every ad the ideas hold."""
+    product's first batch is still running: its own image step makes every ad the ideas hold. Versions are refused
+    too when the round of the test they are for could not start (``ladder_generation.refuse_versions``, #398)."""
     from . import brand_kits
     from .expression_catalog import planner_reference
     from .ideas_contracts import Ideas
@@ -853,6 +866,8 @@ def start_addition(session, ctx, row, revision, mode, quote_hash, addition):
             if all(e.id != expression_id for e in angle.expressions):
                 raise service.MarketingError("expression_not_found", "这个主张里找不到要换元素的讲法。", 404)
             original = next(c for c in doc.combinations if c.angle_id == angle.id and c.expression_id == expression_id)
+            from .ladder_generation import refuse_versions
+            refuse_versions(session, ctx, row, angle.id, expression_id)
             wanted.update(expression_id=expression_id, element=addition["element"], combination_id=original.id, count=count)
             full = len(doc.combinations) + count > MAX_COMBINATIONS
         else:
