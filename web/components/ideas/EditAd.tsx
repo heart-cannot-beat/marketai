@@ -12,6 +12,7 @@ import { removedFactsOf } from '@/lib/ideas/claim-edit';
 import { renewRestores } from '@/lib/ideas/photos';
 import { GuardedLink } from '@/components/workspace/GuardedLink';
 import {
+  checkLeadsOn,
   checkView,
   fromUpload,
   openFindings,
@@ -147,6 +148,7 @@ export function EditAd({
   // A crop of an uploaded image is still the user's own image (#200).
   const uploaded = fromUpload(detail, ad);
   const needsRedo = ad.status === 'needs_redo';
+  const rejected = qc?.markOf(ad.asset_version_id).state === 'rejected';
   const findings = openFindings(ad);
   // A pass accepts the check's findings so that the ad may leave, and a redo
   // still fixes them (#382): the review says how many there are either way.
@@ -289,7 +291,7 @@ export function EditAd({
               {check === 'unchecked' && (
                 <div className="space-y-2">
                   <p className="text-sm">{t('edit-check-none')}</p>
-                  {!needsRedo && (
+                  {checkLeadsOn(ad, rejected) && (
                     <ChecksButton
                       projectId={projectId}
                       detail={detail}

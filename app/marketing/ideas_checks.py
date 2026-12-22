@@ -20,6 +20,7 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
+from app import config
 from app.generation.selection import SelectionError, check_budget
 from app.platform.audit import append_event
 from . import ai_qc, ideas
@@ -70,8 +71,24 @@ def price_of_one(session, ctx) -> dict:
     return {"available": reason is None, "unavailable_reason": reason, "maximum_cost": str(maximum) if reason is None else "0"}
 
 
+def unusable(session, ctx, row, ads, latest) -> set[str]:
+    """Those of these ads (image, recipe) a check leads nowhere for (#401): the image has to be made again
+    (``ideas_export.REDO_REASONS``: what it stands on changed, or its own generation stopped it), or the user rejected
+    it. ``latest``: the newest check of each image.
+
+    A rejection counts only while the test ladder is on. Without it the page has neither the rejection nor a way to
+    take it back, so an ad the user keeps there could never be checked."""
+    from . import ideas_export, ideas_qc  # imported here: both import this module
+    if not ads:
+        return set()
+    statuses = ideas_export.statuses(session, ctx, row, ads=ads, calls=latest, qc=False)
+    marks = ideas_qc.current(session, ctx, row) if config.TEST_LADDER_ENABLED else {}
+    return {version.id for version, _ in ads if statuses[version.id]["status"] == "needs_redo"
+            or (version.id in marks and marks[version.id].decision == "rejected")}
+
+
 def quote(session, ctx, row, execution_mode: str, asset_version_id: str | None = None) -> dict:
-    """The ``IdeasChecksQuote`` the user is shown: for every unchecked ad, or for the one named (#381)."""
+    """The ``IdeasChecksQuote`` the user is shown: for every unchecked ad that can still be used, or for the one named (#381)."""
     return _quoted(session, ctx, row, execution_mode, asset_version_id)[0]
 
 
@@ -91,14 +108,16 @@ def quote_and_inputs(session, ctx, row, execution_mode, *, only=None, include_ex
     made (for instance its product photo lost its rights) is listed in ``skipped`` with the reason.
     An image whose ordered check the Worker is about to admit (``auto_checks.expected``) is in progress
     too, or the user would pay for a second one; ``include_expected`` is for the Worker's own admissions.
-    ``only`` limits the quote to those images (a first batch checks the images it made, the user may check one)."""
+    ``only`` limits the quote to those images (a first batch checks the images it made, the user may check one).
+    Without it the user asks for every image, and the ones nobody can use any more (``unusable``) are not counted: a
+    check of one of them would be paid for and lead to nothing (#401). One asked for by name is checked all the same."""
     from .auto_checks import expected
     ensure_active(session, ctx)
     cap = ai_qc.mode_capability(session, ctx, execution_mode)
     reason = cap["reason"]
     latest = latest_by_asset(session, ctx, row.id)
     on_their_way = set() if include_expected else expected(session, ctx, row.id)
-    candidates, pending, skipped = [], [], []
+    candidates, pending, skipped, sendable = [], [], [], []
     for version, recipe in ideas.project_ads(session, ctx, row):
         if mode_of(version) != execution_mode or (only is not None and version.id not in only):
             continue
@@ -119,6 +138,10 @@ def quote_and_inputs(session, ctx, row, execution_mode, *, only=None, include_ex
         candidates.append({"asset_version_id": version.id, "input": inputs, "input_hash": digest(inputs),
                            "retry_of_id": previous.id if previous else None,
                            "sequence": previous.sequence + 1 if previous else 1})
+        sendable.append((version, recipe))
+    if only is None:
+        left_out = unusable(session, ctx, row, sendable, latest)
+        candidates = [item for item in candidates if item["asset_version_id"] not in left_out]
     candidates = sorted(candidates, key=lambda item: item["asset_version_id"])[:MAX_CALLS]
     if not candidates:
         reason = reason or ("checks_in_progress" if pending else "nothing_to_check")
@@ -157,10 +180,11 @@ def _admit(session, ctx, row, execution_mode, candidates, cap, details) -> list:
 
 def start(session, ctx, row, execution_mode: str, quote_hash: str, asset_version_id: str | None = None) -> list:
     """Admit one check per image the confirmed quote counted, in this transaction (design doc §8): of every
-    unchecked ad, or of the one named (#381), which is also how a failed check is asked for again.
+    unchecked ad that can still be used, or of the one named (#381), which is also how a failed check is asked for again.
 
     Without the workspace's key nothing is admitted (``checks_unavailable`` with ``credential_required``)."""
     _lock(session, ctx, row)
+    session.refresh(row)  # an edit that held the lock may have left an image to be made again
     quoted, candidates, cap = _quoted(session, ctx, row, execution_mode, asset_version_id)
     if not quoted["available"]:
         raise MarketingError("checks_unavailable", "现在不能检查这些广告，请先处理提示的问题。", 409,

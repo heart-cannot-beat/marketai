@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import useSWR, { useSWRConfig, type Cache } from 'swr';
+import useSWR, { useSWRConfig, type Cache, type SWRConfiguration } from 'swr';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { useDomainGateway } from '@/lib/domain-client/gateway-provider';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
+import env from '@/lib/env';
 import type { IdeasDetail } from '@/lib/ideas/ideas-view';
 import {
   passedIds,
@@ -83,7 +84,11 @@ export function markInTurn(
   return turn;
 }
 
-function useIdeasQcQuery(projectId: string, enabled: boolean) {
+function useIdeasQcQuery(
+  projectId: string,
+  enabled: boolean,
+  options?: SWRConfiguration<LoadedQc>
+) {
   const { current } = useWorkspace();
   const gateway = useDomainGateway();
   return useSWR<LoadedQc>(
@@ -96,7 +101,31 @@ function useIdeasQcQuery(projectId: string, enabled: boolean) {
       return result.kind === 'ok'
         ? { qc: result.data }
         : { problem: result.problem };
-    }
+    },
+    options
+  );
+}
+
+/** Module-level: SWR reads the options of every render. */
+const FOLLOWS = { revalidateOnMount: false } as const;
+
+/**
+ * The ads the server holds as rejected, as the page last heard it (#401): it
+ * follows the marks `useIdeasQc` reads and writes, and does not read them
+ * again by itself. It shares that query with its fetcher: SWR lets the first
+ * hook of a key do a refresh, and one that cannot fetch would swallow it.
+ * None without the test ladder, where nothing can be rejected.
+ */
+export function useRejectedAds(projectId: string): ReadonlySet<string> {
+  const { data } = useIdeasQcQuery(projectId, env.testLadderEnabled, FOLLOWS);
+  return useMemo(
+    () =>
+      new Set(
+        (data?.qc?.ads ?? [])
+          .filter((mark) => mark.state === 'rejected')
+          .map((mark) => mark.asset_version_id)
+      ),
+    [data]
   );
 }
 

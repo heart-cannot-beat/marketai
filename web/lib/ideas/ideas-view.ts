@@ -266,6 +266,14 @@ export const leftToCheck = (ad: IdeasAd): boolean =>
   (!ad.check || ad.check.state === 'failed') && !beingChecked(ad);
 
 /**
+ * Whether a check of this ad can lead to anything (#401): not when its image
+ * has to be made again, or the user rejected it. "Check N ads" leaves those
+ * out; one of them can still be checked by itself, on its card.
+ */
+export const checkLeadsOn = (ad: IdeasAd, rejected: boolean): boolean =>
+  ad.status !== 'needs_redo' && !rejected;
+
+/**
  * The first batch has made every image and is checking them (#197): the
  * images are on the page, their checks land one by one.
  */

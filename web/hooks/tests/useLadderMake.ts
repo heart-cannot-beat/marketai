@@ -763,7 +763,10 @@ export function useLadderMake(
             checkedAgain && unanswered?.quote_hash !== checks.quote_hash;
           if (!takenNow) {
             const reason = checks.unavailable_reason ?? 'checks_unavailable';
-            if (!checks.available && !(caughtUp && CHECKS_TAKEN.has(reason)))
+            // Also after making pictures: each may have to be made again,
+            // which the picture quote says next (#401).
+            const nothingLeft = caughtUp || onTheirWay.size > 0;
+            if (!checks.available && !(nothingLeft && CHECKS_TAKEN.has(reason)))
               throw new Stop(problemOf(reason));
             if (checks.available && checks.quantity > 0)
               settle(

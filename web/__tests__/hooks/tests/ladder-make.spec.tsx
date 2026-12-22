@@ -833,6 +833,31 @@ describe('useLadderMake', () => {
     expect(result.current.missing).toBe(1);
   });
 
+  it('is no error that no picture is left to check, when it made some and all have to be made again (#401)', async () => {
+    // Their own generation stopped them: they do not count, and no check would help.
+    world.most = { c_1: 0, c_2: 0 };
+    mockGateway.getMarketingIdeasChecksQuote.mockResolvedValue(
+      ok({
+        available: false,
+        unavailable_reason: 'nothing_to_check',
+        execution_mode: 'byok',
+        quantity: 0,
+        maximum_cost: '0',
+        quote_hash: 'ck_none',
+      })
+    );
+    const { result } = setup('expressions', null, 2);
+    await settle(result);
+    await pass(result, 2);
+
+    expect(world.calls).not.toContain('checksStart');
+    expect(result.current).toMatchObject({
+      stage: 'stopped',
+      problem: null,
+      missing: 4,
+    });
+  });
+
   it('stops on ideas_drafts_already_prepared', async () => {
     mockGateway.prepareMarketingIdeasGeneration.mockResolvedValue(
       problem('ideas_drafts_already_prepared')

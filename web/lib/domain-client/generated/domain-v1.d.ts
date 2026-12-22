@@ -2695,8 +2695,11 @@ export interface paths {
      * Get Ideas Checks Quote
      * @description What checking the unchecked ads of these ideas costs at most: one single-image check per image (#197).
      *
-     *     With ``asset_version_id`` only that ad is counted (#381); one that needs no check, is being checked or was made in
-     *     the other mode is quoted with a quantity of 0. 404 ``ad_not_found`` for an ad that is not of these ideas.
+     *     An ad that has to be made again, or that the user rejected, is not counted: its check would lead to nothing (#401).
+     *
+     *     With ``asset_version_id`` only that ad is counted (#381), also when it is one of those; one that needs no check, is
+     *     being checked or was made in the other mode is quoted with a quantity of 0. 404 ``ad_not_found`` for an ad that is
+     *     not of these ideas.
      */
     get: operations['get_marketing_ideas_checks_quote'];
     put?: never;
@@ -9858,7 +9861,8 @@ export interface components {
      *
      *     Only images made in ``execution_mode`` are counted: a Mock image gets the Mock check, a real one a real
      *     check. An image with a check queued, running or uncertain, or with a finished one, is not counted again, nor is
-     *     one whose check was ordered with it and is about to start (#381).
+     *     one whose check was ordered with it and is about to start (#381). Without a named ad, neither is an image nobody
+     *     can use any more (#401): one that has to be made again, or, with the test ladder on, one the user rejected.
      */
     IdeasChecksQuote: {
       available: boolean;
