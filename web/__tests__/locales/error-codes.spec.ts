@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import en from '../../locales/en/common.json';
 import zhCN from '../../locales/zh-CN/common.json';
-import { familyOf } from '../../lib/i18n/domain-errors';
+import { familyOf, PASS_IS_CHECK_CODES } from '../../lib/i18n/domain-errors';
 import { CJK, placeholdersOf } from './locale-files';
 
 /**
@@ -519,10 +519,36 @@ describe('error-<code> copy', () => {
   });
 
   it('no copy is left for a code nothing raises', () => {
+    // The second wording some codes have is listed on its own, below.
+    const passWordings = new Set(
+      Array.from(PASS_IS_CHECK_CODES, (code) => `error-${code}-pass`)
+    );
     const stale = Object.keys(en).filter(
-      (key) => /^error-[a-z]/.test(key) && !codes.has(key.slice(6))
+      (key) =>
+        /^error-[a-z]/.test(key) &&
+        !codes.has(key.slice(6)) &&
+        !passWordings.has(key)
     );
     expect(stale).toEqual([]);
+  });
+
+  it('a wording for "passing is checking" is there for exactly the codes that ask for one (#384)', () => {
+    // A code asked for by its second wording without one would show itself;
+    // a second wording no code asks for would never be read.
+    const expected = Array.from(
+      PASS_IS_CHECK_CODES,
+      (code) => `error-${code}-pass`
+    ).sort();
+    for (const locale of [en, zhCN] as Record<string, string>[]) {
+      expect(
+        Object.keys(locale)
+          .filter((key) => /^error-.*-pass(?:_|$)/.test(key))
+          .sort()
+      ).toEqual(expected);
+      for (const key of expected) expect(locale[key]).toBeTruthy();
+    }
+    for (const code of Array.from(PASS_IS_CHECK_CODES))
+      expect(codes.has(code)).toBe(true);
   });
 
   it('every code the services test for is found or not shown', () => {

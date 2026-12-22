@@ -53,6 +53,7 @@ import { AssetCard } from '@/components/assets/AssetCard';
 import { AssetGrid } from '@/components/assets/AssetGrid';
 import { ExportFlow } from '@/components/assets/ExportFlow';
 import { SelectionBar } from '@/components/assets/SelectionBar';
+import env from '@/lib/env';
 import {
   exportBlockReasons,
   exportRefusal,
@@ -159,6 +160,9 @@ beforeEach(() => {
   mockDownloadIntent.mockReset();
   mockDownloadIntent.mockReturnValue(command());
 });
+afterEach(() => {
+  env.passIsCheckEnabled = false;
+});
 
 describe('the reasons an ad may not be exported', () => {
   const t = (key: string) => (enAssets as Record<string, string>)[key] ?? key;
@@ -209,6 +213,147 @@ describe('the reasons an ad may not be exported', () => {
     }
   });
 
+  describe('while passing is checking (#384)', () => {
+    beforeEach(() => {
+      env.passIsCheckEnabled = true;
+    });
+
+    const NEEDS_PASS =
+      'It needs to be looked at and passed on the ad ideas page';
+    const read = (...codes: string[]) =>
+      exportBlockReasons(t, { reasons: codes.map((code) => reason(code)) });
+
+    it('says what a pass settles as one thing to do, never one by one', () => {
+      // An ad nobody passed, and one whose sibling was passed.
+      expect(
+        read('facts_unverified', 'appearance_unconfirmed', 'findings_open')
+      ).toEqual([NEEDS_PASS]);
+      expect(read('not_passed')).toEqual([NEEDS_PASS]);
+      // A pass that does not cover a fact the ad uses reads the same.
+      expect(read('facts_unverified')).toEqual([NEEDS_PASS]);
+    });
+
+    it('keeps a photo that waits beside it, in the order given', () => {
+      const PHOTO = "A product photo it used hasn't been checked";
+      expect(read('photo_unverified', 'not_passed')).toEqual([
+        PHOTO,
+        NEEDS_PASS,
+      ]);
+      expect(
+        read('facts_unverified', 'photo_unverified', 'appearance_unconfirmed')
+      ).toEqual([NEEDS_PASS, PHOTO]);
+    });
+
+    it.each([
+      [
+        'image_check_in_progress',
+        "The check made with the image hasn't finished",
+      ],
+      ['check_missing', "It hasn't been checked"],
+      ['check_in_progress', 'Its check is still running'],
+      ['check_failed', "Its check didn't complete"],
+      ['check_uncertain', "Its check result isn't certain yet"],
+    ])('comes after a check that is not there yet (%s)', (code, sentence) => {
+      expect(read(code, 'not_passed')).toEqual([sentence, NEEDS_PASS]);
+      // The server names the facts and the look before the check.
+      expect(read('facts_unverified', 'appearance_unconfirmed', code)).toEqual([
+        sentence,
+        NEEDS_PASS,
+      ]);
+    });
+
+    it('is left out for an ad that has to be made again', () => {
+      expect(
+        read('facts_changed', 'appearance_unconfirmed', 'findings_open')
+      ).toEqual(['A fact it cites was changed after the image was made']);
+      expect(
+        read('ideas_changed', 'facts_unverified', 'check_missing')
+      ).toEqual([
+        'Its content no longer matches the claim and copy as they are now',
+        "It hasn't been checked",
+      ]);
+      for (const code of [
+        'facts_removed',
+        'photo_unavailable',
+        'image_blocked',
+      ]) {
+        const sentences = read('facts_unverified', code, 'findings_open');
+        expect(sentences).toHaveLength(1);
+        expect(sentences).not.toContain(NEEDS_PASS);
+      }
+    });
+
+    it('offers no second check of an ad checked against older facts', () => {
+      const OUTDATED = 'It was checked against facts that have changed since';
+      expect(read('check_outdated')).toEqual([OUTDATED]);
+      expect(read('facts_unverified', 'check_outdated')).toEqual([OUTDATED]);
+      expect(read('facts_changed', 'check_outdated')).toEqual([
+        'A fact it cites was changed after the image was made',
+        OUTDATED,
+      ]);
+    });
+
+    it('is left out where the quality check already says what happened', () => {
+      expect(read('facts_unverified', 'findings_open', 'rejected')).toEqual([
+        'It was rejected in the quality check',
+      ]);
+      expect(read('facts_unverified', 'pass_outdated')).toEqual([
+        'Its copy changed after it was passed, so it needs confirming again',
+      ]);
+    });
+
+    it('never ends without a sentence, nor shows a code', () => {
+      expect(read('a_reason_added_later')).toEqual([
+        "Something it relies on hasn't been checked",
+      ]);
+      expect(read('findings_open', 'a_reason_added_later')).toEqual([
+        NEEDS_PASS,
+        "Something it relies on hasn't been checked",
+      ]);
+      // Blocks the server does not send today.
+      expect(read('not_passed', 'rejected')).toEqual([
+        'It was rejected in the quality check',
+      ]);
+      expect(read('not_passed', 'facts_unverified', 'not_passed')).toEqual([
+        NEEDS_PASS,
+      ]);
+    });
+
+    it('has both of its own sentences in both languages', () => {
+      for (const [key, zh] of [
+        ['needs_pass', '要在广告想法页看过图再通过'],
+        ['check_outdated-pass', '检查时用的事实后来变了'],
+      ]) {
+        expect(
+          (enAssets as Record<string, string>)[`export-block-reason-${key}`]
+        ).toBeTruthy();
+        expect(
+          (zhAssets as Record<string, string>)[`export-block-reason-${key}`]
+        ).toBe(zh);
+      }
+    });
+  });
+
+  it('reads what a pass settles one by one while the switch is off', () => {
+    expect(
+      exportBlockReasons(t, {
+        reasons: [
+          reason('facts_unverified'),
+          reason('appearance_unconfirmed'),
+          reason('check_missing'),
+          reason('check_outdated'),
+          reason('not_passed'),
+        ],
+      })
+    ).toEqual([
+      "A fact it cites hasn't been checked",
+      "The product's look in the image hasn't been confirmed",
+      "It hasn't been checked",
+      'The facts its check compared against have changed, so it needs checking again',
+      "It hasn't been passed in the quality check yet",
+    ]);
+  });
+
   it('reads the refused ads only from an ads_not_exportable refusal', () => {
     const ads = [{ asset_version_id: 'av-1', ...draft }];
     expect(exportRefusal(refusal(ads, 7))).toEqual({ ads, count: 7 });
@@ -245,6 +390,17 @@ describe('the gallery', () => {
       "A fact it cites hasn't been checked; The product's look in the image hasn't been confirmed; Findings of its check haven't been handled"
     );
     expect(screen.getByTestId('asset-select')).toBeEnabled();
+  });
+
+  it('says what to do about a draft while passing is checking (#384)', () => {
+    env.passIsCheckEnabled = true;
+    render(card(draft));
+    const badge = screen.getByTestId('asset-export-block');
+    expect(badge).toHaveTextContent("Ad draft · can't be exported yet");
+    expect(badge).toHaveAttribute(
+      'title',
+      'It needs to be looked at and passed on the ad ideas page'
+    );
   });
 
   it('says so for an ad that needs redoing', () => {
@@ -305,6 +461,26 @@ describe('the selection bar', () => {
     expect(screen.getByTestId('selection-review')).toBeEnabled();
   });
 
+  it.each([
+    [
+      1,
+      "1 of the selected images is an ad that can't be exported yet. Deselect it, or sort it out on the ad ideas page first.",
+    ],
+    [
+      2,
+      "2 of the selected images are ads that can't be exported yet. Deselect them, or sort them out on the ad ideas page first.",
+    ],
+  ])(
+    'sends %i blocked ad(s) to the ad ideas page while passing is checking (#384)',
+    (count, sentence) => {
+      env.passIsCheckEnabled = true;
+      render(bar(count));
+      const exportButton = screen.getByTestId('selection-export');
+      expect(exportButton).toBeDisabled();
+      expect(exportButton).toHaveAccessibleDescription(sentence);
+    }
+  );
+
   it('offers export as before for any other selection', () => {
     render(bar());
     expect(screen.getByTestId('selection-export')).toBeEnabled();
@@ -347,6 +523,34 @@ describe('the export dialog', () => {
       within(rows[0]).getByAltText("An ad that can't be exported yet")
     ).toHaveAttribute('src', 'blob:image');
     expect(screen.getByTestId('export-start')).toBeEnabled();
+    expect(refused).toHaveTextContent(
+      "First check the facts, the product's look and the check results they rely on; remake the ads that need it. You can also deselect them and export the rest."
+    );
+  });
+
+  it('names passing, not checking, while passing is checking (#384)', () => {
+    mockFlow.mockReturnValue(
+      flow({
+        problem: refusal([
+          { asset_version_id: 'av-draft', ...draft },
+          { asset_version_id: 'av-stale', ...stale },
+        ]),
+      })
+    );
+    env.passIsCheckEnabled = true;
+    render(<ExportFlow onClose={jest.fn()} />);
+    const refused = screen.getByTestId('export-refused');
+    const rows = within(refused).getAllByTestId('export-refused-ad');
+    expect(rows[0]).toHaveTextContent(
+      /^Ad draftIt needs to be looked at and passed on the ad ideas page$/
+    );
+    expect(rows[1]).toHaveTextContent(
+      /^Ad that needs redoingA fact it cites was changed after the image was made; It was checked against facts that have changed since$/
+    );
+    expect(refused).toHaveTextContent(
+      "Sort them out on the ad ideas page: look at the ones you haven't passed and pass them, and remake the ones that can't be used any more. You can also deselect them and export the rest."
+    );
+    expect(refused).not.toHaveTextContent('First check');
   });
 
   it('keeps the plain message for any other refusal', () => {

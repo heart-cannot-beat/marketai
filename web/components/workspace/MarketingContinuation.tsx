@@ -13,6 +13,7 @@ import { useWorkspace } from './WorkspaceProvider';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import type { MarketingRound } from './MarketingExecution';
 import { exportBlockReasons } from '@/lib/assets/export-block';
+import env from '@/lib/env';
 
 type PlanRequest = components['schemas']['app__marketing__api__PlanRequest'];
 type Plan = components['schemas']['FrozenTestPlan'];
@@ -369,7 +370,12 @@ export function MarketingReusePicker({
       </label>
       {blocked.length > 0 && (
         <p className="text-sm text-gray-600" role="note">
-          {t('marketing-reuse-blocked-note', { count: blocked.length })}
+          {t(
+            env.passIsCheckEnabled
+              ? 'marketing-reuse-blocked-note-pass'
+              : 'marketing-reuse-blocked-note',
+            { count: blocked.length }
+          )}
         </p>
       )}
       {chosen && chosen.relation !== 'this_test' && (

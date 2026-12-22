@@ -1,5 +1,7 @@
 import type { components } from '@/lib/domain-client/generated/domain-v1';
+import env from '@/lib/env';
 import type { DomainProblem } from '@/lib/i18n/domain-errors';
+import { REDO_REASONS } from '@/lib/ideas/check-sheet';
 
 /**
  * Why an image may not leave through the creative library (Issue #219):
@@ -44,6 +46,31 @@ const REASONS = new Set([
   'not_passed',
 ]);
 
+/** The reasons a pass settles: there is one thing to do about them (#384). */
+const SETTLED_BY_PASS: ReadonlySet<string> = new Set([
+  'facts_unverified',
+  'appearance_unconfirmed',
+  'findings_open',
+  'not_passed',
+]);
+
+/** Beside these, passing the ad is not the way out, or they say so themselves. */
+const NOT_BY_A_PASS: ReadonlySet<string> = new Set([
+  ...Array.from(REDO_REASONS),
+  'check_outdated',
+  'rejected',
+  'pass_outdated',
+]);
+
+/** A check that has no result yet: it comes before the pass. */
+const CHECK_PENDING: ReadonlySet<string> = new Set([
+  'image_check_in_progress',
+  'check_missing',
+  'check_in_progress',
+  'check_failed',
+  'check_uncertain',
+]);
+
 /** "Ad draft · can't be exported yet" / "Needs redoing · can't be exported". */
 export function exportBlockLabel(
   t: Translate,
@@ -68,6 +95,38 @@ export function exportBlockStatus(
   );
 }
 
+const sentenceKey = (code: string) =>
+  REASONS.has(code)
+    ? `export-block-reason-${code}`
+    : 'export-block-reason-other';
+
+/**
+ * While passing is checking (#384), nobody checks a fact or a look one by one:
+ * what a pass settles is said once, as passing the ad, in the first one's
+ * place or after a check that has to come first. The server does not tell an
+ * ad nobody passed from one whose pass does not cover its facts, so the
+ * sentence is true of both.
+ */
+function sentenceKeysWhilePassing(codes: string[]): string[] {
+  const others = codes.filter((code) => !SETTLED_BY_PASS.has(code));
+  const keys = others.map((code) =>
+    // "Needs checking again" is no way out here: a new check is not offered.
+    code === 'check_outdated'
+      ? 'export-block-reason-check_outdated-pass'
+      : sentenceKey(code)
+  );
+  const first = codes.findIndex((code) => SETTLED_BY_PASS.has(code));
+  if (first === -1 || others.some((code) => NOT_BY_A_PASS.has(code)))
+    return keys;
+  const place = others.reduce(
+    (at, code, index) =>
+      CHECK_PENDING.has(code) ? Math.max(at, index + 1) : at,
+    first
+  );
+  keys.splice(place, 0, 'export-block-reason-needs_pass');
+  return keys;
+}
+
 /**
  * The block's reasons as sentences, each once and in the server's order. A
  * code this page has no sentence for reads as "something isn't checked yet"
@@ -77,14 +136,11 @@ export function exportBlockReasons(
   t: Translate,
   block: Pick<AssetExportBlock, 'reasons'>
 ): string[] {
-  const sentences = (block.reasons ?? []).map((reason) =>
-    t(
-      REASONS.has(reason.code)
-        ? `export-block-reason-${reason.code}`
-        : 'export-block-reason-other'
-    )
-  );
-  return Array.from(new Set(sentences));
+  const codes = (block.reasons ?? []).map((reason) => reason.code);
+  const keys = env.passIsCheckEnabled
+    ? sentenceKeysWhilePassing(codes)
+    : codes.map(sentenceKey);
+  return Array.from(new Set(keys.map((key) => t(key))));
 }
 
 /** The ads an `ads_not_exportable` refusal names, or `null` for any other problem. */

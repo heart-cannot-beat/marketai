@@ -13,6 +13,7 @@ import {
   MarketingComparisonView,
 } from '@/components/workspace/MarketingContinuation';
 import type { MarketingRound } from '@/components/workspace/MarketingExecution';
+import env from '@/lib/env';
 import fixture from '../../fixtures/marketing-workflow.json';
 import messages from '../../../locales/en/common.json';
 import zhMessages from '../../../locales/zh-CN/common.json';
@@ -377,6 +378,7 @@ describe('an ad of the ad ideas that is not checked yet (#225)', () => {
   afterEach(() => {
     catalog = messages;
     assetCatalog = assetMessages;
+    env.passIsCheckEnabled = false;
   });
   const ad = (id: string, extra = {}) => ({
     asset_version_id: id,
@@ -481,6 +483,59 @@ describe('an ad of the ad ideas that is not checked yet (#225)', () => {
           combination_id: row.snapshot.plan.combinations[0].id,
         },
       ]);
+    }
+  );
+  test.each([
+    [
+      'en',
+      messages,
+      assetMessages,
+      'Ad draft',
+      "It hasn't been checked; It needs to be looked at and passed on the ad ideas page",
+      "2 ads from your ad ideas in this list can't be used yet. You can see them, but not choose them. Sort them out on the ad ideas page first: look at the ones you haven't passed and pass them, and remake the ones that can't be used any more.",
+    ],
+    [
+      'zh-CN',
+      zhMessages,
+      zhAssetMessages,
+      '广告草稿',
+      '还没做检查；要在广告想法页看过图再通过',
+      '列表里有 2 张广告想法里的广告还不能用，可以看到但不能选。先到广告想法页处理：还没通过的，看过图再通过；不能用了的，重出。',
+    ],
+  ])(
+    'in %s, says to pass it on the ad ideas page while passing is checking (#384)',
+    async (_, strings, assetStrings, draftWord, reasons, note) => {
+      env.passIsCheckEnabled = true;
+      catalog = strings;
+      assetCatalog = assetStrings;
+      const block = (...codes: string[]) => ({
+        status: 'draft',
+        reasons: codes.map((code) => ({ code, fact_ids: [], finding_ids: [] })),
+      });
+      gateway.listMarketingReuseCandidates.mockResolvedValue({
+        kind: 'ok',
+        data: {
+          items: [
+            ad('draft', {
+              reuse_block: block('facts_unverified', 'check_missing'),
+            }),
+            ad('waiting', { reuse_block: block('not_passed') }),
+            ad('checked'),
+          ],
+          next_cursor: null,
+        },
+      });
+      wrap(
+        <MarketingReusePicker row={row} busy={false} onAttach={jest.fn()} />
+      );
+      fireEvent.click(screen.getByText(strings['marketing-reuse-title']));
+      const options = await within(
+        screen.getByLabelText(strings['marketing-reuse-creative'])
+      ).findAllByRole('option', { name: new RegExp(draftWord) });
+      expect(options).toHaveLength(2);
+      for (const option of options) expect(option).toBeDisabled();
+      expect(options[0].textContent).toContain(reasons);
+      expect(screen.getByRole('note').textContent).toBe(note);
     }
   );
 });

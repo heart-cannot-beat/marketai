@@ -1147,7 +1147,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
     await open();
     fireEvent.click(screen.getByTestId('take-start'));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent("These ads can't be downloaded yet.");
+    expect(alert).toHaveTextContent("These ads can't be used yet.");
     expect(within(alert).queryByRole('list')).toBeNull();
     expect(
       within(alert).getByRole('link', {
@@ -1160,7 +1160,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
     serve(heldBack([]));
     await open();
     const note = screen.getByTestId('test-unavailable');
-    expect(note).toHaveTextContent("These ads can't be downloaded yet.");
+    expect(note).toHaveTextContent("These ads can't be used yet.");
     expect(within(note).queryByRole('list')).toBeNull();
     expect(
       within(note).getByRole('link', {

@@ -1523,7 +1523,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
       );
       await clickStart();
       const alert = await screen.findByRole('alert');
-      expect(alert).toHaveTextContent("These ads can't be downloaded yet.");
+      expect(alert).toHaveTextContent("These ads can't be used yet.");
       expect(within(alert).queryByRole('list')).toBeNull();
       expect(
         within(alert).getByRole('link', {
@@ -1559,7 +1559,7 @@ describe('passed ads that cannot be used, while passing is checking (#383)', () 
     mockGateway.getMarketingLadderQuote.mockResolvedValue(ok(heldBack()));
     await openAndAnswer();
     const note = await screen.findByTestId('test-unavailable');
-    expect(note).toHaveTextContent("These ads can't be downloaded yet.");
+    expect(note).toHaveTextContent("These ads can't be used yet.");
     expect(within(note).queryByRole('list')).toBeNull();
     expect(within(note).getByRole('link')).toHaveAttribute('href', IDEAS);
   });

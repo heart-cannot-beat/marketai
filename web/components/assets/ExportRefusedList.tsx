@@ -5,6 +5,7 @@ import {
   exportBlockStatus,
   type ExportRefusal,
 } from '@/lib/assets/export-block';
+import env from '@/lib/env';
 
 /** How many refused ads are drawn; each one loads its image. */
 const SHOWN = 6;
@@ -81,7 +82,13 @@ export function ExportRefusedList({
           {t('export-refused-more', { count: more })}
         </p>
       )}
-      <p>{t('export-refused-hint')}</p>
+      <p>
+        {t(
+          env.passIsCheckEnabled
+            ? 'export-refused-hint-pass'
+            : 'export-refused-hint'
+        )}
+      </p>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { useTranslation } from 'next-i18next';
 import { useDomainQuery } from '@/hooks/domain/useDomainQuery';
 import { useAssetImageUrl } from '@/hooks/assets/useAssetImageUrl';
 import { useAssetActions } from '@/hooks/assets/useAssetActions';
+import env from '@/lib/env';
 import { AssetSidebar } from './AssetSidebar';
 import type { AssetVersionDetail } from './AssetSidebar';
 import { ReviewPanel } from './ReviewPanel';
@@ -196,7 +197,11 @@ export function LightboxModal({
                     role="note"
                     data-testid="regenerate-on-ideas-page"
                   >
-                    {t('regenerate-on-ideas-page')}
+                    {t(
+                      env.passIsCheckEnabled
+                        ? 'regenerate-on-ideas-page-pass'
+                        : 'regenerate-on-ideas-page'
+                    )}
                   </p>
                 )}
               </div>

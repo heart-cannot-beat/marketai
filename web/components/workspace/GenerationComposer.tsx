@@ -15,6 +15,8 @@ import { useDomainQuery } from '@/hooks/domain/useDomainQuery';
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import { useEmphasis } from './marketing-focus';
 import { TechnicalDetails } from './MarketingTechnicalInfo';
+import env from '@/lib/env';
+import { errorCodeMessage } from '@/lib/i18n/domain-errors';
 
 type Draft = components['schemas']['GenerationDraftDetail'];
 type Preview = components['schemas']['GenerationPreviewDetail'];
@@ -1054,7 +1056,9 @@ function GenerationRunRow({
                       {t(
                         asset.export_block.status === 'needs_redo'
                           ? 'generation-download-needs-redo'
-                          : 'generation-download-draft'
+                          : env.passIsCheckEnabled
+                            ? 'generation-download-draft-pass'
+                            : 'generation-download-draft'
                       )}
                     </span>
                   )}
@@ -1071,11 +1075,9 @@ function GenerationRunRow({
           )}
           {downloadError && (
             <p role="alert" className="text-amber-800">
-              {t(
-                downloadError === 'not-exportable'
-                  ? 'error-ads_not_exportable'
-                  : 'generation-download-failed'
-              )}
+              {downloadError === 'not-exportable'
+                ? errorCodeMessage(t, 'ads_not_exportable')
+                : t('generation-download-failed')}
             </p>
           )}
           <Link
