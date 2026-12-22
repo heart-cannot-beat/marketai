@@ -1662,5 +1662,93 @@
         }
       ]
     }
+  },
+  "ads_first_tutorial_pass_is_check_2026_12_22": {
+    "issue": "#384",
+    "base_main_sha": "53ea180915e97266ec78bcfb56631bad6d2aae2d",
+    "scope": "ads-first-tutorial.html gains a chapter, passing is checking (ADR 0020 supplement): one click on Pass, downloading and taking to test without the check before download, reject and redo with the check in the same button, the product profile; figures 31-35 and their text, plus an updated masthead, contents, route, version note and one-sentence pointers in steps 6, 20 and 24; figures 1-30 unchanged",
+    "screenshot_mode": "controlled Mock on a local Compose stack, web built with NEXT_PUBLIC_MARKETAI_ADS_FIRST=true, NEXT_PUBLIC_MARKETAI_TEST_LADDER=true and NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK=true, API with the same two switches of its own; English interface; browser time zone UTC; fictional tutorial product and Acme Charge text; no real provider, no real key, no Meta write. Figures 33 and 34: the test relabels the server's own Mock image supplier in the answer the browser gets, so that the page offers Reject and redo; the quote, the image and its check are the server's Controlled Mock",
+    "screenshot_source": "web/e2e/ads-first/pass-is-check.spec.ts with E2E_ADS_FIRST_SHOTS set; view 1280 px wide and as tall as the part shown (1064 to 1270 px), JPEG 1000 px wide. Taken on a local stack built from 2a3a703 (browser: Chromium headless shell 1255 through a local-only config)",
+    "screenshots": [
+      {
+        "figure": 31,
+        "name": "31-pass-card.jpg",
+        "sha256": "142f600e4d10f8bc0a5b9ba34e5f3a4afba05792ee97167fec8a0f99ca460882",
+        "bytes": 168452,
+        "captured_at": "2026-12-22"
+      },
+      {
+        "figure": 32,
+        "name": "32-pass-bar.jpg",
+        "sha256": "5570e66fa470624dc55549b9d6d765ddd20abc5983fe6feaff4dd1b69a74ae1c",
+        "bytes": 98976,
+        "captured_at": "2026-12-22"
+      },
+      {
+        "figure": 33,
+        "name": "33-redo-with-check.jpg",
+        "sha256": "6c18ee76b86ed4c5c194a913c2503e37c594e3df47bcac3f593180d0461b3d24",
+        "bytes": 93269,
+        "captured_at": "2026-12-22"
+      },
+      {
+        "figure": 34,
+        "name": "34-new-picture.jpg",
+        "sha256": "8438bec1334f26be374f4eb86f3bfef775151f89965f08509a1c3b557f825f5e",
+        "bytes": 120701,
+        "captured_at": "2026-12-22"
+      },
+      {
+        "figure": 35,
+        "name": "35-profile-checked.jpg",
+        "sha256": "0c04e9ac2a7ca3a1cbe6728f49fc6de354d3495f75c457c3de135d2f493a3ec9",
+        "bytes": 119891,
+        "captured_at": "2026-12-22"
+      }
+    ],
+    "paid_calls": 0,
+    "browser_validation": {
+      "status": "passed",
+      "surface": "Chromium headless shell 1255 (@playwright/test from web/node_modules) via file protocol with the browser context offline",
+      "desktop": {
+        "width": 1440,
+        "height": 1000
+      },
+      "mobile": {
+        "width": 390,
+        "height": 844,
+        "deviceScaleFactor": 2
+      },
+      "checks": [
+        {
+          "viewport": "desktop",
+          "file": "ads-first-tutorial.html",
+          "contentImages": 35,
+          "contentImagesDecoded": 35,
+          "anchors": {
+            "count": 44,
+            "missing": [],
+            "duplicateIds": []
+          },
+          "horizontalOverflowPx": 0,
+          "viewerOpens": true,
+          "externalRequests": 0
+        },
+        {
+          "viewport": "mobile",
+          "file": "ads-first-tutorial.html",
+          "contentImages": 35,
+          "contentImagesDecoded": 35,
+          "anchors": {
+            "count": 44,
+            "missing": [],
+            "duplicateIds": []
+          },
+          "horizontalOverflowPx": 0,
+          "viewerOpens": true,
+          "externalRequests": 0
+        }
+      ]
+    }
   }
 }
