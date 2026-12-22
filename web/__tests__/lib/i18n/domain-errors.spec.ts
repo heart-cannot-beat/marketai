@@ -9,9 +9,9 @@ import {
   errorMessage,
   errorMessageOf,
   fieldErrorMessage,
-  onMissingErrorCode,
   PASS_IS_CHECK_CODES,
 } from '@/lib/i18n/domain-errors';
+import { onMissingErrorCode } from '@/lib/i18n/missing-error-code';
 
 /**
  * #253: the page renders a refusal by its code in the interface language,

@@ -1,5 +1,6 @@
 import type { useTranslation } from 'next-i18next';
 import env from '@/lib/env';
+import { reportMissingErrorCode } from './missing-error-code';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -65,16 +66,6 @@ export const PASS_IS_CHECK_CODES: ReadonlySet<string> = new Set([
 
 const MISSING = '\u0000missing';
 
-let missingErrorCode: (code: string) => void = () => undefined;
-
-/**
- * Called with a code that has no `error-<code>` copy. The interface then
- * shows the code itself; the Jest setup makes it fail the test instead.
- */
-export function onMissingErrorCode(handler: (code: string) => void) {
-  missingErrorCode = handler;
-}
-
 const lookup = (
   t: Translate,
   code: string,
@@ -118,7 +109,7 @@ export function errorCodeMessage(
   if (!code) return t('error-unknown', { ns: 'common' });
   const message = sentenceOf(t, code, params);
   if (message !== null) return message;
-  missingErrorCode(code);
+  reportMissingErrorCode(code);
   return code;
 }
 
