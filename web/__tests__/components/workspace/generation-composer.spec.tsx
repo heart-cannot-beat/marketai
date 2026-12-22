@@ -492,7 +492,7 @@ describe('saving a run image', () => {
     );
     fireEvent.click(plain);
     expect((await screen.findByRole('alert')).textContent).toBe(
-      "These ads can't be used yet. Sort them out on the ad ideas page first: look at the ones you haven't passed and pass them, and remake the ones that can't be used any more."
+      "These ads can't be used yet. Sort them out on the ad ideas page first: look at the ones you haven't passed and pass them, confirm or renew the product photo where that's what is missing, and remake the ones that can't be used any more."
     );
   });
 

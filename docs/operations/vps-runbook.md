@@ -115,6 +115,8 @@ Worker 收到停止信号后会先把手上的任务做完（最多 300 秒）�
   c up -d --wait web api worker
   ```
 
+  退回去的只是镜像，`build.env` 不会跟着退，而 API 的两个开关（`NEXT_PUBLIC_MARKETAI_TEST_LADDER`、`NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK`）是从它读的。最近一次部署改过这两行里的哪一行，先改回去再执行上面的命令，否则网页和 API 对不上。
+
 - **数据库**只往前修，不回滚，见 [forward-rollback-procedure.md](forward-rollback-procedure.md)。每次 Release 之前会先导出两个库，存进 R2 桶的 `committed/platform-release-backups/`。
 
   注意版本：服务器上的数据库是 PostgreSQL 16，Release 镜像里的 `pg_dump`、`pg_restore` 是 18。所以 Release 之前的那份备份只有 18 的 `pg_restore` 读得了，而它往 16 里恢复时会多发一句 `SET transaction_timeout`，16 不认识，报一个错。用它恢复时不要加 `--exit-on-error`，并核对只有这一个错（`errors ignored on restore: 1`）。每天凌晨的备份是用 16 的 `pg_dump` 导的，没有这个问题，`restore-backup.sh` 也是用 16 的 `pg_restore` 恢复。

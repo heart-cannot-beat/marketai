@@ -335,7 +335,7 @@ describe('LightboxModal', () => {
 
   it.each([
     [false, 'the new image also needs checking before it can be exported.'],
-    [true, 'the new image can be exported once you pass it.'],
+    [true, "the new image can't be exported until you pass it."],
   ])(
     'says what the new image waits for (passing is checking: %s, #384)',
     (passIsCheck, ending) => {

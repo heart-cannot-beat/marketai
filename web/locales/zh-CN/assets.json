@@ -90,7 +90,7 @@
   "export-block-selection-pass_one": "选中的素材里有 {{count}} 张广告还不能导出。先取消选中，或者到广告想法页处理好再导出。",
   "export-refused-heading": "下面这些广告还不能导出，所以没有建导出包。",
   "export-refused-hint": "先核对它们用到的事实、产品外观和检查结果；需要重出的先重出。也可以取消选中它们，只导出其余的。",
-  "export-refused-hint-pass": "到广告想法页处理它们：还没通过的，看过图再通过；不能用了的，重出。也可以取消选中它们，只导出其余的。",
+  "export-refused-hint-pass": "到广告想法页处理它们：还没通过的，看过图再通过；产品照片没确认或过期的，去确认或续期；不能用了的，重出。也可以取消选中它们，只导出其余的。",
   "export-refused-image": "还不能导出的广告",
   "export-refused-more": "还有 {{count}} 张没有列出。",
   "export-refused-more_one": "还有 {{count}} 张没有列出。",

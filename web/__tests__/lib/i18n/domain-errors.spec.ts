@@ -138,10 +138,10 @@ describe('errorMessage', () => {
     it('reads a code that names the old check by its own wording for passing', () => {
       const refusal = { code: 'ads_not_exportable', params: { count: 1 } };
       expect(errorMessage(tIn('en'), refusal)).toBe(
-        "These ads can't be used yet. Sort them out on the ad ideas page first: look at the ones you haven't passed and pass them, and remake the ones that can't be used any more."
+        "These ads can't be used yet. Sort them out on the ad ideas page first: look at the ones you haven't passed and pass them, confirm or renew the product photo where that's what is missing, and remake the ones that can't be used any more."
       );
       expect(errorMessage(tIn('zh-CN'), refusal)).toBe(
-        '这些广告还不能用。先到广告想法页处理：还没通过的，看过图再通过；不能用了的，重出。'
+        '这些广告还不能用。先到广告想法页处理：还没通过的，看过图再通过；产品照片没确认或过期的，去确认或续期；不能用了的，重出。'
       );
       for (const code of Array.from(PASS_IS_CHECK_CODES))
         expect(errorCodeMessage(tIn('en'), code)).toBe(

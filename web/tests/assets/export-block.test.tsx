@@ -549,7 +549,7 @@ describe('the export dialog', () => {
       /^Ad that needs redoingA fact it cites was changed after the image was made; It was checked against facts that have changed since, so it needs making again$/
     );
     expect(refused).toHaveTextContent(
-      "Sort them out on the ad ideas page: look at the ones you haven't passed and pass them, and remake the ones that can't be used any more. You can also deselect them and export the rest."
+      "Sort them out on the ad ideas page: look at the ones you haven't passed and pass them, confirm or renew the product photo where that's what is missing, and remake the ones that can't be used any more. You can also deselect them and export the rest."
     );
     expect(refused).not.toHaveTextContent('First check');
   });

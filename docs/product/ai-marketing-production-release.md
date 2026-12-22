@@ -463,7 +463,8 @@ API 和 Worker 两个服务都要配，值一样。
 **先关开关，不动数据。**
 
 1. 删掉 `build.env` 里那一行，运行 `deploy.sh <已部署的那个提交>`，重新打包网页并重启 API。不要运行不带参数的 `deploy.sh`：那会把 main 上多出来的东西一起部署。
-   - 快路，不用打包：打开开关是最近一次部署、之后什么也没部署过时，`ads-web:previous` 就是关着开关的网页。`docker image tag ads-web:previous ads-web:latest`，`c up -d --wait web`，删掉 `build.env` 里那一行，再 `c up -d --wait --no-deps api`。**网页和 API 要一起关。** 这条路按代码推断，没有演练。
+   - 快路，不用打包：打开开关是最近一次部署、之后什么也没部署过，而且那一次 `deploy.sh` 只跑了一遍（重跑过，`:previous` 就可能已经是开着开关的网页）时，`ads-web:previous` 就是关着开关的网页。`docker image tag ads-web:previous ads-web:latest`，`c up -d --wait web`，删掉 `build.env` 里那一行，再 `c up -d --wait --no-deps api`。**网页和 API 要一起关。** 这条路按代码推断，没有演练。
+   - 关好以后打开广告想法页看一眼：上方没有“点“通过”，就表示……”那一句才算关上；还在的话，重新打包。
 2. 关掉以后：
    - 广告想法页、下载前核对、拿去测试回到梯子原来的样子；
    - **已经记下的核对照样有效。** 事实仍是已核对，那些广告仍能导出，不用再核对一遍；
@@ -476,7 +477,7 @@ API 和 Worker 两个服务都要配，值一样。
 
 **代码回退**（按代码推断，没有演练）：
 
-- **做法。** 照 runbook 的“回滚”，用 `:previous` 的镜像重启 web、api、worker，库保持在 `zzzd381a1b2c3`。只是想停掉这个流程，关开关就够了。
+- **做法。** 先看 `:previous` 是哪一次打的包。打开开关是最近一次部署时，它是关着开关的网页：先删掉 `build.env` 里 `NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK` 那一行，再照下面做；不删的话网页关着、API 还开着，在页面上通过的图可能下载不了。照 runbook 的“回滚”，用 `:previous` 的镜像重启 web、api、worker，库保持在 `zzzd381a1b2c3`。只是想停掉这个流程，关开关就够了。
 - **退到 `0a83ca3`（P2）之前的 Worker 时：** 它不认识检查单。之后出来的图没有自动检查，也不收检查的钱；已经排上队的那几个检查受理任务（`marketing.auto_check`）会以 `unknown_job_type` 失败，不重试。图都在，用户可以自己点检查。
 - **不要让 Release 用更早的代码再跑一次。** 旧代码里没有当前库版本的迁移文件，会找不到 `zzzd381a1b2c3` 而失败。
 

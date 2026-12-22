@@ -492,7 +492,7 @@ describe('an ad of the ad ideas that is not checked yet (#225)', () => {
       assetMessages,
       'Ad draft',
       "It hasn't been checked; It needs to be looked at and passed on the ad ideas page",
-      "2 ads from your ad ideas in this list can't be used yet. You can see them, but not choose them. Sort them out on the ad ideas page first: look at the ones you haven't passed and pass them, and remake the ones that can't be used any more.",
+      "2 ads from your ad ideas in this list can't be used yet. You can see them, but not choose them. Sort them out on the ad ideas page first: look at the ones you haven't passed and pass them, confirm or renew the product photo where that's what is missing, and remake the ones that can't be used any more.",
     ],
     [
       'zh-CN',
@@ -500,7 +500,7 @@ describe('an ad of the ad ideas that is not checked yet (#225)', () => {
       zhAssetMessages,
       '广告草稿',
       '还没做检查；要在广告想法页看过图再通过',
-      '列表里有 2 张广告想法里的广告还不能用，可以看到但不能选。先到广告想法页处理：还没通过的，看过图再通过；不能用了的，重出。',
+      '列表里有 2 张广告想法里的广告还不能用，可以看到但不能选。先到广告想法页处理：还没通过的，看过图再通过；产品照片没确认或过期的，去确认或续期；不能用了的，重出。',
     ],
   ])(
     'in %s, says to pass it on the ad ideas page while passing is checking (#384)',
