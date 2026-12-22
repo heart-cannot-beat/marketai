@@ -115,7 +115,7 @@ Worker 收到停止信号后会先把手上的任务做完（最多 300 秒）�
   c up -d --wait web api worker
   ```
 
-  退回去的只是镜像，`build.env` 不会跟着退，而 API 的两个开关（`NEXT_PUBLIC_MARKETAI_TEST_LADDER`、`NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK`）是从它读的。最近一次部署改过这两行里的哪一行，先改回去再执行上面的命令，否则网页和 API 对不上。
+  退回去的只是镜像，`build.env` 不会跟着退，而 API 的两个开关（`NEXT_PUBLIC_MARKETAI_TEST_LADDER`、`NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK`）是从它读的。最近一次部署改过这两行里的哪一行，先改回去再执行上面的命令，否则网页和 API 对不上。那次 `deploy.sh` 重跑过、说不准 `:previous` 是哪一次打的包时，退完看网页开着哪个开关（广告想法页有“通过”“打回”，就是梯子开着；上方还写着“点“通过”，就表示……”，就是通过就算核对也开着），把 `build.env` 改成一样，再 `c up -d --wait --no-deps api`。
 
 - **数据库**只往前修，不回滚，见 [forward-rollback-procedure.md](forward-rollback-procedure.md)。每次 Release 之前会先导出两个库，存进 R2 桶的 `committed/platform-release-backups/`。
 

@@ -477,7 +477,9 @@ API 和 Worker 两个服务都要配，值一样。
 
 **代码回退**（按代码推断，没有演练）：
 
-- **做法。** 先看 `:previous` 是哪一次打的包。打开开关是最近一次部署时，它是关着开关的网页：先删掉 `build.env` 里 `NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK` 那一行，再照下面做；不删的话网页关着、API 还开着，在页面上通过的图可能下载不了。照 runbook 的“回滚”，用 `:previous` 的镜像重启 web、api、worker，库保持在 `zzzd381a1b2c3`。只是想停掉这个流程，关开关就够了。
+- **做法。** 照 runbook 的“回滚”，用 `:previous` 的镜像重启 web、api、worker，库保持在 `zzzd381a1b2c3`。只是想停掉这个流程，关开关就够了。
+  - **退之前，先想清楚 `:previous` 的网页是开着还是关着开关。** 镜像会退，`build.env` 不会退；网页关着、API 还开着时，在页面上通过的图可能下载不了。打开开关是最近一次部署、而且那一次 `deploy.sh` 只跑了一遍时，它是关着的：先删掉 `build.env` 里 `NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK` 那一行再退。重跑过的话，它可能已经是开着的。
+  - **退完打开广告想法页看一眼。** 上方有“点“通过”，就表示……”那一句，`build.env` 里就要有那一行；没有这一句，就不能有。对不上就改 `build.env`，再 `c up -d --wait --no-deps api`。
 - **退到 `0a83ca3`（P2）之前的 Worker 时：** 它不认识检查单。之后出来的图没有自动检查，也不收检查的钱；已经排上队的那几个检查受理任务（`marketing.auto_check`）会以 `unknown_job_type` 失败，不重试。图都在，用户可以自己点检查。
 - **不要让 Release 用更早的代码再跑一次。** 旧代码里没有当前库版本的迁移文件，会找不到 `zzzd381a1b2c3` 而失败。
 
