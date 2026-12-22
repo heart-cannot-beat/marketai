@@ -1,13 +1,14 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { LadderMake } from '@/components/tests/LadderMake';
 import type { LadderMake as MakeResult } from '@/hooks/tests/useLadderMake';
 import type { MarketingLadder } from '@/hooks/tests/useLadder';
 import type { QuoteState } from '@/hooks/tests/useTestQuote';
 import env from '@/lib/env';
 import type { GenerationQuote } from '@/lib/tests/ladder-next';
+import { ad, ideasDetail } from '../ideas/fixtures';
 
 /**
  * The card that makes the next round's pictures (test ladder design
@@ -27,9 +28,28 @@ const mockUseLadderMake = jest.fn();
 jest.mock('@/hooks/tests/useLadderMake', () => ({
   useLadderMake: (...args: unknown[]) => mockUseLadderMake(...args),
 }));
+// What the list of an original's pictures reads (#398).
+jest.mock('@/components/workspace/WorkspaceProvider', () => ({
+  useWorkspace: () => ({
+    current: { slug: 'acme', workspaceId: 'ws_1', role: 'OWNER' },
+  }),
+}));
+const mockIdeas = jest.fn();
+jest.mock('@/hooks/ideas/useIdeasProject', () => ({
+  useIdeasProject: (...args: unknown[]) => mockIdeas(...args),
+}));
+jest.mock('@/components/workspace/useMarketingImageSource', () => ({
+  useMarketingImageSource: (id: string) => ({
+    imageUrl: `blob:image-${id}`,
+    imageFailed: false,
+    onImageError: jest.fn(),
+  }),
+}));
 
 const LADDER = {
   test_id: 'mt_1',
+  product_id: 'prod_home',
+  source_project_id: 'mp_ideas',
   rounds: [{ id: 'r_1' }],
 } as unknown as MarketingLadder;
 const IDEAS = '/w/acme/p/prod_home/ideas';
@@ -549,6 +569,132 @@ describe('while passing is checking', () => {
     renderMake(made({ quote: okQuote(quote) }));
     expect(screen.getByText(NOT_SET_UP)).toBeInTheDocument();
   });
+});
+
+/**
+ * The elements round carries the original's pictures as they are, so nothing
+ * is sold for a round they keep from starting (#398).
+ */
+describe("the original's pictures cannot be used", () => {
+  type Refused = NonNullable<GenerationQuote['not_exportable']>[number];
+  type Code = Refused['reasons'][number]['code'];
+  const refusedAd = (id: string, ...codes: Code[]): Refused => ({
+    asset_version_id: id,
+    status: 'draft',
+    reasons: codes.map((code) => ({ code })),
+  });
+  const heldBack = (ads: Refused[], over: Partial<GenerationQuote> = {}) =>
+    generation({
+      kind: 'elements',
+      available: false,
+      unavailable_reason: 'ads_not_exportable',
+      not_exportable: ads,
+      maximum_cost: '0',
+      ...over,
+    });
+  const PICTURES = [
+    refusedAd('av_1', 'facts_changed'),
+    refusedAd('av_2', 'photo_unavailable'),
+  ];
+  const ELEMENTS = { kind: 'elements', element: 'scene' } as const;
+  /** Both quotes give it: pictures of versions are missing, and more could be written. */
+  const both = (over: Partial<MakeResult> = {}) => {
+    const zero = heldBack(PICTURES, { count: 0, steps: steps(0, 2, 2) });
+    return made({
+      zero: okQuote(zero),
+      known: zero,
+      work: { images: 2, checks: 2 },
+      quote: okQuote(heldBack(PICTURES)),
+      ...over,
+    });
+  };
+  const readIdeas = jest.fn(async () => undefined);
+  const serveIdeas = (held: Refused[]) =>
+    mockIdeas.mockReturnValue({
+      detail: ideasDetail({
+        ads: ['av_1', 'av_2'].map((id, at) =>
+          ad(id, `c${at + 1}`, {
+            reasons: held.find((one) => one.asset_version_id === id)?.reasons,
+          })
+        ),
+      }),
+      isLoading: false,
+      failed: false,
+      refresh: readIdeas,
+    });
+  const read = () => act(async () => undefined);
+  const STOPPED =
+    /^Stopped: the original's ads can't be used right now, so this round couldn't start\.$/;
+
+  beforeEach(() => {
+    mockIdeas.mockReset();
+    serveIdeas(PICTURES);
+  });
+  afterEach(() => {
+    env.passIsCheckEnabled = false;
+  });
+
+  it('says how many once and sends to the check, with no paid button', () => {
+    renderMake(both(), ELEMENTS);
+    expect(paidButtons()).toHaveLength(0);
+    const note = screen.getByTestId('test-unavailable');
+    expect(note).toHaveTextContent(
+      "2 ads that passed review can't be used yet. Do the check before downloading first."
+    );
+    expect(within(note).getByRole('link')).toHaveAttribute(
+      'href',
+      `${IDEAS}?check=1`
+    );
+    expect(document.body.textContent).not.toMatch(/can't be downloaded/);
+    expect(mockIdeas).not.toHaveBeenCalled();
+  });
+
+  it('while passing is checking names each, and what to do without a new image', async () => {
+    env.passIsCheckEnabled = true;
+    renderMake(both(), ELEMENTS);
+    await read();
+    expect(paidButtons()).toHaveLength(0);
+    const rows = within(screen.getByTestId('ladder-left-out')).getAllByRole(
+      'listitem'
+    );
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "This round carries this very image, but the product facts it uses have changed since, and a new image can't take its place. Change them back in the product profile to go on, or end this test.",
+      "This round carries this very image, but it can't be used any more, and a new one can't take its place. Choose another next step; if there is none, end this test and start a new one with new images.",
+    ]);
+    expect(mockIdeas).toHaveBeenLastCalledWith('mp_ideas', true);
+    expect(document.body.textContent).not.toMatch(/av_|[a-z]_[a-z]/);
+  });
+
+  it('asks both quotes again once the ideas say something else', async () => {
+    env.passIsCheckEnabled = true;
+    const result = both();
+    const { rerender } = renderMake(result, ELEMENTS);
+    await read();
+    expect(refresh).not.toHaveBeenCalled();
+    serveIdeas([PICTURES[1]]);
+    rerender(
+      <LadderMake
+        ladder={LADDER}
+        {...ELEMENTS}
+        onElement={jest.fn()}
+        ideasHref={IDEAS}
+      />
+    );
+    await read();
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])(
+    'a pass it stopped says so (passing is checking: %s)',
+    (checking) => {
+      env.passIsCheckEnabled = checking;
+      renderMake(
+        made({ stage: 'stopped', problem: problemOf('ads_not_exportable') }),
+        ELEMENTS
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent(STOPPED);
+    }
+  );
 });
 
 describe('the quote cannot be used', () => {

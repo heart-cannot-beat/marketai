@@ -24,11 +24,13 @@ from app.generation import selection
 from app.generation.selection import SelectionError
 from app.marketing import ad_test_plans, ai_qc, first_batch, ideas, ideas_contracts, ladder, ladder_rounds
 from app.marketing.ad_tests_contracts import MarketingLadderGenerationAnswers, MarketingLadderGenerationQuote
+from app.marketing.ai_qc_models import MarketingAIQCRecord
 from app.marketing.models import MarketingFirstBatchRecord, MarketingProjectRecord
 from tests.test_marketing_ladder_rounds import NextRoundFixtures
 from tests.test_marketing_auto_checks import ImagesCancelledMeanwhile
 from tests.test_marketing_ideas_checks import IMAGE_JOBS, IdeasChecksFixtures
 from tests.test_marketing_planning import MarketingPlanningFixtures
+from tests.test_marketing_ideas_renewal import RenewalFixtures
 from tests.test_marketing_ideas_revisions import RevisionFixtures
 from tests.test_marketing_test_schedule import days
 
@@ -635,10 +637,6 @@ class WaysWon(ExpressionsImages):
             held, won = ladder_rounds.winning_ways(session, self.context, ladder.latest(session, self.context, test).rows)
             return [image for cid, image in ladder_rounds.frozen_images(session, self.context, held) if cid in won["combination_ids"]]
 
-
-class ElementsQuoteTests(WaysWon):
-    """``kind=elements``: the versions of the way of telling that won the latest ways-of-telling round."""
-
     def with_versions(self, project, element, count=2) -> list[str]:
         """``count`` versions of the original (c1_1) changing ``element``, drafted by the Worker; their combination ids."""
         before = {c["id"] for c in self.read_ideas(project)["ideas"]["combinations"]}
@@ -655,6 +653,10 @@ class ElementsQuoteTests(WaysWon):
                                     json={"provider": "mock", "model": "mock-v1", "base_asset_version_ids": bases})
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()["drafts"]
+
+
+class ElementsQuoteTests(WaysWon):
+    """``kind=elements``: the versions of the way of telling that won the latest ways-of-telling round."""
 
     def test_two_scene_versions_of_the_winning_way(self):
         test, _ = self.ways_won()
@@ -837,6 +839,206 @@ class ElementsQuoteTests(WaysWon):
         plain = self.generation_quote(test["id"], kind="expressions")  # the new fields are empty
         self.assertEqual((plain["expression_id"], plain["element"], plain["base_asset_version_ids"], plain["versions"]),
                          (None, None, [], []))
+
+
+class OriginalsHeldBackTests(WaysWon):
+    """The elements round carries the original's pictures as the ways-of-telling round was frozen with them, so one that
+    may not be exported stops that round and no new picture takes its place. The quote then sells nothing for it and
+    names the pictures as starting the round does, and a paid start under an older quote is refused (#398)."""
+
+    #: A paid drafting of versions of the winning way (c1_1), as the page asks for it.
+    VERSIONS = {"kind": "element_versions", "angle_id": "a1", "expression_id": "e1_1", "element": "scene", "count": 2}
+    CHANGED = "Charging can be scheduled for cheaper night hours from the Acme Charge app."
+
+    def held_back(self, test_id, count=2) -> dict[str, list[str]]:
+        """The quote is refused with the reason and the pictures the start of the round gives, and has no price.
+        Each named picture's reasons."""
+        quote, start = self.element_quote(test_id, count=count), self.round_quote(test_id, kind="elements", element="scene")
+        self.unavailable(quote, "ads_not_exportable")
+        self.assertEqual((start["available"], start["unavailable_reason"]), (False, "ads_not_exportable"))
+        self.assertEqual(quote["not_exportable"], start["not_exportable"])
+        return {ad["asset_version_id"]: [reason["code"] for reason in ad["reasons"]] for ad in quote["not_exportable"]}
+
+    def statement(self, project, fact_id="f1") -> str:
+        return next(fact["statement"] for fact in self.read_ideas(project)["understanding"]["facts"] if fact["id"] == fact_id)
+
+    def paid_hash(self) -> str:
+        return self.client.get("/api/v1/marketing/capabilities").json()["paid"]["quote_hash"]
+
+    def previewed(self, draft_id) -> dict:
+        """What the page sends to make a picture: its preview, confirmed with the draft's revision."""
+        draft, preview = self.preview(draft_id)
+        self.assertEqual(preview.status_code, 201, preview.text)
+        return {"revision": draft["revision"], "json": {"preview_id": preview.json()["id"],
+                                                        "preview_hash": preview.json()["preview_hash"]}}
+
+    def submitted(self, confirmed, key=None):
+        return self.client.post("/api/v1/generation/runs", headers=self.headers(confirmed["revision"], key), json=confirmed["json"])
+
+    def test_a_changed_fact_takes_the_price_away_until_it_is_changed_back(self):
+        test, project = self.ways_won("byok", pictures=1)
+        before = self.element_quote(test["id"])
+        self.assertEqual((before["available"], before["not_exportable"]), (True, []))
+        self.assertGreater(Decimal(before["maximum_cost"]), 0)
+        was = self.statement(project)
+        self.edit_facts(project, self.set_fact("f1", statement=self.CHANGED))
+        for count in (2, 0):  # new versions, and only the pictures of the versions there are
+            self.assertEqual(self.held_back(test["id"], count),
+                             {image: ["facts_changed", "check_outdated"] for image in self.frozen(test["id"])})
+        self.edit_facts(project, self.set_fact("f1", statement=was))
+        self.assertEqual(self.held_back(test["id"]), {image: ["facts_unverified"] for image in self.frozen(test["id"])})
+        self.verify(project, fact_ids=["f1"])
+        after = self.element_quote(test["id"])
+        self.assertEqual((after["available"], after["maximum_cost"], after["not_exportable"]),
+                         (True, before["maximum_cost"], []))
+
+    def test_only_the_pictures_that_may_not_be_exported_are_named(self):
+        test, _ = self.ways_won()
+        first, second = self.frozen(test["id"])
+        with tenant_session(self.context) as session:  # its check read other facts than the ones the ideas hold
+            call = session.scalar(select(MarketingAIQCRecord).where(
+                MarketingAIQCRecord.workspace_id == self.context.workspace_id,
+                MarketingAIQCRecord.project_id.is_not(None), MarketingAIQCRecord.asset_version_id == second))
+            read = deepcopy(call.input_json)
+            for fact in read["understanding"]["facts"]:
+                fact["statement"] += " (as it was)"
+            call.input_json = read
+        self.assertEqual(self.held_back(test["id"]), {second: ["check_outdated"]})
+        self.assertEqual(self.element_quote(test["id"])["base_asset_version_ids"], [first, second])
+
+    def test_an_older_quote_buys_no_new_versions(self):
+        test, project = self.ways_won("byok", pictures=1)
+        self.assertTrue(self.element_quote(test["id"])["available"])
+        paid_hash = self.paid_hash()
+        self.edit_facts(project, self.set_fact("f1", statement=self.CHANGED))
+        written = self.written(test["id"], project["id"])
+        refused = self.add(project, self.VERSIONS, expect=409, mode="byok", quote_hash=paid_hash)
+        self.assertEqual((refused["code"], refused["params"]["ads"]),
+                         ("ads_not_exportable", self.element_quote(test["id"])["not_exportable"]))
+        self.assertEqual(self.written(test["id"], project["id"]), written)
+
+    def test_a_rejected_original_picture_buys_no_new_versions(self):
+        test, project = self.ways_won(pictures=1)
+        self.pass_ads(project, "c1_1", decision="rejected")
+        self.unavailable(self.element_quote(test["id"]), "ads_not_passed")
+        refused = self.add(project, self.VERSIONS, expect=409)
+        self.assertEqual((refused["code"], refused["params"]),
+                         ("ads_not_passed", {"asset_version_ids": self.frozen(test["id"])}))
+
+    def test_an_older_quote_buys_no_picture_of_a_version(self):
+        test, project = self.ways_won(pictures=1)
+        self.with_versions(project, "scene")
+        [first, second] = self.version_drafts(project, self.frozen(test["id"]))
+        key, bought, confirmed = new_id("k"), self.previewed(first["draft_id"]), self.previewed(second["draft_id"])
+        run = self.submitted(bought, key)
+        self.assertEqual(run.status_code, 202, run.text)
+        self.drain(job_types=IMAGE_JOBS)
+        self.edit_facts(project, self.set_fact("f1", statement=self.CHANGED))
+        written = self.written(test["id"], project["id"])
+        refused = self.submitted(confirmed)
+        self.assertEqual((refused.status_code, refused.json()["code"], refused.json()["params"]["ads"]),
+                         (422, "ads_not_exportable", self.element_quote(test["id"])["not_exportable"]))
+        self.assertEqual(self.written(test["id"], project["id"]), written)
+        # What was bought before is answered as it was, however often it is asked for.
+        again = self.submitted(bought, key)
+        self.assertEqual((again.status_code, again.json()), (202, run.json()))
+
+    def test_a_picture_of_a_version_is_not_priced_either(self):
+        test, project = self.ways_won(pictures=1)
+        self.with_versions(project, "scene")
+        [first, second] = self.version_drafts(project, self.frozen(test["id"]))
+        self.previewed(first["draft_id"])
+        self.edit_facts(project, self.set_fact("f1", statement=self.CHANGED))
+        _, refused = self.preview(second["draft_id"])
+        self.assertEqual((refused.status_code, refused.json()["code"], refused.json()["params"]["ads"]),
+                         (422, "ads_not_exportable", self.element_quote(test["id"])["not_exportable"]))
+
+    def test_a_drafting_already_paid_for_is_answered_as_it_was(self):
+        test, project = self.ways_won(pictures=1)
+        # Sent again as it was, with the revision it named then.
+        sent = {"headers": self.headers(self.read_ideas(project)["revision"], new_id("k")),
+                "json": {"kind": "ideas", "execution_mode": "mock", "quote_hash": "", "addition": self.VERSIONS}}
+        call = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/planning", **sent)
+        self.assertEqual(call.status_code, 202, call.text)
+        self.drain(job_types=("marketing.plan",))
+        self.edit_facts(project, self.set_fact("f1", statement=self.CHANGED))
+        again = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/planning", **sent)
+        self.assertEqual((again.status_code, again.json()["id"], again.json()["state"]), (202, call.json()["id"], "succeeded"))
+        self.assertEqual(self.add(project, self.VERSIONS, expect=409)["code"], "ads_not_exportable")
+
+    def test_only_versions_for_the_round_that_cannot_start_are_refused(self):
+        test, project = self.ways_won(pictures=1)
+        self.edit_facts(project, self.set_fact("f1", statement=self.CHANGED))
+        self.assertEqual(self.add(project, self.VERSIONS, expect=409)["code"], "ads_not_exportable")
+        self.add(project, {**self.VERSIONS, "expression_id": "e1_2"})  # not the way of telling that won
+        self.drain(job_types=("marketing.plan",))
+        self.end_ladder(test["id"])
+        self.add(project, self.VERSIONS)
+
+    def test_another_workspace_cannot_read_the_quote(self):
+        test, project = self.ways_won(pictures=1)
+        self.edit_facts(project, self.set_fact("f1", statement=self.CHANGED))
+        self.use(self._make_context())
+        theirs, missing = (self.element_quote(test_id, expect=404) for test_id in (test["id"], new_id("mp")))
+        self.assertEqual((theirs["code"], theirs["detail"]), ("marketing_test_not_found", missing["detail"]))
+        self.assertNotIn(self.CHANGED, json.dumps(theirs))
+        drafted = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/planning", headers=self.headers(1),
+                                   json={"kind": "ideas", "execution_mode": "mock", "quote_hash": "", "addition": self.VERSIONS})
+        self.assertEqual(drafted.status_code, 404, drafted.text)
+
+    def test_the_pictures_of_the_ways_of_telling_are_still_sold(self):
+        """The ways-of-telling round carries the pictures that are passed now, not frozen ones: the ones a changed fact
+        spoiled are rejected, and the ones this quote sells take their place."""
+        test, project = self.claims_won({"a1": "20"})
+        self.edit_facts(project, self.set_fact("f1", statement=self.CHANGED))
+        stopped = self.round_quote(test["id"])
+        self.assertEqual((stopped["unavailable_reason"], len(stopped["not_exportable"])), ("ads_not_exportable", 2))
+        quote = self.generation_quote(test["id"], count=0)
+        self.assertEqual((quote["available"], quote["not_exportable"], self.ways(quote)),
+                         (True, [], {"c1_1": (0, 2), "c1_2": (0, 2)}))
+        self.pass_ads(project, "c1_1", "c1_2", decision="rejected")
+        self.make_expression_images(test["id"], count=0)
+        after = self.round_quote(test["id"])
+        self.assertEqual((after["available"], after["unavailable_reason"]), (True, None))
+
+
+class OriginalPhotoTests(RenewalFixtures, WaysWon):
+    def picture_with_a_photo(self, project, combination_id) -> str:
+        """Another exportable, passed picture of ``combination_id``, made with the product's checked photo."""
+        seen = {ad["asset_version_id"] for ad in self.read_ideas(project)["ads"]}
+        self.make(self.drafts(project)[combination_id])
+        self.start_checks(project, "mock")
+        self.drain(job_types=("marketing.ai_qc",))
+        self.decide(project, accept=[combination_id])
+        [made] = [ad for ad in self.read_ideas(project)["ads"] if ad["asset_version_id"] not in seen]
+        self.assertEqual((made["used_product_photo"], made["status"]), (True, "exportable"))
+        response = self.client.post(f"/api/v1/marketing/ideas/{project['id']}/ads/{made['asset_version_id']}/qc",
+                                    json={"decision": "passed", "reasons": [], "note": ""}, headers=self.headers())
+        self.assertEqual(response.status_code, 200, response.text)
+        return made["asset_version_id"]
+
+    def test_an_expired_product_photo_takes_the_price_away_until_it_is_renewed(self):
+        test, project = self.claims_won({"a1": "20"})
+        photo = self.own_photo(project)
+        checked = self.decide(project, photo_ids=[photo["photo_id"]])["photos"][0]
+        with_photo = self.picture_with_a_photo(project, "c1_1")
+        self.start_round(test["id"])
+        plan = self.round_row(self.ladder(test["id"])["current_round_id"])["snapshot"]["plan"]
+        [won] = [g["id"] for g in plan["groups"] if "c1_1" in g["combination_ids"]]
+        [other] = [g["id"] for g in plan["groups"] if g["id"] != won]  # one ad spends what c1_1's two spend
+        self.round_result(test["id"], {won: {"adds_to_cart": "20"}, other: {"spend_times": 2}})
+        self.assertIn(with_photo, self.frozen(test["id"]))
+        self.assertTrue(self.element_quote(test["id"])["available"])
+        self.expire(checked["reference_version_id"])
+        quote = self.element_quote(test["id"])
+        self.unavailable(quote, "ads_not_exportable")
+        self.assertEqual([(ad["asset_version_id"], ad["status"], self.reasons(ad)) for ad in quote["not_exportable"]],
+                         [(with_photo, "needs_redo", ["photo_unavailable"])])
+        # No revision changed, so only the start itself can tell that the quote is older.
+        refused = self.add(project, OriginalsHeldBackTests.VERSIONS, expect=409)
+        self.assertEqual((refused["code"], refused["params"]["ads"]), ("ads_not_exportable", quote["not_exportable"]))
+        self.decide(project, photo_ids=[checked["photo_id"]])
+        self.assertTrue(self.element_quote(test["id"])["available"])
 
 
 class CheckBudgetTests(MarketingPlanningFixtures):

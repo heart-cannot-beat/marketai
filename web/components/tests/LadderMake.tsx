@@ -16,6 +16,7 @@ import {
   errorMessage,
   hasErrorMessage,
 } from '@/lib/i18n/domain-errors';
+import type { RefusedAd } from '@/lib/ideas/check-sheet';
 import { costLabel } from '@/lib/ideas/first-batch-view';
 import {
   ideasProblem,
@@ -23,11 +24,13 @@ import {
   quoteReason,
 } from '@/lib/ideas/ideas-problems';
 import {
+  carriedOver,
   LADDER_ELEMENTS,
   workOf,
   type GenerationQuote,
   type LadderElement,
 } from '@/lib/tests/ladder-next';
+import { AdsNotExportable, type LeftOutPlace } from './LadderLeftOut';
 
 const COUNTS = [1, 2, 3];
 const RUNNING = new Set<MakeStage>([
@@ -126,6 +129,10 @@ function stopText(
   t: ReturnType<typeof useTranslation>['t'],
   problem: ProblemDetails
 ): string {
+  // The shared sentence speaks of downloading and of new images; which ads
+  // they are, and what to do, is said by the quotes, read again by then.
+  if (problem.code === 'ads_not_exportable')
+    return t('ladder-make-stopped-ads_not_exportable');
   if (env.passIsCheckEnabled) {
     if (problem.code === 'nothing_to_check')
       return t('ladder-make-nothing-to-check');
@@ -280,6 +287,7 @@ export function LadderMake({
       {!needsElement && !running && (
         <Idle
           make={make}
+          ladder={ladder}
           text={text}
           ideasHref={ideasHref}
           countQuestion={countQuestion}
@@ -313,6 +321,10 @@ function PaidButton({
   );
 }
 
+const NO_ADS: readonly RefusedAd[] = [];
+const ofOriginals = (quote: GenerationQuote) =>
+  quote.unavailable_reason === 'ads_not_exportable';
+
 /**
  * No pass runs: what is left first, the review of the new ads, the drafting
  * button, and why a quote cannot be used. A button whose quote is
@@ -320,12 +332,14 @@ function PaidButton({
  */
 function Idle({
   make,
+  ladder,
   text,
   ideasHref,
   countQuestion,
   elementsNote,
 }: {
   make: Make;
+  ladder: MarketingLadder;
   text: (count: number, quote: GenerationQuote) => string;
   ideasHref: string;
   countQuestion: ReactNode;
@@ -354,18 +368,38 @@ function Idle({
 
   const leftButton = known && work && known.available;
   const more = quoteState.kind === 'ok' ? quoteState.data : null;
+  const unusable = [known && work ? known : null, more].filter(
+    (quote): quote is GenerationQuote => quote !== null && !quote.available
+  );
+  // Only the elements quote gives it (#398): the original's pictures, which
+  // the round carries as they are. They are named, as its start names them.
+  const heldBack = unusable.filter(ofOriginals).pop();
   // Each reason once: both quotes often give the same one.
-  const reasons: string[] = [];
-  const because = (quote: GenerationQuote) => {
-    const sentence = reasonText(
-      t,
-      quote.unavailable_reason,
-      quote.image_provider
-    );
-    if (!reasons.includes(sentence)) reasons.push(sentence);
+  const reasons = Array.from(
+    new Set(
+      unusable
+        .filter((quote) => !ofOriginals(quote))
+        .map((quote) =>
+          reasonText(t, quote.unavailable_reason, quote.image_provider)
+        )
+    )
+  );
+  const answered = [zeroState, quoteState].every(
+    (state) => 'current' in state && state.current
+  );
+  const askAgain = () => {
+    void zeroState.refresh();
+    void quoteState.refresh();
   };
-  if (known && work && !known.available) because(known);
-  if (more && !more.available) because(more);
+  const leftOut: LeftOutPlace | undefined = env.passIsCheckEnabled
+    ? {
+        projectId: ladder.source_project_id,
+        productId: ladder.product_id,
+        ideasHref,
+        carried: carriedOver('elements', null),
+        onChanged: answered ? askAgain : undefined,
+      }
+    : undefined;
 
   return (
     <>
@@ -392,10 +426,7 @@ function Idle({
           <button
             type="button"
             className="btn btn-sm min-h-11"
-            onClick={() => {
-              void zeroState.refresh();
-              void quoteState.refresh();
-            }}
+            onClick={askAgain}
           >
             {t('take-retry')}
           </button>
@@ -440,6 +471,13 @@ function Idle({
           {reason}
         </p>
       ))}
+      {heldBack && (
+        <AdsNotExportable
+          ads={heldBack.not_exportable ?? NO_ADS}
+          checkHref={`${ideasHref}?check=1`}
+          leftOut={leftOut}
+        />
+      )}
     </>
   );
 }

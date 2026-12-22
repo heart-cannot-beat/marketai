@@ -42275,6 +42275,12 @@
               }
             ]
           },
+          "not_exportable": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingTestRefusedAd"
+            },
+            "type": "array"
+          },
           "execution_mode": {
             "type": "string",
             "enum": [

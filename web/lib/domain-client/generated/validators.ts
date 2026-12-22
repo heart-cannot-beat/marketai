@@ -10567,6 +10567,10 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       images_each: { type: 'integer' },
       available: { type: 'boolean' },
       unavailable_reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      not_exportable: {
+        items: { $ref: '#/components/schemas/MarketingTestRefusedAd' },
+        type: 'array',
+      },
       execution_mode: { type: 'string', enum: ['byok', 'mock'] },
       maximum_cost: { type: 'string' },
       currency: { type: 'string', const: 'USD' },
@@ -23402,6 +23406,10 @@ const SCHEMAS: Record<string, object> = {
       images_each: { type: 'integer' },
       available: { type: 'boolean' },
       unavailable_reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      not_exportable: {
+        items: { $ref: '#/components/schemas/MarketingTestRefusedAd' },
+        type: 'array',
+      },
       execution_mode: { type: 'string', enum: ['byok', 'mock'] },
       maximum_cost: { type: 'string' },
       currency: { type: 'string', const: 'USD' },

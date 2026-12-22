@@ -11198,6 +11198,7 @@ export interface components {
       images_each: number;
       available: boolean;
       unavailable_reason: string | null;
+      not_exportable?: components['schemas']['MarketingTestRefusedAd'][];
       /** @enum {string} */
       execution_mode: 'byok' | 'mock';
       maximum_cost: string;
