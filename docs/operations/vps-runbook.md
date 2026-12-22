@@ -26,7 +26,7 @@
 | `src/` | 代码（只读部署密钥拉的），compose 文件在 `src/deploy/vps/compose.yml` |
 | `web.env`、`api.env`、`worker.env`、`dispatcher.env`、`release.env`、`postgres.env` | 各服务自己的环境变量，权限 600。哪个服务能拿什么，照 `deploy/railway/env/*.env.contract` |
 | `r2.env` | R2 桶的令牌，只给 `api`、`worker`、`release` |
-| `build.env` | 打包时写进网页的 `NEXT_PUBLIC_*`（存储地址、新开头开关、梯子开关）和 `ADS_DOMAIN`；梯子开关的同一个值也交给 API（`MARKETAI_TEST_LADDER`，#340） |
+| `build.env` | 打包时写进网页的 `NEXT_PUBLIC_*`（存储地址、新开头开关、梯子开关、通过就算核对开关）和 `ADS_DOMAIN`；后两个开关的同一个值也交给 API（`MARKETAI_TEST_LADDER`，#340；`MARKETAI_PASS_IS_CHECK`，#380） |
 | `backup.sh` | 每日备份钩子（`deploy/vps/backup-hook.sh` 的副本） |
 
 `NEXTAUTH_SECRET`、`MFA_ENCRYPTION_KEY`、`DELEGATED_SIGNING_KEY_ENCRYPTION_KEY`、授权签名密钥、`MARKETAI_CREDENTIAL_LOCAL_KMS_SECRET`、`MARKETAI_TENANT_CONTEXT_SECRET` **不能换**：换了的话登录、MFA、已经签过的东西、用户填的密钥都会失效。这些文件每天跟着数据库一起加密备份到 R2。
@@ -114,6 +114,8 @@ Worker 收到停止信号后会先把手上的任务做完（最多 300 秒）�
   for i in ads-web ads-api ads-worker; do docker image tag $i:previous $i:latest; done
   c up -d --wait web api worker
   ```
+
+  退回去的只是镜像，`build.env` 不会跟着退，而 API 的两个开关（`NEXT_PUBLIC_MARKETAI_TEST_LADDER`、`NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK`）是从它读的。最近一次部署改过这两行里的哪一行，先改回去再执行上面的命令，否则网页和 API 对不上。那次 `deploy.sh` 重跑过、说不准 `:previous` 是哪一次打的包时，退完看网页开着哪个开关（广告想法页有“通过”“打回”，就是梯子开着；上方还写着“点“通过”，就表示……”，就是通过就算核对也开着），把 `build.env` 改成一样，再 `c up -d --wait --no-deps api`。
 
 - **数据库**只往前修，不回滚，见 [forward-rollback-procedure.md](forward-rollback-procedure.md)。每次 Release 之前会先导出两个库，存进 R2 桶的 `committed/platform-release-backups/`。
 

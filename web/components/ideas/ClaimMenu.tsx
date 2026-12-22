@@ -276,7 +276,8 @@ function ClaimForm({
       <ImagesNote
         prefix="claim-form"
         count={images.ads.length}
-        kept={images.kept}
+        // Nobody keeps an image while passing is checking (#384).
+        kept={passIsCheck ? 0 : images.kept}
       />
       <label className="block text-sm" htmlFor={`${ids}-proposition`}>
         <span className="font-semibold">{t('claim-form-proposition')}</span>

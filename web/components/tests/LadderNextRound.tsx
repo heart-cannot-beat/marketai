@@ -146,7 +146,7 @@ function NewClaims({
       <p className="break-words">{t('ladder-round-new-claims-body')}</p>
       <GuardedLink
         href={ideasHref}
-        className="btn btn-sm min-h-11 bg-white"
+        className="btn btn-sm min-h-11 bg-white text-gray-900 hover:bg-gray-100"
         data-testid="ladder-new-claims-link"
       >
         {t('ladder-round-new-claims-link')}

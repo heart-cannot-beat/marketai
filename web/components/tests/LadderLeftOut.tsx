@@ -31,9 +31,8 @@ export interface LeftOutPlace {
   onChanged?: () => void;
 }
 
-const LINK = 'btn btn-sm min-h-11 bg-white';
 /** White in the dark theme too, whose own text is light and whose own hover is black. */
-const LEFT_OUT_LINK = `${LINK} text-gray-900 hover:bg-gray-100`;
+const LINK = 'btn btn-sm min-h-11 bg-white text-gray-900 hover:bg-gray-100';
 
 /**
  * What an ad lacks and what to do, as the end of its key. An ad an earlier
@@ -131,13 +130,13 @@ export function LadderLeftOut({
         </ul>
       )}
       <div className="flex flex-wrap gap-2">
-        <GuardedLink href={ideasHref} className={LEFT_OUT_LINK}>
+        <GuardedLink href={ideasHref} className={LINK}>
           {t('ladder-left-out-go')}
         </GuardedLink>
         {!isLoading && rows.some((row) => row.why === 'photo') && (
           <GuardedLink
             href={`${productViewHref(current.slug, productId, 'profile')}#${PRODUCT_PHOTOS_ANCHOR}`}
-            className={LEFT_OUT_LINK}
+            className={LINK}
           >
             {tIdeas('review-photo-link')}
           </GuardedLink>
@@ -174,7 +173,7 @@ export function AdsNotExportable({
       action={
         <GuardedLink
           href={leftOut ? leftOut.ideasHref : checkHref}
-          className={leftOut ? LEFT_OUT_LINK : LINK}
+          className={LINK}
         >
           {t(leftOut ? 'ladder-left-out-go' : 'take-go-check')}
         </GuardedLink>

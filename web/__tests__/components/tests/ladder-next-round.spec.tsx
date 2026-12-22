@@ -199,6 +199,8 @@ describe('LadderNextRound', () => {
       const link = screen.getByRole('link', { name: 'Add claims' });
       expect(link).toHaveAttribute('href', IDEAS);
       expect(link.className).toContain('min-h-11');
+      // White in the dark theme too, so its words are dark in both (#384).
+      expect(link).toHaveClass('text-gray-900', 'hover:bg-gray-100');
       const boxes = screen.getByRole('group', {
         name: 'Add back other claims from the last round (optional)',
       });

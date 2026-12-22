@@ -8,6 +8,7 @@ import type {
 import type { UseImageSettings } from '@/hooks/ideas/useImageSettings';
 import { usePaidImage } from '@/hooks/ideas/usePaidImage';
 import type { ProblemDetails } from '@/lib/domain-client/result-types';
+import env from '@/lib/env';
 import { errorMessage } from '@/lib/i18n/domain-errors';
 import {
   COPY_LIMIT,
@@ -303,7 +304,10 @@ function CopyForm({
           className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
         >
           {t('edit-copy-redo', { count: images.ads.length })}
-          {images.kept > 0 && ` ${t('edit-copy-kept', { count: images.kept })}`}
+          {/* Nobody keeps an image while passing is checking (#384). */}
+          {images.kept > 0 &&
+            !env.passIsCheckEnabled &&
+            ` ${t('edit-copy-kept', { count: images.kept })}`}
         </p>
       )}
       {changed && !ready && (

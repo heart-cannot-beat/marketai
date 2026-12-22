@@ -647,6 +647,7 @@
   "settings-change": "Change image settings",
   "settings-done": "Done",
   "settings-note": "Within one version of the ideas, making an ad that already has an image once more keeps the settings it was first made with; new settings apply to those after the ideas next change (an added claim or way of telling, or checked facts). Two things use the settings chosen now: trying again an ad that was not made, and redoing an image after a reject or a requested change. After a change of settings such an image may come from another supplier at another price; the line under the button says who makes it before you click.",
+  "settings-note-pass": "Within one version of the ideas, making an ad that already has an image once more keeps the settings it was first made with; new settings apply to those after the ideas next change (an added claim or way of telling, or a pass that marks facts as checked). Two things use the settings chosen now: trying again an ad that was not made, and redoing an image after a reject or a requested change. After a change of settings such an image may come from another supplier at another price; the line under the button says who makes it before you click.",
   "settings-unavailable": "No image provider is ready to make ads with your own key. Check the keys in Settings.",
   "settings-failed": "Couldn't load the image providers. Refresh the page.",
   "guiding-title": "Answer {{count}} questions to make the next ideas fit better",

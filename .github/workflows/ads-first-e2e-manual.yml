@@ -6,10 +6,11 @@ name: Ads-first E2E (manual)
 # a test, its package, two reports sent back, the result and the test history.
 # The second job builds the web with NEXT_PUBLIC_MARKETAI_TEST_LADDER=true as
 # well and runs the test ladder's scenario (ADR 0020, #326); the "keep"
-# scenarios skip themselves in that build. Controlled Mock only. Manual only,
-# like e2e-suites-manual.yml: it never runs on pull requests, pushes or a
-# schedule, because the switches are off in production until the maintainer
-# turns them on.
+# scenarios skip themselves in that build. The third job adds
+# NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK=true to both and runs the scenario of
+# passing is checking (#384). Controlled Mock only. Manual only, like
+# e2e-suites-manual.yml: it never runs on pull requests, pushes or a schedule,
+# because the switches are off in production until the maintainer turns them on.
 # ci.yml's golden-path-e2e keeps testing the switch-off build on every PR.
 on:
   workflow_dispatch:
@@ -209,3 +210,101 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose -p test-ladder down -v
+
+  pass-is-check:
+    name: Pass-is-check Playwright scenario
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Install control-plane dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Install Playwright browsers
+        working-directory: web
+        run: npx playwright install chromium --with-deps
+
+      - name: Build and start compose stack (web with the three switches on)
+        env:
+          NEXT_PUBLIC_MARKETAI_TEST_LADDER: "true"
+          NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK: "true"
+        run: >
+          docker compose -p pass-is-check
+          -f docker-compose.yml -f docker-compose.ads-first.yml
+          --env-file deploy/docker/.env.compose
+          up -d --build
+
+      - name: Wait for all services
+        run: scripts/compose-wait.sh 180 pass-is-check
+
+      - name: Run the pass-is-check scenario
+        working-directory: web
+        env:
+          CI: "true"
+          E2E_STANDARD_GITHUB_RUNNER: "true"
+          E2E_ADS_FIRST: "true"
+          E2E_TEST_LADDER: "true"
+          E2E_PASS_IS_CHECK: "true"
+          E2E_BASE_URL: http://localhost:4002
+          E2E_DOMAIN_BASE_URL: http://localhost:8787
+          E2E_COMPOSE_PROJECT: pass-is-check
+          E2E_COMPOSE_FILE: ${{ github.workspace }}/docker-compose.yml
+          E2E_COMPOSE_OVERRIDE_FILE: ${{ github.workspace }}/docker-compose.ads-first.yml
+          CONTROL_PLANE_DATABASE_URL: postgresql://marketai_control_owner:compose_control_owner@localhost:5432/marketai_control
+          DOMAIN_OWNER_DATABASE_URL: postgresql://marketai_domain_owner:compose_domain_owner@localhost:5432/marketai_domain
+          MARKETAI_DATABASE_URL: postgresql+psycopg://marketai_domain_owner:compose_domain_owner@localhost:5432/marketai_domain
+          CONTROL_PLANE_TO_DOMAIN_ENTITLEMENT_TOKEN: compose-entitlement-inbox-token
+          ENTITLEMENT_SNAPSHOT_SIGNING_KEY: compose-entitlement-signing-key-32-bytes-minimum
+          ENTITLEMENT_SNAPSHOT_SIGNING_KEY_ID: compose-beta-v1
+          MFA_ENCRYPTION_KEY: Y29tcG9zZS1tZmEtZW5jcnlwdGlvbi1rZXktMzJiISE=
+          MARKETAI_TENANT_CONTEXT_SECRET: compose-tenant-context-secret-32-bytes-min
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/pass-is-check-report.json
+        run: >
+          npx playwright test
+          --project ads-first
+          --workers 1
+          --reporter=html,json,github
+          --output=test-results
+          e2e/ads-first/pass-is-check.spec.ts
+
+      - name: Upload test results
+        if: '!cancelled()'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pass-is-check-results
+          path: |
+            web/test-results/
+            web/playwright-report/
+          retention-days: 3
+
+      - name: Collect compose logs on failure
+        if: failure()
+        run: docker compose -p pass-is-check logs --no-color > pass-is-check-compose-logs.txt 2>&1
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pass-is-check-compose-logs
+          path: pass-is-check-compose-logs.txt
+          retention-days: 3
+
+      - name: Tear down
+        if: always()
+        run: docker compose -p pass-is-check down -v

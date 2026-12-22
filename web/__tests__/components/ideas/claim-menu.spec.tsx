@@ -458,9 +458,17 @@ describe('the facts of a claim while passing is checking (U46, #382)', () => {
     ).toBeChecked();
   });
 
+  it('says what saving does to the images, not which ones were kept (#384)', async () => {
+    const { form } = await openForm();
+    expect(form.getByRole('note').textContent).toBe(
+      'Once saved, the 2 images already made for this claim need making again on the new claim before they can be downloaded.'
+    );
+  });
+
   it('keeps both marks while the switch is off', async () => {
     env.passIsCheckEnabled = false;
     const { form, row } = await openForm();
+    expect(form.getByRole('note')).toHaveTextContent('1 of them is kept.');
     expect(form.getAllByText('Not checked yet')).toHaveLength(2);
     expect(
       row(/Load balancing with the home/).getByText('Checked')

@@ -1670,6 +1670,29 @@ describe('IdeasPage: passing is checking, switch on (#382)', () => {
     expect(panel().queryByText(/not checked yet/i)).toBeNull();
   });
 
+  /** When the settings chosen now reach the ads that already have an image. */
+  const settingsNote = () =>
+    within(screen.getByRole('region', { name: 'Image settings' })).getByText(
+      /^Within one version of the ideas/
+    );
+
+  it('says a pass, not checking facts, is what moves the ideas on (#384)', async () => {
+    await renderReviewed();
+    expect(settingsNote()).toHaveTextContent(
+      'new settings apply to those after the ideas next change (an added claim or way of telling, or a pass that marks facts as checked). Two things use the settings chosen now:'
+    );
+  });
+
+  it('keeps the old note under the settings while the switch is off', async () => {
+    env.passIsCheckEnabled = false;
+    const detail = ideasDetail();
+    mockGateway.listMarketingIdeasQc.mockResolvedValue(ok(qcState(detail)));
+    await renderPage(detail);
+    expect(settingsNote()).toHaveTextContent(
+      'new settings apply to those after the ideas next change (an added claim or way of telling, or checked facts). Two things use the settings chosen now:'
+    );
+  });
+
   it('keeps the old panel while the switch is off', async () => {
     env.passIsCheckEnabled = false;
     const detail = ideasDetail();
