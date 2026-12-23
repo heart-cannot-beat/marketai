@@ -2,15 +2,10 @@
  * @jest-environment jsdom
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import {
-  SeedAssetPicker,
-  mergeSeeds,
-} from '@/components/test-plans/SeedAssetPicker';
 import { ExternalCreativeDialog } from '@/components/external-creatives/ExternalCreativeDialog';
 import { creative } from './fixtures';
 
 const mockGateway = {
-  listGenerationAssets: jest.fn(),
   listExternalCreatives: jest.fn(),
   createExternalCreatives: jest.fn(),
   getExternalCreative: jest.fn(),
@@ -59,75 +54,6 @@ async function flush() {
 beforeEach(() => {
   Object.values(mockGateway).forEach((fn) => fn.mockReset());
   mockStartUpload.mockReset();
-});
-
-describe('SeedAssetPicker with external creatives', () => {
-  it('lists confirmed external creatives next to Approved assets, marked External', async () => {
-    mockGateway.listGenerationAssets.mockResolvedValue({
-      kind: 'ok',
-      status: 200,
-      data: {
-        items: [
-          { id: 'av_gen', origin_kind: 'generation' },
-          { id: 'av_ext_1', origin_kind: 'upload' },
-        ],
-      },
-      meta: {},
-    });
-    mockGateway.listExternalCreatives.mockResolvedValue({
-      kind: 'ok',
-      status: 200,
-      data: {
-        items: [
-          creative({ status: 'confirmed' }),
-          creative({
-            external_creative_id: 'exc_2',
-            asset_version_id: 'av_ext_2',
-            status: 'confirmed',
-          }),
-        ],
-      },
-      meta: {},
-    });
-    const onChange = jest.fn();
-    render(
-      <SeedAssetPicker productId="prod_1" value={[]} onChange={onChange} />
-    );
-    await flush();
-    expect(mockGateway.listExternalCreatives).toHaveBeenCalledWith({
-      workspaceSlug: 'acme',
-      productId: 'prod_1',
-      status: 'confirmed',
-    });
-    expect(screen.getAllByRole('checkbox')).toHaveLength(3);
-    expect(screen.getAllByText('External')).toHaveLength(2);
-    fireEvent.click(screen.getByLabelText('Use this asset 3'));
-    expect(onChange).toHaveBeenCalledWith(['av_ext_2']);
-  });
-
-  it('still lists Approved assets when the external list fails', async () => {
-    mockGateway.listGenerationAssets.mockResolvedValue({
-      kind: 'ok',
-      status: 200,
-      data: { items: [{ id: 'av_gen' }] },
-      meta: {},
-    });
-    mockGateway.listExternalCreatives.mockRejectedValue(new Error('offline'));
-    render(
-      <SeedAssetPicker productId="prod_1" value={[]} onChange={jest.fn()} />
-    );
-    await flush();
-    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
-  });
-
-  it('merges without duplicates', () => {
-    expect(
-      mergeSeeds(
-        [{ id: 'a' }],
-        [{ asset_version_id: 'a' }, { asset_version_id: 'b' }, {}]
-      ).map((item) => item.id)
-    ).toEqual(['a', 'b']);
-  });
 });
 
 describe('ExternalCreativeDialog', () => {

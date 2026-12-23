@@ -72,6 +72,5 @@
   "problem-external_creative_not_ready": "This image is still being processed. Confirm it in a moment.",
   "problem-product_not_found": "This product doesn't exist.",
   "problem-generic": "That didn't work: {{message}}",
-  "problem-unknown": "That didn't work. Please try again.",
-  "seed-external-badge": "External"
+  "problem-unknown": "That didn't work. Please try again."
 }

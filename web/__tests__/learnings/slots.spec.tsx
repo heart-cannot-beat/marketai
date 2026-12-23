@@ -1,15 +1,9 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen } from '@testing-library/react';
-import { ProductLearningsSlot } from '@/components/products/ProductLearningsSlot';
+import { render, screen } from '@testing-library/react';
 import { PlanNextRoundSlot } from '@/components/test-plans/PlanNextRoundSlot';
-import {
-  loadLearningsNamespace,
-  noDataLearnings,
-  readyLearnings,
-  WIN_SENTENCE,
-} from './fixtures';
+import { loadLearningsNamespace, readyLearnings } from './fixtures';
 
 const mockData: Record<string, unknown> = {};
 const mockPush = jest.fn();
@@ -26,9 +20,6 @@ jest.mock('@/hooks/domain/useDomainQuery', () => ({
 jest.mock('@/lib/domain-client/gateway-provider', () => ({
   useDomainGateway: () => mockGateway,
 }));
-jest.mock('@/hooks/domain/useUpload', () => ({
-  useUpload: () => ({ startUpload: jest.fn() }),
-}));
 jest.mock('@/components/workspace/WorkspaceProvider', () => ({
   useWorkspace: () => ({ current: { slug: 'acme', role: 'MEMBER' } }),
 }));
@@ -41,32 +32,6 @@ beforeEach(() => {
   mockPush.mockReset();
   mockGateway.createTestPlan.mockReset();
   for (const key of Object.keys(mockData)) delete mockData[key];
-});
-
-describe('ProductLearningsSlot (product card)', () => {
-  it('says there is no ad data yet and opens the full card', () => {
-    mockData.get_product_learnings = noDataLearnings();
-    render(<ProductLearningsSlot productId="prod_1" productName="VoltNest" />);
-    expect(
-      screen.getByText(
-        'No delivery data yet. Conclusions appear here once results are imported.'
-      )
-    ).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'What we learned about “VoltNest”' })
-    );
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Import delivery results' })
-    ).toBeInTheDocument();
-  });
-
-  it('shows the strongest conclusion and flags demo data', () => {
-    mockData.get_product_learnings = readyLearnings({ evidence_mode: 'mock' });
-    render(<ProductLearningsSlot productId="prod_1" productName="VoltNest" />);
-    expect(screen.getByText(WIN_SENTENCE)).toBeInTheDocument();
-    expect(screen.getByText('Demo data')).toBeInTheDocument();
-  });
 });
 
 describe('PlanNextRoundSlot (plan results, read-only since #337)', () => {

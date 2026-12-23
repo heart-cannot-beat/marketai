@@ -53,15 +53,6 @@ const ROWS: Row[] = [
     renderedBy: 'components/workspace/OperationStatus.tsx',
   },
   {
-    schema: 'ProductLearnings',
-    property: 'evidence_mode',
-    namespace: 'learnings',
-    prefix: 'evidence-notice-',
-    // Real data carries no notice (`EVIDENCE_NOTICE` in learnings/service.py).
-    unworded: ['production'],
-    renderedBy: 'components/learnings/LearningsCard.tsx',
-  },
-  {
     // #303: which confirmed copy field the image's rendered text differs in.
     schema: 'RenderedTextDifference',
     property: 'field',

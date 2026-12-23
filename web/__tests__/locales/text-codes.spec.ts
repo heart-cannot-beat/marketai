@@ -103,18 +103,14 @@ describe('CSV preflight issues (app/marketing/metrics.py)', () => {
 
 describe('Results-import refusals (app/learnings)', () => {
   const parsing = source('learnings/parsing.py');
-  const attribution = source('learnings/attribution.py');
   const reasons = dictKeys(parsing, 'REASONS');
   const params = paramTable(parsing, 'REASON_PARAMS');
-  const descriptions = dictKeys(attribution, 'NO_PLAN_LABELS');
-  const learnings = wording('learnings');
 
   it('reads the server tables', () => {
     expect(reasons).toEqual(
       expect.arrayContaining(['unknown_code', 'currency_mismatch'])
     );
     expect(params.get('currency_mismatch')).toEqual(['expected', 'found']);
-    expect(descriptions).toEqual(['external_asset', 'other_asset']);
   });
 
   it('words every reason using no value its rows do not carry', () => {
@@ -127,12 +123,6 @@ describe('Results-import refusals (app/learnings)', () => {
     expect(problems).toEqual([]);
     expect(
       Array.from(params.keys()).filter((code) => !reasons.includes(code))
-    ).toEqual([]);
-  });
-
-  it('words every description code', () => {
-    expect(
-      descriptions.flatMap((code) => missing(learnings, `description-${code}`))
     ).toEqual([]);
   });
 });
