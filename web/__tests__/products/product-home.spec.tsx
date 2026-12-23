@@ -33,11 +33,6 @@ const mockGenerationDefaults = jest.fn();
 jest.mock('@/hooks/test-plans/useGenerationDefaults', () => ({
   useGenerationDefaults: () => mockGenerationDefaults(),
 }));
-const mockLearningsSlot = jest.fn<null, [unknown, unknown]>(() => null);
-jest.mock('@/components/products/ProductLearningsSlot', () => ({
-  ProductLearningsSlot: (props: unknown, ref: unknown) =>
-    mockLearningsSlot(props, ref ?? {}),
-}));
 jest.mock('@/components/generation/shared/useGenerationNav', () => ({
   useGenerationNav: () => ({ buildRunUrl: (id: string) => `/runs/${id}` }),
 }));
@@ -127,7 +122,6 @@ describe('ProductHome', () => {
   it('hides the learnings card on every product, with its import and next round (#337)', () => {
     render(<ProductHome />);
     expect(screen.getAllByTestId('product-card')).toHaveLength(2);
-    expect(mockLearningsSlot).not.toHaveBeenCalled();
     expect(screen.queryByTestId('product-learnings')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /What we learned about/ })

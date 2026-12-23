@@ -72,6 +72,5 @@
   "problem-external_creative_not_ready": "这张图还在处理，稍后再确认。",
   "problem-product_not_found": "这个产品不存在。",
   "problem-generic": "没有成功：{{message}}",
-  "problem-unknown": "没有成功，请重试。",
-  "seed-external-badge": "外部"
+  "problem-unknown": "没有成功，请重试。"
 }

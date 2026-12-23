@@ -6,9 +6,6 @@
  * - `highlight`: the product just confirmed, highlighted once on the
  *   product home;
  * - `new-draft`: the product the Generate workbench's New Draft preselects;
- * - `new-test`: the product the legacy guided test setup (`NewTestFlow`,
- *   Issue #165) opens for; nothing writes it since `/w/{slug}/tests/new`
- *   redirects to the marketing test (#337);
  * - `marketing-test`: the product a product card's "Start test" starts a
  *   marketing test from (`/w/{slug}/experiments`, J-32 #230).
  *
@@ -16,7 +13,7 @@
  * and write is guarded and a missing value only loses the convenience.
  */
 
-type HandoffKind = 'highlight' | 'new-draft' | 'new-test' | 'marketing-test';
+type HandoffKind = 'highlight' | 'new-draft' | 'marketing-test';
 
 function key(kind: HandoffKind, slug: string): string {
   return `products:${slug}:${kind}`;
