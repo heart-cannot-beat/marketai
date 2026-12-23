@@ -188,7 +188,7 @@ class TestRegisteredPolicies(unittest.TestCase):
         )
 
     def test_mock_mode_ambiguity_is_written_down(self):
-        for job_type in ("products.intake", "test_plans.draft", "external_creatives.process"):
+        for job_type in ("products.intake", "external_creatives.process"):
             with self.subTest(job_type=job_type):
                 policy = policy_for(job_type)
                 self.assertIs(policy.side_effect, SideEffect.PAID)

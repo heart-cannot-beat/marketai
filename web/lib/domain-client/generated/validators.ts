@@ -892,20 +892,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['who'],
   },
-  AudienceView: {
-    properties: {
-      text: { type: 'string' },
-      card_index: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
-      card: {
-        anyOf: [
-          { additionalProperties: true, type: 'object' },
-          { type: 'null' },
-        ],
-      },
-    },
-    type: 'object',
-    required: ['text'],
-  },
   AuthorizeIsolatedQCResult: {
     properties: {
       item_id: { type: 'string' },
@@ -916,17 +902,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     },
     type: 'object',
     required: ['item_id', 'attempt_id', 'replayed'],
-  },
-  BalanceCheck: {
-    properties: {
-      max_tvd: { type: 'string' },
-      factor_key: { type: 'string' },
-      factor_label: { type: 'string' },
-    },
-    type: 'object',
-    required: ['max_tvd', 'factor_key', 'factor_label'],
-    description:
-      'Worst total-variation distance of another factor between the two\ncompared groups (>= 0.25 ``imbalanced``, >= 0.5 ``confounded``).',
   },
   BatchCommand: {
     properties: { batch_id: { type: 'string', maxLength: 64, minLength: 1 } },
@@ -3917,18 +3892,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     description:
       'Words of the confirmed copy and what the image rendered in their place; either side may be empty.',
   },
-  CopyEdit: {
-    properties: {
-      headline: {
-        anyOf: [{ type: 'string', maxLength: 200 }, { type: 'null' }],
-      },
-      primary_text: {
-        anyOf: [{ type: 'string', maxLength: 1000 }, { type: 'null' }],
-      },
-    },
-    additionalProperties: false,
-    type: 'object',
-  },
   CostEvidence: {
     properties: {
       state: { type: 'string' },
@@ -4648,40 +4611,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'created_at',
     ],
   },
-  DirectionAdd: {
-    properties: {
-      title: { type: 'string', maxLength: 120, minLength: 1 },
-      what_it_tests: {
-        anyOf: [{ type: 'string', maxLength: 1000 }, { type: 'null' }],
-      },
-      hypothesis: {
-        anyOf: [{ type: 'string', maxLength: 1000 }, { type: 'null' }],
-      },
-      scene_description: {
-        anyOf: [{ type: 'string', maxLength: 1000 }, { type: 'null' }],
-      },
-      copy: {
-        anyOf: [{ $ref: '#/components/schemas/CopyEdit' }, { type: 'null' }],
-      },
-      factor_values: {
-        anyOf: [
-          {
-            additionalProperties: {
-              items: { $ref: '#/components/schemas/FactorValueRef' },
-              type: 'array',
-            },
-            type: 'object',
-          },
-          { type: 'null' },
-        ],
-      },
-    },
-    additionalProperties: false,
-    type: 'object',
-    required: ['title'],
-    description:
-      "The user's own idea; omitted factors take each factor's first value.",
-  },
   DirectionChoice: {
     properties: {
       plan_id: { type: 'string', maxLength: 64, minLength: 1 },
@@ -4690,118 +4619,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     additionalProperties: false,
     type: 'object',
     required: ['plan_id', 'direction_key'],
-  },
-  DirectionCopy: {
-    properties: {
-      headline: { type: 'string', default: '' },
-      primary_text: { type: 'string', default: '' },
-    },
-    type: 'object',
-  },
-  DirectionEdit: {
-    properties: {
-      direction_id: { type: 'string', maxLength: 32, minLength: 1 },
-      title: { anyOf: [{ type: 'string', maxLength: 120 }, { type: 'null' }] },
-      what_it_tests: {
-        anyOf: [{ type: 'string', maxLength: 1000 }, { type: 'null' }],
-      },
-      hypothesis: {
-        anyOf: [{ type: 'string', maxLength: 1000 }, { type: 'null' }],
-      },
-      scene_description: {
-        anyOf: [{ type: 'string', maxLength: 1000 }, { type: 'null' }],
-      },
-      copy: {
-        anyOf: [{ $ref: '#/components/schemas/CopyEdit' }, { type: 'null' }],
-      },
-      factor_values: {
-        anyOf: [
-          {
-            additionalProperties: {
-              items: { $ref: '#/components/schemas/FactorValueRef' },
-              type: 'array',
-            },
-            type: 'object',
-          },
-          { type: 'null' },
-        ],
-      },
-    },
-    additionalProperties: false,
-    type: 'object',
-    required: ['direction_id'],
-    description: "Edits are limited to the card's text and its factor values.",
-  },
-  DirectionLearning: {
-    properties: {
-      direction_key: { type: 'string' },
-      title: { type: 'string' },
-      compared_with: { type: 'string' },
-      verdict: {
-        type: 'string',
-        enum: ['winner', 'loser', 'no_difference', 'insufficient_data'],
-      },
-      verdict_metric: { type: 'string', enum: ['ctr', 'cpa'] },
-      flags: { items: { type: 'string' }, type: 'array' },
-      sentence: { type: 'string' },
-      n: { $ref: '#/components/schemas/SampleSize' },
-      ctr: { $ref: '#/components/schemas/MetricComparison' },
-      cpa: { $ref: '#/components/schemas/MetricComparison' },
-    },
-    type: 'object',
-    required: [
-      'direction_key',
-      'title',
-      'compared_with',
-      'verdict',
-      'verdict_metric',
-      'sentence',
-      'n',
-      'ctr',
-      'cpa',
-    ],
-  },
-  DirectionView: {
-    properties: {
-      direction_id: { type: 'string' },
-      ordinal: { type: 'integer' },
-      title: { type: 'string' },
-      what_it_tests: { type: 'string' },
-      hypothesis: { type: 'string' },
-      scene_description: { type: 'string' },
-      copy: { $ref: '#/components/schemas/DirectionCopy' },
-      factors: {
-        items: { $ref: '#/components/schemas/FactorView' },
-        type: 'array',
-      },
-      factor_values: {
-        additionalProperties: { items: { type: 'string' }, type: 'array' },
-        type: 'object',
-      },
-      combination_count: { type: 'integer' },
-      combination_signatures: { items: { type: 'string' }, type: 'array' },
-      selected_in: {
-        additionalProperties: { type: 'integer' },
-        type: 'object',
-      },
-      removed: { type: 'boolean' },
-      user_added: { type: 'boolean' },
-    },
-    type: 'object',
-    required: [
-      'direction_id',
-      'ordinal',
-      'title',
-      'what_it_tests',
-      'hypothesis',
-      'scene_description',
-      'copy',
-      'combination_count',
-      'removed',
-      'user_added',
-    ],
-    description:
-      'A direction card. ``direction_id`` is the stable plan-local id used\nby ``revise``; ``factors`` is the folded "factors and values" section;\n``selected_in`` counts this direction\'s combinations per scale.',
   },
   DownloadGrant: {
     properties: {
@@ -5919,31 +5736,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'scope',
     ],
   },
-  Expansion: {
-    properties: {
-      stage: { type: 'string' },
-      scale: { type: 'string' },
-      combinations: { type: 'integer' },
-      reused_combinations: { type: 'integer' },
-      variants: { type: 'integer' },
-      images: { type: 'integer' },
-      max_cost: { $ref: '#/components/schemas/MaxCost' },
-      sample_run_in_progress: { type: 'boolean', default: false },
-      already_run: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: [
-      'stage',
-      'scale',
-      'combinations',
-      'reused_combinations',
-      'variants',
-      'images',
-      'max_cost',
-    ],
-    description:
-      'What ``POST /runs {stage: "full"}`` would generate now: the plan\'s\nsmall/full selection minus combinations the sample Run already produced\n(``reused_combinations``, never paid twice).',
-  },
   ExperimentBindingMutation: {
     properties: {
       candidate_id: { type: 'string' },
@@ -6649,18 +6441,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['kind', 'changed', 'pairs', 'unpaired_combination_ids'],
   },
-  FactorLearning: {
-    properties: {
-      key: { type: 'string' },
-      label: { type: 'string' },
-      values: {
-        items: { $ref: '#/components/schemas/ValueLearning' },
-        type: 'array',
-      },
-    },
-    type: 'object',
-    required: ['key', 'label'],
-  },
   FactorPair: {
     properties: {
       combination_ids: { items: { type: 'string' }, type: 'array' },
@@ -6669,39 +6449,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     additionalProperties: false,
     type: 'object',
     required: ['combination_ids', 'group_ids'],
-  },
-  FactorValueRef: {
-    properties: {
-      value_id: {
-        anyOf: [{ type: 'string', maxLength: 64 }, { type: 'null' }],
-      },
-      label: { anyOf: [{ type: 'string', maxLength: 80 }, { type: 'null' }] },
-    },
-    additionalProperties: false,
-    type: 'object',
-    description:
-      'An existing value (``value_id``) or a new one worded by the user (``label``).',
-  },
-  FactorValueView: {
-    properties: {
-      id: { type: 'string' },
-      label: { type: 'string' },
-      proposed_by: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-    },
-    type: 'object',
-    required: ['id', 'label'],
-  },
-  FactorView: {
-    properties: {
-      key: { type: 'string' },
-      label: { type: 'string' },
-      values: {
-        items: { $ref: '#/components/schemas/FactorValueView' },
-        type: 'array',
-      },
-    },
-    type: 'object',
-    required: ['key', 'label'],
   },
   FeedbackDraft: {
     properties: {
@@ -7393,54 +7140,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     },
     type: 'object',
     description: 'Workspace provider catalog and non-secret readiness.',
-  },
-  GenerationDefaultsUpdate: {
-    properties: {
-      provider: { type: 'string', maxLength: 64, minLength: 1 },
-      model: { type: 'string', maxLength: 128, minLength: 1 },
-      execution_mode: { type: 'string', enum: ['mock', 'byok'] },
-      aspect_ratio: { type: 'string', maxLength: 16, minLength: 1 },
-      variants: {
-        additionalProperties: { type: 'integer' },
-        propertyNames: { enum: ['sample', 'small', 'full'] },
-        type: 'object',
-      },
-    },
-    additionalProperties: false,
-    type: 'object',
-    required: [
-      'provider',
-      'model',
-      'execution_mode',
-      'aspect_ratio',
-      'variants',
-    ],
-  },
-  GenerationDefaultsView: {
-    properties: {
-      provider: { type: 'string' },
-      model: { type: 'string' },
-      execution_mode: { type: 'string' },
-      aspect_ratio: { type: 'string' },
-      variants: { additionalProperties: { type: 'integer' }, type: 'object' },
-      source: { type: 'string' },
-      revision: { type: 'integer' },
-      credential_bound: { type: 'boolean' },
-      warnings: { items: { type: 'string' }, type: 'array' },
-    },
-    type: 'object',
-    required: [
-      'provider',
-      'model',
-      'execution_mode',
-      'aspect_ratio',
-      'variants',
-      'source',
-      'revision',
-      'credential_bound',
-    ],
-    description:
-      'Effective「生成默认值」. ``source`` is ``workspace`` once an Owner\nsaved them (``revision`` >= 1), else ``computed`` (``revision`` 0).\n``warnings``: ``mock_mode`` (show the bind-a-key banner),\n``byok_credential_missing``.',
   },
   GenerationDraftDetail: {
     properties: {
@@ -9036,20 +8735,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['id', 'original_operation_id', 'recovery_operation_id', 'state'],
   },
-  LearningsBasis: {
-    properties: {
-      snapshot_id: { type: 'string' },
-      evidence_mode: { type: 'string' },
-      explicit: { type: 'boolean', default: false },
-      winners: { items: { type: 'string' }, type: 'array' },
-      losers: { items: { type: 'string' }, type: 'array' },
-      no_difference: { items: { type: 'string' }, type: 'array' },
-    },
-    type: 'object',
-    required: ['snapshot_id', 'evidence_mode'],
-    description:
-      'The learnings a plan was drafted with (Issue #166): labels of the\nwinning / losing / not-different values, the snapshot and its evidence\npartition; ``explicit`` is true for "按结论生成下一轮".',
-  },
   LibraryCommandNotApplied: {
     properties: {
       contract_schema_version: { type: 'integer' },
@@ -10131,51 +9816,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     },
     type: 'object',
     required: ['upload_intent_id'],
-  },
-  ManualResultRow: {
-    properties: {
-      asset_code: {
-        anyOf: [{ type: 'string', maxLength: 64 }, { type: 'null' }],
-      },
-      ad_name: {
-        anyOf: [{ type: 'string', maxLength: 500 }, { type: 'null' }],
-      },
-      ad_id: { anyOf: [{ type: 'string', maxLength: 100 }, { type: 'null' }] },
-      date_start: { type: 'string', maxLength: 20, minLength: 1 },
-      date_end: { type: 'string', maxLength: 20, minLength: 1 },
-      impressions: { anyOf: [{ type: 'integer' }, { type: 'string' }] },
-      clicks: { anyOf: [{ type: 'integer' }, { type: 'string' }] },
-      spend: {
-        anyOf: [
-          { type: 'string' },
-          { type: 'number' },
-          { type: 'integer' },
-          { type: 'null' },
-        ],
-      },
-      conversions: {
-        anyOf: [
-          { type: 'string' },
-          { type: 'number' },
-          { type: 'integer' },
-          { type: 'null' },
-        ],
-      },
-      revenue: {
-        anyOf: [
-          { type: 'string' },
-          { type: 'number' },
-          { type: 'integer' },
-          { type: 'null' },
-        ],
-      },
-      currency: { anyOf: [{ type: 'string', maxLength: 8 }, { type: 'null' }] },
-    },
-    additionalProperties: false,
-    type: 'object',
-    required: ['date_start', 'date_end', 'impressions', 'clicks'],
-    description:
-      "One ad's results over a date range. Identify the image by its asset\ncode (``MK-XXXXXX``, from the template), an ad name containing that\ncode, or a Meta ``ad_id`` bound to it. ``clicks`` are link clicks.",
   },
   MarketingBoard: {
     properties: {
@@ -12613,11 +12253,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'shared',
     ],
   },
-  MaxCost: {
-    properties: { amount: { type: 'string' }, currency: { type: 'string' } },
-    type: 'object',
-    required: ['amount', 'currency'],
-  },
   MaximumCost: {
     properties: { amount: { type: 'string' }, currency: { type: 'string' } },
     type: 'object',
@@ -12631,49 +12266,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     required: ['meta_mode'],
     description:
       'Body for POST routes that otherwise carry no payload but still need\nto bind the request to a Meta mode (see `_effective_context` below).',
-  },
-  MetricComparison: {
-    properties: {
-      metric: { type: 'string', enum: ['ctr', 'cpa'] },
-      verdict: {
-        type: 'string',
-        enum: ['winner', 'loser', 'no_difference', 'insufficient_data'],
-      },
-      estimate: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      interval_low: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      interval_high: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      baseline: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      lift: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      lift_low: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      lift_high: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      confidence: { type: 'string' },
-      adjusted_alpha: { type: 'string' },
-      reasons: { items: { type: 'string' }, type: 'array' },
-      flags: { items: { type: 'string' }, type: 'array' },
-      balance: {
-        anyOf: [
-          { $ref: '#/components/schemas/BalanceCheck' },
-          { type: 'null' },
-        ],
-      },
-      n: { $ref: '#/components/schemas/SampleSize' },
-      baseline_n: { $ref: '#/components/schemas/SampleSize' },
-      shortfall: {
-        additionalProperties: { items: { type: 'string' }, type: 'array' },
-        type: 'object',
-      },
-    },
-    type: 'object',
-    required: [
-      'metric',
-      'verdict',
-      'confidence',
-      'adjusted_alpha',
-      'n',
-      'baseline_n',
-    ],
-    description:
-      "One metric of one value (or direction) against the rest.\n\n``estimate`` / ``interval_*``: the value's own rate (CTR: Wilson; CPA:\nseeded bootstrap). ``lift*``: ratio to the pooled other values minus\none, with the 95% interval (Bonferroni within the factor); for CPA a\nnegative lift is better. ``reasons`` explain ``insufficient_data``.",
   },
   MetricTotals: {
     properties: {
@@ -13188,16 +12780,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     required: ['external_creative_id', 'combination_id'],
     description:
       'Place an uploaded image of the product (``create_external_creatives``, rights declared) under one ad.',
-  },
-  PlanFailure: {
-    properties: {
-      code: { type: 'string' },
-      message: { type: 'string' },
-      detail: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      retryable: { type: 'boolean', default: true },
-    },
-    type: 'object',
-    required: ['code', 'message'],
   },
   PlannerCapabilities: {
     properties: {
@@ -13820,50 +13402,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     description:
       "The product's most recent Generation Run, summarized for the home card.",
   },
-  ProductLearnings: {
-    properties: {
-      product_id: { type: 'string' },
-      product_name: { type: 'string', default: '' },
-      status: { type: 'string', enum: ['no_data', 'ready'] },
-      evidence_mode: {
-        anyOf: [
-          { type: 'string', enum: ['production', 'sandbox', 'mock'] },
-          { type: 'null' },
-        ],
-      },
-      evidence_notice: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      available_modes: { items: { type: 'string' }, type: 'array' },
-      snapshot_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      computed_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      algorithm_version: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      thresholds: { additionalProperties: { type: 'string' }, type: 'object' },
-      currency: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      highlights: { items: { type: 'string' }, type: 'array' },
-      rounds: {
-        items: { $ref: '#/components/schemas/RoundLearning' },
-        type: 'array',
-      },
-      unattributable: {
-        items: { $ref: '#/components/schemas/UnattributableAsset' },
-        type: 'array',
-      },
-      can_seed_next_round: { type: 'boolean', default: false },
-      review_signals: {
-        anyOf: [
-          { $ref: '#/components/schemas/ReviewSignals' },
-          { type: 'null' },
-        ],
-      },
-      recent_imports: {
-        items: { $ref: '#/components/schemas/RecentImport' },
-        type: 'array',
-      },
-    },
-    type: 'object',
-    required: ['product_id', 'status'],
-    description:
-      '「这个产品我们已经学到了什么」. ``status`` ``no_data`` (show\n"尚无投放数据" and ``review_signals``) or ``ready``. ``evidence_mode``\nis the partition shown (production first); ``evidence_notice`` must be\ndisplayed when present (demo data). ``rounds`` newest first.',
-  },
   ProductList: {
     properties: {
       items: {
@@ -14141,17 +13679,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['existing_schema_version_id'],
   },
-  RecentImport: {
-    properties: {
-      import_id: { type: 'string' },
-      source: { type: 'string' },
-      file_name: { type: 'string', default: '' },
-      committed_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      rows: { type: 'integer', default: 0 },
-    },
-    type: 'object',
-    required: ['import_id', 'source'],
-  },
   ReconcileRunInput: {
     properties: {
       uncertain_targets: { items: { type: 'string' }, type: 'array' },
@@ -14390,15 +13917,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     description:
       "``POST /generation/regeneration-draft-batches`` result (Issue #49\nTask 7, spec §0.3/§0.4). Browser Task 10's ``ReviewSummary`` consumes\nthis.",
   },
-  RejectedReason: {
-    properties: {
-      code: { type: 'string' },
-      reason: { type: 'string' },
-      count: { type: 'integer' },
-    },
-    type: 'object',
-    required: ['code', 'reason', 'count'],
-  },
   RemapTarget: {
     properties: {
       concept_key_id: { type: 'string' },
@@ -14532,136 +14050,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     additionalProperties: false,
     type: 'object',
     required: ['id', 'data'],
-  },
-  ResultsImportCreateRequest: {
-    properties: {
-      product_id: { type: 'string', maxLength: 64, minLength: 1 },
-      source: { type: 'string', enum: ['csv', 'manual', 'meta_sync'] },
-      csv_text: {
-        anyOf: [{ type: 'string', maxLength: 300000 }, { type: 'null' }],
-      },
-      upload_intent_id: {
-        anyOf: [{ type: 'string', maxLength: 64 }, { type: 'null' }],
-      },
-      rows: {
-        anyOf: [
-          {
-            items: { $ref: '#/components/schemas/ManualResultRow' },
-            type: 'array',
-            maxItems: 2000,
-          },
-          { type: 'null' },
-        ],
-      },
-      currency: { anyOf: [{ type: 'string', maxLength: 3 }, { type: 'null' }] },
-      file_name: {
-        anyOf: [{ type: 'string', maxLength: 300 }, { type: 'null' }],
-      },
-    },
-    additionalProperties: false,
-    type: 'object',
-    required: ['product_id', 'source'],
-    description:
-      "``csv``: exactly one of ``csv_text`` (a pasted table or a small file\nread by the browser, <= 300,000 characters) or ``upload_intent_id`` (a\nfinalized ``results_import`` upload, <= 10 MB, <= 5,000 rows).\n``manual``: ``rows`` (<= 2,000).\n``meta_sync``: nothing else -- the synced Meta metrics of ads bound to\nthis product's images. ``currency`` applies to rows without one.",
-  },
-  ResultsImportRow: {
-    properties: {
-      line: { type: 'integer' },
-      status: {
-        type: 'string',
-        enum: ['ready', 'replaces', 'unattributable', 'rejected'],
-      },
-      status_label: { type: 'string' },
-      reason_code: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      reason_params: {
-        anyOf: [
-          { additionalProperties: { type: 'string' }, type: 'object' },
-          { type: 'null' },
-        ],
-      },
-      asset_code: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      asset_version_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      description: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      description_code: {
-        anyOf: [
-          { type: 'string', enum: ['external_asset', 'other_asset'] },
-          { type: 'null' },
-        ],
-      },
-      round_number: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
-      evidence_mode: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      input: { additionalProperties: true, type: 'object' },
-    },
-    type: 'object',
-    required: ['line', 'status', 'status_label'],
-  },
-  ResultsImportSummary: {
-    properties: {
-      total_rows: { type: 'integer', default: 0 },
-      importable_rows: { type: 'integer', default: 0 },
-      by_status: { additionalProperties: { type: 'integer' }, type: 'object' },
-      rejected_reasons: {
-        items: { $ref: '#/components/schemas/RejectedReason' },
-        type: 'array',
-      },
-      evidence_modes: {
-        additionalProperties: { type: 'integer' },
-        type: 'object',
-      },
-      impressions: { type: 'integer', default: 0 },
-      clicks: { type: 'integer', default: 0 },
-      attributable_assets: { type: 'integer', default: 0 },
-      columns: { additionalProperties: { type: 'string' }, type: 'object' },
-      ignored_columns: { items: { type: 'string' }, type: 'array' },
-    },
-    type: 'object',
-    description:
-      'Counts by row status (``ready`` / ``replaces`` / ``unattributable``\nimport; ``rejected`` does not), why rows were rejected, rows per\nevidence partition, and which columns were read or ignored.',
-  },
-  ResultsImportView: {
-    properties: {
-      import_id: { type: 'string' },
-      product_id: { type: 'string' },
-      source: { type: 'string' },
-      status: { type: 'string', enum: ['previewed', 'committed'] },
-      file_name: { type: 'string', default: '' },
-      currency: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      summary: { $ref: '#/components/schemas/ResultsImportSummary' },
-      rows: {
-        items: { $ref: '#/components/schemas/ResultsImportRow' },
-        type: 'array',
-      },
-      rows_truncated: { type: 'boolean', default: false },
-      snapshot_ids: { items: { type: 'string' }, type: 'array' },
-      created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      committed_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      duplicate: { type: 'boolean', default: false },
-      replayed: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: ['import_id', 'product_id', 'source', 'status', 'summary'],
-    description:
-      'A previewed (``previewed``) or committed (``committed``) import.\n``rows`` lists every rejected row and the first accepted ones\n(``rows_truncated``); ``duplicate`` is true when the same rows were\nalready imported for this product (the existing import is returned).',
-  },
-  ResultsTemplate: {
-    properties: {
-      product_id: { type: 'string' },
-      file_name: { type: 'string' },
-      columns: {
-        items: { $ref: '#/components/schemas/TemplateColumn' },
-        type: 'array',
-      },
-      currency: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      rows: {
-        items: { $ref: '#/components/schemas/TemplateRow' },
-        type: 'array',
-      },
-    },
-    type: 'object',
-    required: ['product_id', 'file_name', 'columns'],
-    description:
-      'The CSV template: ``columns`` in order and one row per image of the\nproduct (code + what it shows); the browser writes the file.',
   },
   ResumeFirstBatch: {
     properties: {
@@ -14911,44 +14299,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     description:
       'A competitor observation a system finding points at: what others publicly run, never evidence (ADR 0014).',
   },
-  ReviewSignalFactor: {
-    properties: {
-      key: { type: 'string' },
-      label: { type: 'string' },
-      values: {
-        items: { $ref: '#/components/schemas/ReviewSignalValue' },
-        type: 'array',
-      },
-    },
-    type: 'object',
-    required: ['key', 'label'],
-  },
-  ReviewSignalValue: {
-    properties: {
-      value_id: { type: 'string' },
-      label: { type: 'string' },
-      approved: { type: 'integer', default: 0 },
-      needs_changes: { type: 'integer', default: 0 },
-      rejected: { type: 'integer', default: 0 },
-      assets: { type: 'integer', default: 0 },
-    },
-    type: 'object',
-    required: ['value_id', 'label'],
-  },
-  ReviewSignals: {
-    properties: {
-      round_number: { type: 'integer' },
-      note: { type: 'string' },
-      factors: {
-        items: { $ref: '#/components/schemas/ReviewSignalFactor' },
-        type: 'array',
-      },
-    },
-    type: 'object',
-    required: ['round_number', 'note'],
-    description:
-      'Human review counts per value of the latest round -- a weak signal\nshown only while there is no ad data.',
-  },
   RevokeCredentialRequest: {
     properties: { reason: { type: 'string' } },
     additionalProperties: false,
@@ -15037,35 +14387,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'completed',
     ],
   },
-  RoundLearning: {
-    properties: {
-      round_id: { type: 'string' },
-      plan_id: { type: 'string' },
-      round_number: { type: 'integer' },
-      label: { type: 'string' },
-      goal: { type: 'string' },
-      plan_created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      totals: { $ref: '#/components/schemas/RoundTotals' },
-      factors: {
-        items: { $ref: '#/components/schemas/FactorLearning' },
-        type: 'array',
-      },
-      directions: {
-        items: { $ref: '#/components/schemas/DirectionLearning' },
-        type: 'array',
-      },
-    },
-    type: 'object',
-    required: [
-      'round_id',
-      'plan_id',
-      'round_number',
-      'label',
-      'goal',
-      'totals',
-    ],
-    description: 'One test plan\'s results ("第 N 轮").',
-  },
   RoundSnapshot: {
     properties: {
       version: { type: 'integer', const: 1 },
@@ -15143,20 +14464,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['id', 'ordinal', 'state', 'close'],
   },
-  RoundTotals: {
-    properties: {
-      impressions: { type: 'integer', default: 0 },
-      clicks: { type: 'integer', default: 0 },
-      spend: { type: 'string', default: '0.00' },
-      conversions: { type: 'string', default: '0' },
-      assets: { type: 'integer', default: 0 },
-      ads: { type: 'integer', default: 0 },
-      ctr: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      cpa: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      cpa_assets: { type: 'integer', default: 0 },
-    },
-    type: 'object',
-  },
   RunCommandResult: {
     properties: {
       operation_id: { type: 'string' },
@@ -15166,24 +14473,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     required: ['operation_id', 'run_id'],
     description:
       'Result of a Run mutation command (cancel/retry/resume/reconcile).',
-  },
-  RunFailure: {
-    properties: {
-      code: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      detail: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-    },
-    type: 'object',
-  },
-  SampleSize: {
-    properties: {
-      impressions: { type: 'integer', default: 0 },
-      clicks: { type: 'integer', default: 0 },
-      spend: { type: 'string', default: '0.00' },
-      conversions: { type: 'string', default: '0' },
-      assets: { type: 'integer', default: 0 },
-      ads: { type: 'integer', default: 0 },
-    },
-    type: 'object',
   },
   SaveDraftInput: {
     properties: { content: { additionalProperties: true, type: 'object' } },
@@ -15204,28 +14493,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     additionalProperties: false,
     type: 'object',
     required: ['kept'],
-  },
-  StageCounts: {
-    properties: {
-      scale: { type: 'string' },
-      cap: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
-      combinations: { type: 'integer' },
-      variants: { type: 'integer' },
-      images: { type: 'integer' },
-      max_cost: { $ref: '#/components/schemas/MaxCost' },
-      untested: { $ref: '#/components/schemas/UntestedSummary' },
-    },
-    type: 'object',
-    required: [
-      'scale',
-      'combinations',
-      'variants',
-      'images',
-      'max_cost',
-      'untested',
-    ],
-    description:
-      "One scale's planner output priced with the current defaults:\n``images = combinations x variants``; ``max_cost`` is 0 under Mock.",
   },
   StartAIQC: {
     properties: {
@@ -15785,11 +15052,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'created_at',
     ],
   },
-  TemplateColumn: {
-    properties: { key: { type: 'string' }, label: { type: 'string' } },
-    type: 'object',
-    required: ['key', 'label'],
-  },
   TemplateDiffReportResponse: {
     properties: {
       base_template_version_id: { type: 'string' },
@@ -15808,24 +15070,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     ],
     description:
       '``POST /library/versions/{id}/reapply-preview`` (templates.reapply_template).',
-  },
-  TemplateRow: {
-    properties: {
-      asset_code: { type: 'string' },
-      round_number: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
-      direction: { type: 'string' },
-      combination: { type: 'string' },
-      attributable: { type: 'boolean' },
-      evidence_mode: { type: 'string' },
-    },
-    type: 'object',
-    required: [
-      'asset_code',
-      'direction',
-      'combination',
-      'attributable',
-      'evidence_mode',
-    ],
   },
   TestGroup: {
     properties: {
@@ -16041,284 +15285,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'guiding_questions',
     ],
   },
-  TestPlanAccepted: {
-    properties: {
-      plan_id: { type: 'string' },
-      operation_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      status: { type: 'string' },
-      revision: { type: 'integer' },
-      replayed: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: ['plan_id', 'status', 'revision'],
-    description:
-      '202: poll ``GET /operations/{operation_id}`` or ``GET /test-plans/{plan_id}``.',
-  },
-  TestPlanCreateRequest: {
-    properties: {
-      product_id: { type: 'string', maxLength: 64, minLength: 1 },
-      goal: {
-        type: 'string',
-        enum: ['explore', 'optimize'],
-        default: 'explore',
-      },
-      audience_text: {
-        anyOf: [{ type: 'string', maxLength: 500 }, { type: 'null' }],
-      },
-      audience_card_index: {
-        anyOf: [{ type: 'integer', maximum: 20, minimum: 0 }, { type: 'null' }],
-      },
-      scale: {
-        type: 'string',
-        enum: ['sample', 'small', 'full'],
-        default: 'sample',
-      },
-      seed_asset_version_ids: {
-        items: { type: 'string' },
-        type: 'array',
-        maxItems: 10,
-      },
-      from_learnings_snapshot_id: {
-        anyOf: [{ type: 'string', maxLength: 64 }, { type: 'null' }],
-      },
-    },
-    additionalProperties: false,
-    type: 'object',
-    required: ['product_id'],
-    description:
-      "The three questions (contract §3.2), each with a default: ``goal``\n``explore``; ``audience_card_index`` the product's first audience card\n(or ``audience_text`` to word it yourself); ``scale`` ``sample``.\n``optimize`` needs 1-10 ``seed_asset_version_ids`` (Approved assets or\nWinners of this Workspace).",
-  },
-  TestPlanDetail: {
-    properties: {
-      plan_id: { type: 'string' },
-      operation_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      status: { type: 'string' },
-      revision: { type: 'integer' },
-      product_id: { type: 'string' },
-      product_entry_id: { type: 'string' },
-      product_version_id: { type: 'string' },
-      product_name: { type: 'string' },
-      goal: { type: 'string' },
-      audience: { $ref: '#/components/schemas/AudienceView' },
-      scale: { type: 'string' },
-      seed_asset_version_ids: { items: { type: 'string' }, type: 'array' },
-      learnings_basis: {
-        anyOf: [
-          { $ref: '#/components/schemas/LearningsBasis' },
-          { type: 'null' },
-        ],
-      },
-      failure: {
-        anyOf: [{ $ref: '#/components/schemas/PlanFailure' }, { type: 'null' }],
-      },
-      factors: {
-        items: { $ref: '#/components/schemas/FactorView' },
-        type: 'array',
-      },
-      constraints: {
-        items: { additionalProperties: true, type: 'object' },
-        type: 'array',
-      },
-      directions: {
-        items: { $ref: '#/components/schemas/DirectionView' },
-        type: 'array',
-      },
-      stages: {
-        additionalProperties: { $ref: '#/components/schemas/StageCounts' },
-        type: 'object',
-      },
-      selected_stage: {
-        anyOf: [{ $ref: '#/components/schemas/StageCounts' }, { type: 'null' }],
-      },
-      expansion: {
-        anyOf: [{ $ref: '#/components/schemas/Expansion' }, { type: 'null' }],
-      },
-      defaults: { $ref: '#/components/schemas/GenerationDefaultsView' },
-      runs: {
-        items: { $ref: '#/components/schemas/TestPlanRunView' },
-        type: 'array',
-      },
-      drafting: { additionalProperties: true, type: 'object' },
-      planner_version: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      created_by: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      updated_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      drafted_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      replayed: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: [
-      'plan_id',
-      'status',
-      'revision',
-      'product_id',
-      'product_entry_id',
-      'product_version_id',
-      'product_name',
-      'goal',
-      'audience',
-      'scale',
-      'defaults',
-    ],
-    description:
-      '``status``: ``drafting`` (poll ``operation_id``) -> ``ready`` or\n``failed``. ``stages`` has ``sample`` / ``small`` / ``full`` counts and\nmax cost; ``selected_stage`` is the plan\'s own scale; ``expansion`` is\nwhat "展开完整测试" would cost now; ``runs`` are the linked Runs.',
-  },
-  TestPlanList: {
-    properties: {
-      items: {
-        items: { $ref: '#/components/schemas/TestPlanSummary' },
-        type: 'array',
-      },
-    },
-    type: 'object',
-  },
-  TestPlanResults: {
-    properties: {
-      plan_id: { type: 'string' },
-      product_id: { type: 'string' },
-      status: { type: 'string', enum: ['no_data', 'ready'] },
-      evidence_mode: {
-        anyOf: [
-          { type: 'string', enum: ['production', 'sandbox', 'mock'] },
-          { type: 'null' },
-        ],
-      },
-      evidence_notice: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      available_modes: { items: { type: 'string' }, type: 'array' },
-      snapshot_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      computed_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      thresholds: { additionalProperties: { type: 'string' }, type: 'object' },
-      round: {
-        anyOf: [
-          { $ref: '#/components/schemas/RoundLearning' },
-          { type: 'null' },
-        ],
-      },
-      can_seed_next_round: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: ['plan_id', 'product_id', 'status'],
-    description:
-      "One plan's round of the latest snapshot (directions with metrics).",
-  },
-  TestPlanReviseRequest: {
-    properties: {
-      remove: { items: { type: 'string' }, type: 'array', maxItems: 8 },
-      restore: { items: { type: 'string' }, type: 'array', maxItems: 8 },
-      edit: {
-        items: { $ref: '#/components/schemas/DirectionEdit' },
-        type: 'array',
-        maxItems: 8,
-      },
-      add: {
-        items: { $ref: '#/components/schemas/DirectionAdd' },
-        type: 'array',
-        maxItems: 8,
-      },
-      scale: {
-        anyOf: [
-          { type: 'string', enum: ['sample', 'small', 'full'] },
-          { type: 'null' },
-        ],
-      },
-    },
-    additionalProperties: false,
-    type: 'object',
-    description:
-      'Remove / restore / edit / add directions and optionally change the\nscale; the plan is re-planned and its counts and cost updated.',
-  },
-  TestPlanRunRequest: {
-    properties: { stage: { type: 'string', enum: ['sample', 'full'] } },
-    additionalProperties: false,
-    type: 'object',
-    required: ['stage'],
-    description:
-      "``sample``: one combination per direction. ``full``: the plan's\nsmall/full selection (``full`` when the plan's scale is ``sample``),\nskipping combinations the sample Run already produced.",
-  },
-  TestPlanRunResult: {
-    properties: {
-      stage: { type: 'string' },
-      target_scale: { type: 'string' },
-      status: { type: 'string' },
-      plan_revision: { type: 'integer' },
-      run_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      operation_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      run_status: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      items_total: { type: 'integer', default: 0 },
-      items_done: { type: 'integer', default: 0 },
-      items_failed: { type: 'integer', default: 0 },
-      counts: { additionalProperties: true, type: 'object' },
-      defaults: { additionalProperties: true, type: 'object' },
-      template_entry_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      template_version_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      generation_draft_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      preview_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      failure: {
-        anyOf: [{ $ref: '#/components/schemas/RunFailure' }, { type: 'null' }],
-      },
-      created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      updated_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      plan_id: { type: 'string' },
-      replayed: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: ['stage', 'target_scale', 'status', 'plan_revision', 'plan_id'],
-  },
-  TestPlanRunView: {
-    properties: {
-      stage: { type: 'string' },
-      target_scale: { type: 'string' },
-      status: { type: 'string' },
-      plan_revision: { type: 'integer' },
-      run_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      operation_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      run_status: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      items_total: { type: 'integer', default: 0 },
-      items_done: { type: 'integer', default: 0 },
-      items_failed: { type: 'integer', default: 0 },
-      counts: { additionalProperties: true, type: 'object' },
-      defaults: { additionalProperties: true, type: 'object' },
-      template_entry_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      template_version_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      generation_draft_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      preview_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      failure: {
-        anyOf: [{ $ref: '#/components/schemas/RunFailure' }, { type: 'null' }],
-      },
-      created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      updated_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-    },
-    type: 'object',
-    required: ['stage', 'target_scale', 'status', 'plan_revision'],
-    description:
-      "A plan stage's Run. ``status``: ``materializing`` -> ``submitted``\n(or ``failed``, retryable by replaying the stage). ``run_status`` and\n``items_*`` mirror the GenerationRun; poll ``operation_id`` through\n``GET /operations/{id}`` or the Run through ``GET /generation/runs/{id}``.",
-  },
-  TestPlanSummary: {
-    properties: {
-      plan_id: { type: 'string' },
-      status: { type: 'string' },
-      revision: { type: 'integer' },
-      product_id: { type: 'string' },
-      product_name: { type: 'string' },
-      goal: { type: 'string' },
-      scale: { type: 'string' },
-      direction_count: { type: 'integer' },
-      run_stages: { items: { type: 'string' }, type: 'array' },
-      created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      updated_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-    },
-    type: 'object',
-    required: [
-      'plan_id',
-      'status',
-      'revision',
-      'product_id',
-      'product_name',
-      'goal',
-      'scale',
-      'direction_count',
-    ],
-  },
   TextProviderReceipt: {
     properties: {
       request_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
@@ -16366,16 +15332,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     },
     type: 'object',
     required: ['execution_mode', 'provider', 'model', 'adapter_version'],
-  },
-  UnattributableAsset: {
-    properties: {
-      asset_code: { type: 'string' },
-      reason_code: { type: 'string' },
-      reason: { type: 'string' },
-      impressions: { type: 'integer', default: 0 },
-    },
-    type: 'object',
-    required: ['asset_code', 'reason_code', 'reason'],
   },
   Understanding: {
     properties: {
@@ -16437,35 +15393,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     required: ['id', 'text'],
     description:
       'Something the AI read about the product that no source quote supports (design doc §5.2, #224): a\ncertification, a measurement, a performance or price claim, a comparison. Listed so the user sees it,\nnever used: no claim, way of telling or ad copy may say it (``claims.unsourced_uses``).',
-  },
-  UntestedSummary: {
-    properties: {
-      count: { type: 'integer' },
-      space_count: { type: 'integer' },
-      constraint_excluded_count: { type: 'integer' },
-      by_direction: {
-        items: { $ref: '#/components/schemas/UntestedSummaryDirection' },
-        type: 'array',
-      },
-      examples: {
-        items: { additionalProperties: { type: 'string' }, type: 'object' },
-        type: 'array',
-      },
-      summary: { type: 'string' },
-    },
-    type: 'object',
-    required: ['count', 'space_count', 'constraint_excluded_count', 'summary'],
-    description:
-      'Combinations a scale does not generate (shown on the plan card).',
-  },
-  UntestedSummaryDirection: {
-    properties: {
-      direction_id: { type: 'string' },
-      title: { type: 'string' },
-      untested_count: { type: 'integer' },
-    },
-    type: 'object',
-    required: ['direction_id', 'title', 'untested_count'],
   },
   UpdateDraftInput: {
     properties: {
@@ -16586,37 +15513,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     required: ['intent_id', 'state', 'purpose', 'expires_at', 'upload_grant'],
     description:
       'Declared only so `generate_openapi.py` can extract a real response\nschema (see the identical note on `IdentityProbeResponse`); the handler\nreturns a `JSONResponse` directly.',
-  },
-  ValueLearning: {
-    properties: {
-      value_id: { type: 'string' },
-      label: { type: 'string' },
-      compared_with: { type: 'string' },
-      verdict: {
-        type: 'string',
-        enum: ['winner', 'loser', 'no_difference', 'insufficient_data'],
-      },
-      verdict_metric: { type: 'string', enum: ['ctr', 'cpa'] },
-      flags: { items: { type: 'string' }, type: 'array' },
-      sentence: { type: 'string' },
-      n: { $ref: '#/components/schemas/SampleSize' },
-      ctr: { $ref: '#/components/schemas/MetricComparison' },
-      cpa: { $ref: '#/components/schemas/MetricComparison' },
-    },
-    type: 'object',
-    required: [
-      'value_id',
-      'label',
-      'compared_with',
-      'verdict',
-      'verdict_metric',
-      'sentence',
-      'n',
-      'ctr',
-      'cpa',
-    ],
-    description:
-      'A factor value: headline ``verdict`` on ``verdict_metric`` and the\none-line ``sentence``; both metrics in full.',
   },
   VerifyIdeas: {
     properties: {
@@ -18085,31 +16981,6 @@ const SCHEMAS: Record<string, object> = {
     properties: { reason: { type: 'string', default: 'user_requested' } },
     additionalProperties: false,
     type: 'object',
-  },
-  commit_results_import_200: {
-    properties: {
-      import_id: { type: 'string' },
-      product_id: { type: 'string' },
-      source: { type: 'string' },
-      status: { type: 'string', enum: ['previewed', 'committed'] },
-      file_name: { type: 'string', default: '' },
-      currency: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      summary: { $ref: '#/components/schemas/ResultsImportSummary' },
-      rows: {
-        items: { $ref: '#/components/schemas/ResultsImportRow' },
-        type: 'array',
-      },
-      rows_truncated: { type: 'boolean', default: false },
-      snapshot_ids: { items: { type: 'string' }, type: 'array' },
-      created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      committed_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      duplicate: { type: 'boolean', default: false },
-      replayed: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: ['import_id', 'product_id', 'source', 'status', 'summary'],
-    description:
-      'A previewed (``previewed``) or committed (``committed``) import.\n``rows`` lists every rejected row and the first accepted ones\n(``rows_truncated``); ``duplicate`` is true when the same rows were\nalready imported for this product (the existing import is returned).',
   },
   complete_marketing_test_start_200: {
     properties: {
@@ -20150,62 +19021,6 @@ const SCHEMAS: Record<string, object> = {
       'height',
     ],
   },
-  create_results_import_201: {
-    properties: {
-      import_id: { type: 'string' },
-      product_id: { type: 'string' },
-      source: { type: 'string' },
-      status: { type: 'string', enum: ['previewed', 'committed'] },
-      file_name: { type: 'string', default: '' },
-      currency: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      summary: { $ref: '#/components/schemas/ResultsImportSummary' },
-      rows: {
-        items: { $ref: '#/components/schemas/ResultsImportRow' },
-        type: 'array',
-      },
-      rows_truncated: { type: 'boolean', default: false },
-      snapshot_ids: { items: { type: 'string' }, type: 'array' },
-      created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      committed_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      duplicate: { type: 'boolean', default: false },
-      replayed: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: ['import_id', 'product_id', 'source', 'status', 'summary'],
-    description:
-      'A previewed (``previewed``) or committed (``committed``) import.\n``rows`` lists every rejected row and the first accepted ones\n(``rows_truncated``); ``duplicate`` is true when the same rows were\nalready imported for this product (the existing import is returned).',
-  },
-  create_results_import_request: {
-    properties: {
-      product_id: { type: 'string', maxLength: 64, minLength: 1 },
-      source: { type: 'string', enum: ['csv', 'manual', 'meta_sync'] },
-      csv_text: {
-        anyOf: [{ type: 'string', maxLength: 300000 }, { type: 'null' }],
-      },
-      upload_intent_id: {
-        anyOf: [{ type: 'string', maxLength: 64 }, { type: 'null' }],
-      },
-      rows: {
-        anyOf: [
-          {
-            items: { $ref: '#/components/schemas/ManualResultRow' },
-            type: 'array',
-            maxItems: 2000,
-          },
-          { type: 'null' },
-        ],
-      },
-      currency: { anyOf: [{ type: 'string', maxLength: 3 }, { type: 'null' }] },
-      file_name: {
-        anyOf: [{ type: 'string', maxLength: 300 }, { type: 'null' }],
-      },
-    },
-    additionalProperties: false,
-    type: 'object',
-    required: ['product_id', 'source'],
-    description:
-      "``csv``: exactly one of ``csv_text`` (a pasted table or a small file\nread by the browser, <= 300,000 characters) or ``upload_intent_id`` (a\nfinalized ``results_import`` upload, <= 10 MB, <= 5,000 rows).\n``manual``: ``rows`` (<= 2,000).\n``meta_sync``: nothing else -- the synced Meta metrics of ads bound to\nthis product's images. ``currency`` applies to rows without one.",
-  },
   create_scale_activation_preview_201: {
     properties: {
       id: { type: 'string' },
@@ -20681,90 +19496,6 @@ const SCHEMAS: Record<string, object> = {
     additionalProperties: false,
     type: 'object',
     required: ['reason'],
-  },
-  create_test_plan_202: {
-    properties: {
-      plan_id: { type: 'string' },
-      operation_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      status: { type: 'string' },
-      revision: { type: 'integer' },
-      replayed: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: ['plan_id', 'status', 'revision'],
-    description:
-      '202: poll ``GET /operations/{operation_id}`` or ``GET /test-plans/{plan_id}``.',
-  },
-  create_test_plan_request: {
-    properties: {
-      product_id: { type: 'string', maxLength: 64, minLength: 1 },
-      goal: {
-        type: 'string',
-        enum: ['explore', 'optimize'],
-        default: 'explore',
-      },
-      audience_text: {
-        anyOf: [{ type: 'string', maxLength: 500 }, { type: 'null' }],
-      },
-      audience_card_index: {
-        anyOf: [{ type: 'integer', maximum: 20, minimum: 0 }, { type: 'null' }],
-      },
-      scale: {
-        type: 'string',
-        enum: ['sample', 'small', 'full'],
-        default: 'sample',
-      },
-      seed_asset_version_ids: {
-        items: { type: 'string' },
-        type: 'array',
-        maxItems: 10,
-      },
-      from_learnings_snapshot_id: {
-        anyOf: [{ type: 'string', maxLength: 64 }, { type: 'null' }],
-      },
-    },
-    additionalProperties: false,
-    type: 'object',
-    required: ['product_id'],
-    description:
-      "The three questions (contract §3.2), each with a default: ``goal``\n``explore``; ``audience_card_index`` the product's first audience card\n(or ``audience_text`` to word it yourself); ``scale`` ``sample``.\n``optimize`` needs 1-10 ``seed_asset_version_ids`` (Approved assets or\nWinners of this Workspace).",
-  },
-  create_test_plan_run_202: {
-    properties: {
-      stage: { type: 'string' },
-      target_scale: { type: 'string' },
-      status: { type: 'string' },
-      plan_revision: { type: 'integer' },
-      run_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      operation_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      run_status: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      items_total: { type: 'integer', default: 0 },
-      items_done: { type: 'integer', default: 0 },
-      items_failed: { type: 'integer', default: 0 },
-      counts: { additionalProperties: true, type: 'object' },
-      defaults: { additionalProperties: true, type: 'object' },
-      template_entry_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      template_version_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      generation_draft_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      preview_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      failure: {
-        anyOf: [{ $ref: '#/components/schemas/RunFailure' }, { type: 'null' }],
-      },
-      created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      updated_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      plan_id: { type: 'string' },
-      replayed: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: ['stage', 'target_scale', 'status', 'plan_revision', 'plan_id'],
-  },
-  create_test_plan_run_request: {
-    properties: { stage: { type: 'string', enum: ['sample', 'full'] } },
-    additionalProperties: false,
-    type: 'object',
-    required: ['stage'],
-    description:
-      "``sample``: one combination per direction. ``full``: the plan's\nsmall/full selection (``full`` when the plan's scale is ``sample``),\nskipping combinations the sample Run already produced.",
   },
   create_upload_intent_201: {
     properties: {
@@ -22283,32 +21014,6 @@ const SCHEMAS: Record<string, object> = {
     },
     type: 'object',
     description: 'Workspace provider catalog and non-secret readiness.',
-  },
-  get_generation_defaults_200: {
-    properties: {
-      provider: { type: 'string' },
-      model: { type: 'string' },
-      execution_mode: { type: 'string' },
-      aspect_ratio: { type: 'string' },
-      variants: { additionalProperties: { type: 'integer' }, type: 'object' },
-      source: { type: 'string' },
-      revision: { type: 'integer' },
-      credential_bound: { type: 'boolean' },
-      warnings: { items: { type: 'string' }, type: 'array' },
-    },
-    type: 'object',
-    required: [
-      'provider',
-      'model',
-      'execution_mode',
-      'aspect_ratio',
-      'variants',
-      'source',
-      'revision',
-      'credential_bound',
-    ],
-    description:
-      'Effective「生成默认值」. ``source`` is ``workspace`` once an Owner\nsaved them (``revision`` >= 1), else ``computed`` (``revision`` 0).\n``warnings``: ``mock_mode`` (show the bind-a-key banner),\n``byok_credential_missing``.',
   },
   get_generation_draft_200: {
     properties: {
@@ -24339,50 +23044,6 @@ const SCHEMAS: Record<string, object> = {
     description:
       '``status``: ``queued`` -> ``fetching`` -> ``extracting`` ->\n``preparing_images`` -> ``ready`` (card available) -> ``confirmed``;\nor ``fetch_failed`` / ``extraction_failed`` / ``failed`` with\n``failure``. ``evidence`` holds per-step outcome, duration and digests.',
   },
-  get_product_learnings_200: {
-    properties: {
-      product_id: { type: 'string' },
-      product_name: { type: 'string', default: '' },
-      status: { type: 'string', enum: ['no_data', 'ready'] },
-      evidence_mode: {
-        anyOf: [
-          { type: 'string', enum: ['production', 'sandbox', 'mock'] },
-          { type: 'null' },
-        ],
-      },
-      evidence_notice: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      available_modes: { items: { type: 'string' }, type: 'array' },
-      snapshot_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      computed_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      algorithm_version: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      thresholds: { additionalProperties: { type: 'string' }, type: 'object' },
-      currency: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      highlights: { items: { type: 'string' }, type: 'array' },
-      rounds: {
-        items: { $ref: '#/components/schemas/RoundLearning' },
-        type: 'array',
-      },
-      unattributable: {
-        items: { $ref: '#/components/schemas/UnattributableAsset' },
-        type: 'array',
-      },
-      can_seed_next_round: { type: 'boolean', default: false },
-      review_signals: {
-        anyOf: [
-          { $ref: '#/components/schemas/ReviewSignals' },
-          { type: 'null' },
-        ],
-      },
-      recent_imports: {
-        items: { $ref: '#/components/schemas/RecentImport' },
-        type: 'array',
-      },
-    },
-    type: 'object',
-    required: ['product_id', 'status'],
-    description:
-      '「这个产品我们已经学到了什么」. ``status`` ``no_data`` (show\n"尚无投放数据" and ``review_signals``) or ``ready``. ``evidence_mode``\nis the partition shown (production first); ``evidence_notice`` must be\ndisplayed when present (demo data). ``rounds`` newest first.',
-  },
   get_product_references_200: {
     properties: {
       product_id: { type: 'string' },
@@ -24407,50 +23068,6 @@ const SCHEMAS: Record<string, object> = {
     ],
     description:
       "A projection of the product's immutable Library version/bindings.\n\n``revision`` is the If-Match value for edits. Deleted items remain in\nprior ProductVersions; ``version_id`` can be frozen by later consumers.",
-  },
-  get_results_import_200: {
-    properties: {
-      import_id: { type: 'string' },
-      product_id: { type: 'string' },
-      source: { type: 'string' },
-      status: { type: 'string', enum: ['previewed', 'committed'] },
-      file_name: { type: 'string', default: '' },
-      currency: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      summary: { $ref: '#/components/schemas/ResultsImportSummary' },
-      rows: {
-        items: { $ref: '#/components/schemas/ResultsImportRow' },
-        type: 'array',
-      },
-      rows_truncated: { type: 'boolean', default: false },
-      snapshot_ids: { items: { type: 'string' }, type: 'array' },
-      created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      committed_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      duplicate: { type: 'boolean', default: false },
-      replayed: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: ['import_id', 'product_id', 'source', 'status', 'summary'],
-    description:
-      'A previewed (``previewed``) or committed (``committed``) import.\n``rows`` lists every rejected row and the first accepted ones\n(``rows_truncated``); ``duplicate`` is true when the same rows were\nalready imported for this product (the existing import is returned).',
-  },
-  get_results_template_200: {
-    properties: {
-      product_id: { type: 'string' },
-      file_name: { type: 'string' },
-      columns: {
-        items: { $ref: '#/components/schemas/TemplateColumn' },
-        type: 'array',
-      },
-      currency: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      rows: {
-        items: { $ref: '#/components/schemas/TemplateRow' },
-        type: 'array',
-      },
-    },
-    type: 'object',
-    required: ['product_id', 'file_name', 'columns'],
-    description:
-      'The CSV template: ``columns`` in order and one row per image of the\nproduct (code + what it shows); the browser writes the file.',
   },
   get_scale_command_outcome_200: {
     properties: {
@@ -24826,110 +23443,6 @@ const SCHEMAS: Record<string, object> = {
     ],
   },
   get_spend_guardrail_200: {},
-  get_test_plan_200: {
-    properties: {
-      plan_id: { type: 'string' },
-      operation_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      status: { type: 'string' },
-      revision: { type: 'integer' },
-      product_id: { type: 'string' },
-      product_entry_id: { type: 'string' },
-      product_version_id: { type: 'string' },
-      product_name: { type: 'string' },
-      goal: { type: 'string' },
-      audience: { $ref: '#/components/schemas/AudienceView' },
-      scale: { type: 'string' },
-      seed_asset_version_ids: { items: { type: 'string' }, type: 'array' },
-      learnings_basis: {
-        anyOf: [
-          { $ref: '#/components/schemas/LearningsBasis' },
-          { type: 'null' },
-        ],
-      },
-      failure: {
-        anyOf: [{ $ref: '#/components/schemas/PlanFailure' }, { type: 'null' }],
-      },
-      factors: {
-        items: { $ref: '#/components/schemas/FactorView' },
-        type: 'array',
-      },
-      constraints: {
-        items: { additionalProperties: true, type: 'object' },
-        type: 'array',
-      },
-      directions: {
-        items: { $ref: '#/components/schemas/DirectionView' },
-        type: 'array',
-      },
-      stages: {
-        additionalProperties: { $ref: '#/components/schemas/StageCounts' },
-        type: 'object',
-      },
-      selected_stage: {
-        anyOf: [{ $ref: '#/components/schemas/StageCounts' }, { type: 'null' }],
-      },
-      expansion: {
-        anyOf: [{ $ref: '#/components/schemas/Expansion' }, { type: 'null' }],
-      },
-      defaults: { $ref: '#/components/schemas/GenerationDefaultsView' },
-      runs: {
-        items: { $ref: '#/components/schemas/TestPlanRunView' },
-        type: 'array',
-      },
-      drafting: { additionalProperties: true, type: 'object' },
-      planner_version: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      created_by: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      updated_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      drafted_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      replayed: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: [
-      'plan_id',
-      'status',
-      'revision',
-      'product_id',
-      'product_entry_id',
-      'product_version_id',
-      'product_name',
-      'goal',
-      'audience',
-      'scale',
-      'defaults',
-    ],
-    description:
-      '``status``: ``drafting`` (poll ``operation_id``) -> ``ready`` or\n``failed``. ``stages`` has ``sample`` / ``small`` / ``full`` counts and\nmax cost; ``selected_stage`` is the plan\'s own scale; ``expansion`` is\nwhat "展开完整测试" would cost now; ``runs`` are the linked Runs.',
-  },
-  get_test_plan_results_200: {
-    properties: {
-      plan_id: { type: 'string' },
-      product_id: { type: 'string' },
-      status: { type: 'string', enum: ['no_data', 'ready'] },
-      evidence_mode: {
-        anyOf: [
-          { type: 'string', enum: ['production', 'sandbox', 'mock'] },
-          { type: 'null' },
-        ],
-      },
-      evidence_notice: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      available_modes: { items: { type: 'string' }, type: 'array' },
-      snapshot_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      computed_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      thresholds: { additionalProperties: { type: 'string' }, type: 'object' },
-      round: {
-        anyOf: [
-          { $ref: '#/components/schemas/RoundLearning' },
-          { type: 'null' },
-        ],
-      },
-      can_seed_next_round: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: ['plan_id', 'product_id', 'status'],
-    description:
-      "One plan's round of the latest snapshot (directions with metrics).",
-  },
   get_usage_200: {},
   import_library_manual_facts_202: {
     properties: {
@@ -25423,15 +23936,6 @@ const SCHEMAS: Record<string, object> = {
     additionalProperties: false,
     type: 'object',
     required: ['items'],
-  },
-  list_test_plans_200: {
-    properties: {
-      items: {
-        items: { $ref: '#/components/schemas/TestPlanSummary' },
-        type: 'array',
-      },
-    },
-    type: 'object',
   },
   pass_marketing_ad_200: {
     properties: {
@@ -27446,107 +25950,6 @@ const SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['asset_version_id', 'quality', 'checks', 'note'],
   },
-  revise_test_plan_200: {
-    properties: {
-      plan_id: { type: 'string' },
-      operation_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      status: { type: 'string' },
-      revision: { type: 'integer' },
-      product_id: { type: 'string' },
-      product_entry_id: { type: 'string' },
-      product_version_id: { type: 'string' },
-      product_name: { type: 'string' },
-      goal: { type: 'string' },
-      audience: { $ref: '#/components/schemas/AudienceView' },
-      scale: { type: 'string' },
-      seed_asset_version_ids: { items: { type: 'string' }, type: 'array' },
-      learnings_basis: {
-        anyOf: [
-          { $ref: '#/components/schemas/LearningsBasis' },
-          { type: 'null' },
-        ],
-      },
-      failure: {
-        anyOf: [{ $ref: '#/components/schemas/PlanFailure' }, { type: 'null' }],
-      },
-      factors: {
-        items: { $ref: '#/components/schemas/FactorView' },
-        type: 'array',
-      },
-      constraints: {
-        items: { additionalProperties: true, type: 'object' },
-        type: 'array',
-      },
-      directions: {
-        items: { $ref: '#/components/schemas/DirectionView' },
-        type: 'array',
-      },
-      stages: {
-        additionalProperties: { $ref: '#/components/schemas/StageCounts' },
-        type: 'object',
-      },
-      selected_stage: {
-        anyOf: [{ $ref: '#/components/schemas/StageCounts' }, { type: 'null' }],
-      },
-      expansion: {
-        anyOf: [{ $ref: '#/components/schemas/Expansion' }, { type: 'null' }],
-      },
-      defaults: { $ref: '#/components/schemas/GenerationDefaultsView' },
-      runs: {
-        items: { $ref: '#/components/schemas/TestPlanRunView' },
-        type: 'array',
-      },
-      drafting: { additionalProperties: true, type: 'object' },
-      planner_version: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      created_by: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      created_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      updated_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      drafted_at: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-      replayed: { type: 'boolean', default: false },
-    },
-    type: 'object',
-    required: [
-      'plan_id',
-      'status',
-      'revision',
-      'product_id',
-      'product_entry_id',
-      'product_version_id',
-      'product_name',
-      'goal',
-      'audience',
-      'scale',
-      'defaults',
-    ],
-    description:
-      '``status``: ``drafting`` (poll ``operation_id``) -> ``ready`` or\n``failed``. ``stages`` has ``sample`` / ``small`` / ``full`` counts and\nmax cost; ``selected_stage`` is the plan\'s own scale; ``expansion`` is\nwhat "展开完整测试" would cost now; ``runs`` are the linked Runs.',
-  },
-  revise_test_plan_request: {
-    properties: {
-      remove: { items: { type: 'string' }, type: 'array', maxItems: 8 },
-      restore: { items: { type: 'string' }, type: 'array', maxItems: 8 },
-      edit: {
-        items: { $ref: '#/components/schemas/DirectionEdit' },
-        type: 'array',
-        maxItems: 8,
-      },
-      add: {
-        items: { $ref: '#/components/schemas/DirectionAdd' },
-        type: 'array',
-        maxItems: 8,
-      },
-      scale: {
-        anyOf: [
-          { type: 'string', enum: ['sample', 'small', 'full'] },
-          { type: 'null' },
-        ],
-      },
-    },
-    additionalProperties: false,
-    type: 'object',
-    description:
-      'Remove / restore / edit / add directions and optionally change the\nscale; the plan is re-planned and its counts and cost updated.',
-  },
   revoke_credential_200: {},
   revoke_credential_request: {
     properties: { reason: { type: 'string' } },
@@ -28555,54 +26958,6 @@ const SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['expected_revision'],
   },
-  update_generation_defaults_200: {
-    properties: {
-      provider: { type: 'string' },
-      model: { type: 'string' },
-      execution_mode: { type: 'string' },
-      aspect_ratio: { type: 'string' },
-      variants: { additionalProperties: { type: 'integer' }, type: 'object' },
-      source: { type: 'string' },
-      revision: { type: 'integer' },
-      credential_bound: { type: 'boolean' },
-      warnings: { items: { type: 'string' }, type: 'array' },
-    },
-    type: 'object',
-    required: [
-      'provider',
-      'model',
-      'execution_mode',
-      'aspect_ratio',
-      'variants',
-      'source',
-      'revision',
-      'credential_bound',
-    ],
-    description:
-      'Effective「生成默认值」. ``source`` is ``workspace`` once an Owner\nsaved them (``revision`` >= 1), else ``computed`` (``revision`` 0).\n``warnings``: ``mock_mode`` (show the bind-a-key banner),\n``byok_credential_missing``.',
-  },
-  update_generation_defaults_request: {
-    properties: {
-      provider: { type: 'string', maxLength: 64, minLength: 1 },
-      model: { type: 'string', maxLength: 128, minLength: 1 },
-      execution_mode: { type: 'string', enum: ['mock', 'byok'] },
-      aspect_ratio: { type: 'string', maxLength: 16, minLength: 1 },
-      variants: {
-        additionalProperties: { type: 'integer' },
-        propertyNames: { enum: ['sample', 'small', 'full'] },
-        type: 'object',
-      },
-    },
-    additionalProperties: false,
-    type: 'object',
-    required: [
-      'provider',
-      'model',
-      'execution_mode',
-      'aspect_ratio',
-      'variants',
-    ],
-  },
   update_generation_draft_200: {
     properties: {
       id: { type: 'string' },
@@ -29132,10 +27487,6 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['close_scale_enrollment_request'],
     ],
     [
-      'commit_results_import_200',
-      VALIDATOR_FUNCTIONS['commit_results_import_200'],
-    ],
-    [
       'complete_marketing_test_start_200',
       VALIDATOR_FUNCTIONS['complete_marketing_test_start_200'],
     ],
@@ -29477,14 +27828,6 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['create_product_intake_image_download_intent_201'],
     ],
     [
-      'create_results_import_201',
-      VALIDATOR_FUNCTIONS['create_results_import_201'],
-    ],
-    [
-      'create_results_import_request',
-      VALIDATOR_FUNCTIONS['create_results_import_request'],
-    ],
-    [
       'create_scale_activation_preview_201',
       VALIDATOR_FUNCTIONS['create_scale_activation_preview_201'],
     ],
@@ -29561,19 +27904,6 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
     [
       'create_scale_target_withdrawal_preview_request',
       VALIDATOR_FUNCTIONS['create_scale_target_withdrawal_preview_request'],
-    ],
-    ['create_test_plan_202', VALIDATOR_FUNCTIONS['create_test_plan_202']],
-    [
-      'create_test_plan_request',
-      VALIDATOR_FUNCTIONS['create_test_plan_request'],
-    ],
-    [
-      'create_test_plan_run_202',
-      VALIDATOR_FUNCTIONS['create_test_plan_run_202'],
-    ],
-    [
-      'create_test_plan_run_request',
-      VALIDATOR_FUNCTIONS['create_test_plan_run_request'],
     ],
     [
       'create_upload_intent_201',
@@ -29734,10 +28064,6 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['get_generation_capabilities_200'],
     ],
     [
-      'get_generation_defaults_200',
-      VALIDATOR_FUNCTIONS['get_generation_defaults_200'],
-    ],
-    [
       'get_generation_draft_200',
       VALIDATOR_FUNCTIONS['get_generation_draft_200'],
     ],
@@ -29896,17 +28222,8 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
     ],
     ['get_product_intake_200', VALIDATOR_FUNCTIONS['get_product_intake_200']],
     [
-      'get_product_learnings_200',
-      VALIDATOR_FUNCTIONS['get_product_learnings_200'],
-    ],
-    [
       'get_product_references_200',
       VALIDATOR_FUNCTIONS['get_product_references_200'],
-    ],
-    ['get_results_import_200', VALIDATOR_FUNCTIONS['get_results_import_200']],
-    [
-      'get_results_template_200',
-      VALIDATOR_FUNCTIONS['get_results_template_200'],
     ],
     [
       'get_scale_command_outcome_200',
@@ -29927,11 +28244,6 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
     ['get_scale_episode_200', VALIDATOR_FUNCTIONS['get_scale_episode_200']],
     ['get_scale_target_200', VALIDATOR_FUNCTIONS['get_scale_target_200']],
     ['get_spend_guardrail_200', VALIDATOR_FUNCTIONS['get_spend_guardrail_200']],
-    ['get_test_plan_200', VALIDATOR_FUNCTIONS['get_test_plan_200']],
-    [
-      'get_test_plan_results_200',
-      VALIDATOR_FUNCTIONS['get_test_plan_results_200'],
-    ],
     ['get_usage_200', VALIDATOR_FUNCTIONS['get_usage_200']],
     [
       'import_library_manual_facts_202',
@@ -30086,7 +28398,6 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['list_scale_target_contexts_200'],
     ],
     ['list_scale_targets_200', VALIDATOR_FUNCTIONS['list_scale_targets_200']],
-    ['list_test_plans_200', VALIDATOR_FUNCTIONS['list_test_plans_200']],
     ['pass_marketing_ad_200', VALIDATOR_FUNCTIONS['pass_marketing_ad_200']],
     [
       'pass_marketing_ad_request',
@@ -30365,11 +28676,6 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       'review_marketing_creative_request',
       VALIDATOR_FUNCTIONS['review_marketing_creative_request'],
     ],
-    ['revise_test_plan_200', VALIDATOR_FUNCTIONS['revise_test_plan_200']],
-    [
-      'revise_test_plan_request',
-      VALIDATOR_FUNCTIONS['revise_test_plan_request'],
-    ],
     ['revoke_credential_200', VALIDATOR_FUNCTIONS['revoke_credential_200']],
     [
       'revoke_credential_request',
@@ -30541,14 +28847,6 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
     [
       'update_experiment_entry_request',
       VALIDATOR_FUNCTIONS['update_experiment_entry_request'],
-    ],
-    [
-      'update_generation_defaults_200',
-      VALIDATOR_FUNCTIONS['update_generation_defaults_200'],
-    ],
-    [
-      'update_generation_defaults_request',
-      VALIDATOR_FUNCTIONS['update_generation_defaults_request'],
     ],
     [
       'update_generation_draft_200',
@@ -30906,11 +29204,6 @@ export const REQUEST_VALIDATORS = {
   ] as ValidateFunction<
     DomainOperationMap['create_product_intake']['requestBody']
   >,
-  create_results_import: VALIDATOR_FUNCTIONS[
-    'create_results_import_request'
-  ] as ValidateFunction<
-    DomainOperationMap['create_results_import']['requestBody']
-  >,
   create_scale_activation_preview: VALIDATOR_FUNCTIONS[
     'create_scale_activation_preview_request'
   ] as ValidateFunction<
@@ -30960,14 +29253,6 @@ export const REQUEST_VALIDATORS = {
     'create_scale_target_withdrawal_preview_request'
   ] as ValidateFunction<
     DomainOperationMap['create_scale_target_withdrawal_preview']['requestBody']
-  >,
-  create_test_plan: VALIDATOR_FUNCTIONS[
-    'create_test_plan_request'
-  ] as ValidateFunction<DomainOperationMap['create_test_plan']['requestBody']>,
-  create_test_plan_run: VALIDATOR_FUNCTIONS[
-    'create_test_plan_run_request'
-  ] as ValidateFunction<
-    DomainOperationMap['create_test_plan_run']['requestBody']
   >,
   create_upload_intent: VALIDATOR_FUNCTIONS[
     'create_upload_intent_request'
@@ -31188,9 +29473,6 @@ export const REQUEST_VALIDATORS = {
   ] as ValidateFunction<
     DomainOperationMap['review_marketing_creative']['requestBody']
   >,
-  revise_test_plan: VALIDATOR_FUNCTIONS[
-    'revise_test_plan_request'
-  ] as ValidateFunction<DomainOperationMap['revise_test_plan']['requestBody']>,
   revoke_credential: VALIDATOR_FUNCTIONS[
     'revoke_credential_request'
   ] as ValidateFunction<DomainOperationMap['revoke_credential']['requestBody']>,
@@ -31299,11 +29581,6 @@ export const REQUEST_VALIDATORS = {
     'update_experiment_entry_request'
   ] as ValidateFunction<
     DomainOperationMap['update_experiment_entry']['requestBody']
-  >,
-  update_generation_defaults: VALIDATOR_FUNCTIONS[
-    'update_generation_defaults_request'
-  ] as ValidateFunction<
-    DomainOperationMap['update_generation_defaults']['requestBody']
   >,
   update_generation_draft: VALIDATOR_FUNCTIONS[
     'update_generation_draft_request'

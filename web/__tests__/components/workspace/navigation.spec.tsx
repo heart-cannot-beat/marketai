@@ -367,8 +367,9 @@ describe('WorkspaceNavigation with the ads-first switch on (#194)', () => {
     ]);
   });
 
-  // #405: the three older pages still open by address, but the sidebar no
-  // longer lists them, so being on one neither adds a row nor opens More.
+  // #405: the sidebar no longer lists the three older pages, so being on one
+  // neither adds a row nor opens More. Two still open by address; the old
+  // tests list is gone (#410) and its address must not come back as a row.
   it.each([
     ['/w/acme/experiments?test=mp_1'],
     ['/w/acme/tests'],

@@ -2701,6 +2701,11 @@ class AdTestPlanRecord(Base):
     model or prompt. A Run binds those at run time from the Workspace's
     generation defaults. ``revision`` is the If-Match revision ``revise``
     advances; the directions live in :class:`AdTestPlanDirectionRecord`.
+
+    Kept as history (#410): the flow that drafted, revised and ran plans is
+    deleted, so no new rows are written. Existing rows are still read by the
+    external-creative and competitor tagging vocabulary, external-creative
+    placement, learnings attribution and the recipe of the Runs they submitted.
     """
 
     __tablename__ = "test_plans"
@@ -2807,6 +2812,9 @@ class AdTestPlanRunRecord(Base):
     revision, the generation defaults it ran with and the selection
     (selected / reused signatures, counts, maximum cost), and links the AI
     dimension template version, generation draft, preview and Run.
+
+    Kept as history (#410): the stage command is deleted. Learnings
+    attribution still reads ``selection_json.fingerprints`` to place an image.
     """
 
     __tablename__ = "test_plan_runs"
@@ -2859,6 +2867,9 @@ class GenerationDefaultsRecord(Base):
     computed (BYOK OpenAI GPT-Image when a generation key is bound, else
     controlled Mock). Test-plan runs read the effective defaults at run time
     and freeze them into the Run's recipe.
+
+    Kept as history (#410): the endpoints that read and saved it went with
+    the legacy test flow; nothing reads the table any more.
     """
 
     __tablename__ = "generation_defaults"
@@ -2910,6 +2921,9 @@ class ResultImportRecord(Base):
     committing appends the accepted rows to :class:`ResultObservationRecord`.
     ``fingerprint`` hashes the normalized rows: the same file or rows for
     the same product resolve to the same import (never imported twice).
+
+    Kept as history (#410): importing is deleted, so no new rows are written.
+    ``app.learnings.service`` still reads ``committed_at`` to order imports.
     """
 
     __tablename__ = "result_imports"

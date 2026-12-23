@@ -1040,10 +1040,6 @@ from .products.v1_router import router as products_v1_router
 
 v1_router.include_router(products_v1_router)
 
-from .plans.v1_router import router as test_plans_v1_router
-
-v1_router.include_router(test_plans_v1_router)
-
 from .marketing.api import router as marketing_router, register_handlers as register_marketing_handlers
 v1_router.include_router(marketing_router)
 from .marketing.ideas_api import router as marketing_ideas_router
@@ -1056,10 +1052,6 @@ v1_router.include_router(marketing_tests_router)
 from .marketing.ad_tests_api import ideas_router as marketing_test_quote_router
 v1_router.include_router(marketing_test_quote_router)
 register_marketing_handlers(app)
-
-from .learnings.v1_router import router as learnings_v1_router
-
-v1_router.include_router(learnings_v1_router)
 
 from .external_creatives.v1_router import router as external_creatives_v1_router
 

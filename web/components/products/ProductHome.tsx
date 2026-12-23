@@ -128,9 +128,9 @@ function ProductHomeCard({
  * with its main image, name, confirmed model and latest Run. "Start test"
  * starts a marketing test (`/w/{slug}/experiments`, J-32 #230) from this
  * product's confirmed card and verified photos through a one-shot handoff,
- * so no id lands in the URL. The learnings card (#166) is hidden since the
- * legacy flow was frozen (#337): it only knows legacy plans' assets. The
- * legacy「生成默认值」banner is gone too (#181): a marketing test marks each
+ * so no id lands in the URL. The learnings card (#166) went with the legacy
+ * flow (#337, #410): it only knew legacy plans' assets. The legacy
+ *「生成默认值」banner is gone too (#181): a marketing test marks each
  * image provider that still needs setup where it is chosen, and its
  * Controlled Mock is an explicit choice there, not a Workspace mode.
  */

@@ -33,8 +33,7 @@ interface ModalScrimProps {
 }
 
 /**
- * The full-viewport scrim the front-flow dialogs sit on (test plan run
- * confirmation, results import, learnings, external creatives). It renders
+ * The full-viewport scrim the external creatives dialog sits on. It renders
  * into `document.body` so no ancestor -- spacing utilities, a transformed
  * or sticky container -- can offset or clip it, and it is a `role="dialog"`
  * with `aria-modal` labelled by the dialog's heading.

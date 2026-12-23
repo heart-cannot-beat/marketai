@@ -3,11 +3,11 @@ import path from 'node:path';
 import { CJK, placeholdersOf, readNamespace } from './locale-files';
 
 /**
- * #255: CSV preflight issues and results-import refusals reach the browser
- * as `code` (+ `params`) and read from the shared `error-<code>` table
- * (#253; `error-codes.spec.ts` checks every code has copy). This suite checks
- * what that one cannot: the copy's placeholders against the params each
- * Python table declares, and the labels the issue lines are built from.
+ * #255: CSV preflight issues reach the browser as `code` (+ `params`) and
+ * read from the shared `error-<code>` table (#253; `error-codes.spec.ts`
+ * checks every code has copy). This suite checks what that one cannot: the
+ * copy's placeholders against the params the Python table declares, and the
+ * labels the issue lines are built from.
  */
 const APP = path.resolve(__dirname, '../../../app');
 const source = (file: string) => fs.readFileSync(path.join(APP, file), 'utf8');
@@ -32,10 +32,6 @@ const paramTable = (text: string, name: string) =>
       (m) => [m[1], Array.from(m[2].matchAll(/"([a-z_]+)"/g), (p) => p[1])]
     )
   );
-
-/** The string keys of a `{"code": ..., ...}` dict literal. */
-const dictKeys = (text: string, name: string) =>
-  Array.from(block(text, name).matchAll(/^\s+"([a-z_]+)":/gm), (m) => m[1]);
 
 const tupleItems = (text: string, name: string) =>
   Array.from(block(text, name).matchAll(/"([a-z_]+)"/g), (m) => m[1]);
@@ -97,32 +93,6 @@ describe('CSV preflight issues (app/marketing/metrics.py)', () => {
       fields.flatMap((field) =>
         missing(common, `marketing-issue-field-${field}`)
       )
-    ).toEqual([]);
-  });
-});
-
-describe('Results-import refusals (app/learnings)', () => {
-  const parsing = source('learnings/parsing.py');
-  const reasons = dictKeys(parsing, 'REASONS');
-  const params = paramTable(parsing, 'REASON_PARAMS');
-
-  it('reads the server tables', () => {
-    expect(reasons).toEqual(
-      expect.arrayContaining(['unknown_code', 'currency_mismatch'])
-    );
-    expect(params.get('currency_mismatch')).toEqual(['expected', 'found']);
-  });
-
-  it('words every reason using no value its rows do not carry', () => {
-    // The rejected-rows summary words a code once for many rows, without
-    // their params, so the copy may use fewer than the rows carry.
-    const problems = reasons.flatMap((code) => [
-      ...missing(common, `error-${code}`),
-      ...drift(common, `error-${code}`, params.get(code) ?? [], false),
-    ]);
-    expect(problems).toEqual([]);
-    expect(
-      Array.from(params.keys()).filter((code) => !reasons.includes(code))
     ).toEqual([]);
   });
 });

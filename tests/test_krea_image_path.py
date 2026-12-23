@@ -173,7 +173,6 @@ class TestKreaImagePath(LibraryFixtures):
     def test_krea_preview_is_admitted_without_joining_the_registry(self):
         from app.generation.capabilities import PLATFORM_ADAPTER_REGISTRY, get_capabilities
         from app.generation.selected_preview import create_preview
-        from app.plans.defaults import DefaultsProblem, update_defaults
         from app.providers import router
         self._ready()
         bind(self.context, self.owner_ctx(self.context), "mage")
@@ -186,10 +185,6 @@ class TestKreaImagePath(LibraryFixtures):
             capabilities = get_capabilities(session, self.context)
         assert "krea" not in capabilities["providers"] and "krea" not in capabilities["models"]
         assert not any(model in json.dumps(capabilities["models"]) for model in MODELS)
-        with pytest.raises(DefaultsProblem) as refused:
-            update_defaults(self.owner_ctx(self.context), expected_revision=0, provider="krea", model=MODEL,
-                            execution_mode="byok", aspect_ratio="4:5", variants={"small": 1})
-        assert refused.value.code == "provider_unavailable"
         # OpenAI's and Mage's previews are the same, to the byte, with Krea registered or not.
         from app.providers.mage import MODELS as MAGE_MODELS
         drafts = {"openai": self._draft(provider="openai", model=config.OPENAI_IMAGE_MODEL),

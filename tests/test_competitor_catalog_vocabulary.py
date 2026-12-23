@@ -1,10 +1,9 @@
 """Issue #329 -- the expression mechanism catalog is every product's tag vocabulary.
 
-A marketing project's product anchor (``confirm_understanding``) has no
-published library version, so it can never get a test plan (``create_plan``
-refuses it with 409 ``product_not_published``, and since #343 the route is
-frozen for every product); before #329 every scan
-of it froze an empty vocabulary and skipped tagging (``no_vocabulary``). The
+A marketing project's product anchor (``confirm_understanding``) never had a
+test plan (the legacy plan command refused a product with no published
+library version, and the command itself is deleted, #410); before #329 every
+scan of it froze an empty vocabulary and skipped tagging (``no_vocabulary``). The
 vocabulary now ends with one factor from ``expression-catalog-v1`` for every
 product: its values are exactly the catalog's mechanism keys, members are
 ``(catalog, version, mechanism key)``, labels are in the language the
@@ -17,8 +16,9 @@ its relevant observations against the catalog, a member confirms a suggestion
 and the summary counts it; a zh-CN scan labels the catalog in Chinese; a
 BYOK scan (a fake OpenAI: no request leaves) reserves, sends and settles
 ``tag:<i>`` with the catalog and its guidance within the unchanged
-18000 / 2000 token budget; an intake product with a ready test plan gets its
-plan factors and then the catalog's; the catalog keeps its slot under
+18000 / 2000 token budget; an intake product with a ready test plan (a row
+the legacy flow left behind) gets its plan factors and then the catalog's;
+the catalog keeps its slot under
 ``MAX_FACTORS``; a frozen vocabulary is never rebuilt; the planner's catalog
 reference is unchanged.
 """
@@ -31,7 +31,6 @@ from unittest.mock import patch
 from tests.test_competitor_snapshots import VOCABULARY
 from tests.test_competitors_api import BRIGHTVOLT, ACME
 from tests.test_marketing_competitor_review import CompetitorPlanFixtures
-from tests.test_test_plans_api import PlanFixtures
 
 from app.adapters.persistence.database import tenant_session
 from app.competitors import scan_plan, scan_service, tags
@@ -49,11 +48,7 @@ class CatalogVocabularyFixtures(CompetitorPlanFixtures):
 
     def _marketing_product(self) -> str:
         """The product a marketing project binds on ``confirm_understanding``: no test plan, ever."""
-        product_id = self._understood()["product_id"]
-        # ``self._create`` adds a competitor here; the plan command is PlanFixtures'.
-        refused = PlanFixtures._create(self, {"product_id": product_id}, expect=409)
-        self.assertEqual(refused["code"], "product_not_published")
-        return product_id
+        return self._understood()["product_id"]
 
     def _scanned(self) -> dict:
         self._marketing_product()
@@ -199,11 +194,7 @@ class VocabularyBuildTests(CatalogVocabularyFixtures):
 
     def _ready_intake_plan(self) -> tuple[str, dict]:
         product_id = self._product()
-        accepted = PlanFixtures._create(self, {"product_id": product_id})  # the domain: the route answers 410
-        self._drain()
-        plan = self.client.get(f"/api/v1/test-plans/{accepted['plan_id']}").json()
-        self.assertEqual(plan["status"], "ready", plan.get("failure"))
-        return product_id, plan
+        return product_id, self._ready_plan(product_id=product_id)
 
     def test_an_intake_product_with_a_ready_plan_gets_its_factors_and_the_catalog(self):
         product_id, plan = self._ready_intake_plan()

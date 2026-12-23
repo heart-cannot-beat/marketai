@@ -46,7 +46,7 @@ from app.platform.tenancy import TenantContext
 from app.platform.upload_intents import UploadIntentNotFoundError, get_upload_intent
 from app.providers.llm_chat import LlmChatError, reserve_llm_chat, resolve_llm_execution_mode
 
-from . import identity, tagging
+from . import identity, plan_template, tagging
 from . import vocabulary as vocab
 
 JOB_TYPE = "external_creatives.process"
@@ -575,9 +575,6 @@ def confirm_external_creative(
     idempotency_key: str,
 ) -> dict:
     """Write the confirmed tags' concept identity (and approve the image)."""
-    from app.plans.service import PlanProblem
-    from app.plans.runs import ensure_template_entry
-
     require_member(ctx)
     normalized_tags = sorted(
         ({"factor_id": str(t.get("factor_id") or ""), "value_id": t.get("value_id") or None} for t in tags or []),
@@ -615,10 +612,10 @@ def confirm_external_creative(
 
     # Step 2: the home plan's AI template entry (a Draft entry, never a version).
     if placement.plan_id and placement.plan_id not in plan_entries:
-        try:
-            plan_entries[placement.plan_id] = ensure_template_entry(ctx, placement.plan_id)
-        except PlanProblem as problem:
-            raise ExternalCreativeProblem(problem.status, problem.code, problem.message) from problem
+        entry_id = plan_template.ensure_template_entry(ctx, placement.plan_id)
+        if entry_id is None:
+            raise ExternalCreativeProblem(404, "test_plan_not_found", "测试方案不存在")
+        plan_entries[placement.plan_id] = entry_id
 
     # Step 3: concepts, review, the immutable confirmation -- one transaction.
     from app.generation.preview import PreviewError

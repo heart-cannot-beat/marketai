@@ -274,9 +274,7 @@ describe('page namespaces', () => {
 
   it('reports the reference upload zone on a page without `library` (#296)', () => {
     const products = path.join('pages', 'w', '[slug]', 'products', 'index.tsx');
-    expect(
-      missingNamespaces(products, ['common', 'products', 'tests', 'learnings'])
-    ).toEqual({
+    expect(missingNamespaces(products, ['common', 'products'])).toEqual({
       library: expect.arrayContaining([
         path.join(
           'components',

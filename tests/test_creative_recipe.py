@@ -79,7 +79,7 @@ from app.platform.blob_store import CommittedBlobRef, GeneratedArtifactSpec
 from app.providers.adapter import ProviderDispatchError
 from app.providers.dispatch import ExternalCallCoordinator
 from tests.support.library_fixtures import LibraryFixtures
-from tests.test_test_plans_api import PlanFixtures
+from tests.support.legacy_test_plans import PlanFixtures
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00" * 13 + b"\x00\x00\x00\x00IEND\xaeB`\x82"
 REF_FRONT = b"\xff\xd8\xff\xe0" + b"front-view-jpeg" * 8

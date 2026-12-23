@@ -29,7 +29,7 @@ from app.adapters.persistence.database import tenant_session
 from app.adapters.persistence.models import JobRecord, utcnow
 from app.competitors.models import CompetitorIdentityConfirmationRecord
 from app.library.contracts import ROLE_MEMBER
-from tests.test_test_plans_api import PROTECTOR
+from tests.support.legacy_test_plans import PROTECTOR
 
 URLS = [os.getenv(key) for key in ("DOMAIN_OWNER_DATABASE_URL", "DOMAIN_API_DATABASE_URL", "DOMAIN_WORKER_DATABASE_URL")]
 TABLES = ("competitors", "competitor_resolutions", "competitor_identity_confirmations")

@@ -17,11 +17,7 @@ jest.mock('next/router', () => ({
   }),
 }));
 
-import {
-  runOnlyAssetFilters,
-  useAssetsUrlState,
-} from '@/hooks/assets/useAssetsUrlState';
-import { reviewQueueStorageKey } from '@/hooks/assets/useReviewMode';
+import { useAssetsUrlState } from '@/hooks/assets/useAssetsUrlState';
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -145,53 +141,6 @@ describe('useAssetsUrlState', () => {
       }),
       undefined,
       { shallow: true }
-    );
-  });
-
-  it('parses the 按方向 view and keeps it across overlay changes', () => {
-    mockQuery = { slug: 'acme', run: 'run-1', view: 'directions' };
-    const { result } = renderHook(() => useAssetsUrlState());
-    expect(result.current.view).toBe('directions');
-
-    act(() => {
-      result.current.setOverlay('v-1');
-    });
-    expect(mockReplace).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        query: {
-          slug: 'acme',
-          run: 'run-1',
-          view: 'directions',
-          overlay: 'v-1',
-        },
-      }),
-      undefined,
-      { shallow: true }
-    );
-
-    act(() => {
-      result.current.setView('all');
-    });
-    expect(mockReplace).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        query: { slug: 'acme', run: 'run-1', view: 'all' },
-      }),
-      undefined,
-      { shallow: true }
-    );
-  });
-
-  it('ignores an unknown view', () => {
-    mockQuery = { slug: 'acme', view: 'grid' };
-    const { result } = renderHook(() => useAssetsUrlState());
-    expect(result.current.view).toBeUndefined();
-  });
-
-  it('keys a review queue for ?run= the same way another page seeds it', () => {
-    mockQuery = { slug: 'acme', run: 'run-1', view: 'directions' };
-    const { result } = renderHook(() => useAssetsUrlState());
-    expect(reviewQueueStorageKey('acme', result.current.filters)).toBe(
-      reviewQueueStorageKey('acme', runOnlyAssetFilters('run-1'))
     );
   });
 });

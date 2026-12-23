@@ -32,7 +32,7 @@ import httpx
 
 from tests.support.queue_hygiene import quarantine_foreign_jobs
 from tests.test_competitors_api import BRIGHTVOLT, ACME, PRICES, CompetitorFixtures
-from tests.test_test_plans_api import PROTECTOR, openai_completion
+from tests.support.legacy_test_plans import PROTECTOR, openai_completion
 
 from app import config
 from app.adapters.persistence.database import tenant_session
