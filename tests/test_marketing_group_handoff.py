@@ -26,12 +26,14 @@ from app.adapters.persistence import models as m
 from app.adapters.persistence.database import platform_session, tenant_session
 from app.experiments.winner_eligibility import evaluate_winner_identity
 from app.main import app
+from app.marketing import ideas
 from app.marketing.evidence_handoff import check_projection, current_evidence, scale_block_reason
 from app.marketing.handoff_contracts import CreatedEvidenceHandoffEnvelope, EvidenceHandoffEnvelope
 from app.marketing.service import MarketingError, digest
 from app.platform.http_identity import request_tenant_context
 from app.platform.runtime_role import WORKER_ROLE, entered_as
 from app.scale.candidates import list_eligible_candidates
+from tests.test_marketing_adds_to_cart import SETTING
 from tests.test_marketing_ladder_rounds import NextRoundFixtures
 from tests.test_marketing_test_schedule import days
 
@@ -40,6 +42,16 @@ LONG_PLACEMENT = "Facebook Feed, Instagram Feed, Instagram Stories and Reels onl
 
 
 class GroupHandoffFixtures(NextRoundFixtures):
+    def setUp(self):
+        super().setUp()
+        # The start form sends a two-letter market, the only kind an offer may cover and the records hold; the
+        # fixtures these tests build on write the country's name, which the API still takes.
+        create = ideas.create_ideas_project
+        started = patch.object(ideas, "create_ideas_project",
+                               lambda session, ctx, **given: create(session, ctx, **{**given, "market": "US"}))
+        started.start()
+        self.addCleanup(started.stop)
+
     def passed_group(self, *, shared=True, orders="2"):
         """A real elements round whose original group passed by orders: each of its Meta ads sells ``orders`` a
         day (2 a day is 14 in the week: too few for an ad's own verdict, enough for two ads together) and the
@@ -235,6 +247,7 @@ class GroupHandoffTests(GroupHandoffFixtures):
         self.assertEqual((version.attribution_click_window_days, version.attribution_view_window_days), (7, 1))
         self.assertEqual((version.placement, projection.placement, version.budget_currency),
                          (plan["placement"], plan["placement"], plan["currency"]))
+        self.assertEqual((plan["market"], version.market, projection.market), ("US", "US", "US"))
         self.assertEqual((projection.asset_version_id, projection.verdict), (first, "win"))
         self.assertEqual(self.events(row["id"])[-1], "marketing.evidence_handed_off")
 
@@ -280,9 +293,28 @@ class GroupHandoffTests(GroupHandoffFixtures):
         test, _ = self.claims_round({"a1": "20"}, mode="byok", adds_to_cart_tracked=False)
         row = self.round_row(test["current_round_id"])
         self.assertEqual(row["snapshot"]["plan"]["rules"]["business_metric"], "ctr")
+        # A newer report in which the ads of the first claim are clicked six times as often: it leads.
+        lead = row["snapshot"]["plan"]["groups"][0]
+        leading = {e["entry_id"] for e in row["handoff"]["entries"] if e["combination_id"] in lead["combination_ids"]}
+        text = f"Day,Ad ID,Amount spent (USD),Impressions,Link clicks,Adds to cart,{SETTING}\n" + "".join(
+            f"{day},{b['ad_id']},{10 + index},10000,{600 if b['entry_id'] in leading else 100},4,1-day click\n"
+            for index, day in enumerate(days(date(2025, 1, 1), 7)) for b in row["bindings"])
+        path = f"/api/v1/marketing/tests/{test['id']}/rounds/{row['id']}/report"
+        preview = self.client.post(f"{path}/preview", headers=self.headers(row["revision"]),
+                                   json={**self.csv(row, csv_text=text, attribution_window="1d_click"), "source_mode": "customer_file"})
+        self.assertEqual((preview.status_code, preview.json()["issues"]), (201, []), preview.text)
+        confirmed = self.client.post(f"{path}/confirm", headers=self.headers(int(preview.headers["etag"].strip('"'))),
+                                     json={"batch_id": preview.json()["id"]})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.evaluate(row["id"])
+        row = self.round_row(row["id"])
+        self.assertEqual((self.group_result(row, lead)["business_status"], self.ladder(test["id"])["rounds"][0]["result"],
+                          row["evaluation"]["mature"], row["evaluation"]["current"]), ("passes", "winner", True, True))
         _, offer = self.commercial_versions(row)
-        self.assertEqual(self.options(row["id"])["assets"], [])
-        self.refused(row["id"], row["handoff"]["entries"][0]["asset_version_id"], offer, "marketing_group_not_qualified")
+        found = self.options(row["id"])
+        self.assertEqual((found["assets"], found["groups"], found["offers"]), ([], [], []))
+        for entry in row["handoff"]["entries"]:
+            self.refused(row["id"], entry["asset_version_id"], offer, "marketing_group_not_qualified")
 
     def test_example_data_never_hands_off(self):
         test, _, row = self.elements_ladder()
@@ -338,6 +370,8 @@ class GroupHandoffTests(GroupHandoffFixtures):
         self.assertEqual(self.recheck(decision_id, require_combination=True), "marketing_combination_not_confirmed")
         with tenant_session(self.context) as session:
             self.assertEqual(scale_block_reason(session, self.context, decision_id), "marketing_combination_not_confirmed")
+            # Until #419 the candidate list also leaves it out for want of a shared review; the two lines above
+            # are what hold when that rule is relaxed.
             self.assertNotIn(decision_id, [item.decision_id for item in list_eligible_candidates(session, self.context)])
             with self.assertRaises(MarketingError) as refusal:
                 current_evidence(session, self.context, row["evaluation"]["id"], first, require_combination=True)
@@ -410,8 +444,29 @@ class GroupHandoffTests(GroupHandoffFixtures):
         test, row = self.step_two_round("7d_click_1d_view", placement)
         [image] = self.group_images(row, row["snapshot"]["plan"]["groups"][0])
         _, offer = self.commercial_versions(row)
-        self.assertEqual([a["asset_version_id"] for a in self.options(row["id"])["assets"]], [image])
+        # The read says so before anyone confirms.
+        found = self.options(row["id"])
+        self.assertEqual((found["assets"], found["offers"]), ([], []))
+        self.assertEqual([(a["asset_version_id"], a["available"], a["reason"]) for a in found["groups"][0]["assets"]],
+                         [(image, False, "handoff_placement_too_long")])
         self.refused(row["id"], image, offer, "handoff_placement_too_long")
+
+    def test_a_record_the_single_ad_rule_wrote_for_this_round_does_not_stand_in_for_a_group_handoff(self):
+        _, _, row, original = self.passed_group(shared=False, orders="5")
+        [image] = self.group_images(row, original)
+        _, offer = self.commercial_versions(row)
+        # Before the group rule the API handed off an image of a test project's round that passed alone.
+        with patch("app.marketing.evidence_handoff.group_judged", return_value=False):
+            old = self.handoff(row["id"], image, offer, note="Passed alone")
+        self.assertNotIn("basis", self.records(old)[2])
+        self.assertEqual(self.recheck(old), "marketing_handoff_invalid")
+        # Confirming under the group rule writes its own record instead of returning that one.
+        renewed = self.handoff(row["id"], image, offer)
+        self.assertNotEqual(renewed, old)
+        self.assertEqual((self.records(renewed)[2]["basis"], self.recheck(renewed)), ("group", None))
+        self.assertEqual(self.handoff(row["id"], image, offer), renewed)
+        self.assertEqual({e["decision_id"]: (e["current"], e["reason"]) for e in self.options(row["id"])["existing"]},
+                         {old: (False, "marketing_handoff_invalid"), renewed: (True, None)})
 
     def test_a_note_from_the_page_is_not_what_the_record_says(self):
         _, _, row, original = self.passed_group(shared=False, orders="5")

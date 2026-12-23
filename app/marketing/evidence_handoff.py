@@ -108,6 +108,12 @@ def _group_round(session, ctx, row, evaluation, memo):
     return judged
 
 
+def placement_fits(placement):
+    """Refuse a placement the records cannot take (``PLACEMENT_BYTES``)."""
+    if len(placement.encode()) > PLACEMENT_BYTES:
+        raise MarketingError("handoff_placement_too_long", "这一轮的版位文字太长，交接记录写不下，这一轮的广告不能交。", 409)
+
+
 def _group_not_qualified():
     return MarketingError("marketing_group_not_qualified", "这一组没有按订单达标：需要真实投放报表、按订单判定、过了等待归因的日子，"
                           "并且这一组的结果是达标。按加购或点击率领先不算，示例数据也不算。", 409)
@@ -284,6 +290,7 @@ def options(session, ctx, row):
         for asset_id in evaluation.result_json.get("qualified_asset_version_ids", []):
             try:
                 found = current_evidence(session, ctx, evaluation.id, asset_id)
+                placement_fits(row.snapshot_json["plan"]["placement"])
                 entry, repeatable = found.entry, found.repeatable
                 assets.append({"asset_version_id": asset_id, "label": entry.get("display_name") or entry["ad_name"], "localization": True,
                     "scale": repeatable, "scope": "repeatable_combination" if repeatable else "exact_asset_only", "group_id": None})
@@ -337,6 +344,7 @@ def _group_options(session, ctx, row, evaluation):
             reason, params, found = None, None, None
             try:
                 found = current_evidence(session, ctx, evaluation.id, asset_id, _memo=memo)
+                placement_fits(row.snapshot_json["plan"]["placement"])
                 exportable_now(session, ctx, asset_id)
             except MarketingError as refusal:
                 reason, params = refusal.code, refusal.params or None
@@ -372,9 +380,10 @@ def create(session, ctx, row, body):
             raise MarketingError("ad_not_reusable", "这张广告还没核对完，不能作为胜出的广告交给实验：先到广告想法页核对，需要重出的请先重出。",
                                  409, params=refusal_params(refused))
     product, offer, source = commercial_context(session, ctx, row, body.offer_version_id)
-    if len(source["placement"].encode()) > PLACEMENT_BYTES:
-        raise MarketingError("handoff_placement_too_long", "这一轮的版位文字太长，交接记录写不下，这一轮的广告不能交。", 409)
-    key = digest([POLICY, row.id, evaluation.id, asset.id, offer.id])
+    placement_fits(source["placement"])
+    # A group handoff has a key of its own: a record the single-ad rule wrote for the same image, evaluation and
+    # offer before rounds of test projects were judged by group no longer stands, and must not be returned for it.
+    key = digest([POLICY, row.id, evaluation.id, asset.id, offer.id] + ([GROUP] if grouped else []))
     ids = {k: f"mh{k}_{key[:36]}" for k in ("exp", "ver", "entry", "cand", "judge", "prop", "conf", "decision", "projection")}
     previous = session.scalar(select(m.ExperimentDecisionRecord).where(m.ExperimentDecisionRecord.workspace_id == ctx.workspace_id,
         m.ExperimentDecisionRecord.id == ids["decision"]))
