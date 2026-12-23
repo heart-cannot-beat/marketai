@@ -87,6 +87,65 @@ class TestMarketingEvidenceHandoff(MarketingWorkflowFixtures):
             self.assertEqual(s.get(m.LocalizationBatchRecord,draft.batch_id).phase,'draft')
 
 
+    def test_a_plan_first_handoff_is_judged_and_recorded_as_before_the_group_rule(self):
+        """#418 (ADR 0021): a test project's round hands off by group; a plan-first round keeps its own rule and
+        its own record -- the single ad's result, the user's note, the window Meta's default names."""
+        row=self.evaluated_real_contract();_,ov=self.commercial_versions(row)
+        found=self.client.get(f"/api/v1/marketing/rounds/{row['id']}/evidence-handoff").json()['data']
+        self.assertEqual(found['groups'],[])
+        self.assertEqual({a['group_id'] for a in found['assets']},{None})
+        results={r['id']:r for r in row['evaluation']['results']}
+        entries={e['entry_id']:e['asset_version_id'] for e in row['handoff']['entries']}
+        # An ad whose own interval is not its group's: the decision must carry the ad's.
+        asset,own,group=next((entries[e],results['asset:'+entries[e]],g) for g in results.values() if g['kind']=='group'
+            for e in g['entry_ids'] if results['asset:'+entries[e]]['interval_high']!=g['interval_high'])
+        # The user's note is still required: the system writes none for a plan-first round.
+        missing=self.handoff(row,ov,asset_version_id=asset,note=None)
+        self.assertEqual((missing.status_code,missing.json()['code']),(422,'handoff_confirmation_required'))
+        response=self.handoff(row,ov,asset_version_id=asset);self.assertEqual(response.status_code,201,response.text)
+        with tenant_session(self.context) as s:
+            decision=s.get(m.ExperimentDecisionRecord,response.json()['id'])
+            version=s.get(m.ExperimentVersionRecord,decision.experiment_version_id)
+            proof=version.frozen_snapshot_json['marketing_evidence_handoff']
+            self.assertFalse({'basis','group'}&set(proof))
+            self.assertEqual((proof['scope'],proof['note']),
+                ('exact_asset_only','Isolated fixture: exact product, offer and audience attested. Not real performance.'))
+            self.assertEqual(s.get(m.DecisionConfirmationRecord,decision.confirmation_id).authorization_evidence_json['note'],proof['note'])
+            self.assertEqual(decision.reason_codes_json,['marketing-handoff-v1','business_target_passes','exact_asset_only'])
+            self.assertEqual((str(decision.estimate),str(decision.interval_low),str(decision.interval_high)),
+                (own['estimate'],own['interval_low'],own['interval_high']))
+            self.assertNotEqual(str(decision.interval_high),group['interval_high'])
+            self.assertEqual((version.attribution_click_window_days,version.attribution_view_window_days,version.budget_currency),(7,1,'USD'))
+            self.assertEqual(s.get(m.JudgementRecord,decision.judgement_id).result_json,
+                {'marketing_evaluation_id':row['evaluation']['id'],'business_status':'passes','relative_win_claimed':False})
+
+    def test_a_plan_first_handoff_is_refused_downstream_once_its_ad_may_no_longer_be_exported(self):
+        """#418 (design 5.7, 4): only the confirmation used to ask whether an ad of ads-first ideas may be exported;
+        now every admission asks, for a plan-first handoff too. Being such an ad is simulated, as in
+        ``tests.test_ads_first_drafts_stay_out``; any other image is never judged."""
+        row=self.evaluated_real_contract();_,ov=self.commercial_versions(row)
+        response=self.handoff(row,ov);self.assertEqual(response.status_code,201,response.text)
+        decision=response.json()['id'];asset=row['evaluation']['qualified_asset_version_ids'][0]
+        path=f"/api/v1/marketing/rounds/{row['id']}/evidence-handoff"
+        refusal=[{'asset_version_id':asset,'status':'needs_redo','reasons':[{'code':'facts_changed','fact_ids':['f1'],'finding_ids':[]}]}]
+        def only_this(session,ctx,asset_version_ids,**_):
+            return [r for r in refusal if r['asset_version_id'] in asset_version_ids]
+        with patch('app.marketing.ideas_export.library_refusals',side_effect=only_this):
+            with tenant_session(self.context) as s:
+                _,findings=evaluate_winner_identity(s,self.context,decision_id=decision)
+                self.assertIn('marketing_handoff_ad_not_exportable',[f.code for f in findings])
+                self.assertFalse(validate_source_for_batch(s,self.context,asset,decision,requested_evidence_tier='production').valid)
+                self.assertNotIn(decision,[i.decision_id for i in list_eligible_winners(s,self.context)])
+            [existing]=self.client.get(path).json()['data']['existing']
+            self.assertEqual((existing['decision_id'],existing['current'],existing['reason']),
+                (decision,False,'marketing_handoff_ad_not_exportable'))
+        # Nothing was rewritten, and the handoff stands again once the ad may be exported.
+        with tenant_session(self.context) as s:
+            self.assertEqual(evaluate_winner_identity(s,self.context,decision_id=decision)[1],())
+            self.assertIn(decision,[i.decision_id for i in list_eligible_winners(s,self.context)])
+        [existing]=self.client.get(path).json()['data']['existing']
+        self.assertEqual((existing['current'],existing['reason']),(True,None))
+
     def test_corrected_report_immediately_invalidates_downstream_without_rewriting_history(self):
         row=self.evaluated_real_contract();_,ov=self.commercial_versions(row)
         result=self.handoff(row,ov);self.assertEqual(result.status_code,201,result.text);decision=result.json()['id']

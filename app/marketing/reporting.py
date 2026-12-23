@@ -14,6 +14,9 @@ ATTRIBUTION_WINDOWS = list(get_args(AttributionWindow))
 DEFAULT_ATTRIBUTION = '7d_click_1d_view'
 MIN_ATTRIBUTION_LAG = {'1d_click': 2, '7d_click': 8, '1d_view': 2,
     '1d_click_1d_view': 2, '7d_click_1d_view': 8}
+#: The days each window counts after a click and after a view; 0 means that kind is not counted.
+ATTRIBUTION_DAYS = {'1d_click': (1, 0), '7d_click': (7, 0), '1d_view': (0, 1),
+    '1d_click_1d_view': (1, 1), '7d_click_1d_view': (7, 1)}
 
 
 def attribution_label(window):

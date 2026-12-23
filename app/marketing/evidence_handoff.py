@@ -3,7 +3,17 @@
 No old experiment is rewritten. These closed records carry a distinct
 algorithm and origin, and every downstream admission rechecks current
 marketing evidence in addition to its existing truth/delivery gates.
+
+Which rule says an image may be handed off depends on the test its round belongs to (ADR 0021):
+
+* a plan-first round reads each single ad: the image itself met the business target (ADR 0012);
+* a round of a test project (``flow = "ads_test"``) is judged group by group: the image's group passed by
+  orders on real delivery, and the image's own numbers do not say it missed (``_group_evidence``). Such a
+  handoff names its group as the basis, is never a reusable combination and takes its numbers from the group.
+
+Whether the ad may still be exported is asked again at every admission, for both (``exportable_now``).
 """
+from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone, date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -11,12 +21,26 @@ from sqlalchemy import select
 from pydantic import Field
 from app.adapters.persistence import models as m
 from .contracts import Document
+from .reporting import ATTRIBUTION_DAYS
 from .service import MarketingError, digest, ensure_active
 from . import workflow as w
 from .evaluation import evaluate_snapshot, combination_key
 
 POLICY = "marketing-handoff-v1"
 MARKER = "marketing_evidence_handoff"
+#: ``proof["basis"]`` of a handoff from a test project's round: the image's group passed by orders (ADR 0021).
+#: A plan-first handoff has no ``basis``: its image passed on its own.
+GROUP = "group"
+#: The reason code a group handoff's decision adds.
+GROUP_REASON = "group_passed_by_orders"
+#: Why a group handoff was confirmed, written by the system in the plan's working language: which test, which
+#: round, which group. The page asks for no note.
+#: The bytes of a placement the records take. The column holds 2000 characters, but the projection's unique key
+#: includes the placement and a PostgreSQL index row holds 2704 bytes: 2000 Latin characters fit, about 660
+#: Chinese ones. A longer placement is refused here instead of failing in the database.
+PLACEMENT_BYTES = 2000
+GROUP_NOTE = {"en-US": "Passed by orders as a group: test {test}, round {ordinal}, group “{group}”.",
+              "zh-CN": "按组按订单达标：测试 {test}，第 {ordinal} 轮，“{group}”这一组。"}
 
 
 class CreateEvidenceHandoff(Document):
@@ -24,10 +48,107 @@ class CreateEvidenceHandoff(Document):
     asset_version_id: str = Field(min_length=1, max_length=64)
     offer_version_id: str = Field(min_length=1, max_length=64)
     confirms_tested_context: bool
-    note: str = Field(min_length=1, max_length=2000)
+    #: Why the user confirms: required for a plan-first round. A test project's round records the system's own
+    #: sentence instead (``GROUP_NOTE``) and does not read this.
+    note: str | None = Field(default=None, min_length=1, max_length=2000)
 
 
-def current_evidence(session, ctx, evaluation_id, asset_id, *, require_combination=False, _seen=None):
+@dataclass(frozen=True)
+class Evidence:
+    """What a handoff of one image stands on now: its round, the round's latest evaluation, the image's package
+    entry and file, and whether it is a reusable combination. ``group`` and ``result`` are set by the group rule
+    only: the group that passed (as the proof names it) and the group's stored result."""
+    row: object
+    evaluation: object
+    entry: dict
+    asset: object
+    repeatable: bool
+    group: dict | None = None
+    result: dict | None = None
+
+
+def group_judged(session, ctx, row) -> bool:
+    """Whether a round's handoffs follow the group rule (ADR 0021): the rounds of a test project. Every other
+    round keeps reading each single ad."""
+    return w.full_report_round(session, ctx, row)
+
+
+def _group_round(session, ctx, row, evaluation, memo):
+    """The half of the group rule that is about the round (design §5.3, 1-4): the groups that passed by orders,
+    or the refusal. It is judged by orders, on real delivery; ``evaluation`` is its latest and still reads its
+    latest report, after the wait for attribution; and the group passes in the stored result and when the result
+    is worked out again. ``memo`` keeps the answer per evaluation while one read lists several images."""
+    if memo is not None and evaluation.id in memo:
+        kept = memo[evaluation.id]
+        if isinstance(kept, MarketingError):
+            raise kept
+        return kept
+    try:
+        inputs = evaluation.input_json
+        batches = w.active_batches(session, ctx, row)
+        if (not w.evaluation_current(session, ctx, row, evaluation) or not batches
+                or any(b.metadata_json.get("source_mode") != "customer_file" for b in batches)):
+            raise MarketingError("marketing_evidence_stale", "营销评估不是当前真实回传证据，请更正数据后重新评估。", 409)
+        if (row.execution_mode != "byok" or row.snapshot_json["plan"]["rules"]["business_metric"] != "cpa"
+                or not inputs["mature"]):
+            raise _group_not_qualified()
+        recalculated = evaluate_snapshot(inputs)
+        if recalculated["evidence_status"] != "user_supplied_delivery":
+            raise _group_not_qualified()
+        passing = {r["id"] for r in recalculated["results"] if r["kind"] == "group" and r["business_status"] == "passes"}
+        judged = SimpleNamespace(recalculated=recalculated, groups=[
+            r for r in evaluation.result_json["results"]
+            if r["kind"] == "group" and r["business_status"] == "passes" and r["id"] in passing])
+    except MarketingError as refusal:
+        if memo is not None:
+            memo[evaluation.id] = refusal
+        raise
+    if memo is not None:
+        memo[evaluation.id] = judged
+    return judged
+
+
+def _group_not_qualified():
+    return MarketingError("marketing_group_not_qualified", "这一组没有按订单达标：需要真实投放报表、按订单判定、过了等待归因的日子，"
+                          "并且这一组的结果是达标。按加购或点击率领先不算，示例数据也不算。", 409)
+
+
+def _group_evidence(session, ctx, row, evaluation, asset_id, memo=None):
+    """The group rule for one image of a test project's round (design §5.3): its group passed by orders
+    (``_group_round``), the image is the exact file the round packaged and still passes the round's own review,
+    and its own numbers do not say it missed the goal. An image with too few orders for a verdict of its own
+    follows its group."""
+    judged = _group_round(session, ctx, row, evaluation, memo)
+    inputs = evaluation.input_json
+    entry = next((e for e in inputs["entries"] if e["asset_version_id"] == asset_id), None)
+    asset = session.scalar(select(m.AssetVersionRecord).where(m.AssetVersionRecord.workspace_id == ctx.workspace_id,
+        m.AssetVersionRecord.id == asset_id))
+    if (not asset or asset.execution_mode != "byok" or entry is None
+            or asset.content_sha256 != entry["content_sha256"] or not w.ready(session, ctx, row, asset_id)):
+        raise MarketingError("marketing_asset_not_qualified", "需要有成熟真实回传证据且当前质量通过的精确素材；点击率或相对最好不能替代业务达标。", 409)
+    group = next((g for g in judged.groups if entry["entry_id"] in g["entry_ids"]), None)
+    if group is None:
+        raise _group_not_qualified()
+    if any(r["id"] == "asset:" + asset_id and r["business_status"] == "does_not_pass"
+           for results in (judged.recalculated["results"], evaluation.result_json["results"]) for r in results):
+        raise MarketingError("marketing_asset_failed_in_group", "这一组按订单达标，但这张图自己的数据明确没有达标，不能交。", 409)
+    versions = {e["entry_id"]: e["asset_version_id"] for e in inputs["entries"]}
+    basis = {"id": group["id"].removeprefix("group:"), "name": group["label"],
+             "asset_version_ids": [versions[entry_id] for entry_id in group["entry_ids"]]}
+    return Evidence(row, evaluation, entry, asset, False, group=basis, result=group)
+
+
+def exportable_now(session, ctx, asset_version_id):
+    """An ad of ads-first ideas that may not be exported now is not handed off, and a handoff of it does not stand
+    (design §5.7, 4): a fact it cites changed, or its latest QC is a rejection. Any other image is never judged."""
+    from .ideas_export import library_refusals, refusal_params
+    refused = library_refusals(session, ctx, [asset_version_id])
+    if refused:
+        raise MarketingError("marketing_handoff_ad_not_exportable", "这张广告现在不能导出：它引用的事实改过了，或者最新的质检没有通过。"
+                             "请先在广告想法页处理，需要重出的重出后再测，然后重新确认交接。", 409, params=refusal_params(refused))
+
+
+def current_evidence(session, ctx, evaluation_id, asset_id, *, require_combination=False, _seen=None, _memo=None):
     seen = set(_seen or ())
     if evaluation_id in seen:
         raise MarketingError("marketing_evidence_cycle", "支持证据形成循环，不能作为新验证。", 409)
@@ -37,6 +158,11 @@ def current_evidence(session, ctx, evaluation_id, asset_id, *, require_combinati
         raise MarketingError("marketing_evidence_missing", "找不到这份营销评估。", 404)
     evaluation = evaluations[0]
     row = w.get_round(session, ctx, evaluation.round_id)
+    if group_judged(session, ctx, row):
+        found = _group_evidence(session, ctx, row, evaluation, asset_id, _memo)
+        if require_combination:  # a group that passed is these ads only, never a reusable combination (ADR 0020, 6)
+            raise MarketingError("marketing_combination_not_confirmed", "放量候选需要同一适用条件下的新执行和另一小轮的新增真实证据；单张广告成功只支持该素材。", 409)
+        return found
     latest = w.latest_evaluation(session, ctx, row)
     batches = w.active_batches(session, ctx, row)
     inputs = evaluation.input_json
@@ -86,7 +212,7 @@ def current_evidence(session, ctx, evaluation_id, asset_id, *, require_combinati
                     continue
     if require_combination and not repeatable:
         raise MarketingError("marketing_combination_not_confirmed", "放量候选需要同一适用条件下的新执行和另一小轮的新增真实证据；单张广告成功只支持该素材。", 409)
-    return row, evaluation, entries[asset_id], asset, repeatable
+    return Evidence(row, evaluation, entries[asset_id], asset, repeatable)
 
 
 def _version(session, ctx, version_id, kind):
@@ -133,25 +259,34 @@ def check_projection(session, ctx, version, candidate, *, require_combination=Fa
     if (proof.get("policy") != POLICY or not candidate or candidate.asset_version_id != proof.get("asset_version_id")
             or digest(version.frozen_snapshot_json) != version.frozen_snapshot_hash):
         raise MarketingError("marketing_handoff_invalid", "营销交接血缘不完整。", 409)
-    row, evaluation, entry, asset, repeatable = current_evidence(session, ctx,
+    found = current_evidence(session, ctx,
         proof["evaluation_id"], proof["asset_version_id"], require_combination=require_combination)
+    row, evaluation = found.row, found.evaluation
+    if (proof.get("basis") == GROUP) != (found.group is not None):
+        raise MarketingError("marketing_handoff_invalid", "营销交接血缘不完整。", 409)
     product, offer, context = commercial_context(session, ctx, row, version.offer_version_id)
     if (evaluation.input_hash != proof["evaluation_input_hash"] or digest(evaluation.result_json) != proof["evaluation_result_hash"]
             or proof["round_id"] != row.id or product.id != version.product_version_id
             or proof.get("landing_page_version_id") != offer.id
-            or context != version.frozen_snapshot_json.get("source_market_snapshot")):
+            or context != version.frozen_snapshot_json.get("source_market_snapshot")
+            or (found.group is not None and found.group != proof.get("group"))):
         raise MarketingError("marketing_handoff_stale", "营销证据或适用条件已变化，请重新确认交接。", 409)
+    # Asked at every admission, for every marketing handoff: only the confirmation used to ask (design §5.7, 4).
+    exportable_now(session, ctx, proof["asset_version_id"])
 
 
 def options(session, ctx, row):
     evaluation = w.latest_evaluation(session, ctx, row) if row.state in ("evaluated", "closed") else None
-    assets = []
-    if evaluation:
+    assets, groups = [], []
+    if evaluation and group_judged(session, ctx, row):
+        assets, groups = _group_options(session, ctx, row, evaluation)
+    elif evaluation:
         for asset_id in evaluation.result_json.get("qualified_asset_version_ids", []):
             try:
-                _, _, entry, _, repeatable = current_evidence(session, ctx, evaluation.id, asset_id)
+                found = current_evidence(session, ctx, evaluation.id, asset_id)
+                entry, repeatable = found.entry, found.repeatable
                 assets.append({"asset_version_id": asset_id, "label": entry.get("display_name") or entry["ad_name"], "localization": True,
-                    "scale": repeatable, "scope": "repeatable_combination" if repeatable else "exact_asset_only"})
+                    "scale": repeatable, "scope": "repeatable_combination" if repeatable else "exact_asset_only", "group_id": None})
             except MarketingError:
                 continue
     offers = []
@@ -168,39 +303,77 @@ def options(session, ctx, row):
                 continue
     existing = []
     for version in session.scalars(select(m.ExperimentVersionRecord).where(m.ExperimentVersionRecord.workspace_id == ctx.workspace_id,
-            m.ExperimentVersionRecord.canonicalization_version == POLICY)):
+            m.ExperimentVersionRecord.canonicalization_version == POLICY)
+            .order_by(m.ExperimentVersionRecord.created_at, m.ExperimentVersionRecord.id)):
         proof = origin(version)
         if proof and proof.get("round_id") == row.id:
             candidate = session.scalar(select(m.ExperimentVersionCandidateRecord).where(m.ExperimentVersionCandidateRecord.workspace_id == ctx.workspace_id,
                 m.ExperimentVersionCandidateRecord.experiment_version_id == version.id))
-            valid = True
+            reason = None
             try:
                 check_projection(session, ctx, version, candidate)
-            except MarketingError:
-                valid = False
+            except MarketingError as refusal:
+                reason = refusal.code
             existing.append({"decision_id": proof["decision_id"], "asset_version_id": proof["asset_version_id"],
-                "evaluation_id": proof["evaluation_id"], "current": valid, "scope": proof["scope"]})
-    return {"evaluation_id": evaluation.id if evaluation else None, "assets": assets, "offers": offers, "existing": existing,
-        "evidence_source": "user_supplied_delivery", "no_meta_writes": True}
+                "evaluation_id": proof["evaluation_id"], "current": reason is None, "reason": reason, "scope": proof["scope"]})
+    return {"evaluation_id": evaluation.id if evaluation else None, "assets": assets, "groups": groups, "offers": offers,
+        "existing": existing, "evidence_source": "user_supplied_delivery", "no_meta_writes": True}
+
+
+def _group_options(session, ctx, row, evaluation):
+    """What a test project's round offers: the images that can be handed off now, and each group that passed by
+    orders with every image of it -- one that cannot be handed off says why (the refusal's code and params)."""
+    memo = {}
+    try:
+        judged = _group_round(session, ctx, row, evaluation, memo)
+    except MarketingError:
+        return [], []
+    entries = {e["entry_id"]: e for e in evaluation.input_json["entries"]}
+    assets, groups = [], []
+    for group in judged.groups:
+        group_id, listed = group["id"].removeprefix("group:"), []
+        for entry in (entries[entry_id] for entry_id in group["entry_ids"]):
+            asset_id, label = entry["asset_version_id"], entry.get("display_name") or entry["ad_name"]
+            reason, params, found = None, None, None
+            try:
+                found = current_evidence(session, ctx, evaluation.id, asset_id, _memo=memo)
+                exportable_now(session, ctx, asset_id)
+            except MarketingError as refusal:
+                reason, params = refusal.code, refusal.params or None
+            listed.append({"asset_version_id": asset_id, "label": label, "available": reason is None,
+                           "reason": reason, "params": params})
+            if reason is None and found.group["id"] == group_id:
+                assets.append({"asset_version_id": asset_id, "label": label, "localization": True, "scale": False,
+                               "scope": "exact_asset_only", "group_id": group_id})
+        groups.append({"id": group_id, "name": group["label"], "assets": listed})
+    return assets, groups
 
 
 def create(session, ctx, row, body):
     ensure_active(session, ctx)
     w.serialize_workspace(session, ctx)
-    if not body.confirms_tested_context or not body.note.strip():
+    grouped = group_judged(session, ctx, row)
+    if not body.confirms_tested_context or not (grouped or (body.note or "").strip()):
         raise MarketingError("handoff_confirmation_required", "请确认准确产品、销售方案及实际投放条件，并记录依据。")
     selected_round_id = row.id
-    row, evaluation, entry, asset, repeatable = current_evidence(session, ctx, body.evaluation_id, body.asset_version_id)
+    found = current_evidence(session, ctx, body.evaluation_id, body.asset_version_id)
+    row, evaluation, entry, asset, repeatable, group = (found.row, found.evaluation, found.entry, found.asset,
+                                                        found.repeatable, found.group)
     if row.id != selected_round_id:
         raise MarketingError("marketing_evidence_wrong_round", "评估不属于这轮测试。", 409)
     # The handoff writes an experiment with this image as its winner: an ad of ads-first ideas that may not be
     # exported now does not become one, even if it was exportable when the round handed it off (#225).
-    from .ideas_export import library_refusals, refusal_params
-    refused = library_refusals(session, ctx, [body.asset_version_id])
-    if refused:
-        raise MarketingError("ad_not_reusable", "这张广告还没核对完，不能作为胜出的广告交给实验：先到广告想法页核对，需要重出的请先重出。",
-                             409, params=refusal_params(refused))
+    if grouped:
+        exportable_now(session, ctx, body.asset_version_id)
+    else:
+        from .ideas_export import library_refusals, refusal_params
+        refused = library_refusals(session, ctx, [body.asset_version_id])
+        if refused:
+            raise MarketingError("ad_not_reusable", "这张广告还没核对完，不能作为胜出的广告交给实验：先到广告想法页核对，需要重出的请先重出。",
+                                 409, params=refusal_params(refused))
     product, offer, source = commercial_context(session, ctx, row, body.offer_version_id)
+    if len(source["placement"].encode()) > PLACEMENT_BYTES:
+        raise MarketingError("handoff_placement_too_long", "这一轮的版位文字太长，交接记录写不下，这一轮的广告不能交。", 409)
     key = digest([POLICY, row.id, evaluation.id, asset.id, offer.id])
     ids = {k: f"mh{k}_{key[:36]}" for k in ("exp", "ver", "entry", "cand", "judge", "prop", "conf", "decision", "projection")}
     previous = session.scalar(select(m.ExperimentDecisionRecord).where(m.ExperimentDecisionRecord.workspace_id == ctx.workspace_id,
@@ -208,16 +381,29 @@ def create(session, ctx, row, body):
     if previous:
         return previous
     now = m.utcnow()
+    plan = row.snapshot_json["plan"]
     proof = {"policy": POLICY, "project_id": row.project_id, "round_id": row.id, "evaluation_id": evaluation.id,
         "evaluation_input_hash": evaluation.input_hash, "evaluation_result_hash": digest(evaluation.result_json),
         "asset_version_id": asset.id, "decision_id": ids["decision"], "source": "user_supplied_delivery",
         "scope": "repeatable_combination" if repeatable else "exact_asset_only", "relative_win_claimed": False,
         "landing_page_version_id": offer.id,
         "confirmed_by": ctx.initiator_id or ctx.executor, "note": body.note}
+    # A plan-first handoff keeps what it always recorded: the window Meta's default names, US dollars, the frozen
+    # dates and the image's own result.
+    click_days, view_days, budget_currency = 7, 1, "USD"
+    first_day, last_day = row.start_date, row.end_date
+    if group is not None:
+        # The basis is the group (ADR 0021): which one, every image of it and the one handed off; still this image
+        # only. The window, currency and days are the round's own, as its evaluation read them.
+        proof.update(basis=GROUP, group=group, note=GROUP_NOTE.get(plan.get("strategy_language"), GROUP_NOTE["en-US"]).format(
+            test=row.project_id, ordinal=row.ordinal, group=group["name"]))
+        click_days, view_days = ATTRIBUTION_DAYS[row.snapshot_json["attribution_window"]]
+        budget_currency = plan["currency"]
+        first_day, last_day = (date.fromisoformat(evaluation.input_json[name]) for name in ("start_date", "end_date"))
     snapshot = {MARKER: proof, "source_market_snapshot": source, "marketing_snapshot": row.snapshot_json}
     shared = {"workspace_id": ctx.workspace_id}
     experiment = m.ExperimentRecord(id=ids["exp"], **shared, product_id=session.get(m.AssetRecord, asset.asset_id).product_id,
-        name="Marketing evidence handoff · " + entry["ad_name"], state="closed", revision=1, record_schema_version=2,
+        name=("Marketing evidence handoff · " + entry["ad_name"])[:300], state="closed", revision=1, record_schema_version=2,
         config_json={"origin": POLICY}, metric_contract_hash=digest(row.snapshot_json["protocol"]),
         frozen_snapshot_json=snapshot, frozen_snapshot_hash=digest(snapshot), frozen_at=now, closed_at=now)
     session.add(experiment); session.flush()
@@ -229,10 +415,10 @@ def create(session, ctx, row, body):
         landing_page_evidence_hash=digest({"url": source.get("landing_page", offer.content_json["landing_page_url"])}),
         audience_snapshot_json={"audience": row.snapshot_json["plan"]["audience"]}, audience_snapshot_hash=digest(row.snapshot_json["plan"]["audience"]),
         daily_budget_amount=Decimal(row.snapshot_json["plan"]["small_round_budget"])/Decimal(row.snapshot_json["plan"]["duration_days"]),
-        total_budget_cap=Decimal(row.snapshot_json["plan"]["small_round_budget"]), budget_currency="USD",
-        schedule_start_at=datetime.combine(row.start_date,time.min,tzinfo=timezone.utc),
-        schedule_end_at=datetime.combine(row.end_date+timedelta(days=1),time.min,tzinfo=timezone.utc), schedule_timezone=row.timezone,
-        attribution_click_window_days=7, attribution_view_window_days=1, statistical_plan_json=row.snapshot_json["protocol"],
+        total_budget_cap=Decimal(row.snapshot_json["plan"]["small_round_budget"]), budget_currency=budget_currency,
+        schedule_start_at=datetime.combine(first_day,time.min,tzinfo=timezone.utc),
+        schedule_end_at=datetime.combine(last_day+timedelta(days=1),time.min,tzinfo=timezone.utc), schedule_timezone=row.timezone,
+        attribution_click_window_days=click_days, attribution_view_window_days=view_days, statistical_plan_json=row.snapshot_json["protocol"],
         statistical_plan_hash=digest(row.snapshot_json["protocol"]), marketing_vars_schema_version=POLICY,
         product_version_id=product.id, offer_version_id=offer.id, candidates_hash=digest(entry), concept_resolutions_hash=digest([]))
     session.add_all([frozen_entry,version]);session.flush()
@@ -242,22 +428,25 @@ def create(session, ctx, row, body):
         marketing_vars_json={"origin": POLICY}, marketing_vars_hash=digest({"origin": POLICY}), execution_mode="byok",
         eligibility_evidence_json=proof, eligibility_evidence_hash=digest(proof), concepts_hash=digest([]), candidate_hash=digest(entry), evaluated_at=now)
     judgement = m.JudgementRecord(id=ids["judge"], **shared, experiment_id=experiment.id, experiment_version_id=version.id,
-        algorithm_version=POLICY, as_of=row.end_date, snapshot_hash=evaluation.input_hash, input_snapshot_json=evaluation.input_json,
-        result_json={"marketing_evaluation_id": evaluation.id, "business_status": "passes", "relative_win_claimed": False}, record_schema_version=2)
+        algorithm_version=POLICY, as_of=last_day, snapshot_hash=evaluation.input_hash, input_snapshot_json=evaluation.input_json,
+        result_json={"marketing_evaluation_id": evaluation.id, "business_status": "passes", "relative_win_claimed": False,
+                     **({"basis": GROUP, "group_id": group["id"]} if group is not None else {})}, record_schema_version=2)
     session.add_all([candidate,judgement]);session.flush()
     proposal = m.DecisionProposalRecord(id=ids["prop"], **shared, experiment_id=experiment.id, experiment_version_id=version.id,
         judgement_id=judgement.id, eligibility_context_hash=key, proposal_hash=key, proposed_entries_json={"asset_version_id":asset.id}, evidence_json=proof)
     session.add(proposal);session.flush()
     confirmation = m.DecisionConfirmationRecord(id=ids["conf"], **shared, proposal_id=proposal.id, proposal_hash=key,
         expected_proposal_sequence=1, idempotency_key_hash=key, request_fingerprint_hash=key, actor_id=ctx.initiator_id or ctx.executor,
-        role=ctx.role, authorization_epoch=ctx.authorization_epoch, authorization_evidence_json={"policy":POLICY,"note":body.note}, confirmed_at=now)
+        role=ctx.role, authorization_epoch=ctx.authorization_epoch, authorization_evidence_json={"policy":POLICY,"note":proof["note"]}, confirmed_at=now)
     session.add(confirmation);session.flush()
-    result = next(item for item in evaluation.result_json["results"] if item["id"] == "asset:"+asset.id)
+    # The decision's estimate and interval: the image's own, or for a group handoff the group's.
+    result = found.result if group is not None else next(item for item in evaluation.result_json["results"] if item["id"] == "asset:"+asset.id)
     decision = m.ExperimentDecisionRecord(id=ids["decision"], **shared, experiment_id=experiment.id, judgement_id=judgement.id,
         experiment_entry_id=frozen_entry.id, experiment_version_id=version.id, experiment_version_candidate_id=candidate.id,
         proposal_id=proposal.id, confirmation_id=confirmation.id, verdict="win", metric=evaluation.result_json["metric"],
         estimate=result["estimate"], interval_low=result["interval_low"], interval_high=result["interval_high"],
-        reason_codes_json=[POLICY,"business_target_passes",proof["scope"]], actor_id=confirmation.actor_id,
+        reason_codes_json=[POLICY,"business_target_passes",*([GROUP_REASON] if group is not None else []),proof["scope"]],
+        actor_id=confirmation.actor_id,
         confirmed_at=now, context_hash=key, decision_schema_version=2)
     session.add(decision);session.flush()
     session.add(m.ContextualVerdictProjectionRecord(id=ids["projection"], **shared, experiment_id=experiment.id,
