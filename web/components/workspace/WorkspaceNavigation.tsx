@@ -17,8 +17,6 @@ import {
   Squares2X2Icon,
   EyeIcon,
   EllipsisHorizontalCircleIcon,
-  ArchiveBoxIcon,
-  ClockIcon,
 } from '@heroicons/react/24/outline';
 import classNames from 'classnames';
 import useCanAccess from 'hooks/useCanAccess';
@@ -324,7 +322,11 @@ function ProductLink({
 /**
  * The ads-first sidebar (ADR 0018, design §5.6): New product, Overview, the
  * Workspace's products with one status line each, Asset library,
- * Competitors, the folded "More" group with every older area, Settings.
+ * Competitors, the folded "More" group with the workbenches, Settings.
+ *
+ * Delivery experiments, the frozen legacy tests and the tests made before
+ * the redesign are not listed (#405): their pages still open by address, and
+ * a product's earlier tests open from its test history.
  */
 function ProductNavigation({
   slug,
@@ -385,24 +387,6 @@ function ProductNavigation({
       href: `/w/${slug}/generate`,
       icon: SparklesIcon,
       active: isActive('generate'),
-    },
-    {
-      name: t('workspace-nav-legacy-experiments'),
-      href: `/w/${slug}/legacy-experiments`,
-      icon: BeakerIcon,
-      active: isActive('legacy-experiments'),
-    },
-    {
-      name: t('workspace-nav-legacy-tests'),
-      href: `/w/${slug}/tests`,
-      icon: ArchiveBoxIcon,
-      active: isActive('tests'),
-    },
-    {
-      name: t('workspace-nav-earlier-tests'),
-      href: `/w/${slug}/experiments`,
-      icon: ClockIcon,
-      active: isActive('experiments'),
     },
   ];
   const admin = useAdminItems(isActive, slug);
