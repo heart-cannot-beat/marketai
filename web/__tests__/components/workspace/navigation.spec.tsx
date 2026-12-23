@@ -293,7 +293,7 @@ describe('WorkspaceNavigation with the ads-first switch on (#194)', () => {
     ).not.toHaveAttribute('aria-current');
   });
 
-  it('folds every older area into More, remembered per viewer', () => {
+  it('folds the workbenches into More, remembered per viewer', () => {
     const { unmount } = render(
       <WorkspaceNavigation slug="acme" activePathname="/w/acme/overview" />
     );
@@ -309,9 +309,6 @@ describe('WorkspaceNavigation with the ads-first switch on (#194)', () => {
       ['Scale', '/w/acme/scale'],
       ['Creative library', '/w/acme/library'],
       ['New generation', '/w/acme/generate'],
-      ['Delivery experiments (legacy)', '/w/acme/legacy-experiments'],
-      ['Legacy tests (read-only)', '/w/acme/tests'],
-      ['Tests from before the redesign', '/w/acme/experiments'],
     ]);
     expect(window.localStorage.getItem(ADVANCED_NAV_STORAGE_KEY)).toBe('1');
     unmount();
@@ -350,17 +347,43 @@ describe('WorkspaceNavigation with the ads-first switch on (#194)', () => {
     }
   );
 
-  it('opens More by itself on a test made before the redesign', () => {
+  it('lists the same four workbenches in the phone menu', () => {
     render(
       <WorkspaceNavigation
         slug="acme"
-        activePathname="/w/acme/experiments?test=mp_1"
+        activePathname="/w/acme/overview"
+        instance="menu"
       />
     );
-    expect(
-      screen.getByRole('link', { name: 'Tests from before the redesign' })
-        .className
-    ).toMatch(/\btext-white\b/);
+    fireEvent.click(screen.getByTestId('workspace-nav-advanced-toggle'));
+    const more = within(document.getElementById('workspace-menu-nav-advanced')!)
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'));
+    expect(more).toEqual([
+      '/w/acme/localization',
+      '/w/acme/scale',
+      '/w/acme/library',
+      '/w/acme/generate',
+    ]);
+  });
+
+  // #405: the three older pages still open by address, but the sidebar no
+  // longer lists them, so being on one neither adds a row nor opens More.
+  it.each([
+    ['/w/acme/experiments?test=mp_1'],
+    ['/w/acme/tests'],
+    ['/w/acme/legacy-experiments'],
+  ])('lists no older page, also while on %s', (activePathname) => {
+    render(<WorkspaceNavigation slug="acme" activePathname={activePathname} />);
+    const toggle = screen.getByTestId('workspace-nav-advanced-toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    const hrefs = screen
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'));
+    expect(hrefs).not.toContain('/w/acme/experiments');
+    expect(hrefs).not.toContain('/w/acme/tests');
+    expect(hrefs).not.toContain('/w/acme/legacy-experiments');
   });
 
   it('shows a Member Settings but not Members', () => {
