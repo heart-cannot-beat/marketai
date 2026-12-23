@@ -1,6 +1,7 @@
 import type { components } from '@/lib/domain-client/generated/domain-v1';
 import type { DomainOperationMap } from '@/lib/domain-client/generated/operation-map';
 import { formatDate, formatNumber } from '@/lib/i18n/format';
+import { readableFindings } from '@/lib/ideas/fact-ids';
 
 /**
  * What the "take to test" screen (ADR 0019, design §5.2, §5.3, §5.6, #256)
@@ -302,9 +303,12 @@ export function openAds(
     const asset = round?.assets.find(
       (a) => a.asset_version_id === item.asset_version_id
     );
-    const findings = (asset?.paired_ai_qc?.result?.findings ?? []).filter(
-      (finding) => item.finding_ids.includes(finding.check_id)
-    );
+    // The round carries no facts; the check's findings say which it cites.
+    const all = asset?.paired_ai_qc?.result?.findings ?? [];
+    const findings = readableFindings(all, {
+      facts: all.flatMap((finding) => finding.fact_ids ?? []),
+      guesses: [],
+    }).filter((finding) => item.finding_ids.includes(finding.check_id));
     return {
       assetVersionId: item.asset_version_id,
       checkId: item.check_id,

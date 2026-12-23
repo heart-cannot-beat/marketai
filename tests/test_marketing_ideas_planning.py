@@ -499,6 +499,20 @@ class IdeasPromptLanguageTests(unittest.TestCase):
             with self.subTest(language=language):
                 self.assert_checks_in(self.prompt(language, addition), language, owner="version")
 
+    def test_what_the_user_reads_names_no_fact_by_its_id(self):
+        """The page has no ids, so a fact is said in words there (#403); the id fields still take them."""
+        versions = {"kind": "element_versions", "angle_id": "a1", "expression_id": "e1_1", "combination_id": "c1_1",
+                    "element": "scene", "count": 2}
+        rules = {"zh-CN": "用户看不到编号，引用事实时把事实说出来，不要写f1、i2这样的编号",
+                 "en-US": "The user reads these texts and never sees an id: say the fact in words, never write an id such as f1 or i2"}
+        for language, rule in rules.items():
+            for addition in (None, {"kind": "claim"}, {"kind": "expression", "angle_id": "a1"},
+                             {"kind": "expression", "angle_id": "a1", "count": 2, "executions": 2}, versions):
+                with self.subTest(language=language, addition=addition):
+                    prompt = self.prompt(language, addition)
+                    self.assertEqual(prompt.count(rule), 1)
+                    self.assertNotIn(rules["en-US" if language == "zh-CN" else "zh-CN"], prompt)
+
     def test_headline_versions_write_no_checks(self):
         addition = {"kind": "element_versions", "angle_id": "a1", "expression_id": "e1_1", "combination_id": "c1_1",
                     "element": "headline", "count": 2}

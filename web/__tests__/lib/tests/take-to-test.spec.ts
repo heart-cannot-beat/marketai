@@ -224,6 +224,42 @@ describe('a started round', () => {
       },
     ]);
   });
+
+  it('names no fact by the id a check cites it by (#403)', () => {
+    const [open] = openAds(
+      {
+        findings: [
+          {
+            asset_version_id: 'av_1',
+            check_id: 'qc_av_1',
+            finding_ids: ['facts_supported'],
+          },
+        ],
+      },
+      round({
+        assets: [
+          asset('av_1', 'succeeded', [
+            {
+              check_id: 'facts_supported',
+              status: 'fail',
+              rationale: 'The range is not in f1 or f2.',
+              suggested_fix: 'Say what f2 says.',
+              fact_ids: ['f1'],
+            },
+            {
+              check_id: 'comparison_faithful',
+              status: 'pass',
+              fact_ids: ['f2'],
+            },
+          ]),
+        ],
+      })
+    );
+    expect(open.findings[0]).toMatchObject({
+      rationale: 'The range is not in the product facts.',
+      suggested_fix: 'Say what the product facts says.',
+    });
+  });
 });
 
 describe('dayLabel', () => {

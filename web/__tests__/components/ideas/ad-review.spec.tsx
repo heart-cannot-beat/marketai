@@ -18,6 +18,7 @@ import { IDEAS_POLL_MS } from '@/hooks/ideas/useIdeasProject';
 import type { ReviewAd, ReviewFinding } from '@/lib/ideas/review';
 import {
   ad,
+  ANGLES,
   check,
   checksQuote,
   finding,
@@ -615,6 +616,48 @@ describe('the card of an ad, passing is checking (#382)', () => {
       'Settle',
     ])
       expect(container.textContent).not.toContain(id);
+  });
+
+  it("takes the facts' ids out of an ad's own checklist and its claim's reason (#403)", async () => {
+    const [angle, ...others] = ANGLES;
+    const detail = one(
+      {
+        check: check('qc_1', [
+          finding('intent_1', {
+            description: 'Validate the enclosure from f1 and f2',
+          }),
+          finding('intent_2', {
+            status: 'unknown',
+            description: 'Confirm load balancing (Fact f3)',
+          }),
+        ]),
+      },
+      {
+        ideas: {
+          ...ideasDetail().ideas!,
+          angles: [
+            { ...angle, rationale: 'Overnight charging (Fact f1) just works.' },
+            ...others,
+          ],
+        },
+      }
+    );
+    const { container, card } = await renderOne(
+      { problems: [found('intent_1')], unsure: [found('intent_2')] },
+      detail
+    );
+    expect(
+      await within(card).findByText(
+        'Not met: Validate the enclosure from the product facts'
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(card).getByText('Confirm load balancing')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Overnight charging just works.')
+    ).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/\bf[123]\b/);
   });
 
   it("keeps the ideas' new words off an image made of the old ones", async () => {
