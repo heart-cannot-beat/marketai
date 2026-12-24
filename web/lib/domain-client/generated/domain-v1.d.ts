@@ -7480,7 +7480,7 @@ export interface components {
       asset_version_id: string;
       offer_version_id: string;
       confirms_tested_context: boolean;
-      note: string;
+      note?: string | null;
     };
     CreateExperimentRequest: {
       product_id: string;
@@ -8241,12 +8241,33 @@ export interface components {
       scale: boolean;
       /** @enum {string} */
       scope: 'repeatable_combination' | 'exact_asset_only';
+      group_id: string | null;
     };
     /** @description Confirmed-understanding facts, or an explicit gap; inferences are not evidence. */
     EvidenceBasis: {
       fact_ids?: string[];
       /** @default  */
       gap: string;
+    };
+    /**
+     * @description One image of a group that passed by orders. When it cannot be handed off, ``reason`` is the refusal's
+     *     code -- ``marketing_asset_failed_in_group``, ``marketing_handoff_ad_not_exportable``,
+     *     ``marketing_asset_not_qualified`` -- and ``params`` what the refusal names (the ad's status and reasons).
+     */
+    EvidenceGroupAsset: {
+      asset_version_id: string;
+      label: string;
+      available: boolean;
+      reason: string | null;
+      params: {
+        [key: string]: components['schemas']['JsonValue'];
+      } | null;
+    };
+    /** @description A group of a test project's round that passed by orders, with every image of it. */
+    EvidenceGroupOption: {
+      id: string;
+      name: string;
+      assets: components['schemas']['EvidenceGroupAsset'][];
     };
     EvidenceHandoffEnvelope: {
       id: string;
@@ -8255,6 +8276,7 @@ export interface components {
     EvidenceHandoffOptions: {
       evaluation_id: string | null;
       assets: components['schemas']['EvidenceAssetOption'][];
+      groups: components['schemas']['EvidenceGroupOption'][];
       offers: components['schemas']['EvidenceOfferOption'][];
       existing: components['schemas']['ExistingEvidenceHandoff'][];
       /** @constant */
@@ -8356,6 +8378,7 @@ export interface components {
       asset_version_id: string;
       evaluation_id: string;
       current: boolean;
+      reason: string | null;
       /** @enum {string} */
       scope: 'repeatable_combination' | 'exact_asset_only';
     };

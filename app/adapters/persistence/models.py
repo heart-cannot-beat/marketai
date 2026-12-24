@@ -1233,13 +1233,18 @@ class ExperimentVersionRecord(Base):
             name="fk_experiment_versions_workspace_offer_version_library_versions",
             ondelete="RESTRICT",
         ),
+        # 0 leaves that kind of attribution out: a test round may count clicks only or views only (#418).
         CheckConstraint(
-            "attribution_click_window_days BETWEEN 1 AND 90",
+            "attribution_click_window_days BETWEEN 0 AND 90",
             name="ck_ev_click_window",
         ),
         CheckConstraint(
-            "attribution_view_window_days BETWEEN 1 AND 90",
+            "attribution_view_window_days BETWEEN 0 AND 90",
             name="ck_ev_view_window",
+        ),
+        CheckConstraint(
+            "attribution_click_window_days + attribution_view_window_days > 0",
+            name="attribution_window",
         ),
         CheckConstraint("daily_budget_amount > 0", name="ck_ev_daily_budget_positive"),
         CheckConstraint(
@@ -1263,7 +1268,8 @@ class ExperimentVersionRecord(Base):
     frozen_snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     metric_contract_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     market: Mapped[str] = mapped_column(String(10), nullable=False)
-    placement: Mapped[str] = mapped_column(String(40), nullable=False)
+    # As long as a test's placement text may be (``marketing.contracts.Text``, #418).
+    placement: Mapped[str] = mapped_column(String(2000), nullable=False)
     landing_page_evidence_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     audience_snapshot_json: Mapped[dict] = mapped_column(JSON, nullable=False)
     audience_snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -1754,7 +1760,8 @@ class ContextualVerdictProjectionRecord(Base):
     product_version_id: Mapped[str] = mapped_column(String(64), nullable=False)
     offer_version_id: Mapped[str] = mapped_column(String(64), nullable=False)
     market: Mapped[str] = mapped_column(String(10), nullable=False)
-    placement: Mapped[str] = mapped_column(String(40), nullable=False)
+    # As long as a test's placement text may be (``marketing.contracts.Text``, #418).
+    placement: Mapped[str] = mapped_column(String(2000), nullable=False)
     landing_page_evidence_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

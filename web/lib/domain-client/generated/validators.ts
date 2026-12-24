@@ -3998,7 +3998,12 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       asset_version_id: { type: 'string', maxLength: 64, minLength: 1 },
       offer_version_id: { type: 'string', maxLength: 64, minLength: 1 },
       confirms_tested_context: { type: 'boolean' },
-      note: { type: 'string', maxLength: 2000, minLength: 1 },
+      note: {
+        anyOf: [
+          { type: 'string', maxLength: 2000, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',
@@ -4007,7 +4012,6 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'asset_version_id',
       'offer_version_id',
       'confirms_tested_context',
-      'note',
     ],
   },
   CreateExperimentRequest: {
@@ -5480,10 +5484,18 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
         type: 'string',
         enum: ['repeatable_combination', 'exact_asset_only'],
       },
+      group_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
     },
     additionalProperties: false,
     type: 'object',
-    required: ['asset_version_id', 'label', 'localization', 'scale', 'scope'],
+    required: [
+      'asset_version_id',
+      'label',
+      'localization',
+      'scale',
+      'scope',
+      'group_id',
+    ],
   },
   EvidenceBasis: {
     properties: {
@@ -5504,6 +5516,43 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     description:
       'Confirmed-understanding facts, or an explicit gap; inferences are not evidence.',
   },
+  EvidenceGroupAsset: {
+    properties: {
+      asset_version_id: { type: 'string' },
+      label: { type: 'string' },
+      available: { type: 'boolean' },
+      reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      params: {
+        anyOf: [
+          {
+            additionalProperties: { $ref: '#/components/schemas/JsonValue' },
+            type: 'object',
+          },
+          { type: 'null' },
+        ],
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['asset_version_id', 'label', 'available', 'reason', 'params'],
+    description:
+      "One image of a group that passed by orders. When it cannot be handed off, ``reason`` is the refusal's\ncode -- ``marketing_asset_failed_in_group``, ``marketing_handoff_ad_not_exportable``,\n``marketing_asset_not_qualified`` -- and ``params`` what the refusal names (the ad's status and reasons).",
+  },
+  EvidenceGroupOption: {
+    properties: {
+      id: { type: 'string' },
+      name: { type: 'string' },
+      assets: {
+        items: { $ref: '#/components/schemas/EvidenceGroupAsset' },
+        type: 'array',
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['id', 'name', 'assets'],
+    description:
+      "A group of a test project's round that passed by orders, with every image of it.",
+  },
   EvidenceHandoffEnvelope: {
     properties: {
       id: { type: 'string' },
@@ -5518,6 +5567,10 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       evaluation_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
       assets: {
         items: { $ref: '#/components/schemas/EvidenceAssetOption' },
+        type: 'array',
+      },
+      groups: {
+        items: { $ref: '#/components/schemas/EvidenceGroupOption' },
         type: 'array',
       },
       offers: {
@@ -5536,6 +5589,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     required: [
       'evaluation_id',
       'assets',
+      'groups',
       'offers',
       'existing',
       'evidence_source',
@@ -5721,6 +5775,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       asset_version_id: { type: 'string' },
       evaluation_id: { type: 'string' },
       current: { type: 'boolean' },
+      reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
       scope: {
         type: 'string',
         enum: ['repeatable_combination', 'exact_asset_only'],
@@ -5733,6 +5788,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'asset_version_id',
       'evaluation_id',
       'current',
+      'reason',
       'scope',
     ],
   },
@@ -18507,7 +18563,12 @@ const SCHEMAS: Record<string, object> = {
       asset_version_id: { type: 'string', maxLength: 64, minLength: 1 },
       offer_version_id: { type: 'string', maxLength: 64, minLength: 1 },
       confirms_tested_context: { type: 'boolean' },
-      note: { type: 'string', maxLength: 2000, minLength: 1 },
+      note: {
+        anyOf: [
+          { type: 'string', maxLength: 2000, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
     },
     additionalProperties: false,
     type: 'object',
@@ -18516,7 +18577,6 @@ const SCHEMAS: Record<string, object> = {
       'asset_version_id',
       'offer_version_id',
       'confirms_tested_context',
-      'note',
     ],
   },
   create_marketing_handoff_202: {

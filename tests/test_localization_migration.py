@@ -139,7 +139,8 @@ class TestLocalizationMigration(unittest.TestCase):
             # zzzb364a1b2c3 (provider_accepted events, #364) follows zzza321a1b2c3.
             # zzzc380a1b2c3 (QC mark covers, #380) follows zzzb364a1b2c3.
             # zzzd381a1b2c3 (check orders, #381) follows zzzc380a1b2c3.
-            self.assertIn("zzzd381a1b2c3", revisions)
+            # zzze418a1b2c3 (handoff attribution window and placement, #418) follows zzzd381a1b2c3.
+            self.assertIn("zzze418a1b2c3", revisions)
 
     def test_downgrade_and_upgrade(self):
         up = self._alembic("upgrade", "head")
