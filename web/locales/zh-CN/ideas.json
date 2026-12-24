@@ -1,5 +1,7 @@
 {
   "ideas-none": "这个产品还没有广告想法。",
+  "ideas-none-text": "要给它出广告，到开始页贴上它的链接。这样会新建一个产品，这个产品原样留着。",
+  "ideas-none-start": "贴链接出广告",
   "ideas-loading": "正在加载广告想法…",
   "ideas-problem": "广告想法加载不出来。",
   "ideas-retry": "重试",

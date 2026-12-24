@@ -82,7 +82,7 @@ const JoinWithInvitation = ({ inviteToken }: JoinWithInvitationProps) => {
           workspaceSlug && isFirstOwner
             ? `/settings/security?onboarding=${encodeURIComponent(workspaceSlug)}`
             : workspaceSlug
-              ? `/w/${workspaceSlug}/experiments`
+              ? `/w/${workspaceSlug}`
               : '/dashboard'
         )}`
       );

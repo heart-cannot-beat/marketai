@@ -180,7 +180,7 @@ export default function MfaEnrollment() {
         {status?.enrolled && onboardingSlug && (
           <Link
             className="btn btn-primary mt-4"
-            href={`/w/${encodeURIComponent(onboardingSlug)}/experiments`}
+            href={`/w/${encodeURIComponent(onboardingSlug)}`}
           >
             {t('onboarding-continue-workspace')}
           </Link>
