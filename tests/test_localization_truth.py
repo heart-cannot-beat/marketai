@@ -47,6 +47,8 @@ from app.localization.fact_sources import (
 )
 from app.localization.platform import seed_beta_market_catalog
 from app.localization.truth import (
+    PRODUCT_VERSION_EFFECTIVE,
+    PRODUCT_VERSION_NOT_WITHDRAWN,
     FactPolicy,
     MarketResolutionCommand,
     MarketResolutionInput,
@@ -1092,6 +1094,80 @@ class TestAssessTruthFreshness(_TruthTestCase):
         self.assertTrue(
             any(reason.startswith("library_dependency_not_effective:offer_version") for reason in report.reasons),
             report.reasons,
+        )
+
+    def _freshness(self, result, **rule):
+        report = assess_truth_freshness(
+            self.session, self.ctx, result.truth_package_id, at=datetime.now(timezone.utc), **rule
+        )
+        return report.is_current, report.reasons
+
+    def _set_state(self, version_id: str, state: str) -> None:
+        self.session.get(LibraryVersionRecord, version_id).state = state
+        self.session.commit()
+
+    def test_a_superseded_product_version_stales_a_package_unless_it_was_resolved_to_take_one(self):
+        """#419 (ADR 0021 item 7): a package resolved for sources a test
+        project handed off reads its ProductVersion as "not withdrawn";
+        every other package still wants the version in force."""
+        markets = (self._manual_market_command("en-GB", facts=_COMPLETE_FACTS),)
+        tolerant_command = self._command(markets, product_version_rule=PRODUCT_VERSION_NOT_WITHDRAWN)
+        strict = resolve_or_reuse_truth_package(self.session, self.ctx, self._command(markets))
+        tolerant = resolve_or_reuse_truth_package(self.session, self.ctx, tolerant_command)
+        self.session.commit()
+        # The two rules never share a package; naming the first rule changes nothing.
+        self.assertNotEqual(strict.truth_package_id, tolerant.truth_package_id)
+        self.assertFalse(tolerant.reused)
+        named = resolve_or_reuse_truth_package(
+            self.session, self.ctx, self._command(markets, product_version_rule=PRODUCT_VERSION_EFFECTIVE)
+        )
+        self.assertEqual((named.truth_package_id, named.reused), (strict.truth_package_id, True))
+
+        self._set_state(self.product_version_id, "superseded")
+        stale = (False, (f"library_dependency_not_effective:product_version:{self.product_version_id}",))
+        # By the first rule the package is stale. No Batch names either
+        # package here, so read on its own each one keeps the first rule.
+        self.assertEqual(self._freshness(strict), stale)
+        self.assertEqual(self._freshness(strict, product_version_rule=PRODUCT_VERSION_EFFECTIVE), stale)
+        self.assertEqual(self._freshness(tolerant), stale)
+        # By the second it stands, and a new resolution reuses it; the first
+        # rule refuses to resolve on the superseded version.
+        self.assertEqual(
+            self._freshness(tolerant, product_version_rule=PRODUCT_VERSION_NOT_WITHDRAWN), (True, ())
+        )
+        again = resolve_or_reuse_truth_package(self.session, self.ctx, tolerant_command)
+        self.assertEqual((again.truth_package_id, again.reused), (tolerant.truth_package_id, True))
+        with self.assertRaises(TruthResolutionError):
+            resolve_or_reuse_truth_package(self.session, self.ctx, self._command(markets))
+
+        # Withdrawn, the version is no use under either rule.
+        self._set_state(self.product_version_id, "withdrawn")
+        self.assertEqual(
+            self._freshness(tolerant, product_version_rule=PRODUCT_VERSION_NOT_WITHDRAWN), stale
+        )
+        with self.assertRaises(TruthResolutionError):
+            resolve_or_reuse_truth_package(self.session, self.ctx, tolerant_command)
+
+    def test_the_second_rule_is_for_the_product_version_only(self):
+        markets = (self._manual_market_command("en-GB", facts=_COMPLETE_FACTS),)
+        command = self._command(markets, product_version_rule=PRODUCT_VERSION_NOT_WITHDRAWN)
+        result = resolve_or_reuse_truth_package(self.session, self.ctx, command)
+        self.session.commit()
+        for version_id, kind in (
+            (self.offer_version_id, "offer_version"),
+            (self.policy_version_id, "truth_resolution_policy_version"),
+        ):
+            with self.subTest(kind=kind):
+                self._set_state(version_id, "superseded")
+                self.assertEqual(
+                    self._freshness(result, product_version_rule=PRODUCT_VERSION_NOT_WITHDRAWN),
+                    (False, (f"library_dependency_not_effective:{kind}:{version_id}",)),
+                )
+                with self.assertRaises(TruthResolutionError):
+                    resolve_or_reuse_truth_package(self.session, self.ctx, command)
+                self._set_state(version_id, "effective")
+        self.assertEqual(
+            self._freshness(result, product_version_rule=PRODUCT_VERSION_NOT_WITHDRAWN), (True, ())
         )
 
     def test_expired_valid_until_makes_package_not_current(self):

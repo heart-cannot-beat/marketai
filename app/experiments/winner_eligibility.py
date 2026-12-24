@@ -20,7 +20,8 @@ lock_and_validate_enrollment_lineage()`` (§4.4), a later task's module.
 ``evaluate_winner_identity()`` is the subset of these checks (1-7 and 11)
 that concerns the Winner's own identity and *current* Experiment-side
 eligibility -- Decision verdict, candidate/version consistency,
-confirmation, AssetVersion review, Product/Offer withdrawal, and the
+confirmation, AssetVersion review (for an ad a test project handed off: its
+round's own review, ADR 0021), Product/Offer withdrawal, and the
 current eligibility projection (including QC and stale-Truth events). It
 deliberately excludes the delivery-context checks (8-10: frozen
 market/placement/offer/landing-page/attribution resolution,
@@ -328,7 +329,12 @@ def evaluate_winner_identity(
                 "missing_asset_version", "Winning AssetVersion not found",
             ))
 
-    # 5. QualityReview: 'approved' (supersession-aware, spec §0.3).
+    # 5. QualityReview: 'approved' (supersession-aware, spec §0.3). An ad a test project handed off was
+    #    reviewed in its round only (ADR 0019, 4): the marketing recheck below asks that review at every
+    #    admission, and here the shared chain holds such an ad back only with a review that did not pass it --
+    #    no record there is not a finding, and none is written (ADR 0021, 8).
+    from app.marketing.evidence_handoff import check_projection, from_test_project, origin, POLICY
+    reviewed_in_its_round = experiment_version is not None and from_test_project(experiment_version)
     quality_review_state: str | None = None
     if asset_version is not None:
         quality_review_state = project_effective_review(session, context, asset_version.id)
@@ -342,7 +348,7 @@ def evaluate_winner_identity(
                     "review_needs_changes",
                     "AssetVersion's effective review is 'needs_changes'",
                 ))
-            else:
+            elif not reviewed_in_its_round:
                 findings.append(WinnerEligibilityFinding(
                     "no_approved_review", "AssetVersion has no approved effective review",
                 ))
@@ -379,7 +385,6 @@ def evaluate_winner_identity(
 
     # Compatibility rows never confer eligibility by their legacy `win` bit.
     # Recheck the authoritative marketing input on every downstream admission.
-    from app.marketing.evidence_handoff import check_projection, origin, POLICY
     from app.marketing.service import MarketingError
     if experiment_version is not None:
         if bool(origin(experiment_version)) != bool(judgement and judgement.algorithm_version == POLICY):

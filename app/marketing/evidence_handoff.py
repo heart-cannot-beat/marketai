@@ -12,6 +12,11 @@ Which rule says an image may be handed off depends on the test its round belongs
   handoff names its group as the basis, is never a reusable combination and takes its numbers from the group.
 
 Whether the ad may still be exported is asked again at every admission, for both (``exportable_now``).
+
+The offer's product version is read by the same split (``commercial_context``): a plan-first round wants the
+version in force and compares the product's name; a test project's round takes any version of its own product's
+entry in the creative library that was not withdrawn (ADR 0021, 7). Downstream, a source a test project handed
+off is known by its proof (``from_test_project``).
 """
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone, date
@@ -221,28 +226,56 @@ def current_evidence(session, ctx, evaluation_id, asset_id, *, require_combinati
     return Evidence(row, evaluation, entries[asset_id], asset, repeatable)
 
 
-def _version(session, ctx, version_id, kind):
+def _version(session, ctx, version_id, kind, *, superseded=False):
+    """A published version of this kind that may be used: the one in force, or with ``superseded`` also one a
+    newer version replaced. A withdrawn version, one the library blocked or one of an archived entry may not."""
     pair = session.execute(select(m.LibraryVersionRecord, m.LibraryEntryRecord).join(m.LibraryEntryRecord,
         (m.LibraryEntryRecord.id == m.LibraryVersionRecord.entry_id) & (m.LibraryEntryRecord.workspace_id == ctx.workspace_id))
         .where(m.LibraryVersionRecord.workspace_id == ctx.workspace_id, m.LibraryVersionRecord.id == version_id,
-            m.LibraryVersionRecord.entry_type == kind, m.LibraryVersionRecord.state == "effective",
+            m.LibraryVersionRecord.entry_type == kind,
+            m.LibraryVersionRecord.state.in_(("effective", "superseded") if superseded else ("effective",)),
             m.LibraryVersionRecord.eligibility != "blocked", m.LibraryEntryRecord.lifecycle == "active")).first()
     if not pair:
         raise MarketingError("handoff_commercial_version_unavailable", "产品或销售方案版本未发布、已撤回或不可用。", 409)
     return pair[0]
 
 
+def _product_entry(session, ctx, row):
+    """The creative-library entry of the product a round's test belongs to, if it has one: the entry the
+    product's row is linked to, or -- for a product taken from the library that had no row of its own, whose
+    row was then given the entry's id (``generation.selection.product_input``) -- the product entry of that id."""
+    from .models import MarketingProjectRecord as Project
+    product = session.execute(select(m.ProductRecord.id, m.ProductRecord.product_profile_entry_id).join(Project,
+        (Project.product_id == m.ProductRecord.id) & (Project.workspace_id == m.ProductRecord.workspace_id))
+        .where(Project.workspace_id == ctx.workspace_id, Project.id == row.project_id)).first()
+    if product is None:
+        return None
+    return product.product_profile_entry_id or session.scalar(select(m.LibraryEntryRecord.id).where(
+        m.LibraryEntryRecord.workspace_id == ctx.workspace_id, m.LibraryEntryRecord.id == product.id,
+        m.LibraryEntryRecord.entry_type == "product"))
+
+
 def commercial_context(session, ctx, row, offer_id):
+    """The product version, offer and source market a round is handed off with, or the refusal.
+
+    The offer is always the version in force. Its product version depends on the test (ADR 0021, 7). A plan-first
+    round wants the version in force, of a product with the name the test read. A test project's round takes any
+    version of its own product's entry that was not withdrawn: checking one more ad publishes a new version of
+    the product, and that must not end every handoff and offer made before it. The entry is compared instead of
+    the name, so renaming the product changes nothing; a test whose product has no entry in the library has no
+    offer that fits."""
+    grouped = group_judged(session, ctx, row)
     offer = _version(session, ctx, offer_id, "offer")
     content = offer.content_json
-    product = _version(session, ctx, content.get("product_version_id"), "product")
+    product = _version(session, ctx, content.get("product_version_id"), "product", superseded=grouped)
     plan = row.snapshot_json["plan"]
     from app.localization.source_context import resolve_source_market_snapshot
     context, problem = resolve_source_market_snapshot(SimpleNamespace(market=plan["market"], placement=plan["placement"],
         frozen_snapshot_json={}), content)
     if problem or content.get("landing_page_url") != plan["landing_page"] or context["currency"] != plan["currency"]:
         raise MarketingError("handoff_context_mismatch", "销售方案需要完整源市场信息，并与测试的市场、版位、落地页和币种一致。", 409)
-    if product.content_json.get("name") != row.snapshot_json["understanding"]["product_name"]:
+    if (product.entry_id != _product_entry(session, ctx, row) if grouped
+            else product.content_json.get("name") != row.snapshot_json["understanding"]["product_name"]):
         raise MarketingError("handoff_product_mismatch", "所选销售方案的产品与测试中的产品不一致。", 409)
     try:
         start = date.fromisoformat(content["valid_from"])
@@ -256,6 +289,13 @@ def commercial_context(session, ctx, row, offer_id):
 
 def origin(version):
     return (version.frozen_snapshot_json or {}).get(MARKER)
+
+
+def from_test_project(version) -> bool:
+    """Whether this frozen experiment version is a handoff from a test project's round: its proof names a group
+    as the basis (ADR 0021). The downstream checks that differ for such a source ask this (ADR 0021, 7 and 8);
+    ``check_projection`` is what makes sure the proof is true."""
+    return (origin(version) or {}).get("basis") == GROUP
 
 
 def check_projection(session, ctx, version, candidate, *, require_combination=False):
