@@ -28,6 +28,7 @@ from app.generation.review import create_review
 from app.library import service
 from app.library.contracts import ENTRY_MANUAL_FACT_SET
 from app.localization.claims import create_inventory_from_analysis
+from app.localization.copy import CopyError
 from app.localization.eligibility import list_eligible_winners, validate_source_for_batch
 from app.localization.truth import (PRODUCT_VERSION_EFFECTIVE, PRODUCT_VERSION_NOT_WITHDRAWN, assess_truth_freshness,
                                     product_version_rule_for)
@@ -35,36 +36,23 @@ from app.main import app
 from app.marketing.models import MarketingProjectRecord
 from app.platform.http_identity import request_tenant_context
 from app.platform.runtime_role import WORKER_ROLE, entered_as
-from tests.support.offers import publish_offer, republish_offer
+from tests.support.offers import publish_offer, publish_product, republish_offer
 from tests.support.truth_sources import publish_truth_sources
 from tests.test_localization_batch import _make_market_policy_version
 from tests.test_localization_routes import MARKET_COUNTRY, _next_market_id
 from tests.test_marketing_group_handoff import GroupHandoffFixtures
+from tests.test_marketing_workflow import MarketingWorkflowFixtures
+import tests.test_marketing_evidence_handoff as evidence_tests
 
 
-class DownstreamFixtures(GroupHandoffFixtures):
+class LocalizationBatches:
+    """Localization's side, for any handoff of ``self.context``'s Workspace. ``found`` names the handoff: its
+    image and decision, the product version and the offer (entry and version) it recorded."""
+
     def setUp(self):
         super().setUp()
         #: The same Workspace's Owner: only an Owner publishes offers and withdraws versions.
         self.owner = replace(self.context, role="owner")
-
-    def product(self, test) -> tuple[str, str]:
-        """The test's product in the creative library: its entry and the version in force."""
-        with tenant_session(self.context) as session:
-            project = session.get(MarketingProjectRecord, test["id"])
-            product = session.scalar(select(m.ProductRecord).where(m.ProductRecord.workspace_id == self.context.workspace_id,
-                                                                   m.ProductRecord.id == project.product_id))
-            entry = session.get(m.LibraryEntryRecord, product.product_profile_entry_id)
-            return entry.id, entry.current_version_id
-
-    def offer(self, row, product_version_id, sku="AC-HOME-01", **changes) -> tuple[str, str]:
-        """An offer published for the round's landing page, market, placement and currency on this product
-        version; it also sells in the market the batches localize to."""
-        plan = row["snapshot"]["plan"]
-        return publish_offer(self.owner, product_version_id, markets=[plan["market"], MARKET_COUNTRY], sku=sku, **{
-            "name": "Acme Charge Home, one unit", "landing_page_url": plan["landing_page"], "valid_from": "2024-01-01",
-            "source_market_snapshot": {"market": plan["market"], "placement": plan["placement"], "country": "US",
-                                       "locale": "en-US", "currency": plan["currency"]}, **changes})
 
     def republish_product(self, entry_id, **changes) -> str:
         """The product gets a new version in the creative library; the one before it becomes superseded."""
@@ -80,18 +68,6 @@ class DownstreamFixtures(GroupHandoffFixtures):
             version = session.get(m.LibraryVersionRecord, version_id)
             return version.state, version.eligibility
 
-    def handed_off(self, **group):
-        """A group that passed by orders, an offer on the product's version in force, and the group's first
-        image handed off with it. The group has a second image unless ``shared`` is turned off."""
-        test, project, row, original = self.passed_group(**group)
-        image, other = (self.group_images(row, original) + [None])[:2]
-        product_entry, product_version = self.product(test)
-        offer_entry, offer_version = self.offer(row, product_version)
-        decision = self.handoff(row["id"], image, offer_version)
-        return SimpleNamespace(test=test, project=project, row=row, image=image, other=other, product_entry=product_entry,
-                               product_version=product_version, offer_entry=offer_entry, offer_version=offer_version,
-                               decision=decision)
-
     def source(self, decision_id, image, context=None) -> tuple[str, ...]:
         """What Localization's source check finds against this handoff: nothing when it may be used."""
         context = context or self.context
@@ -105,18 +81,6 @@ class DownstreamFixtures(GroupHandoffFixtures):
         response = self.client.get("/api/v1/localization/workspace")
         self.assertEqual(response.status_code, 200, response.text)
         return [source["decision_id"] for source in response.json()["eligible_sources"]]
-
-    def shared_reviews(self, image) -> int:
-        with tenant_session(self.context) as session:
-            return session.scalar(select(func.count()).select_from(m.QualityReviewRecord).where(
-                m.QualityReviewRecord.workspace_id == self.context.workspace_id,
-                m.QualityReviewRecord.asset_version_id == image))
-
-    def review(self, image, value, supersedes=None) -> str:
-        """A review on the Workspace's shared chain."""
-        with tenant_session(self.context) as session:
-            return create_review(session, self.context, image, value, "Fixture: a review on the shared chain.",
-                                 self.context.initiator_id, supersedes_review_id=supersedes).id
 
     def draft(self, found, expect=201, product_version_id=None, target=None):
         """A Localization batch on the handoff, to a market the offer sells in: a new one, or ``target``."""
@@ -147,6 +111,13 @@ class DownstreamFixtures(GroupHandoffFixtures):
                 {"fact_id": "availability-1", "fact_type": "availability", "available": True, **window}]})
         return sources.policy_version_id, service.publish(self.owner, entry["id"], entry["draft"]["revision"])["id"]
 
+    def step(self, batch, name, body, key=None):
+        """One command on the batch, at the revision its page shows."""
+        path = f"/api/v1/localization/batches/{batch['batch_id']}"
+        revision = self.client.get(path).json()["revision"]
+        return self.client.post(f"{path}/{name}", json=body,
+                                headers={"Idempotency-Key": key or m.new_id("ik"), "If-Match": str(revision)})
+
     def prepare(self, found, batch, sources=None, expect=200):
         """Start preparing the batch: its TruthPackage is resolved; the image's analysis is already there."""
         recipe = f"recipe-{batch['batch_id']}"
@@ -158,15 +129,25 @@ class DownstreamFixtures(GroupHandoffFixtures):
                 provider="mock-vision", model="mock-vision-1", rule_version="claims-rule-v1",
                 analysis_execution_mode="mock", adapter_version="mock-v1", mock_scenario="default", mock_version="v1")
         policy, fact_set = sources or self.truth_sources(found, batch["country"])
-        revision = self.client.get(f"/api/v1/localization/batches/{batch['batch_id']}").json()["revision"]
-        response = self.client.post(
-            f"/api/v1/localization/batches/{batch['batch_id']}/start-preparation",
-            headers={"Idempotency-Key": f"{batch['batch_id']}-start", "If-Match": str(revision)},
-            json={"truth_resolution_policy_version_id": policy, "manual_fact_set_version_id": fact_set,
-                  "analysis_recipe_hash": recipe, "analysis_provider": "mock-vision", "analysis_model": "mock-vision-1",
-                  "analysis_adapter_version": "mock-v1"})
+        response = self.step(batch, "start-preparation", key=f"{batch['batch_id']}-start", body={
+            "truth_resolution_policy_version_id": policy, "manual_fact_set_version_id": fact_set,
+            "analysis_recipe_hash": recipe, "analysis_provider": "mock-vision", "analysis_model": "mock-vision-1",
+            "analysis_adapter_version": "mock-v1"})
         self.assertEqual(response.status_code, expect, response.text)
         return {**response.json(), "sources": (policy, fact_set)}
+
+    def confirm(self, found, batch):
+        """The rest of the way for a prepared batch: its claim kept, the copy approved, the batch confirmed.
+        The answer to the confirmation; both the source check and the package's freshness are asked there."""
+        decided = self.step(batch, "claim-decisions", {
+            "asset_version_id": found.image, "target_market": batch["target"]["market"],
+            "analysis_recipe_hash": f"recipe-{batch['batch_id']}", "decisions": [{"claim_index": 0, "action": "preserve"}],
+            "copy_policy_snapshot": {}, "source_locale": "en-US", "target_locale": "en-US", "requested_evidence_tier": "mock"})
+        self.assertEqual(decided.status_code, 200, decided.text)
+        approved = self.step(batch, "approve-copy", {"copy_version_id": decided.json()["copy_version_id"]})
+        self.assertEqual(approved.status_code, 200, approved.text)
+        return self.step(batch, "confirm", {"edit_provider": "mock-edit", "edit_model": "mock-edit-1",
+                                            "edit_adapter_version": "mock-edit-v1"})
 
     def fresh(self, truth_package_id, context=None) -> tuple[bool, tuple[str, ...]]:
         context = context or self.context
@@ -174,11 +155,58 @@ class DownstreamFixtures(GroupHandoffFixtures):
             report = assess_truth_freshness(session, context, truth_package_id, at=datetime.now(timezone.utc))
             return report.is_current, report.reasons
 
-    def batch_truth(self, batch) -> str | None:
-        """Whether the batch's page says its TruthPackage is current."""
+    def batch_page(self, batch) -> dict:
         response = self.client.get(f"/api/v1/localization/batches/{batch['batch_id']}")
         self.assertEqual(response.status_code, 200, response.text)
-        return response.json()["truth_freshness"]
+        return response.json()
+
+    def batch_truth(self, batch) -> str | None:
+        """Whether the batch's page says its TruthPackage is current."""
+        return self.batch_page(batch)["truth_freshness"]
+
+
+class DownstreamFixtures(LocalizationBatches, GroupHandoffFixtures):
+    def product(self, test) -> tuple[str, str]:
+        """The test's product in the creative library: its entry and the version in force."""
+        with tenant_session(self.context) as session:
+            project = session.get(MarketingProjectRecord, test["id"])
+            product = session.scalar(select(m.ProductRecord).where(m.ProductRecord.workspace_id == self.context.workspace_id,
+                                                                   m.ProductRecord.id == project.product_id))
+            entry = session.get(m.LibraryEntryRecord, product.product_profile_entry_id)
+            return entry.id, entry.current_version_id
+
+    def offer(self, row, product_version_id, sku="AC-HOME-01", **changes) -> tuple[str, str]:
+        """An offer published for the round's landing page, market, placement and currency on this product
+        version; it also sells in the market the batches localize to."""
+        plan = row["snapshot"]["plan"]
+        return publish_offer(self.owner, product_version_id, markets=[plan["market"], MARKET_COUNTRY], sku=sku, **{
+            "name": "Acme Charge Home, one unit", "landing_page_url": plan["landing_page"], "valid_from": "2024-01-01",
+            "source_market_snapshot": {"market": plan["market"], "placement": plan["placement"], "country": "US",
+                                       "locale": "en-US", "currency": plan["currency"]}, **changes})
+
+    def handed_off(self, **group):
+        """A group that passed by orders, an offer on the product's version in force, and the group's first
+        image handed off with it. The group has a second image unless ``shared`` is turned off."""
+        test, project, row, original = self.passed_group(**group)
+        image, other = (self.group_images(row, original) + [None])[:2]
+        product_entry, product_version = self.product(test)
+        offer_entry, offer_version = self.offer(row, product_version)
+        decision = self.handoff(row["id"], image, offer_version)
+        return SimpleNamespace(test=test, project=project, row=row, image=image, other=other, product_entry=product_entry,
+                               product_version=product_version, offer_entry=offer_entry, offer_version=offer_version,
+                               decision=decision)
+
+    def shared_reviews(self, image) -> int:
+        with tenant_session(self.context) as session:
+            return session.scalar(select(func.count()).select_from(m.QualityReviewRecord).where(
+                m.QualityReviewRecord.workspace_id == self.context.workspace_id,
+                m.QualityReviewRecord.asset_version_id == image))
+
+    def review(self, image, value, supersedes=None) -> str:
+        """A review on the Workspace's shared chain."""
+        with tenant_session(self.context) as session:
+            return create_review(session, self.context, image, value, "Fixture: a review on the shared chain.",
+                                 self.context.initiator_id, supersedes_review_id=supersedes).id
 
     def existing(self, found) -> tuple[bool, str | None]:
         """How the test page shows the handoff: still standing, or why it needs confirming again."""
@@ -217,6 +245,10 @@ class LocalizationTakesTheHandoffTests(DownstreamFixtures):
         # need (the suite's grant guard checks each statement sent as that role).
         with entered_as(WORKER_ROLE):
             self.assertEqual((self.source(found.decision, found.image), self.fresh(package)), ((), (True, ())))
+        # The batch that was in progress goes on: its confirmation asks the source check and the package again.
+        confirmed = self.confirm(found, batch)
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual((len(confirmed.json()["item_ids"]), self.batch_page(batch)["phase"]), (1, "running"))
         # Localization can still start on it. A new batch to the same market reuses the package; one to another
         # market resolves a package of its own on the superseded version.
         again = self.draft(found, target=batch["target"])
@@ -243,6 +275,12 @@ class LocalizationTakesTheHandoffTests(DownstreamFixtures):
         refused = self.draft(found, expect=422)
         self.assertEqual(refused["code"], "batch_validation_failed")
         self.assertIn(f"source_{found.image}:product_withdrawn", refused["findings"])
+        # A batch that was prepared and not yet confirmed stops at its next step, on the stale package.
+        with self.assertRaises(CopyError) as stopped:
+            self.confirm(found, later)
+        self.assertEqual(str(stopped.exception),
+                         f"stale_truth_package:library_dependency_not_effective:product_version:{found.product_version}")
+        self.assertNotEqual(self.batch_page(later)["phase"], "running")
         # What was written stays as it was.
         after = self.records(found.decision)
         self.assertEqual((after[1].frozen_snapshot_hash, after[2]), (stored[1].frozen_snapshot_hash, stored[2]))
@@ -284,6 +322,19 @@ class LocalizationTakesTheHandoffTests(DownstreamFixtures):
                              PRODUCT_VERSION_EFFECTIVE)
         with tenant_session(other) as session:
             self.assertEqual(product_version_rule_for(session, other, [version]), PRODUCT_VERSION_EFFECTIVE)
+        # A second source whose proof names no group, as a plan-first round's proof reads.
+        second = self.handoff(found.row["id"], found.other, found.offer_version)
+        with tenant_session(self.context) as session:
+            plain = session.get(m.ExperimentVersionRecord, session.get(m.ExperimentDecisionRecord, second).experiment_version_id)
+            self.assertEqual(product_version_rule_for(session, self.context, [version, plain.id]), PRODUCT_VERSION_NOT_WITHDRAWN)
+            snapshot = dict(plain.frozen_snapshot_json)
+            snapshot["marketing_evidence_handoff"] = {key: value for key, value in snapshot["marketing_evidence_handoff"].items()
+                                                      if key not in ("basis", "group")}
+            plain.frozen_snapshot_json = snapshot
+            session.flush()
+            self.assertEqual(product_version_rule_for(session, self.context, [version, plain.id]), PRODUCT_VERSION_EFFECTIVE)
+            self.assertEqual(product_version_rule_for(session, self.context, [plain.id]), PRODUCT_VERSION_EFFECTIVE)
+            session.rollback()
 
     def test_a_batch_runs_on_the_two_versions_the_handoff_recorded(self):
         found = self.handed_off()
@@ -315,6 +366,45 @@ class ProductEntryTests(DownstreamFixtures):
         _, renamed = self.offer(found.row, newer, sku="AC-HOME-02")
         self.assertIn(renamed, [o["id"] for o in self.options(found.row["id"])["offers"]])
         self.handoff(found.row["id"], found.other, renamed)
+
+    def test_a_product_row_that_carries_its_library_entrys_id_is_that_entry(self):
+        """An older shape: a product taken from the library that had no row of its own was given one with the
+        entry's id and no link to the entry (``generation.selection.product_input``)."""
+        test, _, row, original = self.passed_group()
+        image = self.group_images(row, original)[0]
+        entry, version = self.product(test)
+        _, offer = self.offer(row, version)
+
+        def product_row(product_id):
+            with tenant_session(self.context) as session:
+                session.add(m.ProductRecord(id=product_id, workspace_id=self.context.workspace_id, name="Acme Charge Home"))
+                session.flush()
+                session.get(MarketingProjectRecord, test["id"]).product_id = product_id
+
+        product_row(entry)
+        self.assertEqual([o["id"] for o in self.options(row["id"])["offers"]], [offer])
+        decision = self.handoff(row["id"], image, offer)
+        self.assertEqual(self.source(decision, image), ())
+        # A product with no entry in the library has no offer that fits.
+        product_row(m.new_id("prod"))
+        self.assertEqual(self.options(row["id"])["offers"], [])
+        self.assertEqual(self.recheck(decision), "handoff_product_mismatch")
+
+    def test_a_version_the_library_blocked_or_of_an_archived_product_is_not_taken(self):
+        found = self.handed_off()
+        self.republish_product(found.product_entry, description="Acme Charge Home, now with a longer cable.")
+        for record, key, column, value in ((m.LibraryVersionRecord, found.product_version, "eligibility", "blocked"),
+                                           (m.LibraryEntryRecord, found.product_entry, "lifecycle", "archived")):
+            with self.subTest(column=column):
+                self.assertIsNone(self.recheck(found.decision))
+                with tenant_session(self.context) as session:
+                    stored = session.get(record, key)
+                    before = getattr(stored, column)
+                    setattr(stored, column, value)
+                self.assertEqual(self.recheck(found.decision), "handoff_commercial_version_unavailable")
+                self.assertEqual(self.options(found.row["id"])["offers"], [])
+                with tenant_session(self.context) as session:
+                    setattr(session.get(record, key), column, before)
 
     def test_an_offer_of_another_product_with_the_same_name_is_refused(self):
         test, _, row, original = self.passed_group()
@@ -376,6 +466,44 @@ class SharedReviewTests(DownstreamFixtures):
             self.assertEqual(self.source(found.decision, found.image), ("marketing_handoff_ad_not_exportable",))
             self.assertNotIn(found.decision, self.offered())
             self.assertIn(f"source_{found.image}:marketing_handoff_ad_not_exportable", self.draft(found, expect=422)["findings"])
+
+
+class PlanFirstSourceTests(LocalizationBatches, MarketingWorkflowFixtures):
+    """What a plan-first round hands off keeps the rules it had (ADR 0021, "不变的"), here through a batch."""
+    confirmed = evidence_tests.TestMarketingEvidenceHandoff.confirmed
+    evaluated_real_contract = evidence_tests.TestMarketingEvidenceHandoff.evaluated_real_contract
+    handoff = evidence_tests.TestMarketingEvidenceHandoff.handoff
+
+    def test_its_package_goes_stale_and_its_handoff_ends_when_the_product_gets_a_new_version(self):
+        row = self.evaluated_real_contract()
+        plan = row["snapshot"]["plan"]
+        product_entry, product_version = publish_product(self.owner, row["snapshot"]["understanding"]["product_name"])
+        offer_entry, offer_version = publish_offer(self.owner, product_version, markets=["US", MARKET_COUNTRY], sku="adapter", **{
+            "name": "Confirmed adapter offer", "landing_page_url": plan["landing_page"], "valid_from": "2024-01-01",
+            "source_market_snapshot": {"market": "US", "placement": "feed", "country": "US", "locale": "en-US",
+                                       "currency": "USD"}})
+        response = self.handoff(row, offer_version)
+        self.assertEqual(response.status_code, 201, response.text)
+        found = SimpleNamespace(image=row["evaluation"]["qualified_asset_version_ids"][0], decision=response.json()["id"],
+                                product_version=product_version, offer_entry=offer_entry, offer_version=offer_version)
+        self.assertEqual(self.source(found.decision, found.image), ())
+        batch = self.draft(found)
+        package = self.prepare(found, batch)["truth_package_id"]
+        self.assertEqual((self.fresh(package), self.batch_truth(batch)), ((True, ()), "current"))
+
+        self.republish_product(product_entry, description="Compact 65W GaN charger, now in white.")
+        self.assertEqual(self.library_version(product_version), ("superseded", "eligible"))
+        self.assertEqual(self.source(found.decision, found.image), ("handoff_commercial_version_unavailable",))
+        self.assertNotIn(found.decision, self.offered())
+        self.assertEqual((self.fresh(package), self.batch_truth(batch)), (
+            (False, (f"library_dependency_not_effective:product_version:{product_version}",)), "stale"))
+        # Neither a new batch nor the one in progress goes on.
+        self.assertIn(f"source_{found.image}:handoff_commercial_version_unavailable", self.draft(found, expect=422)["findings"])
+        with self.assertRaises(CopyError) as stopped:
+            self.confirm(found, batch)
+        self.assertEqual(str(stopped.exception),
+                         f"stale_truth_package:library_dependency_not_effective:product_version:{product_version}")
+        self.assertNotEqual(self.batch_page(batch)["phase"], "running")
 
 
 class OtherWorkspaceAndNonMemberTests(DownstreamFixtures):

@@ -241,11 +241,18 @@ def _version(session, ctx, version_id, kind, *, superseded=False):
 
 
 def _product_entry(session, ctx, row):
-    """The creative-library entry of the product a round's test belongs to, if it has one."""
+    """The creative-library entry of the product a round's test belongs to, if it has one: the entry the
+    product's row is linked to, or -- for a product taken from the library that had no row of its own, whose
+    row was then given the entry's id (``generation.selection.product_input``) -- the product entry of that id."""
     from .models import MarketingProjectRecord as Project
-    return session.scalar(select(m.ProductRecord.product_profile_entry_id).join(Project,
+    product = session.execute(select(m.ProductRecord.id, m.ProductRecord.product_profile_entry_id).join(Project,
         (Project.product_id == m.ProductRecord.id) & (Project.workspace_id == m.ProductRecord.workspace_id))
-        .where(Project.workspace_id == ctx.workspace_id, Project.id == row.project_id))
+        .where(Project.workspace_id == ctx.workspace_id, Project.id == row.project_id)).first()
+    if product is None:
+        return None
+    return product.product_profile_entry_id or session.scalar(select(m.LibraryEntryRecord.id).where(
+        m.LibraryEntryRecord.workspace_id == ctx.workspace_id, m.LibraryEntryRecord.id == product.id,
+        m.LibraryEntryRecord.entry_type == "product"))
 
 
 def commercial_context(session, ctx, row, offer_id):
@@ -255,7 +262,8 @@ def commercial_context(session, ctx, row, offer_id):
     round wants the version in force, of a product with the name the test read. A test project's round takes any
     version of its own product's entry that was not withdrawn: checking one more ad publishes a new version of
     the product, and that must not end every handoff and offer made before it. The entry is compared instead of
-    the name, so renaming the product changes nothing."""
+    the name, so renaming the product changes nothing; a test whose product has no entry in the library has no
+    offer that fits."""
     grouped = group_judged(session, ctx, row)
     offer = _version(session, ctx, offer_id, "offer")
     content = offer.content_json

@@ -71,9 +71,9 @@
 新测试（`flow = "ads_test"`）按组交出来的来源（[ADR 0021](../adr/0021-a-group-that-passed-by-orders-hands-its-ads-to-localization.md)，交接证明里写着 `basis: "group"`），上面有两条按下面的规则读，其余不变（#419）：
 
 - **人工素材质量。** 这样的图只在它那一轮里审核过，工作区的共享审核里没有它的记录（ADR 0019 第 4 条）。要求改成：这一轮自己的审核通过（营销交接每次准入的重查在问），并且共享审核里没有“不通过”或“需要修改”的结论。共享审核里没有记录不算问题，系统也不往里补写。
-- **ProductVersion。** 销售方案指向的那一版，属于这次测试的产品在创意库里的条目、没有被撤回就认，已被新版替代的也认；用“属于同一个产品条目”代替比对产品名字。OfferVersion 仍然必须是当前有效的那一版。
+- **ProductVersion。** 销售方案指向的那一版，属于这次测试的产品在创意库里的条目、没有被撤回就认，已被新版替代的也认；用“属于同一个产品条目”代替比对产品名字。被创意库标成不可用的版本、已归档条目的版本不认。OfferVersion 仍然必须是当前有效的那一版。它的 TruthPackage 怎样读这一版见 §7.4。
 
-批次用的 ProductVersion 和 OfferVersion 仍然必须是交接记下的那两个。改版前测试和投放实验交出来的来源，这两条都不变：共享审核里要是 Approved，ProductVersion 要是当前有效的那一版。
+批次用的 ProductVersion 和 OfferVersion 仍然必须是交接记下的那两个。别的来源这两条都不变：共享审核里要是 Approved；改版前测试的交接要求销售方案指向的 ProductVersion 是当前有效的那一版、产品名字对得上；投放实验的 Winner 在资格门这里只拒绝被撤回或不存在的 ProductVersion，要求它当前有效的是 TruthPackage（§7.4）。
 
 v9 首版只接受 `en-US`、国家 `US`、币种 `USD` 的来源，但字段必须显式保存，不允许从像素或默认 Workspace 猜测。
 

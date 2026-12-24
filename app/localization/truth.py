@@ -409,7 +409,8 @@ def _load_effective_version(
     if version is None:
         raise TruthResolutionError(f"{label} {version_id!r} does not exist in this Workspace")
     if version.state not in states:
-        raise TruthResolutionError(f"{label} {version_id!r} is not effective (state={version.state!r})")
+        wanted = "effective" if states == ("effective",) else "usable"
+        raise TruthResolutionError(f"{label} {version_id!r} is not {wanted} (state={version.state!r})")
     return version
 
 
@@ -977,10 +978,13 @@ def product_version_rule_for(
 def _package_product_version_rule(
     session: Session, ctx: TenantContext, truth_package_id: str
 ) -> str:
-    """The rule a stored package was resolved under, read from the sources
-    of the batches that resolved to it. A package of the second rule is
-    never shared with the first (`_compute_canonical_hash`), so its batches
-    agree; a package no batch names keeps the first rule."""
+    """The rule a stored package is read by: the second one only when every
+    source of every batch that resolved to it was handed off by a test
+    project. A package resolved under the second rule has a hash of its own
+    (`_compute_canonical_hash`), so no batch of the first rule shares it and
+    its batches agree. A package no batch names, and one that batches of
+    both kinds came to share before the rule had a hash of its own, keep the
+    first rule."""
     experiment_version_ids = session.scalars(
         select(LocalizationBatchSourceRecord.experiment_version_id)
         .join(
