@@ -28,7 +28,6 @@ from app.generation.review import create_review
 from app.library import service
 from app.library.contracts import ENTRY_MANUAL_FACT_SET
 from app.localization.claims import create_inventory_from_analysis
-from app.localization.copy import CopyError
 from app.localization.eligibility import list_eligible_winners, validate_source_for_batch
 from app.localization.truth import (PRODUCT_VERSION_EFFECTIVE, PRODUCT_VERSION_NOT_WITHDRAWN, assess_truth_freshness,
                                     product_version_rule_for)
@@ -136,13 +135,30 @@ class LocalizationBatches:
         self.assertEqual(response.status_code, expect, response.text)
         return {**response.json(), "sources": (policy, fact_set)}
 
-    def confirm(self, found, batch):
-        """The rest of the way for a prepared batch: its claim kept, the copy approved, the batch confirmed.
-        The answer to the confirmation; both the source check and the package's freshness are asked there."""
-        decided = self.step(batch, "claim-decisions", {
+    def decide(self, found, batch):
+        """The next step of a prepared batch: its claim kept as it is. The answer to those claim decisions."""
+        return self.step(batch, "claim-decisions", {
             "asset_version_id": found.image, "target_market": batch["target"]["market"],
             "analysis_recipe_hash": f"recipe-{batch['batch_id']}", "decisions": [{"claim_index": 0, "action": "preserve"}],
             "copy_policy_snapshot": {}, "source_locale": "en-US", "target_locale": "en-US", "requested_evidence_tier": "mock"})
+
+    def assert_stopped_on_stale_package(self, found, batch, product_version_id) -> None:
+        """The prepared batch does not go on: its claim decisions are refused, saying its package is stale and
+        why (#429), and the batch is left as it was."""
+        before = self.batch_page(batch)
+        stopped = self.decide(found, batch)
+        self.assertEqual((stopped.status_code, stopped.json()["code"], stopped.json()["findings"]), (
+            422, "stale_truth_package", [f"library_dependency_not_effective:product_version:{product_version_id}"]),
+            stopped.text)
+        after = self.batch_page(batch)
+        self.assertEqual([after[key] for key in ("revision", "phase", "preparation_stage", "updated_at")],
+                         [before[key] for key in ("revision", "phase", "preparation_stage", "updated_at")])
+        self.assertNotEqual(after["phase"], "running")
+
+    def confirm(self, found, batch):
+        """The rest of the way for a prepared batch: its claim kept, the copy approved, the batch confirmed.
+        The answer to the confirmation; both the source check and the package's freshness are asked there."""
+        decided = self.decide(found, batch)
         self.assertEqual(decided.status_code, 200, decided.text)
         approved = self.step(batch, "approve-copy", {"copy_version_id": decided.json()["copy_version_id"]})
         self.assertEqual(approved.status_code, 200, approved.text)
@@ -276,11 +292,7 @@ class LocalizationTakesTheHandoffTests(DownstreamFixtures):
         self.assertEqual(refused["code"], "batch_validation_failed")
         self.assertIn(f"source_{found.image}:product_withdrawn", refused["findings"])
         # A batch that was prepared and not yet confirmed stops at its next step, on the stale package.
-        with self.assertRaises(CopyError) as stopped:
-            self.confirm(found, later)
-        self.assertEqual(str(stopped.exception),
-                         f"stale_truth_package:library_dependency_not_effective:product_version:{found.product_version}")
-        self.assertNotEqual(self.batch_page(later)["phase"], "running")
+        self.assert_stopped_on_stale_package(found, later, found.product_version)
         # What was written stays as it was.
         after = self.records(found.decision)
         self.assertEqual((after[1].frozen_snapshot_hash, after[2]), (stored[1].frozen_snapshot_hash, stored[2]))
@@ -499,11 +511,7 @@ class PlanFirstSourceTests(LocalizationBatches, MarketingWorkflowFixtures):
             (False, (f"library_dependency_not_effective:product_version:{product_version}",)), "stale"))
         # Neither a new batch nor the one in progress goes on.
         self.assertIn(f"source_{found.image}:handoff_commercial_version_unavailable", self.draft(found, expect=422)["findings"])
-        with self.assertRaises(CopyError) as stopped:
-            self.confirm(found, batch)
-        self.assertEqual(str(stopped.exception),
-                         f"stale_truth_package:library_dependency_not_effective:product_version:{product_version}")
-        self.assertNotEqual(self.batch_page(batch)["phase"], "running")
+        self.assert_stopped_on_stale_package(found, batch, product_version)
 
 
 class OtherWorkspaceAndNonMemberTests(DownstreamFixtures):
