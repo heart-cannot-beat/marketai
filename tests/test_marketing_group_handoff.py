@@ -29,7 +29,9 @@ from app.main import app
 from app.marketing import ideas
 from app.marketing.evidence_handoff import check_projection, current_evidence, scale_block_reason
 from app.marketing.handoff_contracts import CreatedEvidenceHandoffEnvelope, EvidenceHandoffEnvelope
+from app.marketing.models import MarketingProjectRecord
 from app.marketing.service import MarketingError, digest
+from app.marketing.workflow_models import MarketingRoundRecord
 from app.platform.http_identity import request_tenant_context
 from app.platform.runtime_role import WORKER_ROLE, entered_as
 from app.scale.candidates import list_eligible_candidates
@@ -65,31 +67,37 @@ class GroupHandoffFixtures(NextRoundFixtures):
         return [e["asset_version_id"] for e in row["handoff"]["entries"] if e["combination_id"] in group["combination_ids"]]
 
     def commercial_versions(self, row, **source):
-        """An effective product version named as the round's product and an offer for the round's landing page,
-        market, placement and currency."""
-        plan, values = row["snapshot"]["plan"], []
+        """The version in force of the test's product in the creative library, and an offer on it for the round's
+        landing page, market, placement and currency. A test project's round is handed off with an offer of its
+        own product's entry (#419). A Workspace that does not have the round gets a product of the same name."""
+        plan = row["snapshot"]["plan"]
         with tenant_session(self.context) as s:
-            for kind in ("product", "offer"):
+            def published(kind, content):
                 entry = m.LibraryEntryRecord(id=m.new_id("lib"), workspace_id=self.context.workspace_id, entry_type=kind,
                                              display_name=kind, lifecycle="active")
                 s.add(entry)
                 s.flush()
-                content = {"name": row["snapshot"]["understanding"]["product_name"]}
-                if kind == "offer":
-                    content = {"name": "Acme Charge Home, one unit", "product_version_id": values[0],
-                               "item": {"sku": "AC-HOME-01", "quantity": 1}, "landing_page_url": plan["landing_page"],
-                               "market_scope": [plan["market"]], "valid_from": "2024-01-01",
-                               "source_market_snapshot": {"market": plan["market"], "placement": plan["placement"],
-                                                          "country": "US", "locale": "en-US",
-                                                          "currency": plan["currency"], **source}}
                 version = m.LibraryVersionRecord(id=m.new_id("libver"), workspace_id=self.context.workspace_id,
                     entry_id=entry.id, entry_type=kind, version_no=1, state="effective", eligibility="eligible",
                     content_json=content, content_hash=digest(content), published_by=self.context.initiator_id)
                 s.add(version)
                 s.flush()
                 entry.current_version_id = version.id
-                values.append(version.id)
-        return values
+                return version.id
+
+            product = s.scalar(select(m.LibraryEntryRecord.current_version_id)
+                .join(m.ProductRecord, m.ProductRecord.product_profile_entry_id == m.LibraryEntryRecord.id)
+                .join(MarketingProjectRecord, MarketingProjectRecord.product_id == m.ProductRecord.id)
+                .join(MarketingRoundRecord, MarketingRoundRecord.project_id == MarketingProjectRecord.id)
+                .where(MarketingRoundRecord.workspace_id == self.context.workspace_id, MarketingRoundRecord.id == row["id"]))
+            product = product or published("product", {"name": row["snapshot"]["understanding"]["product_name"]})
+            offer = published("offer", {
+                "name": "Acme Charge Home, one unit", "product_version_id": product,
+                "item": {"sku": "AC-HOME-01", "quantity": 1}, "landing_page_url": plan["landing_page"],
+                "market_scope": [plan["market"]], "valid_from": "2024-01-01",
+                "source_market_snapshot": {"market": plan["market"], "placement": plan["placement"], "country": "US",
+                                           "locale": "en-US", "currency": plan["currency"], **source}})
+        return [product, offer]
 
     def options(self, round_id, expect=200):
         response = self.client.get(f"/api/v1/marketing/rounds/{round_id}/evidence-handoff")
@@ -253,7 +261,7 @@ class GroupHandoffTests(GroupHandoffFixtures):
 
         # Every admission asks again, and the handoff still stands.
         self.assertIsNone(self.recheck(decision_id))
-        self.assertFalse([code for code in self.findings(decision_id) if code.startswith("marketing_")])
+        self.assertEqual(self.findings(decision_id), [])
         listed = self.options(row["id"])["existing"]
         self.assertEqual([(e["decision_id"], e["asset_version_id"], e["current"], e["reason"], e["scope"]) for e in listed],
                          [(decision_id, first, True, None, "exact_asset_only"), (other, second, True, None, "exact_asset_only")])
@@ -370,8 +378,9 @@ class GroupHandoffTests(GroupHandoffFixtures):
         self.assertEqual(self.recheck(decision_id, require_combination=True), "marketing_combination_not_confirmed")
         with tenant_session(self.context) as session:
             self.assertEqual(scale_block_reason(session, self.context, decision_id), "marketing_combination_not_confirmed")
-            # Until #419 the candidate list also leaves it out for want of a shared review; the two lines above
-            # are what hold when that rule is relaxed.
+            # No shared review is asked of such an ad (#419): the candidate list leaves it out because it is
+            # no combination, and for no other reason.
+            self.assertEqual(evaluate_winner_identity(session, self.context, decision_id=decision_id)[1], ())
             self.assertNotIn(decision_id, [item.decision_id for item in list_eligible_candidates(session, self.context)])
             with self.assertRaises(MarketingError) as refusal:
                 current_evidence(session, self.context, row["evaluation"]["id"], first, require_combination=True)

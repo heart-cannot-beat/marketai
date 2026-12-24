@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Literal, Mapping, Sequence
 
@@ -112,6 +112,7 @@ from .truth import (
     TruthResolutionCommand,
     assess_truth_freshness,
     prepare_truth_resolution_command,
+    product_version_rule_for,
     resolve_or_reuse_truth_package,
 )
 
@@ -1389,6 +1390,15 @@ def start_preparation(
             manual_fact_set_version_id=manual_fact_set_version_id,
             now=now,
         )
+    # How the package reads its ProductVersion follows from the Batch's own
+    # sources, never from the caller: sources a test project handed off stand
+    # on a version that may since have been superseded (#419, ADR 0021 item 7).
+    truth_command = replace(
+        truth_command,
+        product_version_rule=product_version_rule_for(
+            session, ctx, [source.experiment_version_id for source in sources]
+        ),
+    )
     if (
         truth_command.product_version_id != batch.product_version_id
         or truth_command.offer_version_id != batch.offer_version_id

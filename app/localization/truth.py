@@ -18,7 +18,14 @@ This module treats `product_version_id`, `offer_version_id`, and
 `truth_resolution_policy_version_id` as already-resolved effective
 LibraryVersion ids supplied by the caller (batch.py, a later task) --
 it validates that they exist and are effective, but it does not parse
-their `content_json`. Per-market MarketPolicyVersion rows *are* read
+their `content_json`. One of them is read by a second rule (#419, ADR 0021
+item 7): the ProductVersion of a package resolved for sources a test
+project handed off only has to be one that was not withdrawn
+(`PRODUCT_VERSION_NOT_WITHDRAWN`), so a product that gets a new version --
+checking one more ad publishes one -- neither refuses the resolution nor
+stales the package. The package uses the ProductVersion as an identity and
+a dependency only, so the earlier version brings no old content with it.
+Per-market MarketPolicyVersion rows *are* read
 directly (workspace-independent, platform-scoped), because
 `MarketPolicy.max_fact_staleness_seconds` and lifecycle state are part of
 the frozen resolution algorithm (§2C step 7) and the concrete columns
@@ -31,15 +38,19 @@ import json
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Literal, Mapping
+from typing import Iterable, Literal, Mapping
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..adapters.persistence.models import (
+    ExperimentVersionRecord,
     FactLibraryDependencyRecord,
     FactMarketPolicyDependencyRecord,
     LibraryEntryRecord,
     LibraryVersionRecord,
+    LocalizationBatchRecord,
+    LocalizationBatchSourceRecord,
     MarketPolicyRecord,
     MarketPolicyVersionRecord,
     TruthDerivedFactInputRecord,
@@ -155,6 +166,14 @@ class MarketResolutionCommand:
     allow_fallback: bool = False
 
 
+#: How a TruthPackage reads its ProductVersion. The version in force: every
+#: package but those of the next rule.
+PRODUCT_VERSION_EFFECTIVE = "effective"
+#: Any version that was not withdrawn, superseded ones included: a package
+#: resolved for sources a test project handed off (#419, ADR 0021 item 7).
+PRODUCT_VERSION_NOT_WITHDRAWN = "not_withdrawn"
+
+
 @dataclass(frozen=True)
 class TruthResolutionCommand:
     """The full input to `resolve_or_reuse_truth_package`.
@@ -164,7 +183,9 @@ class TruthResolutionCommand:
     caller already resolved; `max_staleness_seconds` is that
     TruthResolutionPolicyVersion's frozen staleness bound. `now`, when
     supplied, pins the resolution clock (tests); otherwise the wall clock is
-    used.
+    used. `product_version_rule` says how the ProductVersion is read
+    (`product_version_rule_for`); a package of one rule is never reused for
+    the other.
     """
 
     product_version_id: str
@@ -175,6 +196,7 @@ class TruthResolutionCommand:
     resolution_rule_version: str
     markets: tuple[MarketResolutionCommand, ...]
     now: datetime | None = None
+    product_version_rule: str = PRODUCT_VERSION_EFFECTIVE
 
 
 # ---------------------------------------------------------------------------
@@ -361,8 +383,20 @@ def _validate_uniform_truth_data_mode(command: TruthResolutionCommand) -> None:
                 )
 
 
+def _usable_states(product_version_rule: str) -> tuple[str, ...]:
+    """The lifecycle states a ProductVersion may be in under this rule."""
+    if product_version_rule == PRODUCT_VERSION_NOT_WITHDRAWN:
+        return ("effective", "superseded")
+    return ("effective",)
+
+
 def _load_effective_version(
-    session: Session, ctx: TenantContext, version_id: str, label: str
+    session: Session,
+    ctx: TenantContext,
+    version_id: str,
+    label: str,
+    *,
+    states: tuple[str, ...] = ("effective",),
 ) -> LibraryVersionRecord:
     version = (
         session.query(LibraryVersionRecord)
@@ -374,8 +408,9 @@ def _load_effective_version(
     )
     if version is None:
         raise TruthResolutionError(f"{label} {version_id!r} does not exist in this Workspace")
-    if version.state != "effective":
-        raise TruthResolutionError(f"{label} {version_id!r} is not effective (state={version.state!r})")
+    if version.state not in states:
+        wanted = "effective" if states == ("effective",) else "usable"
+        raise TruthResolutionError(f"{label} {version_id!r} is not {wanted} (state={version.state!r})")
     return version
 
 
@@ -664,6 +699,11 @@ def _compute_canonical_hash(
             key=lambda d: d["market"],
         ),
     }
+    if command.product_version_rule != PRODUCT_VERSION_EFFECTIVE:
+        # Only the second rule is named, so every package resolved before it
+        # keeps its hash. The two rules never share a package: one would
+        # otherwise be stale for one batch and current for another.
+        payload["product_version_rule"] = command.product_version_rule
     return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
 
 
@@ -681,7 +721,10 @@ def resolve_or_reuse_truth_package(
 
     _validate_uniform_truth_data_mode(command)
 
-    _load_effective_version(session, ctx, command.product_version_id, "ProductVersion")
+    _load_effective_version(
+        session, ctx, command.product_version_id, "ProductVersion",
+        states=_usable_states(command.product_version_rule),
+    )
     _load_effective_version(session, ctx, command.offer_version_id, "OfferVersion")
     _load_effective_version(
         session, ctx, command.truth_resolution_policy_version_id, "TruthResolutionPolicyVersion"
@@ -716,7 +759,10 @@ def resolve_or_reuse_truth_package(
         .one_or_none()
     )
     if existing is not None:
-        freshness = assess_truth_freshness(session, ctx, existing.id, at=now)
+        freshness = assess_truth_freshness(
+            session, ctx, existing.id, at=now,
+            product_version_rule=command.product_version_rule,
+        )
         if freshness.is_current:
             readiness = {
                 row.market: row.readiness
@@ -902,13 +948,75 @@ def resolve_or_reuse_truth_package(
     )
 
 
+def product_version_rule_for(
+    session: Session, ctx: TenantContext, experiment_version_ids: Iterable[str]
+) -> str:
+    """How a TruthPackage for these sources reads its ProductVersion.
+
+    `PRODUCT_VERSION_NOT_WITHDRAWN` when every source was handed off by a
+    test project (#419, ADR 0021 item 7): the handoff itself takes a
+    superseded version of the test's product, so its package must too.
+    Any other source -- a plan-first handoff, an experiment's Winner --
+    keeps `PRODUCT_VERSION_EFFECTIVE`, and so does a mix of the two.
+    """
+    from app.marketing.evidence_handoff import from_test_project
+
+    wanted = set(experiment_version_ids)
+    if not wanted:
+        return PRODUCT_VERSION_EFFECTIVE
+    versions = session.scalars(
+        select(ExperimentVersionRecord).where(
+            ExperimentVersionRecord.workspace_id == ctx.workspace_id,
+            ExperimentVersionRecord.id.in_(wanted),
+        )
+    ).all()
+    if len(versions) == len(wanted) and all(from_test_project(version) for version in versions):
+        return PRODUCT_VERSION_NOT_WITHDRAWN
+    return PRODUCT_VERSION_EFFECTIVE
+
+
+def _package_product_version_rule(
+    session: Session, ctx: TenantContext, truth_package_id: str
+) -> str:
+    """The rule a stored package is read by: the second one only when every
+    source of every batch that resolved to it was handed off by a test
+    project. A package resolved under the second rule has a hash of its own
+    (`_compute_canonical_hash`), so no batch of the first rule shares it and
+    its batches agree. A package no batch names, and one that batches of
+    both kinds came to share before the rule had a hash of its own, keep the
+    first rule."""
+    experiment_version_ids = session.scalars(
+        select(LocalizationBatchSourceRecord.experiment_version_id)
+        .join(
+            LocalizationBatchRecord,
+            (LocalizationBatchRecord.workspace_id == LocalizationBatchSourceRecord.workspace_id)
+            & (LocalizationBatchRecord.id == LocalizationBatchSourceRecord.batch_id),
+        )
+        .where(
+            LocalizationBatchRecord.workspace_id == ctx.workspace_id,
+            LocalizationBatchRecord.truth_package_id == truth_package_id,
+        )
+    ).all()
+    return product_version_rule_for(session, ctx, experiment_version_ids)
+
+
 def assess_truth_freshness(
     session: Session,
     ctx: TenantContext,
     truth_package_id: str,
     *,
     at: datetime,
+    product_version_rule: str | None = None,
 ) -> FreshnessReport:
+    """Whether a package may still be used, with every reason it may not.
+
+    A dependency that is no longer in force stales the package -- except the
+    package's own ProductVersion when the package was resolved for sources a
+    test project handed off: superseded, it still stands; withdrawn, it
+    stales the package like any other (#419, ADR 0021 item 7).
+    `product_version_rule` names the rule when the caller holds the command;
+    otherwise it is read from the package's batches.
+    """
     package = (
         session.query(TruthPackageRecord)
         .filter(
@@ -942,10 +1050,23 @@ def assess_truth_freshness(
             )
             .one_or_none()
         )
-        if version is None or version.state != "effective":
-            reasons.append(
-                f"library_dependency_not_effective:{dep.dependency_kind}:{dep.dependency_version_id}"
-            )
+        if version is not None and version.state == "effective":
+            continue
+        if (
+            version is not None
+            and version.state == "superseded"
+            and dep.truth_fact_id is None
+            and dep.dependency_kind == "product_version"
+        ):
+            if product_version_rule is None:
+                product_version_rule = _package_product_version_rule(
+                    session, ctx, truth_package_id
+                )
+            if product_version_rule == PRODUCT_VERSION_NOT_WITHDRAWN:
+                continue
+        reasons.append(
+            f"library_dependency_not_effective:{dep.dependency_kind}:{dep.dependency_version_id}"
+        )
 
     market_policy_deps = (
         session.query(FactMarketPolicyDependencyRecord)
