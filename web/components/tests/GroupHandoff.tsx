@@ -127,10 +127,10 @@ function GroupBlock({
   const [quantity, setQuantity] = useState('1');
   const [variant, setVariant] = useState('');
   const [validTo, setValidTo] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<ProblemDetails | null>(null);
-  const [uncertain, setUncertain] = useState(false);
+  const [uncertainFor, setUncertainFor] = useState<string | null>(null);
 
   // An image is handed off while one of its handoffs stands; one whose
   // handoffs all stopped standing needs confirming again, for the reason of
@@ -160,71 +160,93 @@ function GroupBlock({
 
   const form = options.offer_form;
   const mayPublish = Boolean(form) && options.can_publish_offer;
+  // A choice stands only while the round still offers it: an offer that
+  // stopped fitting, or a form the reader may no longer fill, is no choice.
+  const chosen =
+    choice === NEW_OFFER
+      ? mayPublish
+      : options.offers.some((offer) => offer.id === choice);
   // One offer that fits is chosen already; with none, an Owner types the form.
-  const picked =
-    choice ||
-    (options.offers.length === 1
+  const picked = chosen
+    ? choice
+    : options.offers.length === 1
       ? options.offers[0].id
       : options.offers.length === 0 && mayPublish
         ? NEW_OFFER
-        : '');
+        : '';
   const count = Number(quantity);
   const formReady =
     sku.trim().length > 0 && Number.isInteger(count) && count >= 1;
   const offerReady = picked === NEW_OFFER ? formReady : picked !== '';
-  const ready = selected.length > 0 && offerReady && confirmed && !busy;
 
-  const reset = () => {
-    setConfirmed(false);
-    setProblem(null);
-    setUncertain(false);
-  };
+  // What a confirmation would send, or nothing while it is incomplete.
+  const body: Body | null =
+    options.evaluation_id && selected.length > 0 && offerReady
+      ? {
+          evaluation_id: options.evaluation_id,
+          asset_version_ids: selected,
+          confirms_tested_context: true,
+          ...(picked === NEW_OFFER
+            ? {
+                offer: {
+                  sku: sku.trim(),
+                  quantity: count,
+                  variant_label: variant.trim() || null,
+                  valid_to: validTo || null,
+                },
+              }
+            : { offer_version_id: picked }),
+        }
+      : null;
+  // The tick confirms exactly what is on the screen: any change to it, by
+  // the reader or by the round being read again, asks for the tick again.
+  const shown = JSON.stringify([
+    picked,
+    selected,
+    picked === NEW_OFFER ? [sku, quantity, variant, validTo] : null,
+  ]);
+  const confirmed = confirmedFor === shown;
+  const identity = body
+    ? `${roundId}:${options.revision}:${JSON.stringify(body)}`
+    : null;
+  // A command whose answer never came is sent again as it was, under the
+  // same key, so nothing is written twice. Until it is answered what it
+  // sends cannot be changed: a changed short form would be a second offer.
+  const uncertain = identity !== null && uncertainFor === identity;
+  const locked = busy || uncertain;
+  const ready = body !== null && confirmed && !busy;
+
+  const reset = () => setProblem(null);
 
   async function confirm() {
-    if (!ready || !options.evaluation_id) return;
-    const body: Body = {
-      evaluation_id: options.evaluation_id,
-      asset_version_ids: selected,
-      confirms_tested_context: true,
-      ...(picked === NEW_OFFER
-        ? {
-            offer: {
-              sku: sku.trim(),
-              quantity: count,
-              variant_label: variant.trim() || null,
-              valid_to: validTo || null,
-            },
-          }
-        : { offer_version_id: picked }),
-    };
+    if (!ready || !body || !identity) return;
     setBusy(true);
     setProblem(null);
-    setUncertain(false);
-    const outcome = await run(
-      `${roundId}:${options.revision}:${JSON.stringify(body)}`,
-      (action) =>
-        gateway.confirmMarketingGroupHandoff({
-          workspaceSlug: current.slug,
-          roundId,
-          expectedRevision: options.revision,
-          actionInstanceId: action,
-          body,
-        })
+    const outcome = await run(identity, (action) =>
+      gateway.confirmMarketingGroupHandoff({
+        workspaceSlug: current.slug,
+        roundId,
+        expectedRevision: options.revision,
+        actionInstanceId: action,
+        body,
+      })
     );
     if (outcome.kind === 'done') {
-      setConfirmed(false);
+      setConfirmedFor(null);
+      setUncertainFor(null);
       setChoice('');
       setSku('');
       setQuantity('1');
       setVariant('');
       setValidTo('');
-      await refresh();
     } else if (outcome.kind === 'refused') {
       setProblem(outcome.problem);
-      setConfirmed(false);
-      // What the page showed may be why: read the round again.
-      await refresh();
-    } else setUncertain(true);
+      setConfirmedFor(null);
+      setUncertainFor(null);
+    } else setUncertainFor(identity);
+    // Whatever the answer, read the round again: a refusal may be about what
+    // the page showed, and a command with no answer may have been written.
+    await refresh();
     setBusy(false);
   }
 
@@ -269,7 +291,7 @@ function GroupBlock({
                   type="checkbox"
                   className="mt-3 size-5 shrink-0"
                   checked={selected.includes(ad.asset_version_id)}
-                  disabled={!ad.selectable || busy}
+                  disabled={!ad.selectable || locked}
                   onChange={(event) => {
                     const next = new Set(unticked);
                     if (event.target.checked) next.delete(ad.asset_version_id);
@@ -364,7 +386,7 @@ function GroupBlock({
                           className="mt-1 size-5 shrink-0"
                           name={`${id}-offer`}
                           checked={picked === offer.id}
-                          disabled={busy}
+                          disabled={locked}
                           onChange={() => {
                             setChoice(offer.id);
                             reset();
@@ -395,7 +417,7 @@ function GroupBlock({
                           className="mt-1 size-5 shrink-0"
                           name={`${id}-offer`}
                           checked={picked === NEW_OFFER}
-                          disabled={busy}
+                          disabled={locked}
                           onChange={() => {
                             setChoice(NEW_OFFER);
                             reset();
@@ -450,7 +472,7 @@ function GroupBlock({
                           className={FIELD}
                           value={sku}
                           maxLength={120}
-                          disabled={busy}
+                          disabled={locked}
                           autoComplete="off"
                           onChange={(event) => {
                             setSku(event.target.value);
@@ -467,7 +489,7 @@ function GroupBlock({
                           min={1}
                           step={1}
                           value={quantity}
-                          disabled={busy}
+                          disabled={locked}
                           onChange={(event) => {
                             setQuantity(event.target.value);
                             reset();
@@ -480,7 +502,7 @@ function GroupBlock({
                           className={FIELD}
                           value={variant}
                           maxLength={200}
-                          disabled={busy}
+                          disabled={locked}
                           autoComplete="off"
                           onChange={(event) => {
                             setVariant(event.target.value);
@@ -494,7 +516,7 @@ function GroupBlock({
                           className={FIELD}
                           type="date"
                           value={validTo}
-                          disabled={busy}
+                          disabled={locked}
                           onChange={(event) => {
                             setValidTo(event.target.value);
                             reset();
@@ -516,8 +538,10 @@ function GroupBlock({
                       type="checkbox"
                       className="mt-1 size-5 shrink-0"
                       checked={confirmed}
-                      disabled={busy}
-                      onChange={(event) => setConfirmed(event.target.checked)}
+                      disabled={locked}
+                      onChange={(event) =>
+                        setConfirmedFor(event.target.checked ? shown : null)
+                      }
                     />
                     <span>{t('handoff-confirm-check')}</span>
                   </label>

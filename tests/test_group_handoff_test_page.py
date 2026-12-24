@@ -313,7 +313,12 @@ class SourceMarketRuleTests(TestPageFixtures):
         self.assertEqual(source_context(row("CA", "fr"))["locale"], "fr-CA")
         self.assertEqual(source_context(row("US", "en-GB"))["locale"], "en-GB")
         self.assertEqual(source_context(row("US", "zh-Hans-CN"))["locale"], "zh-Hans-CN")
-        accepted = {("US", "en-US", "USD"): True, ("US", "en", "USD"): True, ("US", "en-GB", "USD"): False,
+        # However the letters were typed, it is the same locale.
+        self.assertEqual(source_context(row("US", "en-us"))["locale"], "en-US")
+        self.assertEqual(source_context(row("US", "EN-US"))["locale"], "en-US")
+        self.assertEqual(source_context(row("US", "ZH-hans-cn"))["locale"], "zh-Hans-CN")
+        accepted = {("US", "en-US", "USD"): True, ("US", "en", "USD"): True, ("US", "en-us", "USD"): True,
+                    ("US", "EN-US", "USD"): True, ("US", "en-GB", "USD"): False,
                     ("US", "es", "USD"): False, ("US", "en-US", "EUR"): False, ("CA", "en-US", "USD"): False,
                     ("CA", "en", "USD"): False, ("United States", "en-US", "USD"): False, ("us", "en-US", "USD"): False,
                     ("USA", "en-US", "USD"): False, ("", "en-US", "USD"): False, ("US", "", "USD"): False,

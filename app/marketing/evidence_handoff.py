@@ -179,18 +179,25 @@ def _group_round(session, ctx, row, evaluation, memo):
 def source_context(row) -> dict | None:
     """The source market a test's round ran in, as an offer's ``source_market_snapshot`` states one: market,
     placement, locale, country and currency. The locale is the ad language when it already names a region
-    (``en-US``), otherwise the language with the market's country. None when the market is not a two-letter
-    country code or the language is neither: such a round has no source market Localization could read."""
+    (``en-US``), otherwise the language with the market's country; either way in the usual letter case
+    (``en-us`` is ``en-US``). None when the market is not a two-letter country code or the language is
+    neither: such a round has no source market Localization could read."""
     plan = row.snapshot_json["plan"]
     market, language = str(plan.get("market") or ""), str(plan.get("ad_language") or "")
     if not _COUNTRY.fullmatch(market):
         return None
     if _LANGUAGE.fullmatch(language):
-        language = f"{language.lower()}-{market}"
+        language = f"{language}-{market}"
     if not _FULL_LOCALE.fullmatch(language):
         return None
-    return {"market": market, "placement": plan["placement"], "locale": language, "country": market,
+    return {"market": market, "placement": plan["placement"], "locale": _locale_case(language), "country": market,
             "currency": plan["currency"]}
+
+
+def _locale_case(locale: str) -> str:
+    """``language[-Script]-REGION`` in the letter case locales are written in."""
+    language, *script, region = locale.split("-")
+    return "-".join([language.lower(), *(part.title() for part in script), region.upper()])
 
 
 def _accepted(context) -> bool:

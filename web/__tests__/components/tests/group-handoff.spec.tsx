@@ -526,6 +526,172 @@ describe('an offer that fits', () => {
   });
 });
 
+describe('what the block sends is what it shows', () => {
+  const second = {
+    ...OFFER,
+    id: 'libver_offer_2',
+    label: 'Acme Charge 65W · pair',
+  } as Offer;
+  const pickAndConfirm = (name: RegExp) => {
+    fireEvent.click(screen.getByRole('radio', { name }));
+    fireEvent.click(tick(/I confirm that this product/));
+    fireEvent.click(confirmButton());
+  };
+
+  it('drops a chosen offer that stopped fitting, and an Owner gets the short form', async () => {
+    reads(optionsOf({ offers: [OFFER, second] }), optionsOf({ revision: 8 }));
+    mockGateway.confirmMarketingGroupHandoff.mockResolvedValue(
+      refused('handoff_offer_not_applicable')
+    );
+    await renderBlock();
+    pickAndConfirm(/Acme Charge 65W · pair/);
+
+    expect(await screen.findByTestId('handoff-short-form')).toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The offer market or validity period does not cover the test and current use.'
+    );
+    // Nothing of the old choice is left to send.
+    fireEvent.click(tick(/I confirm that this product/));
+    expect(confirmButton()).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('SKU'), {
+      target: { value: 'AC-65W-02' },
+    });
+    fireEvent.click(tick(/I confirm that this product/));
+    mockGateway.confirmMarketingGroupHandoff.mockClear();
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(mockGateway.confirmMarketingGroupHandoff).toHaveBeenCalledTimes(1)
+    );
+    const sent = mockGateway.confirmMarketingGroupHandoff.mock.calls[0][0];
+    expect(sent.expectedRevision).toBe(8);
+    expect(sent.body).not.toHaveProperty('offer_version_id');
+    expect(sent.body.offer).toMatchObject({ sku: 'AC-65W-02', quantity: 1 });
+  });
+
+  it('asks for the confirmation again when the offer it was given for is replaced', async () => {
+    reads(
+      optionsOf({ offers: [OFFER, second] }),
+      optionsOf({ offers: [OFFER] })
+    );
+    mockGateway.confirmMarketingGroupHandoff.mockResolvedValueOnce(
+      refused('handoff_offer_not_applicable')
+    );
+    await renderBlock();
+    pickAndConfirm(/Acme Charge 65W · pair/);
+
+    await screen.findByRole('alert');
+    // The one offer left is chosen, and shown as chosen; the tick is gone.
+    await waitFor(() =>
+      expect(
+        screen.getByRole('radio', { name: /Acme Charge 65W · AC-65W-01/ })
+      ).toBeChecked()
+    );
+    expect(tick(/I confirm that this product/)).not.toBeChecked();
+    expect(confirmButton()).toBeDisabled();
+    fireEvent.click(tick(/I confirm that this product/));
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(mockGateway.confirmMarketingGroupHandoff).toHaveBeenCalledTimes(2)
+    );
+    expect(
+      mockGateway.confirmMarketingGroupHandoff.mock.calls[1][0].body
+    ).toMatchObject({ offer_version_id: 'libver_offer_1' });
+  });
+
+  it('asks for the confirmation again when an image is left out', async () => {
+    reads(optionsOf({ offers: [OFFER] }));
+    await renderBlock();
+    fireEvent.click(tick(/I confirm that this product/));
+    expect(confirmButton()).toBeEnabled();
+    fireEvent.click(tick(/Trip B/));
+    expect(tick(/I confirm that this product/)).not.toBeChecked();
+    expect(confirmButton()).toBeDisabled();
+  });
+
+  it('cannot be changed while a command has no answer: only the same command goes again', async () => {
+    reads(optionsOf());
+    mockGateway.confirmMarketingGroupHandoff.mockRejectedValueOnce(
+      new Error('network')
+    );
+    await renderBlock();
+    fireEvent.change(screen.getByLabelText('SKU'), {
+      target: { value: 'AC-65W-01' },
+    });
+    fireEvent.click(tick(/I confirm that this product/));
+    fireEvent.click(confirmButton());
+
+    await screen.findByText(
+      'No answer came. Try again; it will not be done twice.'
+    );
+    // A changed short form would be a second offer under a new key.
+    await waitFor(() => expect(confirmButton()).toBeEnabled());
+    for (const field of [
+      screen.getByLabelText('SKU'),
+      screen.getByLabelText('Quantity'),
+      screen.getByLabelText('Variant name (optional)'),
+      screen.getByLabelText('End date (optional)'),
+      tick(/Trip A/),
+      tick(/Trip B/),
+      tick(/I confirm that this product/),
+    ])
+      expect(field).toBeDisabled();
+    // The round was read again, in case the command was written after all.
+    expect(mockGateway.getMarketingEvidenceHandoff).toHaveBeenCalledTimes(2);
+
+    mockGateway.getMarketingEvidenceHandoff.mockResolvedValue(
+      ok({
+        id: 'mr_1',
+        data: optionsOf({
+          offers: [OFFER],
+          existing: [handed('av_a'), handed('av_b')],
+        }),
+      })
+    );
+    fireEvent.click(confirmButton());
+    expect(await screen.findByTestId('handoff-done')).toBeInTheDocument();
+    const [first, again] =
+      mockGateway.confirmMarketingGroupHandoff.mock.calls.map(([call]) => call);
+    expect(again.actionInstanceId).toBe(first.actionInstanceId);
+    expect(again.body).toEqual(first.body);
+    expect(
+      screen.queryByText(
+        'No answer came. Try again; it will not be done twice.'
+      )
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows what was written when only the answer was lost, with nothing left to send', async () => {
+    reads(
+      optionsOf(),
+      optionsOf({
+        offers: [OFFER],
+        existing: [handed('av_a'), handed('av_b')],
+      })
+    );
+    mockGateway.confirmMarketingGroupHandoff.mockRejectedValueOnce(
+      new Error('network')
+    );
+    await renderBlock();
+    fireEvent.change(screen.getByLabelText('SKU'), {
+      target: { value: 'AC-65W-01' },
+    });
+    fireEvent.click(tick(/I confirm that this product/));
+    fireEvent.click(confirmButton());
+
+    expect(await screen.findByTestId('handoff-done')).toHaveTextContent(
+      'Handed off to localization (2 ads)'
+    );
+    expect(
+      screen.queryByText(
+        'No answer came. Try again; it will not be done twice.'
+      )
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('handoff-confirm')).not.toBeInTheDocument();
+    expect(mockGateway.confirmMarketingGroupHandoff).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('a Member', () => {
   beforeEach(() => {
     mockRole = 'MEMBER';
