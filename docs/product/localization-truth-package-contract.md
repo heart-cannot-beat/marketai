@@ -68,6 +68,13 @@
 - ProductVersion、OfferVersion 和内容对象仍存在且属于当前 Workspace；
 - 不是受控 Mock Winner 冒充的真实 Winner；Mock 验收只能进入明确标记的 Mock 批次。
 
+新测试（`flow = "ads_test"`）按组交出来的来源（[ADR 0021](../adr/0021-a-group-that-passed-by-orders-hands-its-ads-to-localization.md)，交接证明里写着 `basis: "group"`），上面有两条按下面的规则读，其余不变（#419）：
+
+- **人工素材质量。** 这样的图只在它那一轮里审核过，工作区的共享审核里没有它的记录（ADR 0019 第 4 条）。要求改成：这一轮自己的审核通过（营销交接每次准入的重查在问），并且共享审核里没有“不通过”或“需要修改”的结论。共享审核里没有记录不算问题，系统也不往里补写。
+- **ProductVersion。** 销售方案指向的那一版，属于这次测试的产品在创意库里的条目、没有被撤回就认，已被新版替代的也认；用“属于同一个产品条目”代替比对产品名字。OfferVersion 仍然必须是当前有效的那一版。
+
+批次用的 ProductVersion 和 OfferVersion 仍然必须是交接记下的那两个。改版前测试和投放实验交出来的来源，这两条都不变：共享审核里要是 Approved，ProductVersion 要是当前有效的那一版。
+
 v9 首版只接受 `en-US`、国家 `US`、币种 `USD` 的来源，但字段必须显式保存，不允许从像素或默认 Workspace 猜测。
 
 系统展示合格来源，由用户明确选择。相同 AssetVersion 在一批只出现一次；相同内容哈希但 Winner、Offer、Landing Page 或业务来源不同的条目默认保持独立，只有用户在预览中确认语义等价后才能合并。
@@ -208,6 +215,13 @@ TruthPackage 的 `valid_until` 取全部依赖事实的最短有效期。Beta �
 - 解析 Truth 时，只用 `offer_entry_id` 等于批次 OfferVersion 所属条目的行，其他 Offer 的行不读；Offer 重新发布后事实集不用重发。某个市场没有该 Offer 的行时，和没有该市场的行一样返回 422。
 - #54 之前发布、行里没有 Offer 的事实集不改写。只有本 Workspace 没有其他 Offer 在该市场销售时（当前 effective 版本的 `market_scope` 含该市场；已归档的 Offer 也算），这些行才用于批次；否则该市场每个事实族失败为 `manual_fact_offer_ambiguous`，按策略的 `on_failure` 处理，不静默选行。
 - `requested_context_json.manual_fact_rows` 的每一行另记 `offer_entry_id` 和 `offer_match`（`row`、`only_offer_in_market` 或 `ambiguous`）。
+
+TruthPackage 依赖的创意库版本（ProductVersion、OfferVersion、解析策略版本，以及每条事实用到的版本）只要有一个不再是当前有效，这个包就算过期。ProductVersion 这一条对新测试交出来的来源另有规则（#419，ADR 0021 第 7 条）：
+
+- 批次的来源全部是新测试按组交出来的（§4.1），它的 TruthPackage 把 ProductVersion 读作“没有被撤回就可用”：已被新版替代的那一版可以解析，包也不因此过期；被撤回照旧不能解析、照旧算过期。新开头里每通过一张广告，产品资料就可能出一个新版，不这样读，正在做的批次会停下。
+- TruthPackage 不读产品资料的内容，只把这一版当作标识和依赖，所以用交接时的那一版不会带进旧内容。
+- 这条规则写进包的规范化哈希：这样的包不和其他来源的包共用，在这之前解析的包哈希不变。批次的来源里只要有一个不是新测试交出来的，就按原规则。
+- OfferVersion、解析策略版本和每条事实的依赖，规则不变。
 
 DataSource 配置、MarketSourceMapping、Offer 或事实变化创建新版本，并只将真实依赖包标为 superseded；CredentialVersion 单纯轮换不使历史事实失效。历史包和 AssetVersion 不修改，旧包不能创建新批次。Worker 在每个图片编辑调用前检查 freshness：调用前过期则暂停；调用已经发出则保存结果并标记 stale，重新确认前不得发布。
 

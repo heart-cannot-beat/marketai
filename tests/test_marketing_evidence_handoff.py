@@ -146,6 +146,51 @@ class TestMarketingEvidenceHandoff(MarketingWorkflowFixtures):
         [existing]=self.client.get(path).json()['data']['existing']
         self.assertEqual((existing['current'],existing['reason']),(True,None))
 
+    def test_a_plan_first_handoff_is_read_downstream_by_the_two_rules_it_had(self):
+        """#419 (ADR 0021, 7 and 8) changed two downstream checks for what a test project's round hands off. A
+        plan-first handoff keeps both: the offer's product version must be the one in force and carry the name
+        the test read, and the Workspace's shared review of the ad must be an approval."""
+        from app.generation.review import create_review
+        from app.localization.truth import PRODUCT_VERSION_EFFECTIVE, product_version_rule_for
+        row=self.evaluated_real_contract();pv,ov=self.commercial_versions(row)
+        response=self.handoff(row,ov);self.assertEqual(response.status_code,201,response.text)
+        decision=response.json()['id'];asset=row['evaluation']['qualified_asset_version_ids'][0]
+
+        def findings():
+            with tenant_session(self.context) as s:
+                return [f.code for f in evaluate_winner_identity(s,self.context,decision_id=decision)[1]]
+
+        def product(**changes):
+            with tenant_session(self.context) as s:
+                version=s.get(m.LibraryVersionRecord,pv)
+                for key,value in changes.items():
+                    setattr(version,key,value)
+
+        self.assertEqual(findings(),[])
+        # A TruthPackage for it reads the product version as before.
+        with tenant_session(self.context) as s:
+            version=s.get(m.ExperimentDecisionRecord,decision).experiment_version_id
+            self.assertEqual(product_version_rule_for(s,self.context,[version]),PRODUCT_VERSION_EFFECTIVE)
+        # The product gets a new version: the handoff no longer stands, and the offer is no longer one to choose.
+        product(state='superseded')
+        self.assertEqual(findings(),['handoff_commercial_version_unavailable'])
+        self.assertEqual(self.client.get(f"/api/v1/marketing/rounds/{row['id']}/evidence-handoff").json()['data']['offers'],[])
+        product(state='effective')
+        # The product's name is still what ties the offer to the test.
+        name=row['snapshot']['understanding']['product_name']
+        product(content_json={'name':name+' Plus'})
+        self.assertEqual(findings(),['handoff_product_mismatch'])
+        product(content_json={'name':name})
+        self.assertEqual(findings(),[])
+        # No approval on the shared chain is a finding of its own.
+        with tenant_session(self.context) as s:
+            prior=w.active_quality(s,self.context,asset)
+            create_review(s,self.context,asset,'cleared','Fixture: the approval is taken back',self.context.initiator_id,prior[0].id)
+        self.assertIn('no_approved_review',findings())
+        with tenant_session(self.context) as s:
+            self.assertNotIn(decision,[i.decision_id for i in list_eligible_winners(s,self.context)])
+            self.assertIn('no_approved_review',validate_source_for_batch(s,self.context,asset,decision,requested_evidence_tier='production').findings)
+
     def test_corrected_report_immediately_invalidates_downstream_without_rewriting_history(self):
         row=self.evaluated_real_contract();_,ov=self.commercial_versions(row)
         result=self.handoff(row,ov);self.assertEqual(result.status_code,201,result.text);decision=result.json()['id']
