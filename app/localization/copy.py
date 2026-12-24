@@ -93,9 +93,24 @@ _ALLOWED_APPROVAL_SOURCE_STATES = ("needs_review",)
 
 
 class CopyError(RuntimeError):
-    """Raised for malformed input the public interface should never let a
-    well-behaved caller construct (e.g. an incomplete ClaimDecisionSet, or
-    a translated-segment map that does not match the prepared plan)."""
+    """A refusal by the copy step: input a well-behaved caller should never
+    construct (an incomplete ClaimDecisionSet, a translated-segment map that
+    does not match the prepared plan), or a state that no longer admits the
+    command (a TruthPackage that went stale, a superseded CopyVersion).
+
+    ``code`` is the stable reason; the router answers a refusal with it
+    (#429) and the interface has ``error-<code>`` copy for it. ``findings``
+    is what the code names -- why the TruthPackage is stale, which Claim.
+    The message is ``code``, or ``code:finding,finding``. A reason raised
+    only inside the Worker (``create_copy_from_translation``'s checks of
+    the translator's output) is still written whole, as its ``code``."""
+
+    def __init__(self, code: str, findings: Sequence[str] = ()) -> None:
+        self.code = code
+        self.findings = tuple(findings)
+        super().__init__(
+            f"{code}:{','.join(self.findings)}" if self.findings else code
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -223,7 +238,9 @@ def prepare_copy_segments(
         elif decision.action == "replace":
             fact = session.get(TruthFactRecord, decision.replacement_fact_id)
             if fact is None:
-                raise CopyError(f"missing_replacement_fact_claim_{decision.claim_index}")
+                raise CopyError(
+                    "missing_replacement_fact", (f"claim_{decision.claim_index}",)
+                )
             token = _placeholder_token(decision_set_id, decision.claim_index, decision.claim_scope_key)
             locked.append(
                 LockedPlaceholder(
@@ -470,7 +487,9 @@ def plan_copy_versions(
     for request in requests:
         copy_origin = _copy_origin_for(request)
         if copy_origin == "translated" and request.translation_recipe is None:
-            raise CopyError(f"request_{request.key}_missing_translation_recipe")
+            raise CopyError(
+                "missing_translation_recipe", (f"request_{request.key}",)
+            )
 
         series_hash = _series_hash_for_request(request, copy_origin)
 
@@ -547,7 +566,7 @@ def create_source_locale_projection(
 
     freshness = assess_truth_freshness(session, ctx, truth_package_id, at=at or now or datetime.now(timezone.utc))
     if not freshness.is_current:
-        raise CopyError(f"stale_truth_package:{','.join(freshness.reasons)}")
+        raise CopyError("stale_truth_package", freshness.reasons)
 
     prepared = prepare_copy_segments(
         session, ctx, inventory_id=inventory_id, decision_set_id=claim_decision_set_id
@@ -659,7 +678,7 @@ def create_copy_from_translation(
 
     freshness = assess_truth_freshness(session, ctx, truth_package_id, at=at or now or datetime.now(timezone.utc))
     if not freshness.is_current:
-        raise CopyError(f"stale_truth_package:{','.join(freshness.reasons)}")
+        raise CopyError("stale_truth_package", freshness.reasons)
 
     prepared = prepare_copy_segments(
         session, ctx, inventory_id=inventory_id, decision_set_id=claim_decision_set_id

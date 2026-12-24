@@ -81,7 +81,7 @@ from .batch import (
     StaleRevisionError,
 )
 from .claims import ClaimDecisionInput
-from .copy import TranslationRecipe
+from .copy import CopyError, TranslationRecipe
 from .evidence_tier import tier_of_experiment
 from .truth import TruthResolutionError
 
@@ -214,6 +214,18 @@ def register_problem_handlers(app: FastAPI) -> None:
     ):
         return _request_problem(
             request, 422, "truth_configuration_invalid", str(exc)
+        )
+
+    @app.exception_handler(CopyError)
+    async def _copy_error_handler(request: Request, exc: CopyError):
+        # The copy step's own refusal, reached from `claim-decisions` and
+        # `approve-copy` (#429): the Batch's TruthPackage went stale, the
+        # target needs a translation the request did not describe, the
+        # CopyVersion was superseded. Its reason is the `code` -- the
+        # interface has `error-<code>` copy for each -- and what the reason
+        # names is in `findings`, as on `batch_validation_failed`.
+        return _request_problem(
+            request, 422, exc.code, str(exc), findings=list(exc.findings),
         )
 
     @app.exception_handler(FrozenBatchError)

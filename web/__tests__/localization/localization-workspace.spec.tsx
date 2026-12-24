@@ -13,13 +13,16 @@ import { LocalizationPreparation } from '@/components/localization/LocalizationP
 
 const commandExecutors: Record<string, jest.Mock> = {};
 
+// The refusal a command last got, by operation; none unless a test sets one.
+const mockCommandProblems: Record<string, unknown> = {};
+
 jest.mock('@/hooks/domain/useDomainCommand', () => ({
   useDomainCommand: (operation: string) => {
     commandExecutors[operation] ??= jest.fn();
     return {
       execute: commandExecutors[operation],
       isPending: false,
-      problem: undefined,
+      problem: mockCommandProblems[operation],
     };
   },
 }));
@@ -259,6 +262,8 @@ describe('Localization workspace evidence views', () => {
       executor.mockReset();
     for (const operation of Object.keys(mockQueryData))
       delete mockQueryData[operation];
+    for (const operation of Object.keys(mockCommandProblems))
+      delete mockCommandProblems[operation];
   });
 
   it('starts persisted Truth and analysis with exact policy, source, offer, and markets', async () => {
@@ -393,6 +398,39 @@ describe('Localization workspace evidence views', () => {
       execution_mode: 'mock',
       provider: 'controlled-mock-translation',
     });
+  });
+
+  it('says why claim decisions were refused, in the words of the refusal (#429)', () => {
+    // What the service answers once the batch's TruthPackage went stale.
+    mockCommandProblems.submit_localization_claim_decisions = {
+      type: 'urn:marketai:error:stale-truth-package',
+      title: 'stale_truth_package',
+      status: 422,
+      detail:
+        'stale_truth_package:library_dependency_not_effective:product_version:libver_1',
+      instance: '/localization/batches/{batch_id}/claim-decisions',
+      code: 'stale_truth_package',
+      trace_id: 'req_stale',
+      retryable: false,
+      findings: ['library_dependency_not_effective:product_version:libver_1'],
+    };
+    render(
+      <LocalizationPreparation
+        workspace={workspace()}
+        batch={claimReviewBatch()}
+        onRefresh={jest.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    const refusal = screen.getByRole('alert');
+    expect(refusal).toHaveTextContent(
+      'The market facts this batch uses are out of date. Create a new batch.'
+    );
+    expect(refusal).toHaveTextContent('stale_truth_package · trace req_stale');
+    // The service's own wording is for logs, never for the page.
+    expect(document.body.textContent).not.toMatch(
+      /library_dependency_not_effective/
+    );
   });
 
   it('words why claim decisions cannot be submitted yet', () => {

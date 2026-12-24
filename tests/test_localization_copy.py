@@ -17,6 +17,7 @@ import hashlib
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from unittest.mock import patch
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -583,6 +584,71 @@ class TestCopyModule(_CopyTestCase):
                 at=stale_at,
                 **self._copy_kwargs(ctxd),
             )
+
+    def test_a_refusal_carries_a_fixed_code_and_what_the_code_names(self):
+        """#429: the router answers a refusal with its `code` and
+        `findings`, so a reason never has a request key or a Claim index
+        built into its code; the message keeps both."""
+        ctxd = self._build_context("pt-PT", valid_days=10)
+
+        def refusal(raised) -> tuple:
+            error = raised.exception
+            return error.code, error.findings, str(error)
+
+        # A series that needs a translation, requested without its recipe.
+        with self.assertRaises(CopyError) as raised:
+            plan_copy_versions(
+                self.session, self.ctx,
+                requests=[CopyPlanRequest(
+                    key="item-1", **self._copy_kwargs(ctxd),
+                    source_locale="en-US", target_locale="pt-PT",
+                    translation_recipe=None,
+                )],
+                requested_evidence_tier=EvidenceTier.MOCK, at=self.now,
+            )
+        self.assertEqual(refusal(raised), (
+            "missing_translation_recipe", ("request_item-1",),
+            "missing_translation_recipe:request_item-1",
+        ))
+
+        # The Fact a `replace` decision names is no longer there.
+        find = self.session.get
+        with patch.object(
+            self.session, "get",
+            side_effect=lambda record, key: (
+                None if record is TruthFactRecord else find(record, key)
+            ),
+        ):
+            with self.assertRaises(CopyError) as raised:
+                prepare_copy_segments(
+                    self.session, self.ctx, inventory_id=ctxd["inventory"].id,
+                    decision_set_id=ctxd["decision_set_id"],
+                )
+        self.assertEqual(refusal(raised), (
+            "missing_replacement_fact", ("claim_1",),
+            "missing_replacement_fact:claim_1",
+        ))
+
+        # The TruthPackage is past its `valid_until` (10 days).
+        with self.assertRaises(CopyError) as raised:
+            create_source_locale_projection(
+                self.session, self.ctx, at=self.now + timedelta(days=30),
+                **self._copy_kwargs(ctxd),
+            )
+        code, findings, message = refusal(raised)
+        self.assertEqual(code, "stale_truth_package")
+        self.assertIn("valid_until_expired", findings)
+        self.assertEqual(message, f"stale_truth_package:{','.join(findings)}")
+
+        # A reason that names nothing is its code alone.
+        with self.assertRaises(CopyError) as raised:
+            prepare_copy_segments(
+                self.session, self.ctx, inventory_id="sci_missing",
+                decision_set_id=ctxd["decision_set_id"],
+            )
+        self.assertEqual(
+            refusal(raised), ("missing_inventory", (), "missing_inventory")
+        )
 
     def test_approve_creates_immutable_record(self):
         ctxd = self._build_context("en-AU")
