@@ -51,9 +51,11 @@ describe('MfaEnrollment', () => {
     );
 
     expect(await screen.findByText('AAAA-BBBB-CCCC-DDDD')).toBeInTheDocument();
+    // The workspace's own address decides where it lands (#425): the overview
+    // while the new opening is on, never a page named here.
     expect(
       screen.getByRole('link', { name: 'onboarding-continue-workspace' })
-    ).toHaveAttribute('href', '/w/beta-workspace/experiments');
+    ).toHaveAttribute('href', '/w/beta-workspace');
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
     expect(fetchMock.mock.calls[2]?.[1]).toEqual(
       expect.objectContaining({
