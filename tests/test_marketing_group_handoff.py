@@ -44,13 +44,16 @@ LONG_PLACEMENT = "Facebook Feed, Instagram Feed, Instagram Stories and Reels onl
 
 
 class GroupHandoffFixtures(NextRoundFixtures):
+    #: The market and ad language the tests' ads are made for; a subclass may run somewhere else.
+    MARKET, AD_LANGUAGE = "US", "en-US"
+
     def setUp(self):
         super().setUp()
         # The start form sends a two-letter market, the only kind an offer may cover and the records hold; the
         # fixtures these tests build on write the country's name, which the API still takes.
         create = ideas.create_ideas_project
-        started = patch.object(ideas, "create_ideas_project",
-                               lambda session, ctx, **given: create(session, ctx, **{**given, "market": "US"}))
+        started = patch.object(ideas, "create_ideas_project", lambda session, ctx, **given: create(
+            session, ctx, **{**given, "market": self.MARKET, "ad_language": self.AD_LANGUAGE}))
         started.start()
         self.addCleanup(started.stop)
 

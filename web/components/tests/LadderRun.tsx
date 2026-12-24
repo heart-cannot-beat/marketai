@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { useRouter } from 'next/router';
 import classNames from 'classnames';
 import { useTranslation } from 'next-i18next';
@@ -15,6 +15,7 @@ import {
 } from '@/lib/tests/ladder-run';
 import { BUTTON } from '@/components/ideas/PaidImageAction';
 import { packageReady } from '@/lib/tests/test-in-progress';
+import { GroupHandoff } from './GroupHandoff';
 import { LadderEnd } from './LadderEnd';
 import { LadderProgress } from './LadderProgress';
 import { LadderNextRound } from './LadderNextRound';
@@ -85,6 +86,7 @@ export function LadderRun({
     ])
   );
   const groups = run.progress?.comparisons.length ?? latest.groups.length;
+  const latestHandoff = !ended && handoffOf(ladder, latest);
   const changedAfterStart = latest.qc_changed_after_start.length;
 
   // The next round opens inside its step card; which one is the address's
@@ -148,6 +150,7 @@ export function LadderRun({
         onSeeResult={() => void see()}
         seeing={run.busy}
         renderStep={renderStep}
+        handoff={latestHandoff || undefined}
         next={
           ended
             ? undefined
@@ -254,6 +257,28 @@ export function LadderRun({
   );
 }
 
+/**
+ * "Hand off to localization" for a round whose groups met the goal by orders
+ * (step 3 design §5.4), or nothing. Which rounds those are is the standing's
+ * to say. A group has one block on the page: under its round's result while
+ * the test runs, under the standing once it has ended.
+ */
+function handoffOf(ladder: MarketingLadder, round: LadderRound) {
+  const { standing } = ladder;
+  if (
+    standing.kind !== 'passed_by_orders' ||
+    !standing.groups.some((group) => group.round_id === round.id)
+  )
+    return null;
+  return (
+    <GroupHandoff
+      roundId={round.id}
+      currency={ladder.currency}
+      stamp={round.evaluation_id ?? ''}
+    />
+  );
+}
+
 /** What the test ended with, above the last round's result (design §5.11). */
 function Standing({ ladder }: { ladder: MarketingLadder }) {
   const { t, i18n } = useTranslation('tests');
@@ -319,6 +344,9 @@ function Standing({ ladder }: { ladder: MarketingLadder }) {
               </li>
             ))}
           </ul>
+          {ladder.rounds.map((round) => (
+            <Fragment key={round.id}>{handoffOf(ladder, round)}</Fragment>
+          ))}
           <p className="text-sm">{t('ladder-standing-not-ready')}</p>
         </>
       )}
@@ -372,6 +400,7 @@ function Earlier({
                   currency={ladder.currency}
                   due
                   showSentence={false}
+                  handoff={ladder.ended ? undefined : handoffOf(ladder, round)}
                 />
               </div>
             </details>

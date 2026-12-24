@@ -34,6 +34,21 @@ jest.mock('next/router', () => ({
     replace: jest.fn(),
   }),
 }));
+// The block itself is the group-handoff spec's; here only where it sits.
+jest.mock('@/components/tests/GroupHandoff', () => ({
+  GroupHandoff: (props: {
+    roundId: string;
+    currency: string;
+    stamp: string;
+  }) => (
+    <div
+      data-testid="group-handoff"
+      data-round={props.roundId}
+      data-currency={props.currency}
+      data-stamp={props.stamp}
+    />
+  ),
+}));
 jest.mock('@/components/workspace/WorkspaceProvider', () => ({
   useWorkspace: () => ({
     current: { slug: 'acme', workspaceId: 'ws_1', role: 'MEMBER' },
@@ -948,6 +963,44 @@ describe('TestInProgress: the result (#257)', () => {
     expect(groups).toHaveTextContent("Can't tell yet");
     expect(groups).toHaveTextContent('14 orders short');
     expect(within(section).queryByTestId('see-result')).not.toBeInTheDocument();
+    // A group met the goal: its ads can be handed off to localization (#420).
+    const handoff = within(section).getByTestId('group-handoff');
+    expect(handoff).toHaveAttribute('data-round', 'mr_1');
+    expect(handoff).toHaveAttribute('data-stamp', 'ev_1');
+  });
+
+  it('offers no handoff to localization when no group met the goal', async () => {
+    mockGateway.getMarketingTestResult.mockResolvedValue(
+      ok(
+        result({
+          mature: true,
+          evaluation_id: 'ev_1',
+          evaluated_at: '2026-12-11T09:00:00+00:00',
+          current: true,
+          comparisons: [
+            {
+              id: 'g1',
+              label: 'Plug in at night and forget about it',
+              status: 'misses_goal',
+              purchases: '22',
+              remaining_purchases: 0,
+              asset_version_ids: ['av_1'],
+            },
+            {
+              id: 'g2',
+              label: 'Safe outdoors',
+              status: 'not_clear',
+              purchases: '6',
+              remaining_purchases: 14,
+              asset_version_ids: ['av_3'],
+            },
+          ],
+        })
+      )
+    );
+    renderScreen();
+    await screen.findByTestId('result-comparisons');
+    expect(screen.queryByTestId('group-handoff')).not.toBeInTheDocument();
   });
 });
 

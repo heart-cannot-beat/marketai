@@ -24,7 +24,10 @@ Four functions, the first three matching spec §2I verbatim:
   QualityReview and no Winner verdict (spec §16.11), so its binding starts
   `pending_review` and not experiment-ready; a `source_reuse` binding
   follows the review the exact source version already has, without
-  copying the review row.
+  copying the review row. One `source_reuse` case reads "no conclusion"
+  as Approved: the source a test project handed off (ADR 0021, 8), which
+  was reviewed in its own round and has no row on the shared chain
+  (`_review_state_for`).
 - `assess_binding_eligibility()`: "requires active lifecycle, a currently
   Approved exact AssetVersion with no blocking QC failure, synchronous
   current Truth, eligible upstream source/Winner context, and compatible
@@ -92,6 +95,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..adapters.persistence.models import (
+    ExperimentDecisionRecord,
+    ExperimentVersionCandidateRecord,
+    ExperimentVersionRecord,
     FactLibraryDependencyRecord,
     FactMarketPolicyDependencyRecord,
     LocalizationBatchRecord,
@@ -141,6 +147,10 @@ _REVIEW_STATE_BY_EFFECTIVE_REVIEW: Mapping[str | None, str] = {
 
 # Event type appended when a review moves a binding's `review_state`.
 REVIEW_EVENT_TYPE = "review_state_changed"
+# `review_basis.kind` in the event of a `source_reuse` binding that counts as
+# Approved without a row on the shared review chain: its source was handed
+# off by a test project, where it passed the round's own review (ADR 0021, 8).
+REVIEW_BASIS_ROUND = "test_project_round_review"
 # Namespace of the per-review `dependency_change_id` (`uq_mabe_dependency_
 # change` then lets one review move one binding at most once).
 _REVIEW_CHANGE_KIND = "quality_review"
@@ -257,12 +267,98 @@ def _ready_for_experiment(review_state: str, truth_freshness: str) -> bool:
     return review_state == "approved" and truth_freshness == "current"
 
 
-def _review_state_of(session: Session, ctx: TenantContext, asset_version_id: str) -> str:
-    """The `review_state` a binding of `asset_version_id` must carry: the
-    version's effective review head, mapped by
-    `_REVIEW_STATE_BY_EFFECTIVE_REVIEW`."""
-    effective = project_effective_review(session, ctx, asset_version_id)
-    return _REVIEW_STATE_BY_EFFECTIVE_REVIEW.get(effective, "pending_review")
+def _round_review_basis(
+    session: Session, ctx: TenantContext, *, batch_id: str, item_id: str
+) -> dict[str, str] | None:
+    """What stands in for a shared review when this item's own source image
+    was handed off by a test project, or None.
+
+    Read from the handoff of this item's image (`item.decision_id`), never
+    from the batch as a whole and never from another Workspace: the frozen
+    version's proof names a group as its basis, was written by the marketing
+    handoff and is about this exact image. Whether the image still passes
+    its round's review is not asked here: the source check asks it at every
+    admission, and a binding is only published after it passed.
+    """
+    from app.marketing.evidence_handoff import POLICY, from_test_project, origin
+
+    item = session.scalar(
+        select(LocalizationItemRecord).where(
+            LocalizationItemRecord.workspace_id == ctx.workspace_id,
+            LocalizationItemRecord.id == item_id,
+            LocalizationItemRecord.batch_id == batch_id,
+        )
+    )
+    if item is None:
+        return None
+    decision = session.scalar(
+        select(ExperimentDecisionRecord).where(
+            ExperimentDecisionRecord.workspace_id == ctx.workspace_id,
+            ExperimentDecisionRecord.id == item.decision_id,
+        )
+    )
+    if decision is None:
+        return None
+    version = session.scalar(
+        select(ExperimentVersionRecord).where(
+            ExperimentVersionRecord.workspace_id == ctx.workspace_id,
+            ExperimentVersionRecord.id == decision.experiment_version_id,
+        )
+    )
+    candidate = session.scalar(
+        select(ExperimentVersionCandidateRecord).where(
+            ExperimentVersionCandidateRecord.workspace_id == ctx.workspace_id,
+            ExperimentVersionCandidateRecord.id == decision.experiment_version_candidate_id,
+        )
+    )
+    if version is None or candidate is None or not from_test_project(version):
+        return None
+    proof = origin(version)
+    if (
+        proof.get("policy") != POLICY
+        or version.canonicalization_version != POLICY
+        or proof.get("asset_version_id") != item.source_asset_version_id
+        or candidate.asset_version_id != item.source_asset_version_id
+    ):
+        return None
+    return {
+        "kind": REVIEW_BASIS_ROUND,
+        "decision_id": decision.id,
+        "experiment_version_id": version.id,
+        "round_id": str(proof.get("round_id") or ""),
+        "evaluation_id": str(proof.get("evaluation_id") or ""),
+    }
+
+
+def _review_state_for(
+    session: Session,
+    ctx: TenantContext,
+    *,
+    binding_kind: str,
+    effective: str | None,
+    batch_id: str,
+    item_id: str,
+) -> tuple[str, dict[str, str] | None]:
+    """The `review_state` a binding must carry, and what it rests on when
+    that is not a row on the shared review chain.
+
+    It is the bound version's effective review head (`effective`, from
+    `project_effective_review`), mapped by
+    `_REVIEW_STATE_BY_EFFECTIVE_REVIEW`. One case differs (ADR 0021, 8;
+    ads-first step 3 design §5.8): a `source_reuse` binding whose source a
+    test project handed off. Such an image was reviewed in its round and has
+    no row on the shared chain, so "no conclusion there" -- never reviewed,
+    or a conclusion that was cleared -- counts as Approved, with the handoff
+    as the basis. A `rejected` or `needs_changes` head still decides, and no
+    row is written to the shared chain. A localized binding is bound to a new
+    image nobody has reviewed and is never read this way. The item is read
+    only in that one case, so every other binding costs nothing more.
+    """
+    if effective is None and binding_kind == "source_reuse":
+        basis = _round_review_basis(session, ctx, batch_id=batch_id, item_id=item_id)
+        if basis is not None:
+            return "approved", basis
+    return _REVIEW_STATE_BY_EFFECTIVE_REVIEW.get(effective, "pending_review"), None
 
 
 # ---------------------------------------------------------------------------
@@ -464,7 +560,11 @@ def publish_binding(
         )
         superseded_binding_id = existing_active.id
 
-    review_state = _review_state_of(session, ctx, bound_asset_version_id)
+    review_state, review_basis = _review_state_for(
+        session, ctx, binding_kind=binding_kind,
+        effective=project_effective_review(session, ctx, bound_asset_version_id),
+        batch_id=batch_id, item_id=item_id,
+    )
     binding = MarketAssetBindingRecord(
         id=new_id("mab"),
         workspace_id=ctx.workspace_id,
@@ -490,10 +590,13 @@ def publish_binding(
     session.add(binding)
     session.flush()
 
+    # A binding that counts as Approved without a shared review says why in
+    # the event that created it, so the reason can be found later.
     _append_event(
         session, ctx, binding=binding, event_type="published",
         dependency_change_id=None, previous_state={},
-        new_state=_snapshot(binding), actor_id=actor_id, now=now,
+        new_state={**_snapshot(binding), **({"review_basis": review_basis} if review_basis else {})},
+        actor_id=actor_id, now=now,
     )
 
     return PublishBindingResult(
@@ -747,7 +850,6 @@ def apply_asset_version_review(
     serializes behind the review instead of failing its CAS.
     """
     now = now or datetime.now(timezone.utc)
-    review_state = _review_state_of(session, ctx, asset_version_id)
     dependency_change_id = _dependency_change_id(_REVIEW_CHANGE_KIND, review_id)
 
     bindings: Sequence[MarketAssetBindingRecord] = session.scalars(
@@ -763,7 +865,16 @@ def apply_asset_version_review(
 
     changed: list[str] = []
     unchanged: list[str] = []
+    effective = project_effective_review(session, ctx, asset_version_id)
+    version_state = _REVIEW_STATE_BY_EFFECTIVE_REVIEW.get(effective, "pending_review")
     for binding in bindings:
+        # Worked out per binding by the rule that made it: a `source_reuse`
+        # binding of a test project's handoff reads a cleared conclusion as
+        # Approved again, any other binding as waiting for review.
+        review_state, review_basis = _review_state_for(
+            session, ctx, binding_kind=binding.binding_kind, effective=effective,
+            batch_id=binding.batch_id, item_id=binding.item_id,
+        )
         ready = _ready_for_experiment(review_state, binding.truth_freshness)
         if binding.review_state == review_state and binding.ready_for_experiment == ready:
             unchanged.append(binding.id)
@@ -790,13 +901,14 @@ def apply_asset_version_review(
         _append_event(
             session, ctx, binding=binding, event_type=REVIEW_EVENT_TYPE,
             dependency_change_id=dependency_change_id, previous_state=previous_state,
-            new_state={**_snapshot(binding), "quality_review_id": review_id},
+            new_state={**_snapshot(binding), "quality_review_id": review_id,
+                       **({"review_basis": review_basis} if review_basis else {})},
             actor_id=actor_id, now=now,
         )
         changed.append(binding.id)
 
     return ReviewApplicationResult(
         asset_version_id=asset_version_id, review_id=review_id,
-        review_state=review_state, changed_binding_ids=tuple(changed),
+        review_state=version_state, changed_binding_ids=tuple(changed),
         unchanged_binding_ids=tuple(unchanged),
     )

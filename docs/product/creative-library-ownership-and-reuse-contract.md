@@ -75,6 +75,7 @@ Draft 的每次写入必须携带 revision/ETag。版本不匹配返回冲突和
 - Owner 和 Member 都可以创建、编辑、校验 Draft，并查看版本、引用和影响分析；
 - Member 可以发布 ProductVersion、PersonVersion 和 DimensionTemplateVersion；
 - Owner 才能发布或 Withdraw OfferVersion、DataSourceVersion、ManualFactSetVersion、TruthResolutionPolicyVersion 和 WorkspacePromptPolicyVersion；
+- OfferVersion 也可以由测试页上“交给本地化”的短表发布（ADR 0021 第 6 条）：走同一条发布命令、同一套校验和同一条角色检查，建的是一个新条目，所以仍然只有 Owner 能发布；
 - 凭据创建、轮换、撤销以及高风险发布要求 Owner、二次确认和双 Actor 审计；MFA 只在登录时验证，这些操作不再要求 MFA step-up（ADR 0015）；
 - 平台安全与肖像基线不属于 Workspace 内容，Owner 也不能关闭或降低；
 - 任何角色都不能把 Mock 版本改成真实版本，也不能跨 Workspace 建立 Binding。

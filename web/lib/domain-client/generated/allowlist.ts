@@ -475,6 +475,22 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: true,
   },
   {
+    operationId: 'confirm_marketing_group_handoff',
+    method: 'POST',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/rounds/:round_id/evidence-handoff/group',
+    fastapiPathTemplate:
+      '/api/v1/marketing/rounds/{round_id}/evidence-handoff/group',
+    pathParams: ['round_id'],
+    querySchema: null,
+    requestBodyValidator: REQUEST_VALIDATORS.confirm_marketing_group_handoff,
+    requestMediaTypes: ['application/json'],
+    maxRequestBytes: 16384,
+    maxResponseBytes: 2097152,
+    requiresIdempotency: true,
+    forwardConditionalHeaders: true,
+  },
+  {
     operationId: 'confirm_marketing_metrics',
     method: 'POST',
     bffPattern:

@@ -12522,6 +12522,66 @@
         }
       }
     },
+    "/api/v1/marketing/rounds/{round_id}/evidence-handoff/group": {
+      "post": {
+        "operationId": "confirm_marketing_group_handoff",
+        "summary": "Confirm Group Handoff",
+        "description": "Hand the chosen images of a test project's round to Localization (ads-first step 3 design §5.4): with an\noffer that fits, or with the short form's, which is published in the same transaction.",
+        "parameters": [
+          {
+            "name": "round_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmGroupHandoff"
+              }
+            }
+          }
+        },
+        "x-marketai-idempotent": true,
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmedGroupHandoffEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketing/rounds/{round_id}/explanation": {
       "post": {
         "operationId": "start_marketing_explanation",
@@ -26838,6 +26898,56 @@
           "expected_proposal_sequence"
         ]
       },
+      "ConfirmGroupHandoff": {
+        "properties": {
+          "evaluation_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "asset_version_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1
+          },
+          "offer_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandoffOffer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirms_tested_context": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "evaluation_id",
+          "asset_version_ids",
+          "confirms_tested_context"
+        ],
+        "description": "The chosen images of a round of a test project, with the offer they are handed off with: one that fits\n(``offer_version_id``) or the short form's (``offer``), never both."
+      },
       "ConfirmMarketingTestBindings": {
         "properties": {
           "ad_account_id": {
@@ -26960,6 +27070,56 @@
           }
         },
         "type": "object"
+      },
+      "ConfirmedGroupHandoff": {
+        "properties": {
+          "decision_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "offer_version_id": {
+            "type": "string"
+          },
+          "offer_published": {
+            "type": "boolean"
+          },
+          "evidence_origin": {
+            "type": "string",
+            "const": "marketing_business_target"
+          },
+          "no_meta_writes": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision_ids",
+          "offer_version_id",
+          "offer_published",
+          "evidence_origin",
+          "no_meta_writes"
+        ],
+        "description": "One confirmation on the test page: a handoff per chosen image and the offer they share."
+      },
+      "ConfirmedGroupHandoffEnvelope": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ConfirmedGroupHandoff"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "data"
+        ]
       },
       "ConfirmedProduct": {
         "properties": {
@@ -30754,6 +30914,26 @@
                 "type": "null"
               }
             ]
+          },
+          "spend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purchases": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -30763,7 +30943,9 @@
           "label",
           "available",
           "reason",
-          "params"
+          "params",
+          "spend",
+          "purchases"
         ],
         "description": "One image of a group that passed by orders. When it cannot be handed off, ``reason`` is the refusal's\ncode -- ``marketing_asset_failed_in_group``, ``marketing_handoff_ad_not_exportable``,\n``marketing_asset_not_qualified`` -- and ``params`` what the refusal names (the ad's status and reasons)."
       },
@@ -30809,6 +30991,9 @@
       },
       "EvidenceHandoffOptions": {
         "properties": {
+          "revision": {
+            "type": "integer"
+          },
           "evaluation_id": {
             "anyOf": [
               {
@@ -30843,6 +31028,32 @@
             },
             "type": "array"
           },
+          "source_accepted": {
+            "type": "boolean"
+          },
+          "offer_form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandoffOfferFormContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offer_form_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_publish_offer": {
+            "type": "boolean"
+          },
           "evidence_source": {
             "type": "string",
             "const": "user_supplied_delivery"
@@ -30855,11 +31066,16 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "revision",
           "evaluation_id",
           "assets",
           "groups",
           "offers",
           "existing",
+          "source_accepted",
+          "offer_form",
+          "offer_form_reason",
+          "can_publish_offer",
           "evidence_source",
           "no_meta_writes"
         ]
@@ -31357,6 +31573,19 @@
               }
             ]
           },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scope": {
             "type": "string",
             "enum": [
@@ -31373,6 +31602,7 @@
           "evaluation_id",
           "current",
           "reason",
+          "params",
           "scope"
         ]
       },
@@ -35219,6 +35449,90 @@
           "mime_type",
           "recipe_hash"
         ]
+      },
+      "HandoffOffer": {
+        "properties": {
+          "sku": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "default": 1
+          },
+          "variant_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sku"
+        ],
+        "description": "What the user types into the short form (design §5.5). Everything else of the offer is the round's own:\nthe product's version in force, the landing page, the market, the source market and the first day. No price:\nan offer holds none."
+      },
+      "HandoffOfferFormContext": {
+        "properties": {
+          "product": {
+            "type": "string"
+          },
+          "landing_page": {
+            "type": "string"
+          },
+          "market": {
+            "type": "string"
+          },
+          "placement": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "valid_from": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "product",
+          "landing_page",
+          "market",
+          "placement",
+          "locale",
+          "country",
+          "currency",
+          "valid_from"
+        ],
+        "description": "What the short form publishes besides what the user types (design §5.5): the product, the round's landing\npage, its source market and its first day."
       },
       "Ideas": {
         "properties": {

@@ -248,6 +248,14 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: true,
   },
   {
+    operationId: 'confirm_marketing_group_handoff',
+    method: 'POST',
+    bffPattern:
+      '/api/domain/v1/w/:slug/marketing/rounds/:round_id/evidence-handoff/group',
+    pathParams: ['round_id'],
+    requiresIdempotency: true,
+  },
+  {
     operationId: 'confirm_marketing_metrics',
     method: 'POST',
     bffPattern:

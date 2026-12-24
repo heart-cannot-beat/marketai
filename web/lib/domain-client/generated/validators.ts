@@ -3753,6 +3753,35 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
     type: 'object',
     required: ['expected_proposal_sequence'],
   },
+  ConfirmGroupHandoff: {
+    properties: {
+      evaluation_id: { type: 'string', maxLength: 64, minLength: 1 },
+      asset_version_ids: {
+        items: { type: 'string' },
+        type: 'array',
+        maxItems: 100,
+        minItems: 1,
+      },
+      offer_version_id: {
+        anyOf: [
+          { type: 'string', maxLength: 64, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
+      offer: {
+        anyOf: [
+          { $ref: '#/components/schemas/HandoffOffer' },
+          { type: 'null' },
+        ],
+      },
+      confirms_tested_context: { type: 'boolean' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['evaluation_id', 'asset_version_ids', 'confirms_tested_context'],
+    description:
+      "The chosen images of a round of a test project, with the offer they are handed off with: one that fits\n(``offer_version_id``) or the short form's (``offer``), never both.",
+  },
   ConfirmMarketingTestBindings: {
     properties: {
       ad_account_id: {
@@ -3809,6 +3838,35 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       title: { anyOf: [{ type: 'string' }, { type: 'null' }] },
     },
     type: 'object',
+  },
+  ConfirmedGroupHandoff: {
+    properties: {
+      decision_ids: { items: { type: 'string' }, type: 'array' },
+      offer_version_id: { type: 'string' },
+      offer_published: { type: 'boolean' },
+      evidence_origin: { type: 'string', const: 'marketing_business_target' },
+      no_meta_writes: { type: 'boolean', const: true },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'decision_ids',
+      'offer_version_id',
+      'offer_published',
+      'evidence_origin',
+      'no_meta_writes',
+    ],
+    description:
+      'One confirmation on the test page: a handoff per chosen image and the offer they share.',
+  },
+  ConfirmedGroupHandoffEnvelope: {
+    properties: {
+      id: { type: 'string' },
+      data: { $ref: '#/components/schemas/ConfirmedGroupHandoff' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['id', 'data'],
   },
   ConfirmedProduct: {
     properties: {
@@ -5531,10 +5589,20 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
           { type: 'null' },
         ],
       },
+      spend: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      purchases: { anyOf: [{ type: 'string' }, { type: 'null' }] },
     },
     additionalProperties: false,
     type: 'object',
-    required: ['asset_version_id', 'label', 'available', 'reason', 'params'],
+    required: [
+      'asset_version_id',
+      'label',
+      'available',
+      'reason',
+      'params',
+      'spend',
+      'purchases',
+    ],
     description:
       "One image of a group that passed by orders. When it cannot be handed off, ``reason`` is the refusal's\ncode -- ``marketing_asset_failed_in_group``, ``marketing_handoff_ad_not_exportable``,\n``marketing_asset_not_qualified`` -- and ``params`` what the refusal names (the ad's status and reasons).",
   },
@@ -5564,6 +5632,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
   },
   EvidenceHandoffOptions: {
     properties: {
+      revision: { type: 'integer' },
       evaluation_id: { anyOf: [{ type: 'string' }, { type: 'null' }] },
       assets: {
         items: { $ref: '#/components/schemas/EvidenceAssetOption' },
@@ -5581,17 +5650,31 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
         items: { $ref: '#/components/schemas/ExistingEvidenceHandoff' },
         type: 'array',
       },
+      source_accepted: { type: 'boolean' },
+      offer_form: {
+        anyOf: [
+          { $ref: '#/components/schemas/HandoffOfferFormContext' },
+          { type: 'null' },
+        ],
+      },
+      offer_form_reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      can_publish_offer: { type: 'boolean' },
       evidence_source: { type: 'string', const: 'user_supplied_delivery' },
       no_meta_writes: { type: 'boolean', const: true },
     },
     additionalProperties: false,
     type: 'object',
     required: [
+      'revision',
       'evaluation_id',
       'assets',
       'groups',
       'offers',
       'existing',
+      'source_accepted',
+      'offer_form',
+      'offer_form_reason',
+      'can_publish_offer',
       'evidence_source',
       'no_meta_writes',
     ],
@@ -5776,6 +5859,15 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       evaluation_id: { type: 'string' },
       current: { type: 'boolean' },
       reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      params: {
+        anyOf: [
+          {
+            additionalProperties: { $ref: '#/components/schemas/JsonValue' },
+            type: 'object',
+          },
+          { type: 'null' },
+        ],
+      },
       scope: {
         type: 'string',
         enum: ['repeatable_combination', 'exact_asset_only'],
@@ -5789,6 +5881,7 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'evaluation_id',
       'current',
       'reason',
+      'params',
       'scope',
     ],
   },
@@ -7616,6 +7709,49 @@ const COMPONENT_SCHEMAS: Record<string, object> = {
       'mime_type',
       'recipe_hash',
     ],
+  },
+  HandoffOffer: {
+    properties: {
+      sku: { type: 'string', maxLength: 120, minLength: 1 },
+      quantity: { type: 'integer', maximum: 1000000, minimum: 1, default: 1 },
+      variant_label: {
+        anyOf: [{ type: 'string', maxLength: 200 }, { type: 'null' }],
+      },
+      valid_to: {
+        anyOf: [{ type: 'string', format: 'date' }, { type: 'null' }],
+      },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['sku'],
+    description:
+      "What the user types into the short form (design §5.5). Everything else of the offer is the round's own:\nthe product's version in force, the landing page, the market, the source market and the first day. No price:\nan offer holds none.",
+  },
+  HandoffOfferFormContext: {
+    properties: {
+      product: { type: 'string' },
+      landing_page: { type: 'string' },
+      market: { type: 'string' },
+      placement: { type: 'string' },
+      locale: { type: 'string' },
+      country: { type: 'string' },
+      currency: { type: 'string' },
+      valid_from: { type: 'string' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+      'product',
+      'landing_page',
+      'market',
+      'placement',
+      'locale',
+      'country',
+      'currency',
+      'valid_from',
+    ],
+    description:
+      "What the short form publishes besides what the user types (design §5.5): the product, the round's landing\npage, its source market and its first day.",
   },
   Ideas: {
     properties: {
@@ -17367,6 +17503,44 @@ const SCHEMAS: Record<string, object> = {
     additionalProperties: false,
     type: 'object',
     required: ['ai_qc_ids'],
+  },
+  confirm_marketing_group_handoff_201: {
+    properties: {
+      id: { type: 'string' },
+      data: { $ref: '#/components/schemas/ConfirmedGroupHandoff' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['id', 'data'],
+  },
+  confirm_marketing_group_handoff_request: {
+    properties: {
+      evaluation_id: { type: 'string', maxLength: 64, minLength: 1 },
+      asset_version_ids: {
+        items: { type: 'string' },
+        type: 'array',
+        maxItems: 100,
+        minItems: 1,
+      },
+      offer_version_id: {
+        anyOf: [
+          { type: 'string', maxLength: 64, minLength: 1 },
+          { type: 'null' },
+        ],
+      },
+      offer: {
+        anyOf: [
+          { $ref: '#/components/schemas/HandoffOffer' },
+          { type: 'null' },
+        ],
+      },
+      confirms_tested_context: { type: 'boolean' },
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: ['evaluation_id', 'asset_version_ids', 'confirms_tested_context'],
+    description:
+      "The chosen images of a round of a test project, with the offer they are handed off with: one that fits\n(``offer_version_id``) or the short form's (``offer``), never both.",
   },
   confirm_marketing_metrics_200: {
     properties: {
@@ -27600,6 +27774,14 @@ export const RESPONSE_VALIDATORS: ReadonlyMap<string, ValidateFunction> =
       VALIDATOR_FUNCTIONS['confirm_marketing_ai_qc_request'],
     ],
     [
+      'confirm_marketing_group_handoff_201',
+      VALIDATOR_FUNCTIONS['confirm_marketing_group_handoff_201'],
+    ],
+    [
+      'confirm_marketing_group_handoff_request',
+      VALIDATOR_FUNCTIONS['confirm_marketing_group_handoff_request'],
+    ],
+    [
       'confirm_marketing_metrics_200',
       VALIDATOR_FUNCTIONS['confirm_marketing_metrics_200'],
     ],
@@ -29099,6 +29281,11 @@ export const REQUEST_VALIDATORS = {
     'confirm_marketing_ai_qc_request'
   ] as ValidateFunction<
     DomainOperationMap['confirm_marketing_ai_qc']['requestBody']
+  >,
+  confirm_marketing_group_handoff: VALIDATOR_FUNCTIONS[
+    'confirm_marketing_group_handoff_request'
+  ] as ValidateFunction<
+    DomainOperationMap['confirm_marketing_group_handoff']['requestBody']
   >,
   confirm_marketing_metrics: VALIDATOR_FUNCTIONS[
     'confirm_marketing_metrics_request'

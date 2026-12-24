@@ -9,6 +9,7 @@ import { errorMessage } from '@/lib/i18n/domain-errors';
 import { formatDateTime } from '@/lib/i18n/format';
 import { dayLabel } from '@/lib/tests/take-to-test';
 import type { TestResult as Result } from '@/lib/tests/test-in-progress';
+import { GroupHandoff } from './GroupHandoff';
 
 const STATUS_STYLE: Record<Result['comparisons'][number]['status'], string> = {
   meets_goal:
@@ -142,6 +143,16 @@ export function TestResult({ run }: { run: TestInProgress }) {
               })}
             </p>
           )}
+          {/* Step 3 design §5.4: a group that met the goal can be handed off. */}
+          {run.round &&
+            run.test &&
+            result.comparisons.some((c) => c.status === 'meets_goal') && (
+              <GroupHandoff
+                roundId={run.round.id}
+                currency={run.test.plan_summary.currency}
+                stamp={result.evaluation_id ?? ''}
+              />
+            )}
         </div>
       )}
 

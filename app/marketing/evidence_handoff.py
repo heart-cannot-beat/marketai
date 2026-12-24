@@ -17,13 +17,18 @@ The offer's product version is read by the same split (``commercial_context``): 
 version in force and compares the product's name; a test project's round takes any version of its own product's
 entry in the creative library that was not withdrawn (ADR 0021, 7). Downstream, a source a test project handed
 off is known by its proof (``from_test_project``).
+
+A test project's round is handed off from the test page (design §5.4, §5.5, #420): the chosen images of a group
+with an offer that fits, or -- when none does -- with one the short form publishes in the same transaction
+(``confirm_group``). Only a test in the market Localization takes as a source is handed off (``source_accepted``).
 """
+import re
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone, date
 from decimal import Decimal
 from types import SimpleNamespace
 from sqlalchemy import select
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from app.adapters.persistence import models as m
 from .contracts import Document
 from .reporting import ATTRIBUTION_DAYS
@@ -46,6 +51,14 @@ GROUP_REASON = "group_passed_by_orders"
 PLACEMENT_BYTES = 2000
 GROUP_NOTE = {"en-US": "Passed by orders as a group: test {test}, round {ordinal}, group “{group}”.",
               "zh-CN": "按组按订单达标：测试 {test}，第 {ordinal} 轮，“{group}”这一组。"}
+#: The source Localization takes in its first version (localization contract §4.1): locale, country, currency.
+#: Nothing downstream checks it, so a test project's handoff does (design §5.4).
+ACCEPTED_SOURCE = {"locale": "en-US", "country": "US", "currency": "USD"}
+#: ``origin_command`` of an offer version the short form of a handoff published (design §5.5).
+OFFER_ORIGIN = "test_handoff"
+_FULL_LOCALE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?-[A-Za-z]{2}$")
+_LANGUAGE = re.compile(r"^[A-Za-z]{2,3}$")
+_COUNTRY = re.compile(r"^[A-Z]{2}$")
 
 
 class CreateEvidenceHandoff(Document):
@@ -56,6 +69,56 @@ class CreateEvidenceHandoff(Document):
     #: Why the user confirms: required for a plan-first round. A test project's round records the system's own
     #: sentence instead (``GROUP_NOTE``) and does not read this.
     note: str | None = Field(default=None, min_length=1, max_length=2000)
+
+
+class HandoffOffer(Document):
+    """What the user types into the short form (design §5.5). Everything else of the offer is the round's own:
+    the product's version in force, the landing page, the market, the source market and the first day. No price:
+    an offer holds none."""
+    sku: str = Field(min_length=1, max_length=120)
+    quantity: int = Field(default=1, ge=1, le=1_000_000)
+    variant_label: str | None = Field(default=None, max_length=200)
+    valid_to: date | None = None
+
+    @field_validator("sku")
+    @classmethod
+    def _sku(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("sku must not be blank")
+        return value
+
+    @field_validator("variant_label")
+    @classmethod
+    def _variant(cls, value):
+        return (value or "").strip() or None
+
+
+class ConfirmGroupHandoff(Document):
+    """The chosen images of a round of a test project, with the offer they are handed off with: one that fits
+    (``offer_version_id``) or the short form's (``offer``), never both."""
+    evaluation_id: str = Field(min_length=1, max_length=64)
+    asset_version_ids: list[str] = Field(min_length=1, max_length=100)
+    offer_version_id: str | None = Field(default=None, min_length=1, max_length=64)
+    offer: HandoffOffer | None = None
+    confirms_tested_context: bool
+
+    @model_validator(mode="after")
+    def _one_offer(self):
+        if (self.offer_version_id is None) == (self.offer is None):
+            raise ValueError("give either offer_version_id or offer")
+        if len(set(self.asset_version_ids)) != len(self.asset_version_ids):
+            raise ValueError("asset_version_ids must not repeat")
+        return self
+
+
+@dataclass(frozen=True)
+class GroupHandoff:
+    """What one confirmation on the test page wrote. ``id`` is the offer's version: with the request it names
+    every record, so a repeated request reads them back (``confirmed_group``)."""
+    id: str
+    decision_ids: list[str]
+    offer_published: bool
 
 
 @dataclass(frozen=True)
@@ -111,6 +174,43 @@ def _group_round(session, ctx, row, evaluation, memo):
     if memo is not None:
         memo[evaluation.id] = judged
     return judged
+
+
+def source_context(row) -> dict | None:
+    """The source market a test's round ran in, as an offer's ``source_market_snapshot`` states one: market,
+    placement, locale, country and currency. The locale is the ad language when it already names a region
+    (``en-US``), otherwise the language with the market's country; either way in the usual letter case
+    (``en-us`` is ``en-US``). None when the market is not a two-letter country code or the language is
+    neither: such a round has no source market Localization could read."""
+    plan = row.snapshot_json["plan"]
+    market, language = str(plan.get("market") or ""), str(plan.get("ad_language") or "")
+    if not _COUNTRY.fullmatch(market):
+        return None
+    if _LANGUAGE.fullmatch(language):
+        language = f"{language}-{market}"
+    if not _FULL_LOCALE.fullmatch(language):
+        return None
+    return {"market": market, "placement": plan["placement"], "locale": _locale_case(language), "country": market,
+            "currency": plan["currency"]}
+
+
+def _locale_case(locale: str) -> str:
+    """``language[-Script]-REGION`` in the letter case locales are written in."""
+    language, *script, region = locale.split("-")
+    return "-".join([language.lower(), *(part.title() for part in script), region.upper()])
+
+
+def _accepted(context) -> bool:
+    return bool(context) and all(context[field] == value for field, value in ACCEPTED_SOURCE.items())
+
+
+def source_accepted(row) -> bool:
+    """Whether Localization takes a test's market as a source (contract §4.1, design §5.4)."""
+    return _accepted(source_context(row))
+
+
+def _source_not_accepted():
+    return MarketingError("handoff_source_market_not_accepted", "本地化现在只接受美国市场、英语、美元的广告作来源。", 409)
 
 
 def placement_fits(placement):
@@ -263,8 +363,11 @@ def commercial_context(session, ctx, row, offer_id):
     version of its own product's entry that was not withdrawn: checking one more ad publishes a new version of
     the product, and that must not end every handoff and offer made before it. The entry is compared instead of
     the name, so renaming the product changes nothing; a test whose product has no entry in the library has no
-    offer that fits."""
+    offer that fits. Such a round is also handed off only as a source Localization takes (``source_accepted``):
+    the test's own market and the one the offer states."""
     grouped = group_judged(session, ctx, row)
+    if grouped and not source_accepted(row):
+        raise _source_not_accepted()
     offer = _version(session, ctx, offer_id, "offer")
     content = offer.content_json
     product = _version(session, ctx, content.get("product_version_id"), "product", superseded=grouped)
@@ -274,6 +377,8 @@ def commercial_context(session, ctx, row, offer_id):
         frozen_snapshot_json={}), content)
     if problem or content.get("landing_page_url") != plan["landing_page"] or context["currency"] != plan["currency"]:
         raise MarketingError("handoff_context_mismatch", "销售方案需要完整源市场信息，并与测试的市场、版位、落地页和币种一致。", 409)
+    if grouped and not _accepted(context):  # the offer says what the source is: it must be one Localization takes
+        raise _source_not_accepted()
     if (product.entry_id != _product_entry(session, ctx, row) if grouped
             else product.content_json.get("name") != row.snapshot_json["understanding"]["product_name"]):
         raise MarketingError("handoff_product_mismatch", "所选销售方案的产品与测试中的产品不一致。", 409)
@@ -324,7 +429,8 @@ def check_projection(session, ctx, version, candidate, *, require_combination=Fa
 def options(session, ctx, row):
     evaluation = w.latest_evaluation(session, ctx, row) if row.state in ("evaluated", "closed") else None
     assets, groups = [], []
-    if evaluation and group_judged(session, ctx, row):
+    grouped = group_judged(session, ctx, row)
+    if evaluation and grouped:
         assets, groups = _group_options(session, ctx, row, evaluation)
     elif evaluation:
         for asset_id in evaluation.result_json.get("qualified_asset_version_ids", []):
@@ -356,15 +462,61 @@ def options(session, ctx, row):
         if proof and proof.get("round_id") == row.id:
             candidate = session.scalar(select(m.ExperimentVersionCandidateRecord).where(m.ExperimentVersionCandidateRecord.workspace_id == ctx.workspace_id,
                 m.ExperimentVersionCandidateRecord.experiment_version_id == version.id))
-            reason = None
+            reason, params = None, None
             try:
                 check_projection(session, ctx, version, candidate)
             except MarketingError as refusal:
-                reason = refusal.code
+                reason, params = refusal.code, refusal.params or None
             existing.append({"decision_id": proof["decision_id"], "asset_version_id": proof["asset_version_id"],
-                "evaluation_id": proof["evaluation_id"], "current": reason is None, "reason": reason, "scope": proof["scope"]})
-    return {"evaluation_id": evaluation.id if evaluation else None, "assets": assets, "groups": groups, "offers": offers,
-        "existing": existing, "evidence_source": "user_supplied_delivery", "no_meta_writes": True}
+                "evaluation_id": proof["evaluation_id"], "current": reason is None, "reason": reason, "params": params,
+                "scope": proof["scope"]})
+    return {"revision": row.revision, "evaluation_id": evaluation.id if evaluation else None, "assets": assets,
+        "groups": groups, "offers": offers, "existing": existing, **_short_form(session, ctx, row, grouped),
+        "evidence_source": "user_supplied_delivery", "no_meta_writes": True}
+
+
+def _product_in_force(session, ctx, row):
+    """The version in force of the test's product in the creative library -- the one a new offer names -- or None
+    when the product has no entry, the entry is archived or no usable version is in force."""
+    entry_id = _product_entry(session, ctx, row)
+    if not entry_id:
+        return None
+    return session.scalar(select(m.LibraryVersionRecord).join(m.LibraryEntryRecord,
+        (m.LibraryEntryRecord.current_version_id == m.LibraryVersionRecord.id)
+        & (m.LibraryEntryRecord.workspace_id == ctx.workspace_id))
+        .where(m.LibraryVersionRecord.workspace_id == ctx.workspace_id, m.LibraryEntryRecord.id == entry_id,
+               m.LibraryEntryRecord.lifecycle == "active", m.LibraryVersionRecord.entry_type == "product",
+               m.LibraryVersionRecord.state == "effective", m.LibraryVersionRecord.eligibility != "blocked"))
+
+
+def _short_form(session, ctx, row, grouped):
+    """What the test page needs besides the images and the offers that fit (design §5.4, §5.5): whether
+    Localization takes this test's market as a source, what the short form would publish besides what the user
+    types, and whether this member may publish it (the library's own rule). A plan-first round has no short
+    form and its market is not judged here."""
+    from app.library.contracts import can_publish
+    form, reason = None, None
+    accepted = source_accepted(row) if grouped else True
+    if grouped and accepted:
+        product = _product_in_force(session, ctx, row)
+        if product is None:
+            reason = "handoff_product_not_published"
+        else:
+            plan = row.snapshot_json["plan"]
+            form = {"product": str(product.content_json.get("name") or row.snapshot_json["understanding"]["product_name"]),
+                    "landing_page": plan["landing_page"], **source_context(row), "valid_from": str(row.start_date)}
+    elif grouped:
+        reason = "handoff_source_market_not_accepted"
+    return {"source_accepted": accepted, "offer_form": form, "offer_form_reason": reason,
+            "can_publish_offer": can_publish("offer", ctx.role)}
+
+
+def _number(value, *, cents=False) -> str | None:
+    """A total of an evaluation as the page shows it: money to the cent, a count without trailing zeros."""
+    if value is None:
+        return None
+    value = Decimal(str(value))
+    return format(value.quantize(Decimal("0.01")) if cents else value.normalize(), "f")
 
 
 def _group_options(session, ctx, row, evaluation):
@@ -376,6 +528,9 @@ def _group_options(session, ctx, row, evaluation):
     except MarketingError:
         return [], []
     entries = {e["entry_id"]: e for e in evaluation.input_json["entries"]}
+    # Each image's own numbers, as the evaluation counted them: for reference only, the group is what passed.
+    own = {r["id"]: r["totals"] for r in evaluation.result_json["results"] if r["kind"] == "asset"}
+    accepted = source_accepted(row)
     assets, groups = [], []
     for group in judged.groups:
         group_id, listed = group["id"].removeprefix("group:"), []
@@ -383,18 +538,30 @@ def _group_options(session, ctx, row, evaluation):
             asset_id, label = entry["asset_version_id"], entry.get("display_name") or entry["ad_name"]
             reason, params, found = None, None, None
             try:
+                if not accepted:
+                    raise _source_not_accepted()
                 found = current_evidence(session, ctx, evaluation.id, asset_id, _memo=memo)
                 placement_fits(row.snapshot_json["plan"]["placement"])
                 exportable_now(session, ctx, asset_id)
             except MarketingError as refusal:
                 reason, params = refusal.code, refusal.params or None
+            totals = own.get("asset:" + asset_id) or {}
             listed.append({"asset_version_id": asset_id, "label": label, "available": reason is None,
-                           "reason": reason, "params": params})
+                           "reason": reason, "params": params,
+                           "spend": _number(totals.get("spend"), cents=True), "purchases": _number(totals.get("purchases"))})
             if reason is None and found.group["id"] == group_id:
                 assets.append({"asset_version_id": asset_id, "label": label, "localization": True, "scale": False,
                                "scope": "exact_asset_only", "group_id": group_id})
         groups.append({"id": group_id, "name": group["label"], "assets": listed})
     return assets, groups
+
+
+def _record_ids(round_id, evaluation_id, asset_id, offer_id, grouped) -> dict:
+    """The ids of one handoff's records, and the ``key`` they come from: the same round, evaluation, image and
+    offer always name the same records. A group handoff's key also carries the basis."""
+    key = digest([POLICY, round_id, evaluation_id, asset_id, offer_id] + ([GROUP] if grouped else []))
+    return {"key": key, **{k: f"mh{k}_{key[:36]}" for k in
+                           ("exp", "ver", "entry", "cand", "judge", "prop", "conf", "decision", "projection")}}
 
 
 def create(session, ctx, row, body):
@@ -423,8 +590,8 @@ def create(session, ctx, row, body):
     placement_fits(source["placement"])
     # A group handoff has a key of its own: a record the single-ad rule wrote for the same image, evaluation and
     # offer before rounds of test projects were judged by group no longer stands, and must not be returned for it.
-    key = digest([POLICY, row.id, evaluation.id, asset.id, offer.id] + ([GROUP] if grouped else []))
-    ids = {k: f"mh{k}_{key[:36]}" for k in ("exp", "ver", "entry", "cand", "judge", "prop", "conf", "decision", "projection")}
+    ids = _record_ids(row.id, evaluation.id, asset.id, offer.id, grouped)
+    key = ids.pop("key")
     previous = session.scalar(select(m.ExperimentDecisionRecord).where(m.ExperimentDecisionRecord.workspace_id == ctx.workspace_id,
         m.ExperimentDecisionRecord.id == ids["decision"]))
     if previous:
@@ -506,6 +673,81 @@ def create(session, ctx, row, body):
     session.flush()
     w.audit(session,row,"evidence_handed_off",proof)
     return decision
+
+
+def _publish_offer(session, ctx, row, form):
+    """Publish the short form's offer as a new entry of the creative library (design §5.5), inside this
+    transaction, through the library's own command, role rule and validation. A new entry, never a new version
+    of an old one: that would supersede the old version and end the handoffs made with it. The product version
+    is the one in force of the test's own product; the landing page, market, source market and first day are
+    the round's; the user gave the SKU, the quantity and, if they wished, a variant name and a last day."""
+    from app.library import service as library
+    if not source_accepted(row):
+        raise _source_not_accepted()
+    product = _product_in_force(session, ctx, row)
+    if product is None:
+        raise MarketingError("handoff_product_not_published", "这个产品在创意库里还没有当前有效的资料，不能建销售方案。", 409)
+    plan = row.snapshot_json["plan"]
+    name = " · ".join(part for part in (str(product.content_json.get("name") or row.snapshot_json["understanding"]["product_name"]),
+                                        form.variant_label, form.sku) if part)
+    if form.quantity != 1:
+        name += f" × {form.quantity}"
+    content = {"name": name[:300], "product_version_id": product.id,
+               "item": {"sku": form.sku, "quantity": form.quantity,
+                        **({"variant_label": form.variant_label} if form.variant_label else {})},
+               "landing_page_url": plan["landing_page"], "market_scope": [plan["market"]],
+               "valid_from": str(row.start_date), **({"valid_to": str(form.valid_to)} if form.valid_to else {}),
+               "source_market_snapshot": source_context(row)}
+    try:
+        return library.publish_new_entry_in_transaction(session, ctx, entry_type="offer", display_name=content["name"],
+                                                        content=content, origin_command=OFFER_ORIGIN)[1]
+    except library.LibraryForbidden:
+        raise _owner_publishes() from None
+    except library.LibraryValidationError as refused:
+        raise MarketingError("handoff_offer_invalid", "销售方案的内容没有通过创意库的校验，请检查货号、数量和到期日。", 422,
+                             params={"findings": [finding["code"] for kind in ("blocking", "warnings")
+                                                  for finding in refused.report.get(kind, [])]}) from None
+
+
+def _owner_publishes():
+    return MarketingError("handoff_offer_owner_required", "销售方案要由 Owner 来建，请 Owner 打开这一页确认。", 403)
+
+
+def confirm_group(session, ctx, row, body):
+    """Hand the chosen images of a test project's round to Localization in one step (design §5.4): publish the
+    short form's offer when one is given, then write one handoff per image. All of it is this transaction: a
+    refusal of any image, or of the offer, leaves nothing behind. Owner and Member may both confirm with an
+    offer that fits; only who may publish an offer may confirm with the short form (the library's rule)."""
+    from app.library.contracts import can_publish
+    ensure_active(session, ctx)
+    w.serialize_workspace(session, ctx)
+    if not group_judged(session, ctx, row):
+        raise MarketingError("handoff_group_round_required", "只有新测试的轮次按组交接。", 409)
+    if not body.confirms_tested_context:
+        raise MarketingError("handoff_confirmation_required", "请确认准确产品、销售方案及实际投放条件。")
+    if not source_accepted(row):
+        raise _source_not_accepted()
+    offer_id, published = body.offer_version_id, False
+    if body.offer is not None:
+        if not can_publish("offer", ctx.role):
+            raise _owner_publishes()
+        offer_id, published = _publish_offer(session, ctx, row, body.offer).id, True
+    decisions = [create(session, ctx, row, CreateEvidenceHandoff(
+        evaluation_id=body.evaluation_id, asset_version_id=asset_id, offer_version_id=offer_id,
+        confirms_tested_context=True)).id for asset_id in body.asset_version_ids]
+    return GroupHandoff(offer_id, decisions, published)
+
+
+def confirmed_group(session, ctx, row, body, offer_id):
+    """What a confirmation wrote, for a repeated request: the offer's version was kept with the request, and
+    with the round, the evaluation and each image it names every handoff's record."""
+    decisions = [_record_ids(row.id, body.evaluation_id, asset_id, offer_id, True)["decision"]
+                 for asset_id in body.asset_version_ids]
+    found = set(session.scalars(select(m.ExperimentDecisionRecord.id).where(
+        m.ExperimentDecisionRecord.workspace_id == ctx.workspace_id, m.ExperimentDecisionRecord.id.in_(decisions))))
+    if found != set(decisions):
+        raise MarketingError("handoff_not_found", "找不到这次证据交接。", 404)
+    return GroupHandoff(offer_id, decisions, body.offer is not None)
 
 
 def scale_block_reason(session, ctx, decision_id):
