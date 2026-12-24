@@ -155,7 +155,9 @@ describe('DomainGateway operation coverage', () => {
     // `get_marketing_ideas_image_quote`, `start_marketing_ideas_image` (#381).
     // 296 -> 283: the legacy tests are deleted: the seven operations of
     // #163 and the six of #166 above (#410).
-    expect(DOMAIN_ALLOWLIST.length).toBe(283);
+    // 283 -> 284: handing a passing group's ads to localization from the
+    // test page `confirm_marketing_group_handoff` (#420).
+    expect(DOMAIN_ALLOWLIST.length).toBe(284);
   });
 
   test('the deleted legacy tests have no route: the BFF answers 404 before the domain (#410)', () => {

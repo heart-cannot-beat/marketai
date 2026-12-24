@@ -19,7 +19,7 @@ from sqlalchemy import select
 from app import config
 from app.adapters.persistence import models as m
 from app.adapters.persistence.database import tenant_session
-from app.generation.review import create_review, find_review_head
+from app.generation.review import create_review, find_review_head, project_effective_review
 from app.localization.binding import (REVIEW_BASIS_ROUND, REVIEW_EVENT_TYPE, _review_state_for,
                                       assess_binding_eligibility, publish_binding)
 from app.platform.runtime_role import WORKER_ROLE, entered_as
@@ -80,8 +80,9 @@ class ReusedSource:
     def rule(self, item, kind, context=None):
         context = context or self.context
         with tenant_session(context) as session:
-            return _review_state_for(session, context, binding_kind=kind,
-                                     bound_asset_version_id=item.source_asset_version_id, item=item)
+            return _review_state_for(
+                session, context, binding_kind=kind, batch_id=item.batch_id, item_id=item.id,
+                effective=project_effective_review(session, context, item.source_asset_version_id))
 
 
 class TestProjectSourceTests(ReusedSource, DownstreamFixtures):

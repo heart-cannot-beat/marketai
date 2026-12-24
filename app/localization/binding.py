@@ -268,7 +268,7 @@ def _ready_for_experiment(review_state: str, truth_freshness: str) -> bool:
 
 
 def _round_review_basis(
-    session: Session, ctx: TenantContext, item: LocalizationItemRecord
+    session: Session, ctx: TenantContext, *, batch_id: str, item_id: str
 ) -> dict[str, str] | None:
     """What stands in for a shared review when this item's own source image
     was handed off by a test project, or None.
@@ -282,6 +282,15 @@ def _round_review_basis(
     """
     from app.marketing.evidence_handoff import POLICY, from_test_project, origin
 
+    item = session.scalar(
+        select(LocalizationItemRecord).where(
+            LocalizationItemRecord.workspace_id == ctx.workspace_id,
+            LocalizationItemRecord.id == item_id,
+            LocalizationItemRecord.batch_id == batch_id,
+        )
+    )
+    if item is None:
+        return None
     decision = session.scalar(
         select(ExperimentDecisionRecord).where(
             ExperimentDecisionRecord.workspace_id == ctx.workspace_id,
@@ -326,13 +335,15 @@ def _review_state_for(
     ctx: TenantContext,
     *,
     binding_kind: str,
-    bound_asset_version_id: str,
-    item: LocalizationItemRecord,
+    effective: str | None,
+    batch_id: str,
+    item_id: str,
 ) -> tuple[str, dict[str, str] | None]:
     """The `review_state` a binding must carry, and what it rests on when
     that is not a row on the shared review chain.
 
-    It is the bound version's effective review head, mapped by
+    It is the bound version's effective review head (`effective`, from
+    `project_effective_review`), mapped by
     `_REVIEW_STATE_BY_EFFECTIVE_REVIEW`. One case differs (ADR 0021, 8;
     ads-first step 3 design §5.8): a `source_reuse` binding whose source a
     test project handed off. Such an image was reviewed in its round and has
@@ -340,11 +351,11 @@ def _review_state_for(
     or a conclusion that was cleared -- counts as Approved, with the handoff
     as the basis. A `rejected` or `needs_changes` head still decides, and no
     row is written to the shared chain. A localized binding is bound to a new
-    image nobody has reviewed and is never read this way.
+    image nobody has reviewed and is never read this way. The item is read
+    only in that one case, so every other binding costs nothing more.
     """
-    effective = project_effective_review(session, ctx, bound_asset_version_id)
     if effective is None and binding_kind == "source_reuse":
-        basis = _round_review_basis(session, ctx, item)
+        basis = _round_review_basis(session, ctx, batch_id=batch_id, item_id=item_id)
         if basis is not None:
             return "approved", basis
     return _REVIEW_STATE_BY_EFFECTIVE_REVIEW.get(effective, "pending_review"), None
@@ -551,7 +562,8 @@ def publish_binding(
 
     review_state, review_basis = _review_state_for(
         session, ctx, binding_kind=binding_kind,
-        bound_asset_version_id=bound_asset_version_id, item=item,
+        effective=project_effective_review(session, ctx, bound_asset_version_id),
+        batch_id=batch_id, item_id=item_id,
     )
     binding = MarketAssetBindingRecord(
         id=new_id("mab"),
@@ -853,17 +865,15 @@ def apply_asset_version_review(
 
     changed: list[str] = []
     unchanged: list[str] = []
-    version_state = _REVIEW_STATE_BY_EFFECTIVE_REVIEW.get(
-        project_effective_review(session, ctx, asset_version_id), "pending_review",
-    )
+    effective = project_effective_review(session, ctx, asset_version_id)
+    version_state = _REVIEW_STATE_BY_EFFECTIVE_REVIEW.get(effective, "pending_review")
     for binding in bindings:
         # Worked out per binding by the rule that made it: a `source_reuse`
         # binding of a test project's handoff reads a cleared conclusion as
         # Approved again, any other binding as waiting for review.
         review_state, review_basis = _review_state_for(
-            session, ctx, binding_kind=binding.binding_kind,
-            bound_asset_version_id=asset_version_id,
-            item=_load_item(session, ctx, binding.batch_id, binding.item_id),
+            session, ctx, binding_kind=binding.binding_kind, effective=effective,
+            batch_id=binding.batch_id, item_id=binding.item_id,
         )
         ready = _ready_for_experiment(review_state, binding.truth_freshness)
         if binding.review_state == review_state and binding.ready_for_experiment == ready:
