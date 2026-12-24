@@ -48,7 +48,7 @@ export const RELEVANCE_VALUES: Relevance[] = [
   'unrelated',
 ];
 
-/** Settings renders the provider keys here (`GenerationDefaultsBanner`). */
+/** Settings renders the provider keys here (`lib/credentials/settings-anchor`). */
 export const PROVIDER_CREDENTIALS_ANCHOR = 'provider-credentials';
 
 /**

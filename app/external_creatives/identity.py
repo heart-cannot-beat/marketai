@@ -18,7 +18,7 @@ An external creative gets the same identity from its confirmed tags:
   image with that value carries. The *home* plan (the assigned direction's
   plan, else the plan most chosen values belong to, newest on a tie) always
   gets its template entry created if it has none yet (a Draft entry only,
-  ``app.plans.runs.ensure_template_entry``).
+  ``plan_template.ensure_template_entry``).
 * **The direction**, when the user assigns one: ``<entry>:direction`` with
   the direction key, like every generated image of that direction.
 * **Dimension Template values** -- ``<entry>:<dimension>`` with the version's

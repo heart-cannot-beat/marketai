@@ -227,42 +227,9 @@ export const RUN_SUMMARY = {
   created_at: '2026-09-01T12:00:00Z',
 };
 
-/** The product and test plan `RUN_SUMMARY` came from, so the batch rail
- * can name it「VoltNest 充电桩 的广告测试 · 样图」instead of its id
- * (Issue #191, `useRunOrigins` / `useProductDirectory`). */
+/** The product `RUN_SUMMARY` belongs to, so the batch rail can name the
+ * batch by product instead of its id (Issue #191, `useProductDirectory`). */
 export const PRODUCT_NAME = 'VoltNest 充电桩';
-export const PLAN_ID = 'seeded-plan-1';
-export const PLAN_SUMMARY = {
-  plan_id: PLAN_ID,
-  status: 'ready',
-  revision: 1,
-  product_id: 'product-1',
-  product_name: PRODUCT_NAME,
-  goal: 'explore',
-  scale: 'sample',
-  direction_count: 3,
-  run_stages: ['sample'],
-};
-export const PLAN_DETAIL = {
-  ...PLAN_SUMMARY,
-  directions: [
-    { direction_id: 'd1', title: '雨夜车库', removed: false },
-    { direction_id: 'd2', title: '周末露营', removed: false },
-    { direction_id: 'd3', title: '城市通勤', removed: true },
-  ],
-  runs: [
-    {
-      stage: 'sample',
-      target_scale: 'sample',
-      status: 'submitted',
-      plan_revision: 1,
-      run_id: RUN_ID,
-      items_total: 2,
-      items_done: 2,
-      items_failed: 0,
-    },
-  ],
-};
 
 /** `AssetReview` (`create_generation_asset_review` 201 body). */
 export const REVIEW_RESULT = {
@@ -474,20 +441,6 @@ export async function mockAssetsBackend(page: Page): Promise<void> {
         items: [{ product_id: 'product-1', name: PRODUCT_NAME }],
         next_cursor: null,
       });
-    }
-  );
-
-  await page.route(
-    `**/api/domain/v1/w/${WORKSPACE_SLUG}/test-plans*`,
-    async (route) => {
-      await json(route, 200, { items: [PLAN_SUMMARY], next_cursor: null });
-    }
-  );
-
-  await page.route(
-    `**/api/domain/v1/w/${WORKSPACE_SLUG}/test-plans/${PLAN_ID}`,
-    async (route) => {
-      await json(route, 200, PLAN_DETAIL);
     }
   );
 

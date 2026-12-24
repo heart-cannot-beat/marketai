@@ -63,8 +63,8 @@ class LlmImage:
 class LlmChatRequest:
     """What a Worker job asks the model.
 
-    ``semantic`` names the purpose (``product_intake``, ``test_plan_draft``,
-    ``asset_tagging``, ``qc``, ...): it is recorded on every attempt and
+    ``semantic`` names the purpose (``product_intake``, ``asset_tagging``,
+    ``qc``, ...): it is recorded on every attempt and
     selects the controlled mock's fixture. ``json_schema`` is the object
     schema the answer must satisfy (OpenAI strict structured outputs: every
     object lists all its properties as ``required`` and sets

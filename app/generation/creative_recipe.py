@@ -447,7 +447,7 @@ def _frozen_directions(
 
 
 def plan_id_from_strategy(combination_strategy: Any) -> str | None:
-    """The plan a Draft was materialised from (``app.plans.runs`` records it)."""
+    """The test plan a Draft was materialised from (drafts made before #410 deleted that flow)."""
     if not isinstance(combination_strategy, dict):
         return None
     plan = combination_strategy.get("test_plan")

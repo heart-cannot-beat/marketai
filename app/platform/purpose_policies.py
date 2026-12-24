@@ -54,14 +54,6 @@ PURPOSE_POLICIES: dict[str, PurposePolicy] = {
         max_size_bytes=10 * 1024 * 1024,
         default_ttl_seconds=300,
     ),
-    # Ad-level results sheet (Issue #166): a CSV the seller exports from Ads
-    # Manager or fills from the template. UTF-8 only at this layer (the
-    # browser re-encodes a GB18030 sheet before uploading).
-    "results_import": PurposePolicy(
-        allowed_mimes=frozenset({"text/csv"}),
-        max_size_bytes=10 * 1024 * 1024,
-        default_ttl_seconds=300,
-    ),
     "export_package": PurposePolicy(
         allowed_mimes=frozenset({"application/zip"}),
         max_size_bytes=500 * 1024 * 1024,

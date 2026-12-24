@@ -3,7 +3,6 @@
  */
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { BatchRail } from '@/components/assets/BatchRail';
-import type { RunOrigin } from '@/lib/assets/run-display';
 
 const mockOnSelectRun = jest.fn();
 
@@ -30,40 +29,27 @@ function makeRun(
   };
 }
 
-const PLAN_ORIGIN: RunOrigin = {
-  planId: 'tp_internal',
-  productName: 'Grizzl-E Classic',
-  stage: 'sample',
-  directionCount: 4,
-};
-
 const productNameFor = (productId: string | null | undefined) =>
-  productId === 'prod_charger' ? 'Grizzl-E Classic' : null;
+  productId === 'prod_charger' ? 'Acme Charge' : null;
 
 beforeEach(() => {
   jest.clearAllMocks();
 });
 
 describe('BatchRail', () => {
-  it('names a batch from a test plan by its test and stage, never by id', () => {
+  it('names a batch by its product, never by id', () => {
     const { container } = render(
       <BatchRail
         runs={[makeRun('gr_935bb7a1', 'succeeded', 4, 4)]}
         activeRunId={undefined}
         onSelectRun={mockOnSelectRun}
         isLoading={false}
-        origins={new Map([['gr_935bb7a1', PLAN_ORIGIN]])}
         productNameFor={productNameFor}
       />
     );
 
     const run = screen.getByTestId('batch-rail-run');
-    expect(
-      within(run).getByText('Ad test for Grizzl-E Classic · Samples')
-    ).toBeInTheDocument();
-    expect(
-      within(run).getByText(/^4 directions · \d\d\/\d\d \d\d:\d\d$/)
-    ).toBeInTheDocument();
+    expect(within(run).getByText('Acme Charge')).toBeInTheDocument();
     expect(within(run).getByTestId('batch-rail-status')).toHaveTextContent(
       'Completed'
     );
@@ -73,9 +59,7 @@ describe('BatchRail', () => {
     // The id is only a tooltip: not in the text, not in the accessible name.
     expect(container).not.toHaveTextContent(/gr_|succeeded|Production/);
     expect(run).toHaveAttribute('title', 'gr_935bb7a1');
-    expect(run).toHaveAccessibleName(
-      'Ad test for Grizzl-E Classic · Samples, Completed, 4/4 done'
-    );
+    expect(run).toHaveAccessibleName('Acme Charge, Completed, 4/4 done');
   });
 
   it('names a workbench batch by product, source and time', () => {
@@ -85,13 +69,12 @@ describe('BatchRail', () => {
         activeRunId={undefined}
         onSelectRun={mockOnSelectRun}
         isLoading={false}
-        origins={new Map()}
         productNameFor={productNameFor}
       />
     );
 
     const run = screen.getByTestId('batch-rail-run');
-    expect(within(run).getByText('Grizzl-E Classic')).toBeInTheDocument();
+    expect(within(run).getByText('Acme Charge')).toBeInTheDocument();
     expect(
       within(run).getByText(/^Advanced workbench · \d\d\/\d\d \d\d:\d\d$/)
     ).toBeInTheDocument();

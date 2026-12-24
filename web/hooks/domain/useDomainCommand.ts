@@ -60,12 +60,6 @@ export type CommandOperationId =
   | 'create_product_intake'
   | 'confirm_product_intake'
   | 'create_product_intake_image_download_intent'
-  | 'create_test_plan'
-  | 'revise_test_plan'
-  | 'create_test_plan_run'
-  | 'update_generation_defaults'
-  | 'create_results_import'
-  | 'commit_results_import'
   | 'create_external_creatives'
   | 'confirm_external_creative'
   | 'reconcile_library_command_outcome'
@@ -475,55 +469,6 @@ function callCommandOperation<K extends CommandOperationId>(
         actionInstanceId,
         intakeId: p.intake_id,
         imageId: p.image_id,
-      }) as Promise<DomainResultFor<K> | ReconciliationRequired>;
-    }
-    case 'create_test_plan':
-      return gateway.createTestPlan({
-        workspaceSlug,
-        actionInstanceId,
-        body: body as DomainOperationMap['create_test_plan']['requestBody'],
-      }) as Promise<DomainResultFor<K> | ReconciliationRequired>;
-    case 'revise_test_plan': {
-      const p =
-        pathParams as DomainOperationMap['revise_test_plan']['pathParams'];
-      return gateway.reviseTestPlan({
-        workspaceSlug,
-        actionInstanceId,
-        planId: p.plan_id,
-        body: body as DomainOperationMap['revise_test_plan']['requestBody'],
-        ...transport,
-      }) as Promise<DomainResultFor<K> | ReconciliationRequired>;
-    }
-    case 'create_test_plan_run': {
-      const p =
-        pathParams as DomainOperationMap['create_test_plan_run']['pathParams'];
-      return gateway.createTestPlanRun({
-        workspaceSlug,
-        actionInstanceId,
-        planId: p.plan_id,
-        body: body as DomainOperationMap['create_test_plan_run']['requestBody'],
-      }) as Promise<DomainResultFor<K> | ReconciliationRequired>;
-    }
-    case 'update_generation_defaults':
-      return gateway.updateGenerationDefaults({
-        workspaceSlug,
-        actionInstanceId,
-        body: body as DomainOperationMap['update_generation_defaults']['requestBody'],
-        ...transport,
-      }) as Promise<DomainResultFor<K> | ReconciliationRequired>;
-    case 'create_results_import':
-      return gateway.createResultsImport({
-        workspaceSlug,
-        actionInstanceId,
-        body: body as DomainOperationMap['create_results_import']['requestBody'],
-      }) as Promise<DomainResultFor<K> | ReconciliationRequired>;
-    case 'commit_results_import': {
-      const p =
-        pathParams as DomainOperationMap['commit_results_import']['pathParams'];
-      return gateway.commitResultsImport({
-        workspaceSlug,
-        actionInstanceId,
-        importId: p.import_id,
       }) as Promise<DomainResultFor<K> | ReconciliationRequired>;
     }
     case 'create_external_creatives':

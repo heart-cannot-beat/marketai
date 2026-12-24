@@ -1042,30 +1042,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/v1/generation/defaults': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get Generation Defaults
-     * @description The Workspace's effective generation defaults (any member).
-     */
-    get: operations['get_generation_defaults'];
-    /**
-     * Update Generation Defaults
-     * @description Owner-only; ``If-Match: "0"`` for the first save.
-     */
-    put: operations['update_generation_defaults'];
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/v1/generation/drafts': {
     parameters: {
       query?: never;
@@ -4333,26 +4309,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/v1/products/{product_id}/learnings': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get Product Learnings
-     * @description The latest learnings snapshot of the product.
-     */
-    get: operations['get_product_learnings'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/v1/products/{product_id}/references': {
     parameters: {
       query?: never;
@@ -4402,89 +4358,6 @@ export interface paths {
      * @description Append a product version with changed role, identity attestation or note.
      */
     patch: operations['update_product_reference'];
-    trace?: never;
-  };
-  '/api/v1/products/{product_id}/results/template': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get Results Template
-     * @description Rows for the downloadable results template.
-     */
-    get: operations['get_results_template'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/v1/results/imports': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Create Results Import
-     * @description Parse, validate and match result rows into a preview (nothing is
-     *     counted until ``commit``).
-     */
-    post: operations['create_results_import'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/v1/results/imports/{import_id}': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get Results Import
-     * @description An import with its match preview.
-     */
-    get: operations['get_results_import'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/v1/results/imports/{import_id}/commit': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Commit Results Import
-     * @description Count the accepted rows and recompute the learnings. ``409
-     *     preview_stale``: the evidence changed since the preview -- the import
-     *     now holds the refreshed preview; confirm again.
-     */
-    post: operations['commit_results_import'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
     trace?: never;
   };
   '/api/v1/scale/available-meta-modes': {
@@ -5031,118 +4904,6 @@ export interface paths {
     put?: never;
     /** Preview Spend Guardrail */
     post: operations['preview_spend_guardrail'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/v1/test-plans': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * List Test Plans
-     * @description Newest plans first, optionally for one product, or the plan one of
-     *     whose stages materialised into the generation Run ``run_id`` (the Run
-     *     and Assets pages group that Run's images by direction).
-     */
-    get: operations['list_test_plans'];
-    put?: never;
-    /**
-     * Create Test Plan
-     * @deprecated
-     * @description Frozen (#343): always ``410 legacy_test_plans_frozen``, also on an
-     *     Idempotency-Key replay. A plan and its drafting Job were admitted here.
-     */
-    post: operations['create_test_plan'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/v1/test-plans/{plan_id}': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get Test Plan
-     * @description Plan, directions, per-scale counts and max cost, untested summary, runs.
-     */
-    get: operations['get_test_plan'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/v1/test-plans/{plan_id}/results': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get Test Plan Results
-     * @description The plan's directions and factor values with metrics.
-     */
-    get: operations['get_test_plan_results'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/v1/test-plans/{plan_id}/revise': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Revise Test Plan
-     * @deprecated
-     * @description Frozen (#337): always ``410 legacy_test_plans_frozen``. Directions
-     *     were removed / restored / edited / added here (If-Match revision).
-     */
-    post: operations['revise_test_plan'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/v1/test-plans/{plan_id}/runs': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Create Test Plan Run
-     * @deprecated
-     * @description Frozen (#337): always ``410 legacy_test_plans_frozen``. A stage was
-     *     materialised here into a template, draft, preview and submitted Run.
-     */
-    post: operations['create_test_plan_run'];
     delete?: never;
     options?: never;
     head?: never;
@@ -5753,28 +5514,12 @@ export interface components {
       /** @default  */
       pain: string;
     };
-    AudienceView: {
-      text: string;
-      card_index?: number | null;
-      card?: {
-        [key: string]: unknown;
-      } | null;
-    };
     AuthorizeIsolatedQCResult: {
       item_id: string;
       attempt_id: string;
       operation_id?: string | null;
       replayed: boolean;
       authorized_steps?: string[];
-    };
-    /**
-     * @description Worst total-variation distance of another factor between the two
-     *     compared groups (>= 0.25 ``imbalanced``, >= 0.5 ``confounded``).
-     */
-    BalanceCheck: {
-      max_tvd: string;
-      factor_key: string;
-      factor_label: string;
     };
     BatchCommand: {
       batch_id: string;
@@ -7674,10 +7419,6 @@ export interface components {
       expected: string;
       rendered: string;
     };
-    CopyEdit: {
-      headline?: string | null;
-      primary_text?: string | null;
-    };
     /** @description Spend reservation state for a RunItem's provider call. */
     CostEvidence: {
       state: string;
@@ -8034,77 +7775,9 @@ export interface components {
       /** Format: date-time */
       created_at: string;
     };
-    /** @description The user's own idea; omitted factors take each factor's first value. */
-    DirectionAdd: {
-      title: string;
-      what_it_tests?: string | null;
-      hypothesis?: string | null;
-      scene_description?: string | null;
-      copy?: components['schemas']['CopyEdit'] | null;
-      factor_values?: {
-        [key: string]: components['schemas']['FactorValueRef'][];
-      } | null;
-    };
     DirectionChoice: {
       plan_id: string;
       direction_key: string;
-    };
-    DirectionCopy: {
-      /** @default  */
-      headline: string;
-      /** @default  */
-      primary_text: string;
-    };
-    /** @description Edits are limited to the card's text and its factor values. */
-    DirectionEdit: {
-      direction_id: string;
-      title?: string | null;
-      what_it_tests?: string | null;
-      hypothesis?: string | null;
-      scene_description?: string | null;
-      copy?: components['schemas']['CopyEdit'] | null;
-      factor_values?: {
-        [key: string]: components['schemas']['FactorValueRef'][];
-      } | null;
-    };
-    DirectionLearning: {
-      direction_key: string;
-      title: string;
-      compared_with: string;
-      /** @enum {string} */
-      verdict: 'winner' | 'loser' | 'no_difference' | 'insufficient_data';
-      /** @enum {string} */
-      verdict_metric: 'ctr' | 'cpa';
-      flags?: string[];
-      sentence: string;
-      n: components['schemas']['SampleSize'];
-      ctr: components['schemas']['MetricComparison'];
-      cpa: components['schemas']['MetricComparison'];
-    };
-    /**
-     * @description A direction card. ``direction_id`` is the stable plan-local id used
-     *     by ``revise``; ``factors`` is the folded "factors and values" section;
-     *     ``selected_in`` counts this direction's combinations per scale.
-     */
-    DirectionView: {
-      direction_id: string;
-      ordinal: number;
-      title: string;
-      what_it_tests: string;
-      hypothesis: string;
-      scene_description: string;
-      copy: components['schemas']['DirectionCopy'];
-      factors?: components['schemas']['FactorView'][];
-      factor_values?: {
-        [key: string]: string[];
-      };
-      combination_count: number;
-      combination_signatures?: string[];
-      selected_in?: {
-        [key: string]: number;
-      };
-      removed: boolean;
-      user_added: boolean;
     };
     /**
      * @description Signed capability returned by a download-intent route (spec §7.4).
@@ -8686,24 +8359,6 @@ export interface components {
       /** @enum {string} */
       scope: 'repeatable_combination' | 'exact_asset_only';
     };
-    /**
-     * @description What ``POST /runs {stage: "full"}`` would generate now: the plan's
-     *     small/full selection minus combinations the sample Run already produced
-     *     (``reused_combinations``, never paid twice).
-     */
-    Expansion: {
-      stage: string;
-      scale: string;
-      combinations: number;
-      reused_combinations: number;
-      variants: number;
-      images: number;
-      max_cost: components['schemas']['MaxCost'];
-      /** @default false */
-      sample_run_in_progress: boolean;
-      /** @default false */
-      already_run: boolean;
-    };
     ExperimentBindingMutation: {
       candidate_id: string;
       ad_account_id: string;
@@ -9104,29 +8759,9 @@ export interface components {
       pairs: components['schemas']['FactorPair'][];
       unpaired_combination_ids: string[];
     };
-    FactorLearning: {
-      key: string;
-      label: string;
-      values?: components['schemas']['ValueLearning'][];
-    };
     FactorPair: {
       combination_ids: string[];
       group_ids: string[];
-    };
-    /** @description An existing value (``value_id``) or a new one worded by the user (``label``). */
-    FactorValueRef: {
-      value_id?: string | null;
-      label?: string | null;
-    };
-    FactorValueView: {
-      id: string;
-      label: string;
-      proposed_by?: string | null;
-    };
-    FactorView: {
-      key: string;
-      label: string;
-      values?: components['schemas']['FactorValueView'][];
     };
     FeedbackDraft: {
       image_tool?: components['schemas']['ImageToolSpec'] | null;
@@ -9491,35 +9126,6 @@ export interface components {
       };
       provider_options?: components['schemas']['GenerationProviderOption'][];
       products?: components['schemas']['GenerationProductOption'][];
-    };
-    GenerationDefaultsUpdate: {
-      provider: string;
-      model: string;
-      /** @enum {string} */
-      execution_mode: 'mock' | 'byok';
-      aspect_ratio: string;
-      variants: {
-        [key: string]: number;
-      };
-    };
-    /**
-     * @description Effective「生成默认值」. ``source`` is ``workspace`` once an Owner
-     *     saved them (``revision`` >= 1), else ``computed`` (``revision`` 0).
-     *     ``warnings``: ``mock_mode`` (show the bind-a-key banner),
-     *     ``byok_credential_missing``.
-     */
-    GenerationDefaultsView: {
-      provider: string;
-      model: string;
-      execution_mode: string;
-      aspect_ratio: string;
-      variants: {
-        [key: string]: number;
-      };
-      source: string;
-      revision: number;
-      credential_bound: boolean;
-      warnings?: string[];
     };
     /** @description ``GET /generation/drafts/{id}`` and the create/update/regenerate result. */
     GenerationDraftDetail: {
@@ -10343,20 +9949,6 @@ export interface components {
       state: string;
       resolution?: string | null;
     };
-    /**
-     * @description The learnings a plan was drafted with (Issue #166): labels of the
-     *     winning / losing / not-different values, the snapshot and its evidence
-     *     partition; ``explicit`` is true for "按结论生成下一轮".
-     */
-    LearningsBasis: {
-      snapshot_id: string;
-      evidence_mode: string;
-      /** @default false */
-      explicit: boolean;
-      winners?: string[];
-      losers?: string[];
-      no_difference?: string[];
-    };
     LibraryCommandNotApplied: {
       contract_schema_version: number;
       command_kind: string;
@@ -10967,24 +10559,6 @@ export interface components {
       purpose: string;
       /** @description Offer entry given to every row that names no offer_entry_id (#54). A row that names its own Offer keeps it. */
       default_offer_entry_id?: string | null;
-    };
-    /**
-     * @description One ad's results over a date range. Identify the image by its asset
-     *     code (``MK-XXXXXX``, from the template), an ad name containing that
-     *     code, or a Meta ``ad_id`` bound to it. ``clicks`` are link clicks.
-     */
-    ManualResultRow: {
-      asset_code?: string | null;
-      ad_name?: string | null;
-      ad_id?: string | null;
-      date_start: string;
-      date_end: string;
-      impressions: number | string;
-      clicks: number | string;
-      spend?: string | number | null;
-      conversions?: string | number | null;
-      revenue?: string | number | null;
-      currency?: string | null;
     };
     MarketingBoard: {
       /** @constant */
@@ -12242,10 +11816,6 @@ export interface components {
       details_missing: boolean;
       shared: boolean;
     };
-    MaxCost: {
-      amount: string;
-      currency: string;
-    };
     /** @description Cost ceiling for a preview, expressed as a Decimal string with currency. */
     MaximumCost: {
       amount: string;
@@ -12257,37 +11827,6 @@ export interface components {
      */
     MetaModeRequest: {
       meta_mode: string;
-    };
-    /**
-     * @description One metric of one value (or direction) against the rest.
-     *
-     *     ``estimate`` / ``interval_*``: the value's own rate (CTR: Wilson; CPA:
-     *     seeded bootstrap). ``lift*``: ratio to the pooled other values minus
-     *     one, with the 95% interval (Bonferroni within the factor); for CPA a
-     *     negative lift is better. ``reasons`` explain ``insufficient_data``.
-     */
-    MetricComparison: {
-      /** @enum {string} */
-      metric: 'ctr' | 'cpa';
-      /** @enum {string} */
-      verdict: 'winner' | 'loser' | 'no_difference' | 'insufficient_data';
-      estimate?: string | null;
-      interval_low?: string | null;
-      interval_high?: string | null;
-      baseline?: string | null;
-      lift?: string | null;
-      lift_low?: string | null;
-      lift_high?: string | null;
-      confidence: string;
-      adjusted_alpha: string;
-      reasons?: string[];
-      flags?: string[];
-      balance?: components['schemas']['BalanceCheck'] | null;
-      n: components['schemas']['SampleSize'];
-      baseline_n: components['schemas']['SampleSize'];
-      shortfall?: {
-        [key: string]: string[];
-      };
     };
     MetricTotals: {
       days: number;
@@ -12570,13 +12109,6 @@ export interface components {
     PlaceIdeasUpload: {
       external_creative_id: string;
       combination_id: string;
-    };
-    PlanFailure: {
-      code: string;
-      message: string;
-      detail?: string | null;
-      /** @default true */
-      retryable: boolean;
     };
     PlannerCapabilities: {
       paid: components['schemas']['PlannerCapability'];
@@ -12976,36 +12508,6 @@ export interface components {
       failed: number;
       created_at?: string | null;
     };
-    /**
-     * @description 「这个产品我们已经学到了什么」. ``status`` ``no_data`` (show
-     *     "尚无投放数据" and ``review_signals``) or ``ready``. ``evidence_mode``
-     *     is the partition shown (production first); ``evidence_notice`` must be
-     *     displayed when present (demo data). ``rounds`` newest first.
-     */
-    ProductLearnings: {
-      product_id: string;
-      /** @default  */
-      product_name: string;
-      /** @enum {string} */
-      status: 'no_data' | 'ready';
-      evidence_mode?: ('production' | 'sandbox' | 'mock') | null;
-      evidence_notice?: string | null;
-      available_modes?: string[];
-      snapshot_id?: string | null;
-      computed_at?: string | null;
-      algorithm_version?: string | null;
-      thresholds?: {
-        [key: string]: string;
-      };
-      currency?: string | null;
-      highlights?: string[];
-      rounds?: components['schemas']['RoundLearning'][];
-      unattributable?: components['schemas']['UnattributableAsset'][];
-      /** @default false */
-      can_seed_next_round: boolean;
-      review_signals?: components['schemas']['ReviewSignals'] | null;
-      recent_imports?: components['schemas']['RecentImport'][];
-    };
     ProductList: {
       items?: components['schemas']['ProductSummary'][];
     };
@@ -13146,15 +12648,6 @@ export interface components {
     };
     ReapplyPreviewInput: {
       existing_schema_version_id: string;
-    };
-    RecentImport: {
-      import_id: string;
-      source: string;
-      /** @default  */
-      file_name: string;
-      committed_at?: string | null;
-      /** @default 0 */
-      rows: number;
     };
     ReconcileRunInput: {
       uncertain_targets?: string[];
@@ -13322,11 +12815,6 @@ export interface components {
     RegenerationDraftBatchResult: {
       drafts?: components['schemas']['RegenerationDraftBatchItem'][];
     };
-    RejectedReason: {
-      code: string;
-      reason: string;
-      count: number;
-    };
     RemapTarget: {
       concept_key_id: string;
       concept_key_name: string;
@@ -13394,110 +12882,6 @@ export interface components {
     ResourceEnvelope: {
       id: string;
       data: components['schemas']['MarketingRound'];
-    };
-    /**
-     * @description ``csv``: exactly one of ``csv_text`` (a pasted table or a small file
-     *     read by the browser, <= 300,000 characters) or ``upload_intent_id`` (a
-     *     finalized ``results_import`` upload, <= 10 MB, <= 5,000 rows).
-     *     ``manual``: ``rows`` (<= 2,000).
-     *     ``meta_sync``: nothing else -- the synced Meta metrics of ads bound to
-     *     this product's images. ``currency`` applies to rows without one.
-     */
-    ResultsImportCreateRequest: {
-      product_id: string;
-      /** @enum {string} */
-      source: 'csv' | 'manual' | 'meta_sync';
-      csv_text?: string | null;
-      upload_intent_id?: string | null;
-      rows?: components['schemas']['ManualResultRow'][] | null;
-      currency?: string | null;
-      file_name?: string | null;
-    };
-    ResultsImportRow: {
-      line: number;
-      /** @enum {string} */
-      status: 'ready' | 'replaces' | 'unattributable' | 'rejected';
-      status_label: string;
-      reason_code?: string | null;
-      reason?: string | null;
-      reason_params?: {
-        [key: string]: string;
-      } | null;
-      asset_code?: string | null;
-      asset_version_id?: string | null;
-      description?: string | null;
-      description_code?: ('external_asset' | 'other_asset') | null;
-      round_number?: number | null;
-      evidence_mode?: string | null;
-      input?: {
-        [key: string]: unknown;
-      };
-    };
-    /**
-     * @description Counts by row status (``ready`` / ``replaces`` / ``unattributable``
-     *     import; ``rejected`` does not), why rows were rejected, rows per
-     *     evidence partition, and which columns were read or ignored.
-     */
-    ResultsImportSummary: {
-      /** @default 0 */
-      total_rows: number;
-      /** @default 0 */
-      importable_rows: number;
-      by_status?: {
-        [key: string]: number;
-      };
-      rejected_reasons?: components['schemas']['RejectedReason'][];
-      evidence_modes?: {
-        [key: string]: number;
-      };
-      /** @default 0 */
-      impressions: number;
-      /** @default 0 */
-      clicks: number;
-      /** @default 0 */
-      attributable_assets: number;
-      columns?: {
-        [key: string]: string;
-      };
-      ignored_columns?: string[];
-    };
-    /**
-     * @description A previewed (``previewed``) or committed (``committed``) import.
-     *     ``rows`` lists every rejected row and the first accepted ones
-     *     (``rows_truncated``); ``duplicate`` is true when the same rows were
-     *     already imported for this product (the existing import is returned).
-     */
-    ResultsImportView: {
-      import_id: string;
-      product_id: string;
-      source: string;
-      /** @enum {string} */
-      status: 'previewed' | 'committed';
-      /** @default  */
-      file_name: string;
-      currency?: string | null;
-      summary: components['schemas']['ResultsImportSummary'];
-      rows?: components['schemas']['ResultsImportRow'][];
-      /** @default false */
-      rows_truncated: boolean;
-      snapshot_ids?: string[];
-      created_at?: string | null;
-      committed_at?: string | null;
-      /** @default false */
-      duplicate: boolean;
-      /** @default false */
-      replayed: boolean;
-    };
-    /**
-     * @description The CSV template: ``columns`` in order and one row per image of the
-     *     product (code + what it shows); the browser writes the file.
-     */
-    ResultsTemplate: {
-      product_id: string;
-      file_name: string;
-      columns: components['schemas']['TemplateColumn'][];
-      currency?: string | null;
-      rows?: components['schemas']['TemplateRow'][];
     };
     /** @description Continue a stopped first batch, confirming the maximum its ``resume`` offers. */
     ResumeFirstBatch: {
@@ -13612,32 +12996,6 @@ export interface components {
       library_url: string;
       days_running?: number | null;
     };
-    ReviewSignalFactor: {
-      key: string;
-      label: string;
-      values?: components['schemas']['ReviewSignalValue'][];
-    };
-    ReviewSignalValue: {
-      value_id: string;
-      label: string;
-      /** @default 0 */
-      approved: number;
-      /** @default 0 */
-      needs_changes: number;
-      /** @default 0 */
-      rejected: number;
-      /** @default 0 */
-      assets: number;
-    };
-    /**
-     * @description Human review counts per value of the latest round -- a weak signal
-     *     shown only while there is no ad data.
-     */
-    ReviewSignals: {
-      round_number: number;
-      note: string;
-      factors?: components['schemas']['ReviewSignalFactor'][];
-    };
     RevokeCredentialRequest: {
       reason: string;
     };
@@ -13690,18 +13048,6 @@ export interface components {
       limit_reached: boolean;
       completed: boolean;
     };
-    /** @description One test plan's results ("第 N 轮"). */
-    RoundLearning: {
-      round_id: string;
-      plan_id: string;
-      round_number: number;
-      label: string;
-      goal: string;
-      plan_created_at?: string | null;
-      totals: components['schemas']['RoundTotals'];
-      factors?: components['schemas']['FactorLearning'][];
-      directions?: components['schemas']['DirectionLearning'][];
-    };
     RoundSnapshot: {
       /** @constant */
       version: 1;
@@ -13752,46 +13098,10 @@ export interface components {
       state: 'reviewing' | 'handoff' | 'awaiting_data' | 'evaluated' | 'closed';
       close: components['schemas']['RoundClose'] | null;
     };
-    RoundTotals: {
-      /** @default 0 */
-      impressions: number;
-      /** @default 0 */
-      clicks: number;
-      /** @default 0.00 */
-      spend: string;
-      /** @default 0 */
-      conversions: string;
-      /** @default 0 */
-      assets: number;
-      /** @default 0 */
-      ads: number;
-      ctr?: string | null;
-      cpa?: string | null;
-      /** @default 0 */
-      cpa_assets: number;
-    };
     /** @description Result of a Run mutation command (cancel/retry/resume/reconcile). */
     RunCommandResult: {
       operation_id: string;
       run_id: string;
-    };
-    RunFailure: {
-      code?: string | null;
-      detail?: string | null;
-    };
-    SampleSize: {
-      /** @default 0 */
-      impressions: number;
-      /** @default 0 */
-      clicks: number;
-      /** @default 0.00 */
-      spend: string;
-      /** @default 0 */
-      conversions: string;
-      /** @default 0 */
-      assets: number;
-      /** @default 0 */
-      ads: number;
     };
     SaveDraftInput: {
       content: {
@@ -13805,19 +13115,6 @@ export interface components {
     };
     SetKept: {
       kept: boolean;
-    };
-    /**
-     * @description One scale's planner output priced with the current defaults:
-     *     ``images = combinations x variants``; ``max_cost`` is 0 under Mock.
-     */
-    StageCounts: {
-      scale: string;
-      cap?: number | null;
-      combinations: number;
-      variants: number;
-      images: number;
-      max_cost: components['schemas']['MaxCost'];
-      untested: components['schemas']['UntestedSummary'];
     };
     StartAIQC: {
       quote_hash: string;
@@ -14123,10 +13420,6 @@ export interface components {
       /** Format: date-time */
       created_at: string;
     };
-    TemplateColumn: {
-      key: string;
-      label: string;
-    };
     /** @description ``POST /library/versions/{id}/reapply-preview`` (templates.reapply_template). */
     TemplateDiffReportResponse: {
       base_template_version_id: string;
@@ -14135,14 +13428,6 @@ export interface components {
       items?: {
         [key: string]: unknown;
       }[];
-    };
-    TemplateRow: {
-      asset_code: string;
-      round_number?: number | null;
-      direction: string;
-      combination: string;
-      attributable: boolean;
-      evidence_mode: string;
     };
     TestGroup: {
       id: string;
@@ -14240,202 +13525,6 @@ export interface components {
       brand_kit?: components['schemas']['BrandKitRef'] | null;
       competitor_snapshot_id?: string | null;
     };
-    /** @description 202: poll ``GET /operations/{operation_id}`` or ``GET /test-plans/{plan_id}``. */
-    TestPlanAccepted: {
-      plan_id: string;
-      operation_id?: string | null;
-      status: string;
-      revision: number;
-      /** @default false */
-      replayed: boolean;
-    };
-    /**
-     * @description The three questions (contract §3.2), each with a default: ``goal``
-     *     ``explore``; ``audience_card_index`` the product's first audience card
-     *     (or ``audience_text`` to word it yourself); ``scale`` ``sample``.
-     *     ``optimize`` needs 1-10 ``seed_asset_version_ids`` (Approved assets or
-     *     Winners of this Workspace).
-     */
-    TestPlanCreateRequest: {
-      product_id: string;
-      /**
-       * @default explore
-       * @enum {string}
-       */
-      goal: 'explore' | 'optimize';
-      audience_text?: string | null;
-      audience_card_index?: number | null;
-      /**
-       * @default sample
-       * @enum {string}
-       */
-      scale: 'sample' | 'small' | 'full';
-      seed_asset_version_ids?: string[];
-      from_learnings_snapshot_id?: string | null;
-    };
-    /**
-     * @description ``status``: ``drafting`` (poll ``operation_id``) -> ``ready`` or
-     *     ``failed``. ``stages`` has ``sample`` / ``small`` / ``full`` counts and
-     *     max cost; ``selected_stage`` is the plan's own scale; ``expansion`` is
-     *     what "展开完整测试" would cost now; ``runs`` are the linked Runs.
-     */
-    TestPlanDetail: {
-      plan_id: string;
-      operation_id?: string | null;
-      status: string;
-      revision: number;
-      product_id: string;
-      product_entry_id: string;
-      product_version_id: string;
-      product_name: string;
-      goal: string;
-      audience: components['schemas']['AudienceView'];
-      scale: string;
-      seed_asset_version_ids?: string[];
-      learnings_basis?: components['schemas']['LearningsBasis'] | null;
-      failure?: components['schemas']['PlanFailure'] | null;
-      factors?: components['schemas']['FactorView'][];
-      constraints?: {
-        [key: string]: unknown;
-      }[];
-      directions?: components['schemas']['DirectionView'][];
-      stages?: {
-        [key: string]: components['schemas']['StageCounts'];
-      };
-      selected_stage?: components['schemas']['StageCounts'] | null;
-      expansion?: components['schemas']['Expansion'] | null;
-      defaults: components['schemas']['GenerationDefaultsView'];
-      runs?: components['schemas']['TestPlanRunView'][];
-      drafting?: {
-        [key: string]: unknown;
-      };
-      planner_version?: string | null;
-      created_by?: string | null;
-      created_at?: string | null;
-      updated_at?: string | null;
-      drafted_at?: string | null;
-      /** @default false */
-      replayed: boolean;
-    };
-    TestPlanList: {
-      items?: components['schemas']['TestPlanSummary'][];
-    };
-    /** @description One plan's round of the latest snapshot (directions with metrics). */
-    TestPlanResults: {
-      plan_id: string;
-      product_id: string;
-      /** @enum {string} */
-      status: 'no_data' | 'ready';
-      evidence_mode?: ('production' | 'sandbox' | 'mock') | null;
-      evidence_notice?: string | null;
-      available_modes?: string[];
-      snapshot_id?: string | null;
-      computed_at?: string | null;
-      thresholds?: {
-        [key: string]: string;
-      };
-      round?: components['schemas']['RoundLearning'] | null;
-      /** @default false */
-      can_seed_next_round: boolean;
-    };
-    /**
-     * @description Remove / restore / edit / add directions and optionally change the
-     *     scale; the plan is re-planned and its counts and cost updated.
-     */
-    TestPlanReviseRequest: {
-      remove?: string[];
-      restore?: string[];
-      edit?: components['schemas']['DirectionEdit'][];
-      add?: components['schemas']['DirectionAdd'][];
-      scale?: ('sample' | 'small' | 'full') | null;
-    };
-    /**
-     * @description ``sample``: one combination per direction. ``full``: the plan's
-     *     small/full selection (``full`` when the plan's scale is ``sample``),
-     *     skipping combinations the sample Run already produced.
-     */
-    TestPlanRunRequest: {
-      /** @enum {string} */
-      stage: 'sample' | 'full';
-    };
-    TestPlanRunResult: {
-      stage: string;
-      target_scale: string;
-      status: string;
-      plan_revision: number;
-      run_id?: string | null;
-      operation_id?: string | null;
-      run_status?: string | null;
-      /** @default 0 */
-      items_total: number;
-      /** @default 0 */
-      items_done: number;
-      /** @default 0 */
-      items_failed: number;
-      counts?: {
-        [key: string]: unknown;
-      };
-      defaults?: {
-        [key: string]: unknown;
-      };
-      template_entry_id?: string | null;
-      template_version_id?: string | null;
-      generation_draft_id?: string | null;
-      preview_id?: string | null;
-      failure?: components['schemas']['RunFailure'] | null;
-      created_at?: string | null;
-      updated_at?: string | null;
-      plan_id: string;
-      /** @default false */
-      replayed: boolean;
-    };
-    /**
-     * @description A plan stage's Run. ``status``: ``materializing`` -> ``submitted``
-     *     (or ``failed``, retryable by replaying the stage). ``run_status`` and
-     *     ``items_*`` mirror the GenerationRun; poll ``operation_id`` through
-     *     ``GET /operations/{id}`` or the Run through ``GET /generation/runs/{id}``.
-     */
-    TestPlanRunView: {
-      stage: string;
-      target_scale: string;
-      status: string;
-      plan_revision: number;
-      run_id?: string | null;
-      operation_id?: string | null;
-      run_status?: string | null;
-      /** @default 0 */
-      items_total: number;
-      /** @default 0 */
-      items_done: number;
-      /** @default 0 */
-      items_failed: number;
-      counts?: {
-        [key: string]: unknown;
-      };
-      defaults?: {
-        [key: string]: unknown;
-      };
-      template_entry_id?: string | null;
-      template_version_id?: string | null;
-      generation_draft_id?: string | null;
-      preview_id?: string | null;
-      failure?: components['schemas']['RunFailure'] | null;
-      created_at?: string | null;
-      updated_at?: string | null;
-    };
-    TestPlanSummary: {
-      plan_id: string;
-      status: string;
-      revision: number;
-      product_id: string;
-      product_name: string;
-      goal: string;
-      scale: string;
-      direction_count: number;
-      run_stages?: string[];
-      created_at?: string | null;
-      updated_at?: string | null;
-    };
     TextProviderReceipt: {
       request_id?: string | null;
       response_id?: string | null;
@@ -14463,13 +13552,6 @@ export interface components {
       model: string;
       adapter_version: string;
     };
-    UnattributableAsset: {
-      asset_code: string;
-      reason_code: string;
-      reason: string;
-      /** @default 0 */
-      impressions: number;
-    };
     Understanding: {
       product_name: string;
       category_need: string;
@@ -14489,22 +13571,6 @@ export interface components {
     UnsupportedClaim: {
       id: string;
       text: string;
-    };
-    /** @description Combinations a scale does not generate (shown on the plan card). */
-    UntestedSummary: {
-      count: number;
-      space_count: number;
-      constraint_excluded_count: number;
-      by_direction?: components['schemas']['UntestedSummaryDirection'][];
-      examples?: {
-        [key: string]: string;
-      }[];
-      summary: string;
-    };
-    UntestedSummaryDirection: {
-      direction_id: string;
-      title: string;
-      untested_count: number;
     };
     UpdateDraftInput: {
       product_id?: string | null;
@@ -14568,24 +13634,6 @@ export interface components {
       /** Format: date-time */
       expires_at: string;
       upload_grant: components['schemas']['UploadGrantResponse'];
-    };
-    /**
-     * @description A factor value: headline ``verdict`` on ``verdict_metric`` and the
-     *     one-line ``sentence``; both metrics in full.
-     */
-    ValueLearning: {
-      value_id: string;
-      label: string;
-      compared_with: string;
-      /** @enum {string} */
-      verdict: 'winner' | 'loser' | 'no_difference' | 'insufficient_data';
-      /** @enum {string} */
-      verdict_metric: 'ctr' | 'cpa';
-      flags?: string[];
-      sentence: string;
-      n: components['schemas']['SampleSize'];
-      ctr: components['schemas']['MetricComparison'];
-      cpa: components['schemas']['MetricComparison'];
     };
     /** @description One "check before download" (design doc §5.3): what the user confirms, and nothing they did not see. */
     VerifyIdeas: {
@@ -16938,61 +15986,6 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['GenerationCapabilities'];
-        };
-      };
-    };
-  };
-  get_generation_defaults: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['GenerationDefaultsView'];
-        };
-      };
-    };
-  };
-  update_generation_defaults: {
-    parameters: {
-      query?: never;
-      header: {
-        'Idempotency-Key': string;
-      };
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['GenerationDefaultsUpdate'];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['GenerationDefaultsView'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
         };
       };
     };
@@ -23530,39 +22523,6 @@ export interface operations {
       };
     };
   };
-  get_product_learnings: {
-    parameters: {
-      query?: {
-        evidence_mode?: ('production' | 'sandbox' | 'mock') | null;
-      };
-      header?: never;
-      path: {
-        product_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ProductLearnings'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-    };
-  };
   get_product_references: {
     parameters: {
       query?: never;
@@ -23693,136 +22653,6 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ProductReferenceSet'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-    };
-  };
-  get_results_template: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        product_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ResultsTemplate'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-    };
-  };
-  create_results_import: {
-    parameters: {
-      query?: never;
-      header: {
-        'Idempotency-Key': string;
-      };
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['ResultsImportCreateRequest'];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ResultsImportView'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-    };
-  };
-  get_results_import: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        import_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ResultsImportView'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-    };
-  };
-  commit_results_import: {
-    parameters: {
-      query?: never;
-      header: {
-        'Idempotency-Key': string;
-      };
-      path: {
-        import_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ResultsImportView'];
         };
       };
       /** @description Validation Error */
@@ -24998,239 +23828,6 @@ export interface operations {
         };
         content: {
           'application/json': unknown;
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-    };
-  };
-  list_test_plans: {
-    parameters: {
-      query?: {
-        product_id?: string | null;
-        run_id?: string | null;
-        limit?: number;
-      };
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['TestPlanList'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-    };
-  };
-  create_test_plan: {
-    parameters: {
-      query?: never;
-      header: {
-        'Idempotency-Key': string;
-      };
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['TestPlanCreateRequest'];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      202: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['TestPlanAccepted'];
-        };
-      };
-      /** @description The legacy test flow is frozen (`legacy_test_plans_frozen`); existing plans stay readable. */
-      410: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-    };
-  };
-  get_test_plan: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        plan_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['TestPlanDetail'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-    };
-  };
-  get_test_plan_results: {
-    parameters: {
-      query?: {
-        evidence_mode?: ('production' | 'sandbox' | 'mock') | null;
-      };
-      header?: never;
-      path: {
-        plan_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['TestPlanResults'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-    };
-  };
-  revise_test_plan: {
-    parameters: {
-      query?: never;
-      header: {
-        'Idempotency-Key': string;
-      };
-      path: {
-        plan_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['TestPlanReviseRequest'];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['TestPlanDetail'];
-        };
-      };
-      /** @description The legacy test flow is frozen (`legacy_test_plans_frozen`); existing plans stay readable. */
-      410: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
-        };
-      };
-    };
-  };
-  create_test_plan_run: {
-    parameters: {
-      query?: never;
-      header: {
-        'Idempotency-Key': string;
-      };
-      path: {
-        plan_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['TestPlanRunRequest'];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      202: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['TestPlanRunResult'];
-        };
-      };
-      /** @description The legacy test flow is frozen (`legacy_test_plans_frozen`); existing plans stay readable. */
-      410: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/problem+json': components['schemas']['ProblemDetails'];
         };
       };
       /** @description Validation Error */

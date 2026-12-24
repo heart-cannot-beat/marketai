@@ -195,13 +195,6 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: true,
   },
   {
-    operationId: 'commit_results_import',
-    method: 'POST',
-    bffPattern: '/api/domain/v1/w/:slug/results/imports/:import_id/commit',
-    pathParams: ['import_id'],
-    requiresIdempotency: true,
-  },
-  {
     operationId: 'complete_marketing_test_start',
     method: 'POST',
     bffPattern: '/api/domain/v1/w/:slug/marketing/tests/:test_id/package',
@@ -551,13 +544,6 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: true,
   },
   {
-    operationId: 'create_results_import',
-    method: 'POST',
-    bffPattern: '/api/domain/v1/w/:slug/results/imports',
-    pathParams: [],
-    requiresIdempotency: true,
-  },
-  {
     operationId: 'create_scale_activation_preview',
     method: 'POST',
     bffPattern:
@@ -638,20 +624,6 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     bffPattern:
       '/api/domain/v1/w/:slug/scale/:meta_mode/targets/:target_id/withdrawal-previews',
     pathParams: ['meta_mode', 'target_id'],
-    requiresIdempotency: true,
-  },
-  {
-    operationId: 'create_test_plan',
-    method: 'POST',
-    bffPattern: '/api/domain/v1/w/:slug/test-plans',
-    pathParams: [],
-    requiresIdempotency: true,
-  },
-  {
-    operationId: 'create_test_plan_run',
-    method: 'POST',
-    bffPattern: '/api/domain/v1/w/:slug/test-plans/:plan_id/runs',
-    pathParams: ['plan_id'],
     requiresIdempotency: true,
   },
   {
@@ -874,13 +846,6 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     operationId: 'get_generation_capabilities',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/generation/capabilities',
-    pathParams: [],
-    requiresIdempotency: false,
-  },
-  {
-    operationId: 'get_generation_defaults',
-    method: 'GET',
-    bffPattern: '/api/domain/v1/w/:slug/generation/defaults',
     pathParams: [],
     requiresIdempotency: false,
   },
@@ -1232,30 +1197,9 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: false,
   },
   {
-    operationId: 'get_product_learnings',
-    method: 'GET',
-    bffPattern: '/api/domain/v1/w/:slug/products/:product_id/learnings',
-    pathParams: ['product_id'],
-    requiresIdempotency: false,
-  },
-  {
     operationId: 'get_product_references',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/products/:product_id/references',
-    pathParams: ['product_id'],
-    requiresIdempotency: false,
-  },
-  {
-    operationId: 'get_results_import',
-    method: 'GET',
-    bffPattern: '/api/domain/v1/w/:slug/results/imports/:import_id',
-    pathParams: ['import_id'],
-    requiresIdempotency: false,
-  },
-  {
-    operationId: 'get_results_template',
-    method: 'GET',
-    bffPattern: '/api/domain/v1/w/:slug/products/:product_id/results/template',
     pathParams: ['product_id'],
     requiresIdempotency: false,
   },
@@ -1311,20 +1255,6 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/spend-guardrail',
     pathParams: [],
-    requiresIdempotency: false,
-  },
-  {
-    operationId: 'get_test_plan',
-    method: 'GET',
-    bffPattern: '/api/domain/v1/w/:slug/test-plans/:plan_id',
-    pathParams: ['plan_id'],
-    requiresIdempotency: false,
-  },
-  {
-    operationId: 'get_test_plan_results',
-    method: 'GET',
-    bffPattern: '/api/domain/v1/w/:slug/test-plans/:plan_id/results',
-    pathParams: ['plan_id'],
     requiresIdempotency: false,
   },
   {
@@ -1641,13 +1571,6 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/scale/:meta_mode/targets',
     pathParams: ['meta_mode'],
-    requiresIdempotency: false,
-  },
-  {
-    operationId: 'list_test_plans',
-    method: 'GET',
-    bffPattern: '/api/domain/v1/w/:slug/test-plans',
-    pathParams: [],
     requiresIdempotency: false,
   },
   {
@@ -1972,13 +1895,6 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: true,
   },
   {
-    operationId: 'revise_test_plan',
-    method: 'POST',
-    bffPattern: '/api/domain/v1/w/:slug/test-plans/:plan_id/revise',
-    pathParams: ['plan_id'],
-    requiresIdempotency: true,
-  },
-  {
     operationId: 'revoke_credential',
     method: 'POST',
     bffPattern:
@@ -2146,13 +2062,6 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     bffPattern:
       '/api/domain/v1/w/:slug/experiments/:experiment_id/entries/:entry_id',
     pathParams: ['experiment_id', 'entry_id'],
-    requiresIdempotency: true,
-  },
-  {
-    operationId: 'update_generation_defaults',
-    method: 'PUT',
-    bffPattern: '/api/domain/v1/w/:slug/generation/defaults',
-    pathParams: [],
     requiresIdempotency: true,
   },
   {

@@ -723,33 +723,6 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
-    'commit_results_import',
-    {
-      operationId: 'commit_results_import',
-      method: 'POST',
-      pathTemplate: '/api/v1/results/imports/{import_id}/commit',
-      pathParams: ['import_id'],
-      queryParams: [],
-      requestMediaTypes: [],
-      requiresIdempotency: true,
-      maxRequestBytes: 0,
-      maxResponseBytes: 1048576,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        200: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'commit_results_import_200' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
     'complete_marketing_test_start',
     {
       operationId: 'complete_marketing_test_start',
@@ -2050,33 +2023,6 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
-    'create_results_import',
-    {
-      operationId: 'create_results_import',
-      method: 'POST',
-      pathTemplate: '/api/v1/results/imports',
-      pathParams: [],
-      queryParams: [],
-      requestMediaTypes: ['application/json'],
-      requiresIdempotency: true,
-      maxRequestBytes: 1048576,
-      maxResponseBytes: 1048576,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        201: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'create_results_import_201' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
     'create_scale_activation_preview',
     {
       operationId: 'create_scale_activation_preview',
@@ -2368,70 +2314,6 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
         201: {
           mediaTypes: ['application/json'],
           body: { validatorId: 'create_scale_target_withdrawal_preview_201' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
-    'create_test_plan',
-    {
-      operationId: 'create_test_plan',
-      method: 'POST',
-      pathTemplate: '/api/v1/test-plans',
-      pathParams: [],
-      queryParams: [],
-      requestMediaTypes: ['application/json'],
-      requiresIdempotency: true,
-      maxRequestBytes: 16384,
-      maxResponseBytes: 16384,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        202: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'create_test_plan_202' },
-          locationShapes: [],
-        },
-        410: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
-    'create_test_plan_run',
-    {
-      operationId: 'create_test_plan_run',
-      method: 'POST',
-      pathTemplate: '/api/v1/test-plans/{plan_id}/runs',
-      pathParams: ['plan_id'],
-      queryParams: [],
-      requestMediaTypes: ['application/json'],
-      requiresIdempotency: true,
-      maxRequestBytes: 1024,
-      maxResponseBytes: 65536,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        202: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'create_test_plan_run_202' },
-          locationShapes: [],
-        },
-        410: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
           locationShapes: [],
         },
         422: {
@@ -3247,28 +3129,6 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
         200: {
           mediaTypes: ['application/json'],
           body: { validatorId: 'get_generation_capabilities_200' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
-    'get_generation_defaults',
-    {
-      operationId: 'get_generation_defaults',
-      method: 'GET',
-      pathTemplate: '/api/v1/generation/defaults',
-      pathParams: [],
-      queryParams: [],
-      requestMediaTypes: [],
-      requiresIdempotency: false,
-      maxRequestBytes: 0,
-      maxResponseBytes: 16384,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        200: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'get_generation_defaults_200' },
           locationShapes: [],
         },
       },
@@ -4612,33 +4472,6 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
-    'get_product_learnings',
-    {
-      operationId: 'get_product_learnings',
-      method: 'GET',
-      pathTemplate: '/api/v1/products/{product_id}/learnings',
-      pathParams: ['product_id'],
-      queryParams: ['evidence_mode'],
-      requestMediaTypes: [],
-      requiresIdempotency: false,
-      maxRequestBytes: 0,
-      maxResponseBytes: 2097152,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        200: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'get_product_learnings_200' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
     'get_product_references',
     {
       operationId: 'get_product_references',
@@ -4655,60 +4488,6 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
         200: {
           mediaTypes: ['application/json'],
           body: { validatorId: 'get_product_references_200' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
-    'get_results_import',
-    {
-      operationId: 'get_results_import',
-      method: 'GET',
-      pathTemplate: '/api/v1/results/imports/{import_id}',
-      pathParams: ['import_id'],
-      queryParams: [],
-      requestMediaTypes: [],
-      requiresIdempotency: false,
-      maxRequestBytes: 0,
-      maxResponseBytes: 1048576,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        200: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'get_results_import_200' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
-    'get_results_template',
-    {
-      operationId: 'get_results_template',
-      method: 'GET',
-      pathTemplate: '/api/v1/products/{product_id}/results/template',
-      pathParams: ['product_id'],
-      queryParams: [],
-      requestMediaTypes: [],
-      requiresIdempotency: false,
-      maxRequestBytes: 0,
-      maxResponseBytes: 1048576,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        200: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'get_results_template_200' },
           locationShapes: [],
         },
         422: {
@@ -4901,60 +4680,6 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
         200: {
           mediaTypes: ['application/json'],
           body: { validatorId: 'get_spend_guardrail_200' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
-    'get_test_plan',
-    {
-      operationId: 'get_test_plan',
-      method: 'GET',
-      pathTemplate: '/api/v1/test-plans/{plan_id}',
-      pathParams: ['plan_id'],
-      queryParams: [],
-      requestMediaTypes: [],
-      requiresIdempotency: false,
-      maxRequestBytes: 0,
-      maxResponseBytes: 1048576,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        200: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'get_test_plan_200' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
-    'get_test_plan_results',
-    {
-      operationId: 'get_test_plan_results',
-      method: 'GET',
-      pathTemplate: '/api/v1/test-plans/{plan_id}/results',
-      pathParams: ['plan_id'],
-      queryParams: ['evidence_mode'],
-      requestMediaTypes: [],
-      requiresIdempotency: false,
-      maxRequestBytes: 0,
-      maxResponseBytes: 1048576,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        200: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'get_test_plan_results_200' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
           locationShapes: [],
         },
       },
@@ -6169,33 +5894,6 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
-    'list_test_plans',
-    {
-      operationId: 'list_test_plans',
-      method: 'GET',
-      pathTemplate: '/api/v1/test-plans',
-      pathParams: [],
-      queryParams: ['product_id', 'run_id', 'limit'],
-      requestMediaTypes: [],
-      requiresIdempotency: false,
-      maxRequestBytes: 0,
-      maxResponseBytes: 262144,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        200: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'list_test_plans_200' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
     'pass_marketing_ad',
     {
       operationId: 'pass_marketing_ad',
@@ -7346,38 +7044,6 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
-    'revise_test_plan',
-    {
-      operationId: 'revise_test_plan',
-      method: 'POST',
-      pathTemplate: '/api/v1/test-plans/{plan_id}/revise',
-      pathParams: ['plan_id'],
-      queryParams: [],
-      requestMediaTypes: ['application/json'],
-      requiresIdempotency: true,
-      maxRequestBytes: 65536,
-      maxResponseBytes: 1048576,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        200: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'revise_test_plan_200' },
-          locationShapes: [],
-        },
-        410: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
     'revoke_credential',
     {
       operationId: 'revoke_credential',
@@ -8001,33 +7667,6 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
         409: {
           mediaTypes: ['application/problem+json'],
           body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-        422: {
-          mediaTypes: ['application/problem+json'],
-          body: { validatorId: 'problem_details' },
-          locationShapes: [],
-        },
-      },
-    },
-  ],
-  [
-    'update_generation_defaults',
-    {
-      operationId: 'update_generation_defaults',
-      method: 'PUT',
-      pathTemplate: '/api/v1/generation/defaults',
-      pathParams: [],
-      queryParams: [],
-      requestMediaTypes: ['application/json'],
-      requiresIdempotency: true,
-      maxRequestBytes: 4096,
-      maxResponseBytes: 16384,
-      responses: {
-        ...COMMON_ERROR_RESPONSES,
-        200: {
-          mediaTypes: ['application/json'],
-          body: { validatorId: 'update_generation_defaults_200' },
           locationShapes: [],
         },
         422: {

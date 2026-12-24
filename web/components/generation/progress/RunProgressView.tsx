@@ -6,13 +6,6 @@ import { ProductName } from '@/components/products/ProductName';
 import { RunItemGrid } from './RunItemGrid';
 import { RunItemDetail } from './RunItemDetail';
 import { OperationTracker } from './OperationTracker';
-import { RunDirectionGroups } from './RunDirectionGroups';
-import {
-  DirectionViewToggle,
-  type ResultsView,
-} from '@/components/direction-groups/DirectionViewToggle';
-import type { UseRunDirectionGroupsResult } from '@/hooks/test-plans/useRunDirectionGroups';
-import type { GenerationRunItemDetail } from '@/components/generation/shared/RunProgressSource';
 
 interface RunProgressViewProps {
   runId: string;
@@ -27,11 +20,6 @@ interface RunProgressViewProps {
    * sibling recovery module itself (no lateral imports between feature
    * modules), the caller supplies this slot instead. */
   recoverySlot?: ReactNode;
-  /** The Run's items grouped by the directions of the test plan it came
-   * from (Issue #170, `useRunDirectionGroups`). With a plan the items show
-   * "按方向" by default, with a switch back to every item; without one --
-   * or without this prop -- the item grid is unchanged. */
-  directionGroups?: UseRunDirectionGroupsResult;
 }
 
 /**
@@ -41,32 +29,13 @@ interface RunProgressViewProps {
  * command Operation's status, a selectable RunItem grid, and the selected
  * item's detail.
  */
-export function RunProgressView({
-  runId,
-  recoverySlot,
-  directionGroups,
-}: RunProgressViewProps) {
+export function RunProgressView({ runId, recoverySlot }: RunProgressViewProps) {
   const { t } = useTranslation('common');
-  const { t: tDirections } = useTranslation('directions');
   const progress = useRunProgress(runId);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [chosenView, setChosenView] = useState<ResultsView | null>(null);
 
-  const groupable = directionGroups?.status === 'found';
-  const view: ResultsView = chosenView ?? (groupable ? 'directions' : 'all');
-  const showGrouped = groupable && view === 'directions';
-  const deciding = directionGroups?.status === 'loading' && !chosenView;
-
-  // A grouped tile can be an item outside the polled page; its list row
-  // carries the same fields the detail panel reads.
   const selectedItem =
-    progress.items.find((item) => item.id === selectedItemId) ??
-    ((directionGroups?.groups ?? [])
-      .flatMap((group) => group.items)
-      .find((item) => item.id === selectedItemId) as
-      | GenerationRunItemDetail
-      | undefined) ??
-    null;
+    progress.items.find((item) => item.id === selectedItemId) ?? null;
 
   // A definitive problem (e.g. the Run doesn't exist, or access was
   // revoked) before any successful fetch -- distinct from a transient
@@ -110,40 +79,16 @@ export function RunProgressView({
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold">
-              {showGrouped
-                ? tDirections('groups-heading')
-                : t('generation-run-items-heading')}
-            </h2>
-            {groupable && (
-              <DirectionViewToggle
-                value={view}
-                onChange={setChosenView}
-                allLabel={tDirections('view-all-items')}
-              />
-            )}
-          </div>
-          {showGrouped && directionGroups ? (
-            <RunDirectionGroups
-              runId={runId}
-              grouped={directionGroups}
-              selectedItemId={selectedItemId}
-              onSelectItem={setSelectedItemId}
-            />
-          ) : deciding ? (
-            <div className="flex justify-center py-8" role="status">
-              <span className="loading loading-spinner" aria-hidden="true" />
-            </div>
-          ) : (
-            <RunItemGrid
-              items={progress.items}
-              selectedItemId={selectedItemId}
-              onSelectItem={setSelectedItemId}
-              pagination={progress.itemsPagination}
-              onPageChange={progress.setItemPage}
-            />
-          )}
+          <h2 className="mb-3 text-lg font-semibold">
+            {t('generation-run-items-heading')}
+          </h2>
+          <RunItemGrid
+            items={progress.items}
+            selectedItemId={selectedItemId}
+            onSelectItem={setSelectedItemId}
+            pagination={progress.itemsPagination}
+            onPageChange={progress.setItemPage}
+          />
         </div>
         <div className="lg:col-span-1">
           {selectedItem ? (

@@ -37,11 +37,6 @@ from app.adapters.persistence.models import (
     AdTestPlanRunRecord,
     AssetRecord,
     AssetVersionRecord,
-    ExperimentAdBindingRecord,
-    ExperimentEntryRecord,
-    ExperimentVersionCandidateRecord,
-    MetaAccountRecord,
-    MetaAdBindingRecord,
 )
 from app.generation.models import RunItemAssetVersionBindingRecord, RunItemRecord
 from app.generation.planner import DIRECTION_DIMENSION_ID
@@ -50,12 +45,6 @@ from app.platform.tenancy import TenantContext
 from . import codes
 
 MAX_SOURCE_HOPS = 5
-
-#: An asset that no test plan describes, in the downloadable template's language.
-NO_PLAN_LABELS = {
-    "external_asset": {"zh-CN": "外部素材", "en": "External asset"},
-    "other_asset": {"zh-CN": "其他素材", "en": "Other asset"},
-}
 
 UNATTRIBUTABLE_COPY = {
     "external_untagged": "外部素材还没有打标签，打标后才能按元素归因",
@@ -70,15 +59,6 @@ def evidence_mode_of_asset(origin_kind: str | None, execution_mode: str | None) 
     if execution_mode:
         return _MODE_OF_EXECUTION.get(execution_mode, "mock")
     return "production" if origin_kind == "upload" else "mock"
-
-
-def combine_modes(*modes: str) -> str:
-    """The weakest partition wins: any mock -> mock, else any sandbox -> sandbox."""
-    if "mock" in modes:
-        return "mock"
-    if "sandbox" in modes:
-        return "sandbox"
-    return "production"
 
 
 def parse_signature(signature: str) -> tuple[str | None, dict[str, str]]:
@@ -118,23 +98,6 @@ class PlanCatalog:
     factors: list[dict]
     directions: list[AdTestPlanDirectionRecord]
 
-    def factor(self, key: str) -> dict | None:
-        return next((item for item in self.factors if item.get("key") == key), None)
-
-    def value_label(self, key: str, value_id: str) -> str:
-        factor = self.factor(key) or {}
-        return next((v["label"] for v in factor.get("values") or [] if v.get("id") == value_id), value_id)
-
-    def direction_title(self, key: str | None) -> str:
-        return next((d.title for d in self.directions if d.direction_key == key), key or "")
-
-    def describe(self, direction_key: str | None, cells: dict[str, str]) -> str:
-        parts = [self.direction_title(direction_key)] if direction_key else []
-        for factor in self.factors:
-            if factor.get("key") in cells:
-                parts.append(self.value_label(factor["key"], cells[factor["key"]]))
-        return " · ".join(part for part in parts if part)
-
 
 class ProductAttribution:
     """Every AssetVersion of one product with its code, partition and combination."""
@@ -144,9 +107,7 @@ class ProductAttribution:
         self.ctx = ctx
         self.product_id = product_id
         self.assets: dict[str, AssetInfo] = {}
-        self.by_code: dict[str, list[str]] = {}
         self.plans: dict[str, PlanCatalog] = {}
-        self._other_codes: set[str] | None = None
         self._load()
 
     # -- loading --------------------------------------------------------
@@ -246,7 +207,6 @@ class ProductAttribution:
             else:
                 info.unattributable = "not_from_test_plan"
             self.assets[version.id] = info
-            self.by_code.setdefault(info.code, []).append(version.id)
 
     def _locate(self, run_item_id: str, stage_runs: dict[str, tuple[str, dict]]) -> tuple[str, str] | None:
         seen: set[str] = set()
@@ -269,83 +229,3 @@ class ProductAttribution:
                 return (plan_id, signature) if signature else None
             current = item.source_run_item_id
         return None
-
-    # -- lookups --------------------------------------------------------
-
-    def describe(self, info: AssetInfo, language: str = "zh-CN") -> str:
-        """Plan prose as written; for an asset no plan describes, a label in ``language``.
-
-        Import rows keep the Chinese label they always stored; the browser
-        words them from :meth:`description_code` instead.
-        """
-        if info.plan_id and info.plan_id in self.plans:
-            return self.plans[info.plan_id].describe(info.direction_key, info.cells)
-        return NO_PLAN_LABELS[self.description_code(info)][language]
-
-    def description_code(self, info: AssetInfo) -> str | None:
-        """What the browser words when there is no plan to describe the asset (#255)."""
-        if info.plan_id and info.plan_id in self.plans:
-            return None
-        return "external_asset" if info.origin_kind == "upload" else "other_asset"
-
-    def resolve_code(self, code: str) -> tuple[str | None, str | None]:
-        """(asset_version_id, error code)."""
-        matches = self.by_code.get(code) or []
-        if len(matches) == 1:
-            return matches[0], None
-        return None, "ambiguous_code" if matches else "unknown_code"
-
-    def resolve_ad(self, ad_id: str) -> tuple[str | None, str | None]:
-        """A Meta ``ad_id`` bound to an asset through an experiment or a launch."""
-        session, ctx = self.session, self.ctx
-        candidates: set[str] = set()
-        for entry_id, candidate_id in session.execute(
-            select(ExperimentAdBindingRecord.experiment_entry_id, ExperimentAdBindingRecord.experiment_version_candidate_id)
-            .where(ExperimentAdBindingRecord.workspace_id == ctx.workspace_id, ExperimentAdBindingRecord.ad_id == ad_id)
-        ):
-            if candidate_id:
-                found = session.scalars(
-                    select(ExperimentVersionCandidateRecord.asset_version_id).where(
-                        ExperimentVersionCandidateRecord.workspace_id == ctx.workspace_id,
-                        ExperimentVersionCandidateRecord.id == candidate_id,
-                    )
-                ).one_or_none()
-                if found:
-                    candidates.add(found)
-            if entry_id:
-                found = session.scalars(
-                    select(ExperimentEntryRecord.asset_version_id).where(
-                        ExperimentEntryRecord.workspace_id == ctx.workspace_id,
-                        ExperimentEntryRecord.id == entry_id,
-                        ExperimentEntryRecord.removed_at.is_(None),
-                    )
-                ).one_or_none()
-                if found:
-                    candidates.add(found)
-        for (asset_version_id,) in session.execute(
-            select(MetaAdBindingRecord.asset_version_id)
-            .join(MetaAccountRecord, MetaAccountRecord.id == MetaAdBindingRecord.account_id)
-            .where(MetaAccountRecord.workspace_id == ctx.workspace_id, MetaAdBindingRecord.ad_id == ad_id)
-        ):
-            candidates.add(asset_version_id)
-        if not candidates:
-            return None, "unknown_ad"
-        if len(candidates) > 1:
-            return None, "identifier_conflict"
-        asset_version_id = candidates.pop()
-        if asset_version_id not in self.assets:
-            return None, "other_product"
-        return asset_version_id, None
-
-    def code_belongs_elsewhere(self, code: str) -> bool:
-        """Whether a code that is not this product's names another product's asset."""
-        if self._other_codes is None:
-            ctx = self.ctx
-            self._other_codes = {
-                codes.asset_code(ctx.workspace_id, version_id)
-                for version_id in self.session.scalars(
-                    select(AssetVersionRecord.id).where(AssetVersionRecord.workspace_id == ctx.workspace_id)
-                )
-                if version_id not in self.assets
-            }
-        return code in self._other_codes

@@ -40,31 +40,15 @@ function asString(value: string | string[] | undefined): string | undefined {
   return value;
 }
 
-/** The filters of `/assets?run=<runId>` and nothing else -- what another
- * page uses to key a review queue it seeds before opening that URL. */
-export function runOnlyAssetFilters(runId: string): AssetFilters {
-  const filters = Object.fromEntries(
-    Object.values(URL_TO_FILTER).map((key) => [key, undefined])
-  ) as unknown as AssetFilters;
-  return { ...filters, runId };
-}
-
-/** `?view=directions` groups a test-plan Run's assets by direction (Issue
- * #170); anything else is the ungrouped gallery. Not a gallery filter: it
- * changes neither the query nor the review-queue key. */
-export type AssetsView = 'directions' | 'all' | undefined;
-
 export interface UseAssetsUrlStateResult {
   filters: AssetFilters;
   overlay: string | undefined;
   exportId: string | undefined;
   reviewMode: boolean;
-  view: AssetsView;
   setFilter: (key: FilterKey, value: string | undefined) => void;
   setOverlay: (versionId: string | undefined) => void;
   setExportId: (packageId: string | undefined) => void;
   setReviewMode: (active: boolean) => void;
-  setView: (view: AssetsView) => void;
 }
 
 export function useAssetsUrlState(): UseAssetsUrlStateResult {
@@ -82,9 +66,6 @@ export function useAssetsUrlState(): UseAssetsUrlStateResult {
   const overlay = asString(query.overlay);
   const exportId = asString(query.export);
   const reviewMode = asString(query.reviewMode) === '1';
-  const rawView = asString(query.view);
-  const view: AssetsView =
-    rawView === 'directions' || rawView === 'all' ? rawView : undefined;
 
   const buildQuery = useCallback(
     (overrides: Record<string, string | undefined>) => {
@@ -98,7 +79,6 @@ export function useAssetsUrlState(): UseAssetsUrlStateResult {
       if (query.overlay) next.overlay = asString(query.overlay)!;
       if (query.export) next.export = asString(query.export)!;
       if (query.reviewMode) next.reviewMode = asString(query.reviewMode)!;
-      if (query.view) next.view = asString(query.view)!;
 
       for (const [key, value] of Object.entries(overrides)) {
         if (value === undefined) {
@@ -163,27 +143,14 @@ export function useAssetsUrlState(): UseAssetsUrlStateResult {
     [router, buildQuery]
   );
 
-  const setView = useCallback(
-    (nextView: AssetsView) => {
-      router.replace(
-        { pathname: router.pathname, query: buildQuery({ view: nextView }) },
-        undefined,
-        { shallow: true }
-      );
-    },
-    [router, buildQuery]
-  );
-
   return {
     filters,
     overlay,
     exportId,
     reviewMode,
-    view,
     setFilter,
     setOverlay,
     setExportId,
     setReviewMode,
-    setView,
   };
 }

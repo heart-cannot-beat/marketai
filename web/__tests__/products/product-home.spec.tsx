@@ -29,10 +29,6 @@ jest.mock('@/hooks/library/useReferenceImageUrl', () => ({
     problem: undefined,
   }),
 }));
-const mockGenerationDefaults = jest.fn();
-jest.mock('@/hooks/test-plans/useGenerationDefaults', () => ({
-  useGenerationDefaults: () => mockGenerationDefaults(),
-}));
 jest.mock('@/components/generation/shared/useGenerationNav', () => ({
   useGenerationNav: () => ({ buildRunUrl: (id: string) => `/runs/${id}` }),
 }));
@@ -74,7 +70,6 @@ function directory(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   window.sessionStorage.clear();
   mockRefresh.mockClear();
-  mockGenerationDefaults.mockReset();
   mockDirectory = directory();
 });
 
@@ -131,19 +126,12 @@ describe('ProductHome', () => {
   /**
    * #181: the banner came from the legacy「生成默认值」and only looked at
    * the OpenAI key, while a marketing test also offers Gemini and Seedream
-   * and only uses Controlled Mock when asked. The product home no longer
-   * reads those defaults or claims an example mode.
+   * and only uses Controlled Mock when asked. The product home claims no
+   * example mode; the defaults and their banner are gone (#410).
    */
-  it('shows no example-mode banner from the legacy generation defaults (#181)', () => {
-    mockGenerationDefaults.mockReturnValue({
-      defaults: { execution_mode: 'mock', warnings: ['mock_mode'] },
-      isLoading: false,
-      problem: undefined,
-      refresh: jest.fn(),
-    });
+  it('shows no example-mode banner (#181)', () => {
     render(<ProductHome />);
     expect(screen.getAllByTestId('product-card')).toHaveLength(2);
-    expect(mockGenerationDefaults).not.toHaveBeenCalled();
     expect(
       screen.queryByTestId('generation-defaults-banner')
     ).not.toBeInTheDocument();

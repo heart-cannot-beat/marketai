@@ -86,14 +86,15 @@ describe('computeTargetRoute', () => {
     ).toBe('/w/beta/products');
   });
 
-  it('lands on the tests list, never a foreign plan id, when switching (#165)', () => {
+  it('lands home from an address of the removed old tests pages (#410)', () => {
     expect(
       computeTargetRoute({
         targetSlug: 'beta',
         targetRole: 'MEMBER',
         currentPathname: '/w/alpha/tests/atp_123',
+        adsFirst: false,
       })
-    ).toBe('/w/beta/tests');
+    ).toBe('/w/beta/experiments');
   });
 
   it('preserves settings for Owner target', () => {

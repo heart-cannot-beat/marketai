@@ -94,9 +94,6 @@ Issue #26 交付：
 | `pages/w/[slug]/competitors.tsx` | `/w/{slug}/competitors` | 只在开关打开时存在：左边栏「竞品」的落点，暂为占位，S15 换成独立的竞品页（#194） |
 | `pages/w/[slug]/products/index.tsx` | `/w/{slug}/products` | 产品首页（前台两项配置合同 §3.1，#162） |
 | `pages/w/[slug]/products/new.tsx` | `/w/{slug}/products/new` | 添加产品：粘贴 → 识别 → 产品卡确认（#162） |
-| `pages/w/[slug]/tests/index.tsx` | `/w/{slug}/tests` | #337 起只读：全部测试方案（新的在前），顶部提示去「营销测试」，不再折叠「生成默认值」（#181 起 `settings` 也不再显示）；此前为：全部测试方案（新的在前）；折叠的「生成默认值」（Member 只读，#165） |
-| `pages/w/[slug]/tests/new.tsx` | `/w/{slug}/tests/new` | #337 起：服务端重定向到 `experiments`（含 `?product=`，参数丢弃）；此前为：设置广告测试：三问带默认值、「按默认开始」；产品经一次性 sessionStorage 交接传入，不进 URL（#165） |
-| `pages/w/[slug]/tests/[planId].tsx` | `/w/{slug}/tests/{planId}` | #337 起只读：方向卡片、样图与这一轮的结果，顶部提示去「营销测试」；此前为：方向卡片、先出样图 → 展开完整测试、按方向分组的结果（#165） |
 | `pages/w/[slug]/generate.tsx` | `/w/{slug}/generate` | 新建生成壳 |
 | `pages/w/[slug]/assets.tsx` | `/w/{slug}/assets` | 素材壳 |
 | `pages/w/[slug]/experiments.tsx` | `/w/{slug}/experiments` | 投放实验壳 |
@@ -106,11 +103,10 @@ Issue #26 交付：
 | `pages/w/[slug]/settings.tsx` | `/w/{slug}/settings` | Owner-only Workspace 管理 |
 | `pages/w/[slug]/members.tsx` | `/w/{slug}/members` | Owner-only 成员管理 |
 
-旧测试流程 `/tests` 已冻结（#336 维护者定案，#337 实施，2026-11-01）：上表三行的「此前为」部分是历史，已被
-「营销测试」（`experiments`）取代。`revise_test_plan` 与 `create_test_plan_run` 返回 410
-`legacy_test_plans_frozen`，产品首页不再挂载「学到了什么」；`create_test_plan` 也已冻结（#343，2026-11-02），
-同样返回 410 `legacy_test_plans_frozen`。
-见[前台两项配置合同](../product/front-flow-two-config-contract.md) §3.2、§3.3。
+旧测试流程 `/tests` 已删除（#410，2026-12-23；总图 #408）：`/w/{slug}/tests`、`/w/{slug}/tests/new` 和
+`/w/{slug}/tests/{planId}` 三个页面不在了，访问返回 404；它们用的接口（测试方案、结果导入、学习结论、
+生成默认值）也一并删除，数据不删。此前它在 2026-11-01 冻结为只读（#336、#337、#343）。
+见[前台两项配置合同](../product/front-flow-two-config-contract.md) §3.2–§4。
 
 六个功能页在 #26 中只展示真实的加载、空、错误或能力说明壳，不读取假数据，不预置
 演示对象，也不实现 #27/#28 拥有的领域行为。

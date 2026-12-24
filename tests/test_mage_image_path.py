@@ -318,7 +318,6 @@ class TestMageImagePath(LibraryFixtures):
     def test_mage_preview_is_admitted_without_joining_the_registry(self):
         from app.generation.capabilities import PLATFORM_ADAPTER_REGISTRY, get_capabilities
         from app.generation.selected_preview import create_preview
-        from app.plans.defaults import DefaultsProblem, update_defaults
         self._ready()
         bind(self.context, self.owner_ctx(self.context), "openai")
         registry_before = json.dumps(PLATFORM_ADAPTER_REGISTRY, sort_keys=True)
@@ -332,10 +331,6 @@ class TestMageImagePath(LibraryFixtures):
         assert "mage" not in capabilities["providers"] and "mage" not in capabilities["models"]
         listed_models = json.dumps(capabilities["models"])
         assert not any(model in listed_models for model in MODELS)
-        with pytest.raises(DefaultsProblem) as refused:
-            update_defaults(self.owner_ctx(self.context), expected_revision=0, provider="mage", model="mango-v4",
-                            execution_mode="byok", aspect_ratio="4:5", variants={"small": 1})
-        assert refused.value.code == "provider_unavailable"
         # A supplier already in the registry resolves exactly as before: the same preview hash with the registry
         # passed explicitly, which skips the new lookup.
         draft = self._draft(provider="openai", model=config.OPENAI_IMAGE_MODEL)

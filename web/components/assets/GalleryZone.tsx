@@ -12,11 +12,7 @@ import {
   seedReviewQueueSnapshot,
 } from '@/hooks/assets/useReviewMode';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
-import {
-  describeRun,
-  type RunListEntry,
-  type RunOrigin,
-} from '@/lib/assets/run-display';
+import { describeRun, type RunListEntry } from '@/lib/assets/run-display';
 
 interface GalleryZoneProps {
   /**
@@ -28,8 +24,7 @@ interface GalleryZoneProps {
   runs: RunListEntry[];
   activeRunId: string | undefined;
   onSelectRun: (runId: string | undefined) => void;
-  /** Same naming inputs as `BatchRail` -- the strip never shows a `gr_` id. */
-  origins?: ReadonlyMap<string, RunOrigin>;
+  /** Same naming input as `BatchRail` -- the strip never shows a `gr_` id. */
   productNameFor?: (
     productId: string | null | undefined
   ) => string | null | undefined;
@@ -41,7 +36,6 @@ export function GalleryZone({
   runs,
   activeRunId,
   onSelectRun,
-  origins,
   productNameFor,
 }: GalleryZoneProps) {
   const { t } = useTranslation('assets');
@@ -120,7 +114,6 @@ export function GalleryZone({
           {runs.map((run) => {
             const display = describeRun(
               run,
-              origins?.get(run.id),
               productNameFor ? productNameFor(run.product_id) : null,
               t,
               tc

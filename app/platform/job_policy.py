@@ -155,7 +155,6 @@ JOB_POLICIES: dict[str, JobPolicy] = {
         requeue_when_fenced=True),
     "generation.qc_asset_version": _policy(_PAID_UNCERTAIN, "VLM QC 经 llm_chat"),
     "products.intake": _policy(_PAID_UNCERTAIN, "网页抓取加 llm_chat；Mock 模式可能被误标"),
-    "test_plans.draft": _policy(_PAID_UNCERTAIN, "BYOK 时走 llm_chat；Mock 模式可能被误标"),
     "external_creatives.process": _policy(_PAID_UNCERTAIN, "llm_chat；Mock 模式可能被误标"),
     "localization.analyze_source": _policy(_PAID_UNCERTAIN, "经 coordinator；崩溃策略待单独一片"),
     "localization.translate_copy": _policy(_PAID_UNCERTAIN, "经 coordinator；崩溃策略待单独一片"),

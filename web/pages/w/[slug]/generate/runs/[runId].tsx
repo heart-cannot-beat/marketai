@@ -4,7 +4,6 @@ import WorkspaceLayout from '@/components/layouts/WorkspaceLayout';
 import { RunProgressView } from '@/components/generation/progress/RunProgressView';
 import { RecoveryPanel } from '@/components/generation/recovery/RecoveryPanel';
 import { useRunProgress } from '@/components/generation/shared/useRunProgress';
-import { useRunDirectionGroups } from '@/hooks/test-plans/useRunDirectionGroups';
 import { getWorkspacePageProps } from '@/lib/workspace-bootstrap';
 import type { NextPageWithLayout } from 'types';
 import type { WorkspaceBootstrap } from '@/lib/workspace-bootstrap';
@@ -31,17 +30,10 @@ const RunPage: NextPageWithLayout<Props> = () => {
   const router = useRouter();
   const runId = router.query.runId as string;
   const progress = useRunProgress(runId || null);
-  // "按方向" (Issue #170): a Run made from a test plan groups its items by
-  // the plan's directions; the grouped read follows the Run's progress.
-  const grouped = useRunDirectionGroups(
-    runId || null,
-    [progress.run?.status, progress.run?.done, progress.run?.failed].join(':')
-  );
 
   return (
     <RunProgressView
       runId={runId}
-      directionGroups={grouped}
       recoverySlot={
         progress.run ? (
           <RecoveryPanel
@@ -68,6 +60,6 @@ RunPage.getLayout = function getLayout(page: ReactElement) {
 };
 
 export const getServerSideProps = getWorkspacePageProps({
-  namespaces: ['common', 'products', 'directions'],
+  namespaces: ['common', 'products'],
 });
 export default RunPage;

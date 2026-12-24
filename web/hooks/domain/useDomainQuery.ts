@@ -56,13 +56,6 @@ export type ReadOperationId =
   | 'get_product_references'
   | 'get_product_brand_kit'
   | 'list_marketing_brand_kits'
-  | 'list_test_plans'
-  | 'get_test_plan'
-  | 'get_generation_defaults'
-  | 'get_results_import'
-  | 'get_product_learnings'
-  | 'get_results_template'
-  | 'get_test_plan_results'
   | 'list_external_creatives'
   | 'get_external_creative'
   | 'get_library_data_source_credential_binding'
@@ -391,62 +384,6 @@ function callReadOperation<K extends ReadOperationId>(
         workspaceSlug,
         cursor: p?.cursor,
         limit: p?.limit !== undefined ? Number(p.limit) : undefined,
-      }) as Promise<DomainResultFor<K>>;
-    }
-    case 'list_test_plans': {
-      const p = params as DomainOperationMap['list_test_plans']['queryParams'];
-      return gateway.listTestPlans({
-        workspaceSlug,
-        productId: p.product_id,
-        runId: p.run_id ?? undefined,
-        limit: p.limit !== undefined ? Number(p.limit) : undefined,
-      }) as Promise<DomainResultFor<K>>;
-    }
-    case 'get_test_plan': {
-      const p = params as DomainOperationMap['get_test_plan']['pathParams'];
-      return gateway.getTestPlan({
-        workspaceSlug,
-        planId: p.plan_id,
-      }) as Promise<DomainResultFor<K>>;
-    }
-    case 'get_generation_defaults':
-      return gateway.getGenerationDefaults({ workspaceSlug }) as Promise<
-        DomainResultFor<K>
-      >;
-    case 'get_results_import': {
-      const p =
-        params as DomainOperationMap['get_results_import']['pathParams'];
-      return gateway.getResultsImport({
-        workspaceSlug,
-        importId: p.import_id,
-      }) as Promise<DomainResultFor<K>>;
-    }
-    case 'get_product_learnings': {
-      const p =
-        params as DomainOperationMap['get_product_learnings']['pathParams'] &
-          DomainOperationMap['get_product_learnings']['queryParams'];
-      return gateway.getProductLearnings({
-        workspaceSlug,
-        productId: p.product_id,
-        evidenceMode: p.evidence_mode ?? undefined,
-      }) as Promise<DomainResultFor<K>>;
-    }
-    case 'get_results_template': {
-      const p =
-        params as DomainOperationMap['get_results_template']['pathParams'];
-      return gateway.getResultsTemplate({
-        workspaceSlug,
-        productId: p.product_id,
-      }) as Promise<DomainResultFor<K>>;
-    }
-    case 'get_test_plan_results': {
-      const p =
-        params as DomainOperationMap['get_test_plan_results']['pathParams'] &
-          DomainOperationMap['get_test_plan_results']['queryParams'];
-      return gateway.getTestPlanResults({
-        workspaceSlug,
-        planId: p.plan_id,
-        evidenceMode: p.evidence_mode ?? undefined,
       }) as Promise<DomainResultFor<K>>;
     }
     case 'list_external_creatives': {
