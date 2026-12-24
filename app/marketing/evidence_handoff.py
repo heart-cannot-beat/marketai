@@ -403,7 +403,8 @@ def from_test_project(version) -> bool:
     return (origin(version) or {}).get("basis") == GROUP
 
 
-def check_projection(session, ctx, version, candidate, *, require_combination=False):
+def check_projection(session, ctx, version, candidate, *, require_combination=False, _memo=None):
+    """``_memo`` is a caller's that keeps a round's answer while one read rechecks several handoffs of it."""
     proof = origin(version)
     if not proof:
         return
@@ -411,7 +412,7 @@ def check_projection(session, ctx, version, candidate, *, require_combination=Fa
             or digest(version.frozen_snapshot_json) != version.frozen_snapshot_hash):
         raise MarketingError("marketing_handoff_invalid", "营销交接血缘不完整。", 409)
     found = current_evidence(session, ctx,
-        proof["evaluation_id"], proof["asset_version_id"], require_combination=require_combination)
+        proof["evaluation_id"], proof["asset_version_id"], require_combination=require_combination, _memo=_memo)
     row, evaluation = found.row, found.evaluation
     if (proof.get("basis") == GROUP) != (found.group is not None):
         raise MarketingError("marketing_handoff_invalid", "营销交接血缘不完整。", 409)
@@ -454,25 +455,98 @@ def options(session, ctx, row):
                     "landing_page": offer.content_json.get("landing_page_url")})
             except MarketingError:
                 continue
-    existing = []
-    for version in session.scalars(select(m.ExperimentVersionRecord).where(m.ExperimentVersionRecord.workspace_id == ctx.workspace_id,
-            m.ExperimentVersionRecord.canonicalization_version == POLICY)
-            .order_by(m.ExperimentVersionRecord.created_at, m.ExperimentVersionRecord.id)):
+    return {"revision": row.revision, "evaluation_id": evaluation.id if evaluation else None, "assets": assets,
+        "groups": groups, "offers": offers, "existing": _existing(session, ctx, row),
+        **_short_form(session, ctx, row, grouped), "evidence_source": "user_supplied_delivery", "no_meta_writes": True}
+
+
+def handoff_versions(session, ctx) -> list:
+    """Every marketing handoff's frozen version in this Workspace, oldest first. A read that sums up several
+    rounds (``group_standings``) fetches them once."""
+    return session.scalars(select(m.ExperimentVersionRecord).where(m.ExperimentVersionRecord.workspace_id == ctx.workspace_id,
+        m.ExperimentVersionRecord.canonicalization_version == POLICY)
+        .order_by(m.ExperimentVersionRecord.created_at, m.ExperimentVersionRecord.id)).all()
+
+
+def _rechecked(session, ctx, row, versions=None, memo=None) -> list[tuple]:
+    """The handoffs written for this round, oldest first, each rechecked now: its proof with the recheck's
+    refusal -- the code and what it names --, both None while the handoff stands."""
+    found = []
+    for version in handoff_versions(session, ctx) if versions is None else versions:
         proof = origin(version)
         if proof and proof.get("round_id") == row.id:
             candidate = session.scalar(select(m.ExperimentVersionCandidateRecord).where(m.ExperimentVersionCandidateRecord.workspace_id == ctx.workspace_id,
                 m.ExperimentVersionCandidateRecord.experiment_version_id == version.id))
             reason, params = None, None
             try:
-                check_projection(session, ctx, version, candidate)
+                check_projection(session, ctx, version, candidate, _memo=memo)
             except MarketingError as refusal:
                 reason, params = refusal.code, refusal.params or None
-            existing.append({"decision_id": proof["decision_id"], "asset_version_id": proof["asset_version_id"],
-                "evaluation_id": proof["evaluation_id"], "current": reason is None, "reason": reason, "params": params,
-                "scope": proof["scope"]})
-    return {"revision": row.revision, "evaluation_id": evaluation.id if evaluation else None, "assets": assets,
-        "groups": groups, "offers": offers, "existing": existing, **_short_form(session, ctx, row, grouped),
-        "evidence_source": "user_supplied_delivery", "no_meta_writes": True}
+            found.append((proof, reason, params))
+    return found
+
+
+def _existing(session, ctx, row) -> list[dict]:
+    """``_rechecked`` as the test page reads it: ``current`` while a handoff stands, otherwise why not."""
+    return [{"decision_id": proof["decision_id"], "asset_version_id": proof["asset_version_id"],
+             "evaluation_id": proof["evaluation_id"], "current": reason is None, "reason": reason, "params": params,
+             "scope": proof["scope"]} for proof, reason, params in _rechecked(session, ctx, row)]
+
+
+def group_standings(session, ctx, row, group_ids, versions=None) -> dict[str, dict]:
+    """Where groups of a test project's round stand with Localization, for the product's results view (step 3
+    design §5.2, §5.7): the same answers the test page reads (``options``), summed up per group. ``group_ids``
+    are the groups the round's latest evaluation says met the cost per order; a group that has a handoff
+    written is answered too, named or not, so a handoff that no longer stands is never left unsaid -- for one
+    whose group has stopped passing, or whose round's latest report is not evaluated. In ``group_ids``' order,
+    then the others.
+
+    ``needs_reconfirm``: an image of the group was handed off and that handoff no longer stands (``reason`` is
+    the recheck's refusal). ``handed_off``: ``handed`` images stand handed off, and ``available`` more could
+    be. ``can_hand_off``: none is handed off yet and ``available`` can be. ``cannot``: none can, and ``reason``
+    says why -- the round's own refusal (example data, an evaluation that is not the latest) or the first
+    image's. ``decision_id`` names one handoff that stands, for the link into Localization; ``label`` is the
+    group's name. ``versions`` is ``handoff_versions`` when the caller already has them. Reading writes
+    nothing."""
+    evaluation = w.latest_evaluation(session, ctx, row) if row.state in ("evaluated", "closed") else None
+    refusal, listed, memo = None, {}, {}
+    if evaluation is None:
+        refusal = _group_not_qualified()
+    else:
+        try:
+            _group_round(session, ctx, row, evaluation, memo)
+            listed = {group["id"]: group for group in _group_options(session, ctx, row, evaluation, memo)[1]}
+        except MarketingError as found:
+            refusal = found
+    written: dict[str, list] = {}
+    for record in _rechecked(session, ctx, row, versions, memo):
+        named = (record[0].get("group") or {}).get("id")
+        if named is not None:
+            written.setdefault(named, []).append(record)
+    standings = {}
+    for group_id in [*group_ids, *(named for named in written if named not in group_ids)]:
+        group, records = listed.get(group_id), written.get(group_id, [])
+        standing = {proof["asset_version_id"]: proof for proof, reason, _ in records if reason is None}
+        lapsed = [record for record in records if record[1] is not None and record[0]["asset_version_id"] not in standing]
+        open_ = [a for a in (group["assets"] if group else []) if a["available"] and a["asset_version_id"] not in standing]
+        state, reason, params = "cannot", None, None
+        if lapsed:
+            state, (_, reason, params) = "needs_reconfirm", lapsed[-1]
+        elif standing:
+            state = "handed_off"
+        elif open_:
+            state = "can_hand_off"
+        elif group is None:
+            why = refusal or _group_not_qualified()
+            reason, params = why.code, why.params or None
+        else:
+            first = next((a for a in group["assets"] if not a["available"]), None)
+            reason, params = (first["reason"], first["params"]) if first else (_group_not_qualified().code, None)
+        standings[group_id] = {
+            "label": group["name"] if group else next((p["group"]["name"] for p, _, _ in reversed(records)), None),
+            "state": state, "handed": len(standing), "available": len(open_), "reason": reason, "params": params,
+            "decision_id": next(iter(standing.values()))["decision_id"] if standing else None}
+    return standings
 
 
 def _product_in_force(session, ctx, row):
@@ -519,10 +593,11 @@ def _number(value, *, cents=False) -> str | None:
     return format(value.quantize(Decimal("0.01")) if cents else value.normalize(), "f")
 
 
-def _group_options(session, ctx, row, evaluation):
+def _group_options(session, ctx, row, evaluation, memo=None):
     """What a test project's round offers: the images that can be handed off now, and each group that passed by
-    orders with every image of it -- one that cannot be handed off says why (the refusal's code and params)."""
-    memo = {}
+    orders with every image of it -- one that cannot be handed off says why (the refusal's code and params).
+    ``memo`` is a caller's that already holds the round's answer."""
+    memo = {} if memo is None else memo
     try:
         judged = _group_round(session, ctx, row, evaluation, memo)
     except MarketingError:

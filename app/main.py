@@ -1051,6 +1051,8 @@ from .marketing.ad_tests_api import router as marketing_tests_router
 v1_router.include_router(marketing_tests_router)
 from .marketing.ad_tests_api import ideas_router as marketing_test_quote_router
 v1_router.include_router(marketing_test_quote_router)
+from .marketing.ad_tests_api import conclusion_router as marketing_conclusion_router
+v1_router.include_router(marketing_conclusion_router)
 register_marketing_handlers(app)
 
 from .external_creatives.v1_router import router as external_creatives_v1_router

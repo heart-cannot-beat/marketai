@@ -8254,6 +8254,64 @@
         }
       }
     },
+    "/api/v1/marketing/conclusion": {
+      "get": {
+        "operationId": "get_marketing_product_conclusion",
+        "summary": "Get Product Conclusion",
+        "description": "What the product's tests have found so far, for its Results view (step 3 design §5.2): the test to show --\nthe one asked for, else the newest that has a result --, each round's groups as its latest evaluation left\nthem, where each group that met the cost per order stands with Localization, and the claims and ways of\ntelling compared so far. Tests made the earlier way never appear. Reading evaluates nothing and writes\nnothing; a product or test this workspace does not have is a 404.",
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "test_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketingProductConclusion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketing/first-batch": {
       "post": {
         "operationId": "start_marketing_first_batch",
@@ -40682,6 +40740,516 @@
         ],
         "description": "A claims round of a ladder test that included the claim; ``outcome`` is None until the round has a result."
       },
+      "MarketingConclusionFinding": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "claim",
+              "expression"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "cost_per_add_to_cart",
+              "ctr",
+              "cpa"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "won",
+              "lost",
+              "retry_later",
+              "not_yet"
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "meets_goal",
+                  "misses_goal",
+                  "not_clear"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "test_id": {
+            "type": "string"
+          },
+          "started_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "round_id": {
+            "type": "string"
+          },
+          "ordinal": {
+            "type": "integer"
+          },
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "byok",
+              "mock"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "label",
+          "metric",
+          "outcome",
+          "test_id",
+          "started_on",
+          "round_id",
+          "ordinal",
+          "execution_mode"
+        ],
+        "description": "One claim or way of telling a round compared, as that round's latest evaluation left it. An orders round\nreads ``goal``; the others ``outcome``."
+      },
+      "MarketingConclusionHandoff": {
+        "properties": {
+          "round_id": {
+            "type": "string"
+          },
+          "ordinal": {
+            "type": "integer"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "can_hand_off",
+              "handed_off",
+              "needs_reconfirm",
+              "cannot"
+            ]
+          },
+          "handed": {
+            "type": "integer"
+          },
+          "available": {
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "round_id",
+          "ordinal",
+          "group_id",
+          "label",
+          "state",
+          "handed",
+          "available"
+        ],
+        "description": "Where a group stands with Localization (design §5.4, §5.7): each group that met the cost per order, and\neach group that has a handoff written -- one that no longer stands is said even after its group stopped\npassing. The states are ``app.marketing.evidence_handoff.group_standings``'s; ``reason`` is a refusal code\nwith ``params`` for its sentence. Confirming happens on the test page."
+      },
+      "MarketingConclusionOpenRound": {
+        "properties": {
+          "ordinal": {
+            "type": "integer"
+          },
+          "result_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "report_missing",
+              "waiting"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ordinal",
+          "result_date",
+          "status"
+        ],
+        "description": "The round whose result is still to come or to be read."
+      },
+      "MarketingConclusionRound": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ordinal": {
+            "type": "integer"
+          },
+          "compares": {
+            "type": "string",
+            "enum": [
+              "claims",
+              "expressions",
+              "elements",
+              "single"
+            ]
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "cost_per_add_to_cart",
+              "ctr",
+              "cpa"
+            ]
+          },
+          "attribution_window": {
+            "type": "string",
+            "enum": [
+              "1d_click",
+              "7d_click",
+              "1d_view",
+              "1d_click_1d_view",
+              "7d_click_1d_view"
+            ]
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "result_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "read",
+              "ready",
+              "report_missing",
+              "waiting",
+              "no_result"
+            ]
+          },
+          "outdated": {
+            "type": "boolean",
+            "default": false
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "winner",
+                  "no_conclusion",
+                  "passed",
+                  "none_passed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "why_not_separated": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "short_of_data",
+                  "unsteady_daily_numbers",
+                  "uneven_spend",
+                  "observational",
+                  "overlapping"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingLadderGroup"
+            },
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "ordinal",
+          "compares",
+          "metric",
+          "attribution_window",
+          "start_date",
+          "end_date",
+          "result_date",
+          "status",
+          "groups"
+        ],
+        "description": "One round as the Results view shows it. ``result`` and ``groups`` are the latest evaluation's, and only\nwhile ``status`` is ``read``: that evaluation is past the wait for attribution and, for the test's latest\nround, still reads the round's latest report. Otherwise the page sends the reader to the test page, where\nthe latest round's result is read (``ready``).\n\nThe test page reads only the latest round again, so an earlier round keeps its last result: ``outdated``\nsays its reports, ad matches, days or reviews changed after that result was read. ``no_result``: the round\nis closed and has no result to show."
+      },
+      "MarketingConclusionSummary": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "passed_by_orders",
+              "leading",
+              "not_clear",
+              "none_passed",
+              "none"
+            ]
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cost_per_add_to_cart",
+                  "ctr",
+                  "cpa"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingLadderStandingGroup"
+            },
+            "type": "array"
+          },
+          "remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "groups"
+        ],
+        "description": "What the whole test has found so far, from the rounds that are ``read``.\n\n``passed_by_orders``: ``groups`` met the cost per order, cheapest first. ``leading``: no group did, and\n``groups`` won the latest round judged by adds to cart or click rate (``metric``); orders have not confirmed\nthem. A step-2 test, every round of which is judged by orders, otherwise says ``not_clear`` -- ``remaining``\nis how many orders the closest group still needs, None when something else holds it back -- or\n``none_passed``. ``none``: nothing of the above."
+      },
+      "MarketingConclusionTest": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ladder": {
+            "type": "boolean"
+          },
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "byok",
+              "mock"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "AED",
+              "AUD",
+              "BRL",
+              "CAD",
+              "CHF",
+              "CNY",
+              "EUR",
+              "GBP",
+              "HKD",
+              "IDR",
+              "INR",
+              "JPY",
+              "KRW",
+              "MXN",
+              "MYR",
+              "NZD",
+              "PHP",
+              "PLN",
+              "SAR",
+              "SEK",
+              "SGD",
+              "THB",
+              "TWD",
+              "USD",
+              "VND",
+              "ZAR"
+            ]
+          },
+          "target_cost": {
+            "type": "string"
+          },
+          "ended": {
+            "type": "boolean"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/MarketingConclusionSummary"
+          },
+          "open_round": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarketingConclusionOpenRound"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rounds": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingConclusionRound"
+            },
+            "type": "array"
+          },
+          "handoffs": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingConclusionHandoff"
+            },
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "ladder",
+          "execution_mode",
+          "currency",
+          "target_cost",
+          "ended",
+          "summary",
+          "rounds",
+          "handoffs"
+        ],
+        "description": "The chosen test: a sentence's worth of what it found, its rounds newest first, and what can follow."
+      },
+      "MarketingConclusionTestOption": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "started_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "rounds": {
+            "type": "integer"
+          },
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "byok",
+              "mock"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "started_on",
+          "rounds",
+          "execution_mode"
+        ],
+        "description": "A test of the product that has a result: one round's latest evaluation is past the wait for attribution."
+      },
+      "MarketingConclusionWaiting": {
+        "properties": {
+          "ordinal": {
+            "type": "integer"
+          },
+          "result_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "report_missing",
+              "waiting"
+            ]
+          },
+          "test_id": {
+            "type": "string"
+          },
+          "package_made": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ordinal",
+          "result_date",
+          "status",
+          "test_id",
+          "package_made"
+        ],
+        "description": "The product's test in progress while no test of it has a result."
+      },
       "MarketingEarlierTest": {
         "properties": {
           "id": {
@@ -42679,6 +43247,68 @@
           "in_latest_round"
         ],
         "description": "A way of telling of the claim, the combination that makes its pictures and how many it has and lacks."
+      },
+      "MarketingProductConclusion": {
+        "properties": {
+          "product_id": {
+            "type": "string"
+          },
+          "empty": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_tests",
+                  "waiting",
+                  "none_reported"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarketingConclusionWaiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tests": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingConclusionTestOption"
+            },
+            "type": "array"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarketingConclusionTest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/MarketingConclusionFinding"
+            },
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "product_id",
+          "tests",
+          "findings"
+        ],
+        "description": "``get_marketing_product_conclusion``: what the product's tests have found so far.\n\nOnly test projects count; tests made the earlier way never appear. ``empty`` says why there is no test to\nshow: the product has none (``no_tests``), one is in progress and no round has a result yet (``waiting``,\nwith ``waiting``), or all ended without one (``none_reported``). Every number is a round's latest\nevaluation's; reading evaluates nothing and writes nothing."
       },
       "MarketingProjectDetail": {
         "properties": {

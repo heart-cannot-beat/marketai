@@ -1384,6 +1384,17 @@ export interface DomainGateway {
     workspaceSlug: string;
     productId: string;
   }): Promise<DomainResultFor<'list_marketing_tests'>>;
+  /**
+   * What a product's tests have found so far, for its Results view: the
+   * test to show (the one named, else the newest that has a result), its
+   * rounds and groups, where each passing group stands with Localization,
+   * and the claims and ways of telling compared so far (#421).
+   */
+  getMarketingProductConclusion(params: {
+    workspaceSlug: string;
+    productId: string;
+    testId?: string;
+  }): Promise<DomainResultFor<'get_marketing_product_conclusion'>>;
   /** Continue a stopped first batch, confirming the maximum its `resume` offers (#193). */
   resumeMarketingFirstBatch(params: {
     workspaceSlug: string;
@@ -6045,6 +6056,22 @@ export class DefaultDomainGateway implements DomainGateway {
       buildBffPath('list_marketing_tests', { slug: params.workspaceSlug }) +
       this.buildQuery({ product_id: params.productId });
     return this.sendSafe<'list_marketing_tests'>(path);
+  }
+
+  async getMarketingProductConclusion(params: {
+    workspaceSlug: string;
+    productId: string;
+    testId?: string;
+  }): Promise<DomainResultFor<'get_marketing_product_conclusion'>> {
+    const path =
+      buildBffPath('get_marketing_product_conclusion', {
+        slug: params.workspaceSlug,
+      }) +
+      this.buildQuery({
+        product_id: params.productId,
+        test_id: params.testId,
+      });
+    return this.sendSafe<'get_marketing_product_conclusion'>(path);
   }
 
   async resumeMarketingFirstBatch(params: {
