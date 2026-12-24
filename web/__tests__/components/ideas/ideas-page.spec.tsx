@@ -843,6 +843,25 @@ describe('IdeasPage (#196)', () => {
     expect(mockGateway.getMarketingIdeas).not.toHaveBeenCalled();
   });
 
+  it('gives a product with no ad ideas a way on: the start page, and what that does (#425)', () => {
+    env.adsFirstEnabled = true;
+    try {
+      render(
+        <Fresh>
+          <IdeasPage product={product(null)} />
+        </Fresh>
+      );
+      expect(
+        screen.getByRole('link', { name: 'Paste its link to make ads' })
+      ).toHaveAttribute('href', '/w/acme/start');
+      expect(
+        screen.getByText(/That makes a new product; this one stays as it is\./)
+      ).toBeInTheDocument();
+    } finally {
+      env.adsFirstEnabled = false;
+    }
+  });
+
   it('says the ideas are still being prepared before there are any', async () => {
     mockGateway.getMarketingIdeas.mockResolvedValue(
       ok(

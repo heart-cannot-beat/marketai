@@ -127,7 +127,7 @@ const Login: NextPageWithLayout<
             <div className="space-y-3">
               <InputWithLabel
                 type="email"
-                label="Email"
+                label={t('email')}
                 name="email"
                 placeholder={t('email')}
                 value={formik.values.email}
@@ -165,9 +165,9 @@ const Login: NextPageWithLayout<
               </div>
               <InputWithLabel
                 type="text"
-                label="MFA code (if enrolled)"
+                label={t('login-mfa-code')}
                 name="mfaCode"
-                placeholder="123456 or recovery code"
+                placeholder={t('login-mfa-code-placeholder')}
                 value={formik.values.mfaCode}
                 error={
                   formik.touched.mfaCode ? formik.errors.mfaCode : undefined

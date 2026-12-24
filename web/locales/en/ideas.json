@@ -1,5 +1,7 @@
 {
   "ideas-none": "This product has no ad ideas yet.",
+  "ideas-none-text": "To make ads for it, paste its link on the start page. That makes a new product; this one stays as it is.",
+  "ideas-none-start": "Paste its link to make ads",
   "ideas-loading": "Loading the ad ideas…",
   "ideas-problem": "Couldn't load the ad ideas.",
   "ideas-retry": "Try again",

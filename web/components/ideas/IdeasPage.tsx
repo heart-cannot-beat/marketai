@@ -26,7 +26,7 @@ import {
 import { usePaidImage } from '@/hooks/ideas/usePaidImage';
 import { errorMessage } from '@/lib/i18n/domain-errors';
 import { adsMade, costLabel, costsMore } from '@/lib/ideas/first-batch-view';
-import { firstBatchHref } from '@/lib/workspace-navigator';
+import { firstBatchHref, newProductHref } from '@/lib/workspace-navigator';
 import {
   checkLeadsOn,
   checkView,
@@ -116,20 +116,42 @@ export function IdeasPage({
    */
   startWithCheck?: boolean;
 }) {
-  const { t } = useTranslation('ideas');
   const projectId = product.ideas?.projectId;
-  if (!projectId)
-    return (
-      <p className="text-sm text-gray-600 dark:text-gray-400">
-        {t('ideas-none')}
-      </p>
-    );
+  if (!projectId) return <NoIdeas />;
   return (
     <IdeasProject
       product={product}
       projectId={projectId}
       startWithCheck={startWithCheck}
     />
+  );
+}
+
+/**
+ * A product the new opening did not make has no ad ideas, and nothing here
+ * can make them for it: ads start from a link on the start page. So this says
+ * that, and that starting there makes a new product (#425); it used to be a
+ * sentence with no way on.
+ */
+function NoIdeas() {
+  const { t } = useTranslation('ideas');
+  const { current } = useWorkspace();
+  return (
+    <div
+      className="max-w-prose space-y-3 rounded-xl border border-gray-200 p-5 dark:border-gray-700"
+      data-testid="ideas-none"
+    >
+      <h2 className="text-base font-semibold">{t('ideas-none')}</h2>
+      <p className="text-sm text-gray-600 dark:text-gray-400">
+        {t('ideas-none-text')}
+      </p>
+      <GuardedLink
+        href={newProductHref(current.slug)}
+        className="btn btn-primary btn-sm min-h-11"
+      >
+        {t('ideas-none-start')}
+      </GuardedLink>
+    </div>
   );
 }
 
