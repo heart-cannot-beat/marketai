@@ -44,6 +44,24 @@ class TestMarketingEvidenceHandoff(MarketingWorkflowFixtures):
     def evaluated_real_contract(self):
         return followup_tests.TestMarketingFollowup.paid_evaluated(self)
 
+    def evaluated_with_one_ad_apart(self):
+        """The shared report gives every ad the same days, so an ad and its group have one estimate and their
+        intervals differ only where the resampling lands; its seed follows the round's fresh ids, and about one
+        run in six nothing differs (#433). Here the first exported ad sells more on every day, so its result is
+        its own on every run."""
+        shared=self.csv
+        def report(row,**overrides):
+            data=shared(row,**overrides);first=row['handoff']['entries'][0]['entry_id']
+            ad=next(b['ad_id'] for b in row['bindings'] if b['entry_id']==first)
+            lines=[line.split(',') for line in data['csv_text'].splitlines()]
+            head=lines[0].index('purchases')
+            for line in lines[1:]:
+                if line[1]==ad: line[head]='12'
+            data['csv_text']='\n'.join(','.join(line) for line in lines)+'\n'
+            return data
+        with patch.object(self,'csv',report):
+            return self.evaluated_real_contract()
+
     def handoff(self,row,offer_id,**kw):
         body={'evaluation_id':row['evaluation']['id'],'asset_version_id':row['evaluation']['qualified_asset_version_ids'][0],
               'offer_version_id':offer_id,'confirms_tested_context':True,'note':'Isolated fixture: exact product, offer and audience attested. Not real performance.'}
@@ -90,15 +108,15 @@ class TestMarketingEvidenceHandoff(MarketingWorkflowFixtures):
     def test_a_plan_first_handoff_is_judged_and_recorded_as_before_the_group_rule(self):
         """#418 (ADR 0021): a test project's round hands off by group; a plan-first round keeps its own rule and
         its own record -- the single ad's result, the user's note, the window Meta's default names."""
-        row=self.evaluated_real_contract();_,ov=self.commercial_versions(row)
+        row=self.evaluated_with_one_ad_apart();_,ov=self.commercial_versions(row)
         found=self.client.get(f"/api/v1/marketing/rounds/{row['id']}/evidence-handoff").json()['data']
         self.assertEqual(found['groups'],[])
         self.assertEqual({a['group_id'] for a in found['assets']},{None})
         results={r['id']:r for r in row['evaluation']['results']}
-        entries={e['entry_id']:e['asset_version_id'] for e in row['handoff']['entries']}
-        # An ad whose own interval is not its group's: the decision must carry the ad's.
-        asset,own,group=next((entries[e],results['asset:'+entries[e]],g) for g in results.values() if g['kind']=='group'
-            for e in g['entry_ids'] if results['asset:'+entries[e]]['interval_high']!=g['interval_high'])
+        # The ad whose result is not its group's: the decision must carry the ad's.
+        entry=row['handoff']['entries'][0];asset=entry['asset_version_id'];own=results['asset:'+asset]
+        group=next(g for g in results.values() if g['kind']=='group' and entry['entry_id'] in g['entry_ids'])
+        self.assertNotEqual(own['estimate'],group['estimate'])
         # The user's note is still required: the system writes none for a plan-first round.
         missing=self.handoff(row,ov,asset_version_id=asset,note=None)
         self.assertEqual((missing.status_code,missing.json()['code']),(422,'handoff_confirmation_required'))
@@ -114,7 +132,7 @@ class TestMarketingEvidenceHandoff(MarketingWorkflowFixtures):
             self.assertEqual(decision.reason_codes_json,['marketing-handoff-v1','business_target_passes','exact_asset_only'])
             self.assertEqual((str(decision.estimate),str(decision.interval_low),str(decision.interval_high)),
                 (own['estimate'],own['interval_low'],own['interval_high']))
-            self.assertNotEqual(str(decision.interval_high),group['interval_high'])
+            self.assertNotEqual(str(decision.estimate),group['estimate'])
             self.assertEqual((version.attribution_click_window_days,version.attribution_view_window_days,version.budget_currency),(7,1,'USD'))
             self.assertEqual(s.get(m.JudgementRecord,decision.judgement_id).result_json,
                 {'marketing_evaluation_id':row['evaluation']['id'],'business_status':'passes','relative_win_claimed':False})
