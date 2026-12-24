@@ -209,6 +209,14 @@ export type DomainOperationMap = {
     requestBody: components['schemas']['ConfirmAIQC'];
     successResponses: { 200: components['schemas']['ResourceEnvelope'] };
   };
+  confirm_marketing_group_handoff: {
+    pathParams: { round_id: string };
+    queryParams: Record<string, never>;
+    requestBody: components['schemas']['ConfirmGroupHandoff'];
+    successResponses: {
+      201: components['schemas']['ConfirmedGroupHandoffEnvelope'];
+    };
+  };
   confirm_marketing_metrics: {
     pathParams: { round_id: string };
     queryParams: Record<string, never>;

@@ -3488,6 +3488,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/rounds/{round_id}/evidence-handoff/group': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Confirm Group Handoff
+     * @description Hand the chosen images of a test project's round to Localization (ads-first step 3 design §5.4): with an
+     *     offer that fits, or with the short form's, which is published in the same transaction.
+     */
+    post: operations['confirm_marketing_group_handoff'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/rounds/{round_id}/explanation': {
     parameters: {
       query?: never;
@@ -7345,6 +7366,17 @@ export interface components {
     ConfirmExperimentProposalRequest: {
       expected_proposal_sequence: number;
     };
+    /**
+     * @description The chosen images of a round of a test project, with the offer they are handed off with: one that fits
+     *     (``offer_version_id``) or the short form's (``offer``), never both.
+     */
+    ConfirmGroupHandoff: {
+      evaluation_id: string;
+      asset_version_ids: string[];
+      offer_version_id?: string | null;
+      offer?: components['schemas']['HandoffOffer'] | null;
+      confirms_tested_context: boolean;
+    };
     /** @description Every match the user confirms at once: all of them are written, or none. */
     ConfirmMarketingTestBindings: {
       ad_account_id: string;
@@ -7368,6 +7400,20 @@ export interface components {
       plan_id?: string | null;
       direction_key?: string | null;
       title?: string | null;
+    };
+    /** @description One confirmation on the test page: a handoff per chosen image and the offer they share. */
+    ConfirmedGroupHandoff: {
+      decision_ids: string[];
+      offer_version_id: string;
+      offer_published: boolean;
+      /** @constant */
+      evidence_origin: 'marketing_business_target';
+      /** @constant */
+      no_meta_writes: true;
+    };
+    ConfirmedGroupHandoffEnvelope: {
+      id: string;
+      data: components['schemas']['ConfirmedGroupHandoff'];
     };
     ConfirmedProduct: {
       product_id?: string | null;
@@ -8262,6 +8308,8 @@ export interface components {
       params: {
         [key: string]: components['schemas']['JsonValue'];
       } | null;
+      spend: string | null;
+      purchases: string | null;
     };
     /** @description A group of a test project's round that passed by orders, with every image of it. */
     EvidenceGroupOption: {
@@ -8274,11 +8322,16 @@ export interface components {
       data: components['schemas']['EvidenceHandoffOptions'];
     };
     EvidenceHandoffOptions: {
+      revision: number;
       evaluation_id: string | null;
       assets: components['schemas']['EvidenceAssetOption'][];
       groups: components['schemas']['EvidenceGroupOption'][];
       offers: components['schemas']['EvidenceOfferOption'][];
       existing: components['schemas']['ExistingEvidenceHandoff'][];
+      source_accepted: boolean;
+      offer_form: components['schemas']['HandoffOfferFormContext'] | null;
+      offer_form_reason: string | null;
+      can_publish_offer: boolean;
       /** @constant */
       evidence_source: 'user_supplied_delivery';
       /** @constant */
@@ -8379,6 +8432,9 @@ export interface components {
       evaluation_id: string;
       current: boolean;
       reason: string | null;
+      params: {
+        [key: string]: components['schemas']['JsonValue'];
+      } | null;
       /** @enum {string} */
       scope: 'repeatable_combination' | 'exact_asset_only';
     };
@@ -9374,6 +9430,32 @@ export interface components {
       provenance?: components['schemas']['CreativeProvenance'] | null;
       provider?: string | null;
       model?: string | null;
+    };
+    /**
+     * @description What the user types into the short form (design §5.5). Everything else of the offer is the round's own:
+     *     the product's version in force, the landing page, the market, the source market and the first day. No price:
+     *     an offer holds none.
+     */
+    HandoffOffer: {
+      sku: string;
+      /** @default 1 */
+      quantity: number;
+      variant_label?: string | null;
+      valid_to?: string | null;
+    };
+    /**
+     * @description What the short form publishes besides what the user types (design §5.5): the product, the round's landing
+     *     page, its source market and its first day.
+     */
+    HandoffOfferFormContext: {
+      product: string;
+      landing_page: string;
+      market: string;
+      placement: string;
+      locale: string;
+      country: string;
+      currency: string;
+      valid_from: string;
     };
     Ideas: {
       market: string;
@@ -20937,6 +21019,43 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CreatedEvidenceHandoffEnvelope'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  confirm_marketing_group_handoff: {
+    parameters: {
+      query?: never;
+      header: {
+        'Idempotency-Key': string;
+      };
+      path: {
+        round_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ConfirmGroupHandoff'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConfirmedGroupHandoffEnvelope'];
         };
       };
       /** @description Validation Error */

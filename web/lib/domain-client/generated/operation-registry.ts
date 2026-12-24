@@ -913,6 +913,34 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
+    'confirm_marketing_group_handoff',
+    {
+      operationId: 'confirm_marketing_group_handoff',
+      method: 'POST',
+      pathTemplate:
+        '/api/v1/marketing/rounds/{round_id}/evidence-handoff/group',
+      pathParams: ['round_id'],
+      queryParams: [],
+      requestMediaTypes: ['application/json'],
+      requiresIdempotency: true,
+      maxRequestBytes: 16384,
+      maxResponseBytes: 2097152,
+      responses: {
+        ...COMMON_ERROR_RESPONSES,
+        201: {
+          mediaTypes: ['application/json'],
+          body: { validatorId: 'confirm_marketing_group_handoff_201' },
+          locationShapes: [],
+        },
+        422: {
+          mediaTypes: ['application/problem+json'],
+          body: { validatorId: 'problem_details' },
+          locationShapes: [],
+        },
+      },
+    },
+  ],
+  [
     'confirm_marketing_metrics',
     {
       operationId: 'confirm_marketing_metrics',

@@ -1492,6 +1492,12 @@
     "maxResponseBytes": 8388608,
     "forwardConditionalHeaders": true
   },
+  "confirm_marketing_group_handoff": {
+    "bffPattern": "/api/domain/v1/w/:slug/marketing/rounds/:round_id/evidence-handoff/group",
+    "maxRequestBytes": 16384,
+    "maxResponseBytes": 2097152,
+    "forwardConditionalHeaders": true
+  },
   "resolve_marketing_call": {
     "bffPattern": "/api/domain/v1/w/:slug/marketing/calls/:call_id/resolve",
     "maxRequestBytes": 8192,

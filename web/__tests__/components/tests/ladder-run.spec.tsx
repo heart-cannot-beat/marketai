@@ -48,6 +48,21 @@ jest.mock('@/components/tests/LadderNextRound', () => ({
     ideasHref: string;
   }) => <div data-testid={`next-round-${step}`} data-ideas={ideasHref} />,
 }));
+// The block itself is the group-handoff spec's; here only where it sits.
+jest.mock('@/components/tests/GroupHandoff', () => ({
+  GroupHandoff: (props: {
+    roundId: string;
+    currency: string;
+    stamp: string;
+  }) => (
+    <div
+      data-testid="group-handoff"
+      data-round={props.roundId}
+      data-currency={props.currency}
+      data-stamp={props.stamp}
+    />
+  ),
+}));
 jest.mock('@/components/workspace/WorkspaceProvider', () => ({
   useWorkspace: () => ({
     current: { slug: 'acme', workspaceId: 'ws_1', role: 'MEMBER' },
@@ -1238,6 +1253,129 @@ describe('an ended test', () => {
     renderPage();
     await page();
     expect(screen.queryByTestId('ladder-standing')).toBeNull();
+  });
+});
+
+describe('handing a group that met the goal by orders off to localization (#420)', () => {
+  const PASSED = group({
+    id: 'g_p',
+    label: 'New headline',
+    goal: 'meets_goal',
+    purchases: '24',
+    estimate: '25.00',
+  });
+  const orders = (id: string, ordinal: number, extra = {}) =>
+    ladderRound({
+      ...READ,
+      id,
+      ordinal,
+      compares: 'elements',
+      metric: 'cpa',
+      result: 'passed',
+      evaluation_id: `ev_${ordinal}`,
+      groups: [PASSED],
+      ...extra,
+    });
+  const passedIn = (...rounds: LadderRound[]) =>
+    ({
+      kind: 'passed_by_orders',
+      metric: 'cpa',
+      groups: rounds.map((round) => ({
+        ...PASSED,
+        round_id: round.id,
+        ordinal: round.ordinal,
+      })),
+    }) as never;
+  const blocks = () =>
+    screen
+      .queryAllByTestId('group-handoff')
+      .map((block) => block.getAttribute('data-round'));
+
+  it("sits under the round's result while the test runs", async () => {
+    const three = orders('mr_3', 3);
+    arrange({ ladder: ladderOf([three], { standing: passedIn(three) }) });
+    renderPage();
+    await page();
+
+    const block = within(screen.getByTestId('ladder-round-result')).getByTestId(
+      'group-handoff'
+    );
+    expect(block).toHaveAttribute('data-round', 'mr_3');
+    expect(block).toHaveAttribute('data-currency', 'USD');
+    expect(block).toHaveAttribute('data-stamp', 'ev_3');
+    // One block for the group on the page.
+    expect(blocks()).toEqual(['mr_3']);
+  });
+
+  it("sits in an earlier round's fold when a later round is running", async () => {
+    const three = orders('mr_3', 3);
+    const four = ladderRound({
+      id: 'mr_4',
+      ordinal: 4,
+      compares: 'elements',
+      metric: 'cpa',
+    });
+    arrange({ ladder: ladderOf([three, four], { standing: passedIn(three) }) });
+    renderPage();
+    await page();
+
+    expect(blocks()).toEqual(['mr_3']);
+    expect(
+      within(screen.getByTestId('ladder-earlier-round')).getByTestId(
+        'group-handoff'
+      )
+    ).toBeInTheDocument();
+    // Not under the running round's own (unread) result, which comes first.
+    expect(
+      within(screen.getAllByTestId('ladder-round-result')[0]).queryByTestId(
+        'group-handoff'
+      )
+    ).toBeNull();
+  });
+
+  it('moves under the standing once the test has ended, one for each round that passed', async () => {
+    const three = orders('mr_3', 3);
+    const four = orders('mr_4', 4, { state: 'closed' });
+    arrange({
+      ladder: ladderOf([three, four], {
+        ended: true,
+        standing: passedIn(three, four),
+      }),
+    });
+    renderPage();
+    await page();
+
+    expect(blocks()).toEqual(['mr_3', 'mr_4']);
+    const standing = screen.getByTestId('ladder-standing');
+    expect(within(standing).getAllByTestId('group-handoff')).toHaveLength(2);
+  });
+
+  it('is not offered for a group that only leads by adds to cart or clicks', async () => {
+    const one = ladderRound({ ...READ });
+    arrange({
+      ladder: ladderOf([one], {
+        standing: {
+          kind: 'leading',
+          metric: 'cost_per_add_to_cart',
+          groups: [{ ...group(), round_id: 'mr_1', ordinal: 1 }],
+        } as never,
+      }),
+    });
+    renderPage();
+    await page();
+    expect(blocks()).toEqual([]);
+
+    // Nor for an order round none of whose groups met the goal.
+    const failed = orders('mr_3', 3, {
+      result: 'none_passed',
+      groups: [group({ goal: 'misses_goal' })],
+    });
+    arrange({ ladder: ladderOf([failed]) });
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getAllByTestId('ladder-run')).toHaveLength(2)
+    );
+    expect(blocks()).toEqual([]);
   });
 });
 

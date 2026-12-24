@@ -492,8 +492,8 @@ def confirm_ai_qc(round_id: str, body: ConfirmAIQC, request: Request, response: 
 
 
 from . import evidence_handoff
-from .handoff_contracts import EvidenceHandoffEnvelope, CreatedEvidenceHandoffEnvelope
-from .evidence_handoff import CreateEvidenceHandoff
+from .handoff_contracts import EvidenceHandoffEnvelope, CreatedEvidenceHandoffEnvelope, ConfirmedGroupHandoffEnvelope
+from .evidence_handoff import CreateEvidenceHandoff, ConfirmGroupHandoff
 
 
 @router.get("/rounds/{round_id}/evidence-handoff", operation_id="get_marketing_evidence_handoff", response_model=EvidenceHandoffEnvelope)
@@ -525,6 +525,28 @@ def create_evidence_handoff(round_id: str, body: CreateEvidenceHandoff, request:
             return decision
         decision = _resource_command(session, ctx, request, key, "marketing.evidence_handoff", body.model_dump(mode="json"), create, replay)
         return {"id": decision.id, "data": {"decision_id": decision.id, "evidence_origin": "marketing_business_target", "no_meta_writes": True}}
+
+
+@router.post("/rounds/{round_id}/evidence-handoff/group", operation_id="confirm_marketing_group_handoff",
+             response_model=ConfirmedGroupHandoffEnvelope, status_code=201, openapi_extra={"x-marketai-idempotent": True})
+def confirm_group_handoff(round_id: str, body: ConfirmGroupHandoff, request: Request, response: Response,
+                          ctx: TenantContext = Depends(request_tenant_context), key: str = Depends(_idempotency_key)):
+    """Hand the chosen images of a test project's round to Localization (ads-first step 3 design §5.4): with an
+    offer that fits, or with the short form's, which is published in the same transaction."""
+    revision = extract_if_match(request)
+    with tenant_session(ctx) as session:
+        def confirm(s):
+            row = workflow.get_round(s, ctx, round_id)
+            workflow.serialize_workspace(s, ctx)
+            s.refresh(row)
+            if row.revision != revision:
+                raise service.MarketingError("stale_round_revision", "测试内容已更新，请刷新后重试。", 409)
+            return evidence_handoff.confirm_group(s, ctx, row, body)
+        confirmed = _resource_command(session, ctx, request, key, "marketing.group_handoff", body.model_dump(mode="json"), confirm,
+            lambda s, offer_id: evidence_handoff.confirmed_group(s, ctx, workflow.get_round(s, ctx, round_id), body, offer_id))
+        return {"id": round_id, "data": {"decision_ids": confirmed.decision_ids, "offer_version_id": confirmed.id,
+                "offer_published": confirmed.offer_published, "evidence_origin": "marketing_business_target",
+                "no_meta_writes": True}}
 
 
 from . import image_editing

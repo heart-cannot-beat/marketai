@@ -1778,6 +1778,7 @@ Every external call has exactly one Job and ProviderCallAttempt. Every chargeabl
 - exact-version human approval makes it eligible only if all other synchronous binding checks still pass;
 - later review rejection or upstream invalidation removes readiness without deleting history;
 - `source_reuse` references the exact existing reviewed source version and does not clone its review row.
+- one `source_reuse` case reads “no conclusion” as Approved (ADR 0021, 8; decided 2026-12-24): a source a test project handed off was reviewed in its own round and has no row on the shared chain, so its binding starts `approved`; a `rejected` or `needs_changes` head still blocks it and a cleared one returns it to `approved`; no review row is written and the binding's `published` event records the basis. A localized child still inherits nothing.
 
 ### §16.12 — Stale propagation
 

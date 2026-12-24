@@ -319,6 +319,8 @@ QCRecord 保存每条 check、expected、observed、证据位置、severity、�
 
 英语市场不是自动豁免；只要源图存在需改写的 copy、价格、币种或声明就必须处理。
 
+这样的绑定读源 AssetVersion 在工作区共享审核里的结论。源图是新测试交出来的（ADR 0021 第 8 条）、共享审核里没有结论时算 Approved：它在测试的那一轮里审过，共享审核里本来就没有它的记录。共享审核里的“不通过”或“需要修改”照旧让绑定不能用，结论被清除后回到 Approved；不往共享审核里补写记录，绑定建出来的那条事件记下依据。
+
 ### 13.2 取消
 
 取消 Batch 后停止未开始的 Job 并释放 Reservation。已经发出的原子调用可以返回，结果保存为隔离的 AttemptOutput，用于审计、成本和对账，不自动发布为 AssetVersion。若它通过全部 QC，用户以后可以显式采纳；采纳命令必须重新检查当前资格、Truth freshness 和审计归因。
@@ -331,7 +333,7 @@ Truth 过期或 superseded 后解析新 TruthPackage 并创建新 Batch，不能
 
 成功 Item 创建 `kind=localized` 的 AssetVersion，`parent_version_id` 指向源 AssetVersion，并保存 Batch、Item、Winner、ProductVersion、OfferVersion、SourceMarketSnapshot、目标 MarketPolicyVersion、TruthPackage、Inventory、CopyVersion、Attempt/QC、execution mode、对象 hash 和成本证据引用。
 
-新版本人工质量回到 pending，不继承源版本 Approved，也不继承 Winner。人工 Approved 后 MarketAssetBinding 才进入 `ready_for_experiment`；目标市场必须运行新的冻结实验并确认结论，才能成为该市场 Winner。
+新版本人工质量回到 pending，不继承源版本 Approved，也不继承 Winner。原样复用源图的绑定不是新版本，按 §13.1 读源图的审核；源图是新测试交出来的、共享审核里没有结论时算 Approved（ADR 0021 第 8 条）。人工 Approved 后 MarketAssetBinding 才进入 `ready_for_experiment`；目标市场必须运行新的冻结实验并确认结论，才能成为该市场 Winner。
 
 来源质量或 Winner 撤销、Truth 过期、Offer/DataSource 变化会让绑定失去资格或进入 `stale_truth`，但不删除历史 AssetVersion。已冻结实验保留所用版本证据；新实验和新 Launch 被阻止。
 

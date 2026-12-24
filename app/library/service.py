@@ -1794,6 +1794,43 @@ def publish_content_in_transaction(
     return version
 
 
+def publish_new_entry_in_transaction(
+    session,
+    context: TenantContext,
+    *,
+    entry_type: str,
+    display_name: str,
+    content: dict,
+    origin_command: str,
+) -> tuple[LibraryEntryRecord, LibraryVersionRecord]:
+    """Create an entry and publish ``content`` as its first version, inside the caller's transaction.
+
+    For a server-side command that publishes what the user just confirmed somewhere else and must stand or
+    fall with its own records: the short form of a test's handoff publishes the offer and writes the handoff
+    in one transaction (ads-first step 3 design §5.5, #420). It is the same publish as any other -- the role
+    rule (``can_publish``), the validation, the version, its dependencies, events and audit -- through
+    ``create_entry_in_transaction`` and ``publish_content_in_transaction``. The role is asked first, so a
+    refusal leaves no entry behind. The Draft ends based on the published version, as after a publish from
+    the Draft, so the library shows no pending change. No idempotency record: the caller's command makes this
+    happen once.
+    """
+    if entry_type not in ENTRY_TYPES:
+        raise LibraryError(f"未知创意库条目类型: {entry_type}", code="library_entry_type_unknown")
+    if not can_publish(entry_type, context.role):
+        raise LibraryForbidden(f"只有 Owner 可以发布 {entry_type} 版本")
+    entry = create_entry_in_transaction(session, context, entry_type=entry_type, display_name=display_name,
+                                        content=content)
+    version = publish_content_in_transaction(session, context, entry.id, content, origin_command=origin_command)
+    assert version is not None  # a new entry has no version of the user's to leave alone
+    draft = _draft(session, context, entry.id)
+    draft.base_version_id = version.id
+    draft.origin_command = COMMAND_EDIT
+    draft.validation_json = version.validation_json
+    draft.updated_at = utcnow()
+    session.flush()
+    return entry, version
+
+
 def _materialize_bindings(
     session, context: TenantContext, entry: LibraryEntryRecord, version: LibraryVersionRecord, content: dict
 ) -> None:

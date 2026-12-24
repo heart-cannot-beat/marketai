@@ -743,6 +743,15 @@ export interface DomainGateway {
     | DomainResultFor<'create_marketing_evidence_handoff'>
     | ReconciliationRequired
   >;
+  confirmMarketingGroupHandoff(params: {
+    workspaceSlug: string;
+    roundId: string;
+    expectedRevision: number;
+    actionInstanceId: string;
+    body: DomainOperationMap['confirm_marketing_group_handoff']['requestBody'];
+  }): Promise<
+    DomainResultFor<'confirm_marketing_group_handoff'> | ReconciliationRequired
+  >;
   createMarketingImageEdit(params: {
     workspaceSlug: string;
     actionInstanceId: string;
@@ -4435,6 +4444,29 @@ export class DefaultDomainGateway implements DomainGateway {
       'create_marketing_evidence_handoff',
       params.actionInstanceId,
       buildBffPath('create_marketing_evidence_handoff', {
+        slug: params.workspaceSlug,
+        round_id: params.roundId,
+      }),
+      'POST',
+      params.body,
+      201,
+      'created',
+      { ifMatch: params.expectedRevision }
+    );
+  }
+  async confirmMarketingGroupHandoff(params: {
+    workspaceSlug: string;
+    roundId: string;
+    expectedRevision: number;
+    actionInstanceId: string;
+    body: DomainOperationMap['confirm_marketing_group_handoff']['requestBody'];
+  }): Promise<
+    DomainResultFor<'confirm_marketing_group_handoff'> | ReconciliationRequired
+  > {
+    return this.runCommand(
+      'confirm_marketing_group_handoff',
+      params.actionInstanceId,
+      buildBffPath('confirm_marketing_group_handoff', {
         slug: params.workspaceSlug,
         round_id: params.roundId,
       }),

@@ -73,6 +73,8 @@ export interface LadderRoundResultProps {
   renderStep?: (step: LadderStep) => ReactNode;
   /** The one-line sentence heading; an earlier round's fold already shows it. */
   showSentence?: boolean;
+  /** "Hand off to localization" for the groups that met the goal by orders, under the group cards. */
+  handoff?: ReactNode;
 }
 
 /**
@@ -90,6 +92,7 @@ export function LadderRoundResult({
   next,
   renderStep,
   showSentence = true,
+  handoff,
 }: LadderRoundResultProps) {
   const { t, i18n } = useTranslation('tests');
   const { t: tc } = useTranslation('common');
@@ -325,6 +328,8 @@ export function LadderRoundResult({
           );
         })}
       </ul>
+
+      {handoff}
 
       {round.limitations.length > 0 && (
         <div className="space-y-1">

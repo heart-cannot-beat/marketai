@@ -24,6 +24,9 @@ class EvidenceGroupAsset(Document):
     available: bool
     reason: str | None
     params: dict[str, JsonValue] | None
+    #: The image's own spend and orders as the evaluation counted them, for reference: the group is what passed.
+    spend: str | None
+    purchases: str | None
 
 
 class EvidenceGroupOption(Document):
@@ -57,16 +60,42 @@ class ExistingEvidenceHandoff(Document):
     current: bool
     #: Why the handoff does not stand now (the recheck's refusal code); None while it does.
     reason: str | None
+    #: What the refusal names (an ad's status and reasons), for the page's sentence.
+    params: dict[str, JsonValue] | None
     scope: Literal['repeatable_combination', 'exact_asset_only']
 
 
+class HandoffOfferFormContext(Document):
+    """What the short form publishes besides what the user types (design §5.5): the product, the round's landing
+    page, its source market and its first day."""
+    product: str
+    landing_page: str
+    market: str
+    placement: str
+    locale: str
+    country: str
+    currency: str
+    valid_from: str
+
+
 class EvidenceHandoffOptions(Document):
+    #: The round's revision: a confirmation says which one it read (``If-Match``).
+    revision: int
     evaluation_id: str | None
     assets: list[EvidenceAssetOption]
     #: The groups that passed by orders in a test project's round; always empty for a plan-first round.
     groups: list[EvidenceGroupOption]
     offers: list[EvidenceOfferOption]
     existing: list[ExistingEvidenceHandoff]
+    #: Whether Localization takes this test's market as a source (contract §4.1). A plan-first round is not judged
+    #: here and always says True.
+    source_accepted: bool
+    #: A test project's round only: what the short form would publish. None when there is no short form, and
+    #: ``offer_form_reason`` says why (``handoff_source_market_not_accepted``, ``handoff_product_not_published``).
+    offer_form: HandoffOfferFormContext | None
+    offer_form_reason: str | None
+    #: Whether this member may publish an offer, so confirm with the short form (the library's rule).
+    can_publish_offer: bool
     evidence_source: Literal['user_supplied_delivery']
     no_meta_writes: Literal[True]
 
@@ -85,3 +114,18 @@ class CreatedEvidenceHandoff(Document):
 class CreatedEvidenceHandoffEnvelope(Document):
     id: str
     data: CreatedEvidenceHandoff
+
+
+class ConfirmedGroupHandoff(Document):
+    """One confirmation on the test page: a handoff per chosen image and the offer they share."""
+    decision_ids: list[str]
+    offer_version_id: str
+    #: Whether this confirmation published the offer (the short form) or used one that was there.
+    offer_published: bool
+    evidence_origin: Literal['marketing_business_target']
+    no_meta_writes: Literal[True]
+
+
+class ConfirmedGroupHandoffEnvelope(Document):
+    id: str
+    data: ConfirmedGroupHandoff
