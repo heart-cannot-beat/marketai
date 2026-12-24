@@ -1,11 +1,7 @@
 import { useCallback } from 'react';
 import { useTranslation } from 'next-i18next';
 import { ExecutionModeTag } from '@/components/generation/shared/ExecutionModeTag';
-import {
-  describeRun,
-  type RunListEntry,
-  type RunOrigin,
-} from '@/lib/assets/run-display';
+import { describeRun, type RunListEntry } from '@/lib/assets/run-display';
 
 interface RunSummary extends RunListEntry {
   provider: string;
@@ -23,8 +19,6 @@ interface BatchRailProps {
   activeRunId: string | undefined;
   onSelectRun: (runId: string | undefined) => void;
   isLoading: boolean;
-  /** run id -> the test plan it came from (`useRunOrigins`). */
-  origins?: ReadonlyMap<string, RunOrigin>;
   /** A product's display name (`useProductDirectory().nameFor`):
    * `undefined` while loading, `null` when unknown. */
   productNameFor?: (
@@ -33,16 +27,15 @@ interface BatchRailProps {
 }
 
 /**
- * The Assets page's batch rail (批次). Each Run reads as product / test,
- * origin and time, a Chinese status and done/total (Issue #191); the `gr_`
- * id is only the button's tooltip.
+ * The Assets page's batch rail (批次). Each Run reads as product, origin
+ * and time, a status and done/total (Issue #191); the `gr_` id is only the
+ * button's tooltip.
  */
 export function BatchRail({
   runs,
   activeRunId,
   onSelectRun,
   isLoading,
-  origins,
   productNameFor,
 }: BatchRailProps) {
   const { t } = useTranslation('assets');
@@ -73,7 +66,6 @@ export function BatchRail({
         const isActive = activeRunId === run.id;
         const display = describeRun(
           run,
-          origins?.get(run.id),
           productNameFor ? productNameFor(run.product_id) : null,
           t,
           tc

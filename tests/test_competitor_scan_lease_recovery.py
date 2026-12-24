@@ -24,7 +24,7 @@ from sqlalchemy import select, update
 from tests.support.queue_hygiene import quarantine_foreign_jobs
 from tests.test_competitor_scans_api import HALCYON, Killed, ScanFixtures, expire_lease
 from tests.test_competitors_api import BRIGHTVOLT, ACME, CompetitorFixtures
-from tests.test_test_plans_api import PROTECTOR
+from tests.support.legacy_test_plans import PROTECTOR
 
 from app import config
 from app.adapters.persistence.database import tenant_session

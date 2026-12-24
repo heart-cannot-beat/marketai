@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'next-i18next';
 import classNames from 'classnames';
 import { ArrowUpTrayIcon } from '@heroicons/react/20/solid';
@@ -30,12 +30,10 @@ interface ExternalCreativesToolbarProps {
   onChanged?: () => void;
   /**
    * Whether the 全部 / 生成 / 外部 switch applies. The page hides it while a
-   * Run is selected (flat or grouped by direction): an external creative
-   * belongs to no Run, so the switch could only empty the view.
+   * Run is selected: an external creative belongs to no Run, so the switch
+   * could only empty the view.
    */
   showSourceSwitch?: boolean;
-  /** Page controls that share the row (#170's 按方向 / 全部素材 toggle). */
-  children?: ReactNode;
 }
 
 /**
@@ -50,7 +48,6 @@ export function ExternalCreativesToolbar({
   productId,
   onChanged,
   showSourceSwitch = true,
-  children,
 }: ExternalCreativesToolbarProps) {
   const { t } = useTranslation('external');
   const [dialog, setDialog] = useState<'closed' | 'upload' | 'pending'>(
@@ -95,7 +92,6 @@ export function ExternalCreativesToolbar({
         </div>
       )}
       <div className="ml-auto flex flex-wrap items-center gap-2">
-        {children}
         {waiting > 0 && (
           <button
             type="button"

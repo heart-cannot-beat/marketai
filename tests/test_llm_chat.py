@@ -558,8 +558,8 @@ class TestMockLlmChatAdapter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(synthesize_from_schema(SCHEMA), result.output.data)
 
     async def test_callers_register_fixtures_and_drift_fails_loudly(self):
-        # A tag no shipped caller owns: ``test_plan_draft`` now has its real
-        # fixture (Issue #164), which unregistering here would remove.
+        # A tag no shipped caller owns, so unregistering it here removes no
+        # caller's real fixture.
         semantic = "example.caller"
         register_llm_mock_fixture(semantic, {"name": "Plan", "selling_points": ["a"], "price": None})
         try:

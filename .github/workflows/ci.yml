@@ -578,18 +578,6 @@ jobs:
           DOMAIN_WORKER_DATABASE_URL: postgresql+psycopg://marketai_domain_worker:ci_domain_worker@localhost:5432/marketai_domain
         run: python -m unittest tests.test_competitor_discovery_pg -v
 
-      # The frozen legacy test-plan commands (#337, #343): create, revise and
-      # runs answer 410 as the API role for a Member, an Owner and another
-      # Workspace, and write nothing anywhere; the plan and its Run stay
-      # readable.
-      - name: Frozen legacy test-plan commands write nothing under the real roles
-        env:
-          MARKETAI_DATABASE_URL: postgresql+psycopg://marketai_domain_owner:ci_domain_owner@localhost:5432/marketai_domain
-          DOMAIN_OWNER_DATABASE_URL: postgresql+psycopg://marketai_domain_owner:ci_domain_owner@localhost:5432/marketai_domain
-          DOMAIN_API_DATABASE_URL: postgresql+psycopg://marketai_domain_api:ci_domain_api@localhost:5432/marketai_domain
-          DOMAIN_WORKER_DATABASE_URL: postgresql+psycopg://marketai_domain_worker:ci_domain_worker@localhost:5432/marketai_domain
-        run: python -m unittest tests.test_test_plans_frozen_pg -v
-
       # Draft experiment entries (#284): edit and remove run as the API role,
       # remove is a soft delete through UPDATE (no role has DELETE), a stale
       # revision is a 409, a frozen experiment refuses both, and another

@@ -33,7 +33,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.exc import DatabaseError
 
 from tests.support.queue_hygiene import quarantine_foreign_jobs
-from tests.test_test_plans_api import PROTECTOR, PlanFixtures
+from tests.support.legacy_test_plans import PROTECTOR, PlanFixtures
 
 from app import config
 from app.adapters.persistence.database import tenant_session

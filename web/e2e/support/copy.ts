@@ -1,11 +1,9 @@
 import assets from '../../locales/en/assets.json';
 import common from '../../locales/en/common.json';
 import competitors from '../../locales/en/competitors.json';
-import directions from '../../locales/en/directions.json';
 import experiments from '../../locales/en/experiments.json';
 import external from '../../locales/en/external.json';
 import ideas from '../../locales/en/ideas.json';
-import learnings from '../../locales/en/learnings.json';
 import library from '../../locales/en/library.json';
 import localization from '../../locales/en/localization.json';
 import products from '../../locales/en/products.json';
@@ -27,11 +25,9 @@ const EN = {
   assets,
   common,
   competitors,
-  directions,
   experiments,
   external,
   ideas,
-  learnings,
   library,
   localization,
   products,

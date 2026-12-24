@@ -2,8 +2,10 @@
 
 Real HTTP routes, the real Worker (reference gate, asset storage, governed
 ``llm_chat`` tagging under the controlled Mock and against a fake OpenAI),
-real test plans and Mock generation Runs, the real experiment freeze and the
-real learnings snapshot -- only the bucket and OpenAI are fakes.
+Mock generation Runs, the real experiment freeze and the real learnings
+snapshot -- only the bucket and OpenAI are fakes. The test plan and the
+imported results are rows in the shape the deleted legacy test flow left
+behind (#410, ``tests/support/legacy_test_plans``).
 
 * Upload: purpose ``external_creative``, rights declaration, the gate
   (rejection, EXIF stripped from the stored master), an AssetVersion of
@@ -18,8 +20,7 @@ real learnings snapshot -- only the bucket and OpenAI are fakes.
   unconfirmed stays ``concept_identity_missing``; Mock + external is
   ``execution_mode_mixed``.
 * Learnings: unconfirmed is ``external_untagged``; confirming re-places
-  results already imported; the template row becomes attributable.
-* Seeds: an optimize plan reads the confirmed labels.
+  results already imported.
 * Negative tenant and permission paths.
 """
 from __future__ import annotations
@@ -39,7 +40,7 @@ from tests.support.library_fixtures import jpeg_with_exif, png_bytes
 from tests.support.queue_hygiene import cancel_workspace_jobs, quarantine_foreign_jobs
 from tests.test_blob_store_railway_bucket import _FakeRailwayClient
 from tests.test_library_reference_commands import _provision_finalized_intent
-from tests.test_test_plans_api import PlanFixtures, openai_completion
+from tests.support.legacy_test_plans import PlanFixtures, openai_completion
 
 from app.adapters.blob_store_railway_bucket import RailwayBucketBlobStore
 from app.adapters.persistence.database import tenant_session
@@ -73,6 +74,7 @@ from app.external_creatives.worker import aspect_ratio
 from app.generation import v1_router as generation_router
 from app.generation.models import AssetQCAttemptRecord, RunItemAssetVersionBindingRecord, RunItemRecord
 from app.generation.review import create_review, find_review_head
+from app.learnings.service import latest_snapshot
 from app.library.contracts import ROLE_OWNER
 from app.marketing import expression_catalog
 from app.platform.canonical import _canonical_json, _sha256
@@ -111,7 +113,7 @@ class ExternalFixtures(PlanFixtures):
         from app.providers.llm_chat import LlmChatClient
         from app.providers.llm_mock import MockLlmChatAdapter
         from app.providers.openai_chat import OpenAIChatAdapter
-        from tests.test_test_plans_api import PROTECTOR
+        from tests.support.legacy_test_plans import PROTECTOR
 
         self.openai_answers = list(answers)
 
@@ -171,9 +173,6 @@ class ExternalFixtures(PlanFixtures):
         )
         self.assertEqual(response.status_code, expect, response.text)
         return response.json()
-
-    def _plan_create(self, body: dict, *, expect: int = 202) -> dict:
-        return PlanFixtures._create(self, body, expect=expect)
 
     def _uploaded(self, product_id: str, *images: bytes, rights: dict | None = None) -> list[dict]:
         uploads = [self._upload(data) for data in images]
@@ -433,8 +432,7 @@ class TestByokTagging(ExternalFixtures):
 
     def test_byok_tagging_reserves_at_admission_and_settles_after_the_call(self):
         self._bind_openai()
-        with self._mock_drafting():
-            product_id, _plan = self._ready_product()
+        product_id, _plan = self._ready_product()
         upload = self._upload(_png((120, 60, 30)))
         accepted = self._submit({"product_id": product_id, "upload_intent_ids": [upload], "rights": RIGHTS})
         creative = accepted["items"][0]
@@ -464,8 +462,7 @@ class TestByokTagging(ExternalFixtures):
 
     def test_an_unusable_answer_leaves_the_asset_taggable_by_hand(self):
         self._bind_openai()
-        with self._mock_drafting():
-            product_id, plan = self._ready_product()
+        product_id, plan = self._ready_product()
         upload = self._upload(_png((7, 70, 140)))
         accepted = self._submit({"product_id": product_id, "upload_intent_ids": [upload], "rights": RIGHTS})
         self._use_fake_openai(openai_completion("not json"), openai_completion("still not json"))
@@ -596,7 +593,7 @@ class TestConfirmIdentity(ExternalFixtures):
             self.assertEqual(refused["code"], code)
 
 
-class TestExperimentsLearningsAndSeeds(ExternalFixtures):
+class TestExperimentsAndLearnings(ExternalFixtures):
     def _offer(self, product_version_id: str) -> str:
         entry_id = f"le_offer_{uuid.uuid4().hex[:8]}"
         version_id = f"ov_{uuid.uuid4().hex[:8]}"
@@ -741,40 +738,29 @@ class TestExperimentsLearningsAndSeeds(ExternalFixtures):
         recipe = self._recipe(plan["plan_id"])
         generated = self._sample_items(plan["plan_id"])
         [creative] = self._uploaded(product_id, _png((44, 55, 66)))
-        code = creative["asset_code"]
-
-        def template_row() -> dict:
-            response = self.client.get(f"/api/v1/products/{product_id}/results/template")
-            self.assertEqual(response.status_code, 200, response.text)
-            return next(row for row in response.json()["rows"] if row["asset_code"] == code)
-
-        self.assertFalse(template_row()["attributable"])
-        preview = self.client.post("/api/v1/results/imports", headers=self._headers(), json={
-            "product_id": product_id, "source": "manual", "currency": "USD",
-            "rows": [{"asset_code": code, "date_start": START, "date_end": END, "impressions": 4000, "clicks": 80,
-                      "spend": "40", "conversions": 4}],
-        })
-        self.assertEqual(preview.status_code, 201, preview.text)
-        self.assertEqual(preview.json()["rows"][0]["status"], "unattributable")
-        self.assertEqual(preview.json()["rows"][0]["evidence_mode"], "production")
-        committed = self.client.post(
-            f"/api/v1/results/imports/{preview.json()['import_id']}/commit", headers=self._headers(),
-        )
-        self.assertEqual(committed.status_code, 200, committed.text)
-        before = self.client.get(f"/api/v1/products/{product_id}/learnings").json()
+        # Results imported for the uploaded image before anybody tagged it.
+        self._import_results(product_id, [{
+            "asset_version_id": creative["asset_version_id"], "date_start": START, "date_end": END,
+            "impressions": 4000, "clicks": 80, "spend": "40", "conversions": 4,
+        }])
+        before = self._snapshot(product_id, "production")
         self.assertEqual(before["unattributable"][0]["reason_code"], "external_untagged")
+        self.assertEqual(before["unattributable"][0]["asset_code"], creative["asset_code"])
+        self.assertEqual(before["rounds"], [])
 
         cells = {
             c["value"]["dimension_id"]: c["value"]["value_id"]
             for c in generated[0].combination_identity_json["concepts"] if c["value"]["dimension_id"] != "direction"
         }
         self._confirm(creative["external_creative_id"], {"tags": self._tags_for(creative, cells, plan["plan_id"], recipe)})
-        after = self.client.get(f"/api/v1/products/{product_id}/learnings").json()
+        with tenant_session(self.ctx) as session:
+            latest = latest_snapshot(session, self.ctx, product_id, "production")
+            after = {"snapshot_id": latest.id, **latest.result_json}
         self.assertNotEqual(after["snapshot_id"], before["snapshot_id"], "confirming re-placed the imported results")
         self.assertEqual(after["unattributable"], [])
-        self.assertEqual(after["status"], "ready")
         [round_] = after["rounds"]
         self.assertEqual(round_["plan_id"], plan["plan_id"])
+        self.assertEqual(round_["round_number"], 1)
         self.assertEqual(round_["totals"]["impressions"], 4000)
         counted = [
             value for factor in round_["factors"] for value in factor["values"]
@@ -782,28 +768,9 @@ class TestExperimentsLearningsAndSeeds(ExternalFixtures):
         ]
         self.assertTrue(counted)
         self.assertTrue(all(value["n"]["assets"] == 1 for value in counted), counted)
-        row = template_row()
-        self.assertTrue(row["attributable"])
-        self.assertEqual(row["round_number"], 1)
+        self.assertEqual(self._snapshot(product_id, "production")["snapshot_id"], after["snapshot_id"],
+                         "the same inputs reuse the snapshot")
         self.assert_stored_widths()
-
-    def test_an_optimize_plan_reads_the_confirmed_labels_of_an_external_seed(self):
-        product_id, plan = self._ready_product()
-        recipe = self._recipe(plan["plan_id"])
-        [creative] = self._uploaded(product_id, _png((140, 140, 20)))
-        factor = creative["vocabulary"]["factors"][0]
-        value = factor["values"][0]
-        self._confirm(creative["external_creative_id"], {
-            "tags": [{"factor_id": factor["factor_id"], "value_id": value["value_id"]}],
-        })
-        accepted = self._plan_create({
-            "product_id": product_id, "goal": "optimize", "seed_asset_version_ids": [creative["asset_version_id"]],
-        })
-        with tenant_session(self.ctx) as session:
-            seeds = session.get(AdTestPlanRecord, accepted["plan_id"]).recipe_json["seeds"]
-        self.assertEqual(seeds["winners"][0]["asset_version_id"], creative["asset_version_id"])
-        self.assertEqual(seeds["winners"][0]["dimension_labels"], {factor["label"]: value["label"]})
-        self.assertTrue(recipe["factors"])
 
 
 class TestTenancyAndPermissions(ExternalFixtures):

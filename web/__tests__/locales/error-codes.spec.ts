@@ -33,10 +33,10 @@ import { CJK, placeholdersOf } from './locale-files';
  * Also read: the BFF's own refusals (`(res, 502, '<code>'`, `code: '<code>'`),
  * and the control plane's coded refusals (`code: '<code>'` in
  * `lib/entitlements`: the seat limit, #157);
- * the keys of the code tables -- CSV preflight issues (`ISSUE_PARAMS`) and
- * results-import refusals (`REASONS`), which the services refuse to send
- * unless declared there (#255), and outside images' failures
- * (`FAILURE_COPY`); the values of the tables a refusal is mapped through
+ * the keys of the code tables -- CSV preflight issues (`ISSUE_PARAMS`),
+ * which the service refuses to send unless declared there (#255), and
+ * outside images' failures (`FAILURE_COPY`); the values of the tables a
+ * refusal is mapped through
  * (`_COORDINATOR_ERROR_CODES`); and the members of the code sets the identity
  * middleware answers from (#309: `_RETRYABLE_403_CODES`, whose
  * `*_sync_pending` codes are returned by a check, then sent).
@@ -311,6 +311,8 @@ const NOT_SHOWN: Record<string, string> = {
     'an InvalidScaleSnapshot check, raised only inside the evaluation Worker',
   invalid_policy:
     'an InvalidScaleSnapshot check, raised only inside the evaluation Worker',
+  currency_mismatch:
+    'an InvalidScaleSnapshot check, raised only inside the evaluation Worker',
   test_error: "a test's own made-up code (`tests/test_coordinator.py`)",
   some_code: "a test's own made-up code (`tests/test_delegated_identity.py`)",
   usage_metric_unknown:
@@ -364,7 +366,6 @@ const pythonCodes = (source: string) =>
 /** Row-level codes declared as the keys of a dict literal (#255). */
 const CODE_TABLES = [
   ['app/marketing/metrics.py', 'ISSUE_PARAMS'],
-  ['app/learnings/parsing.py', 'REASONS'],
   ['app/external_creatives/service.py', 'FAILURE_COPY'],
 ] as const;
 
@@ -470,9 +471,8 @@ describe('error-<code> copy', () => {
       'pause_conflict', // conflict_code="<code>"
       'entry_type_mismatch', // {"code": "<code>"}
       'candidate_ineligible', // f"<code>:{id}"
-      'missing_clicks_column', // ParseError("<code>", ...), once f"missing_{x}_column"
       'qc_blocking_failure', // error_summary="<code>"
-      'drafting_failed', // code = failed.code or "<code>"
+      'market_data_credential_missing', // code = modes.byok_unavailable_code or "<code>"
       'provider_error', // f"{result.error_code or '<code>'}: ..."
       'dispatch_refused', // _COORDINATOR_ERROR_CODES.get(type(exc), "<code>")
       'lease_expired', // row.error_code = "<code>"
@@ -481,7 +481,6 @@ describe('error-<code> copy', () => {
       'reference_gate_rejected', // FAILURE_X = "<code>"
       'marketing_groups_too_few', // PydanticCustomError("<code>", ...)
       'outside_round_dates', // ISSUE_PARAMS = {"<code>": (...)}
-      'unknown_code', // REASONS = {"<code>": "..."}
       'image_undecodable', // FAILURE_COPY = {"<code>": (...)}
       'job_not_found', // _COORDINATOR_ERROR_CODES = {...: "<code>"}
       'projection_sync_unavailable', // self._send_503(send, "<code>", ...)
@@ -622,7 +621,6 @@ const PARAMETERISED = [
   'error-storage_limit_exceeded: limit_gib',
   'error-storage_limit_reached: limit_gib',
   'error-file_too_large: limit_mb',
-  'error-learnings_text_too_long: limit',
   'error-library_rights_scope_too_long: limit',
   'error-source_invalid: limit',
   // #253: app.marketing.ad_test_schedule sends the allowed dates of a test

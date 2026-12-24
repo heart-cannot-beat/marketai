@@ -5,7 +5,7 @@ import { MetaConnectionSection } from '@/components/workspace/MetaConnectionSect
 import { ProviderCredentialsSection } from '@/components/workspace/ProviderCredentialsSection';
 import { SpendGuardrailSection } from '@/components/workspace/SpendGuardrailSection';
 import { SPEND_GUARDRAIL_ANCHOR } from '@/lib/entitlements/spend-guardrail';
-import { PROVIDER_CREDENTIALS_ANCHOR } from '@/components/test-plans/GenerationDefaultsBanner';
+import { PROVIDER_CREDENTIALS_ANCHOR } from '@/lib/credentials/settings-anchor';
 import { getWorkspacePageProps } from '@/lib/workspace-bootstrap';
 import type { NextPageWithLayout } from 'types';
 import type { WorkspaceBootstrap } from '@/lib/workspace-bootstrap';
@@ -23,9 +23,7 @@ interface Props {
  * Workspace settings. Every member reads the spending limits here (#126,
  * subscription-entitlement contract §12); the rest of the page -- the
  * Workspace itself, provider keys, the Meta connection -- is the Owner's,
- * and a Member is not shown it. The「生成默认值」section is gone (#181):
- * only the frozen legacy test flow read it, and marketing tests choose the
- * provider, model and format themselves.
+ * and a Member is not shown it.
  */
 const SettingsPage: NextPageWithLayout<Props> = ({ bootstrap }) => {
   const { t } = useTranslation(['common', 'settings']);
@@ -75,6 +73,6 @@ SettingsPage.getLayout = function getLayout(page: ReactElement) {
 };
 
 export const getServerSideProps = getWorkspacePageProps({
-  namespaces: ['common', 'tests', 'settings'],
+  namespaces: ['common', 'settings'],
 });
 export default SettingsPage;

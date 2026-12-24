@@ -4,8 +4,8 @@
  * product home, a pasted paragraph becomes an AI product card (controlled
  * Mock LLM -- no OpenAI key is bound), the user picks one of its colour
  * editions under "Choose a variant" (Issue #192: the edition's own colour and specs
- * replace the shared ones) and confirms. The legacy guided setup's URL
- * (`/tests/new`) now opens the marketing test: that flow is frozen (#337). The
+ * replace the shared ones) and confirms. The legacy guided setup's pages
+ * (`/tests`, `/tests/new`) are gone (#410): their addresses answer 404. The
  * product card's "Start test" opens the marketing test (J-32 #230) with the
  * confirmed card carried, and its fixed top area walks one main action at a
  * time to the first image on the board. No internal id is visible at any point, and the
@@ -58,7 +58,7 @@ test.afterAll(async () => {
   await domainDb?.$disconnect();
 });
 
-test('paste a paragraph → product card; the old guided setup opens the marketing test; Start test → first image on the board', async ({
+test('paste a paragraph → product card; the old guided setup pages are gone; Start test → first image on the board', async ({
   page,
 }) => {
   test.setTimeout(600_000);
@@ -220,20 +220,24 @@ test('paste a paragraph → product card; the old guided setup opens the marketi
     });
   });
 
-  await test.step('The legacy guided setup URL opens the marketing test (#337)', async () => {
-    // The old flow is view-only: its setup page starts no plan, with or
-    // without a product deep link.
-    await page.goto(`/w/${slug}/tests/new`);
+  await test.step('The legacy guided setup pages are gone (#410)', async () => {
+    // The old flow's pages were removed: nothing answers at their
+    // addresses, with or without a product deep link.
+    for (const path of [
+      `/w/${slug}/tests`,
+      `/w/${slug}/tests/new`,
+      `/w/${slug}/tests/new?product=anything`,
+      `/w/${slug}/tests/anything`,
+    ]) {
+      const response = await page.goto(path);
+      expect(response?.status()).toBe(404);
+    }
+    // The steps below start from the marketing test, where the old setup
+    // address used to send the user.
+    await page.goto(`/w/${slug}/experiments`);
     await expect(page).toHaveURL(new RegExp(`/w/${slug}/experiments$`), {
       timeout: 15_000,
     });
-    await page.goto(`/w/${slug}/tests/new?product=anything`);
-    await expect(page).toHaveURL(new RegExp(`/w/${slug}/experiments$`), {
-      timeout: 15_000,
-    });
-    await expect(
-      page.getByRole('heading', { level: 1, name: 'Set up an ad test' })
-    ).toHaveCount(0);
     expect(await page.locator('main').innerText()).not.toMatch(INTERNAL_ID);
   });
 

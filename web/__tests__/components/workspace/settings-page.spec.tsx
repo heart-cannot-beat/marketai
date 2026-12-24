@@ -48,7 +48,7 @@ const bootstrap = (role: 'OWNER' | 'MEMBER'): WorkspaceBootstrap => ({
 describe('/w/{slug}/settings', () => {
   it('lets every member in, not only the Owner', () => {
     expect(jest.mocked(getWorkspacePageProps)).toHaveBeenCalledWith({
-      namespaces: ['common', 'tests', 'settings'],
+      namespaces: ['common', 'settings'],
     });
   });
 

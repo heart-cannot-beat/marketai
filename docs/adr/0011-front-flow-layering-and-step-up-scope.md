@@ -30,6 +30,8 @@ Two existing decisions get in the way of that flow:
 
 ### Front-flow layering
 
+> **补充（#410，2026-12-23；总图 #408）。** 前台流程里「设置广告测试」这一半已经删除：`/w/[slug]/tests/...` 三个页面、`app/plans` 和结果导入的接口都不在了，数据不删（见[前台两项配置合同](../product/front-flow-two-config-contract.md) §3.2–§4）。「设置产品」这一半（`/w/[slug]/products`）不变。本节的分层决定继续有效：前台只编排已有的领域命令，不削弱 v9 §2 的不变量。现在的前台开头由 [ADR 0018](0018-ads-before-test-setup.md) 决定。
+
 - The six v9 areas stay, with their routes, tests and golden path, and become
   the **advanced workbench**: collapsed in navigation, reachable by anyone.
 - A new **front flow** (`/w/[slug]/products`, `/w/[slug]/tests/...`) becomes

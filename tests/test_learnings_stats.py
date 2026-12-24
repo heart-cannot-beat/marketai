@@ -1,19 +1,19 @@
-"""Issue #166 -- dimension-value statistics, parsing and asset codes (pure).
+"""Issue #166 -- dimension-value statistics and asset codes (pure).
 
 Known datasets -> expected verdicts and intervals; insufficient data;
 confounding and imbalance detection; CPA direction; Bonferroni within a
-factor; determinism; CSV / pasted-table parsing and row validation.
+factor; determinism; asset codes. (Reading a results table went with the
+legacy test flow, #410.)
 """
 from __future__ import annotations
 
 import math
 import unittest
-from datetime import date
 from decimal import Decimal
 from statistics import NormalDist
 
 from app.experiments.judge import _wilson
-from app.learnings import codes, parsing, stats
+from app.learnings import codes, stats
 from app.learnings.stats import FactorSpec, RoundInput, Unit
 
 PEOPLE = FactorSpec("people", "人物", [("people-1", "有人出镜"), ("people-2", "无人出镜")])
@@ -226,76 +226,15 @@ class TestConfounding(unittest.TestCase):
         self.assertEqual(result["totals"]["assets"], 24)
 
 
-class TestParsing(unittest.TestCase):
-    def test_template_headers_parse_and_normalize(self):
-        text = (
-            "素材编号,方向,画面组合,开始日期,结束日期,展示次数,链接点击量,花费,购买次数,币种\n"
-            "mk-7f3k2q,快充,居家 · 真人,2026/09/01,2026-09-07,\"1,200\",36,$12.50,2,usd\n"
-        )
-        table = parsing.parse_table(text)
-        self.assertIn("方向", table.ignored_columns)
-        row = parsing.normalize_row(table.rows[0], default_currency=None, today=date(2026, 10, 1))
-        self.assertIsNone(row.error)
-        self.assertEqual(row.asset_code, "MK-7F3K2Q")
-        self.assertEqual((row.date_start, row.date_end), (date(2026, 9, 1), date(2026, 9, 7)))
-        self.assertEqual((row.impressions, row.clicks), (1200, 36))
-        self.assertEqual(row.spend, Decimal("12.50"))
-        self.assertEqual(row.currency, "USD")
-
-    def test_ads_manager_export_headers_and_all_clicks_is_ignored(self):
-        text = (
-            "Ad name\tReporting starts\tReporting ends\tImpressions\tClicks (all)\tLink clicks\t"
-            "Amount spent (USD)\tPurchases\n"
-            "夏季_MK-7F3K2Q_v2\t2026-09-01\t2026-09-07\t5000\t400\t90\t30\t3\n"
-        )
-        table = parsing.parse_table(text)
-        self.assertEqual(table.header_currency, "USD")
-        self.assertEqual(table.columns["clicks"], "Link clicks")
-        self.assertIn("Clicks (all)", table.ignored_columns)
-        row = parsing.normalize_row(table.rows[0], default_currency=table.header_currency, today=date(2026, 10, 1))
-        self.assertIsNone(row.error)
-        self.assertEqual(row.clicks, 90)
-        self.assertEqual(codes.codes_in_text(row.ad_name), ["MK-7F3K2Q"])
-
-    def test_missing_columns_are_refused_with_a_reason(self):
-        with self.assertRaises(parsing.ParseError) as raised:
-            parsing.parse_table("开始日期,结束日期,展示次数,链接点击量\n2026-09-01,2026-09-02,1,1\n")
-        self.assertEqual(raised.exception.code, "missing_identifier_column")
-        with self.assertRaises(parsing.ParseError) as raised:
-            parsing.parse_table("素材编号,开始日期,结束日期,展示次数\nMK-7F3K2Q,2026-09-01,2026-09-02,1\n")
-        self.assertEqual(raised.exception.code, "missing_clicks_column")
-
-    def test_row_validation_reasons(self):
-        today = date(2026, 10, 1)
-        base = {"line": 2, "asset_code": "MK-7F3K2Q", "date_start": "2026-09-01", "date_end": "2026-09-07",
-                "impressions": "100", "clicks": "5"}
-        cases = {
-            "invalid_date": {"date_start": "9月1日"},
-            "date_order": {"date_end": "2026-08-01"},
-            "future_date": {"date_end": "2026-12-01"},
-            "clicks_exceed_impressions": {"clicks": "500"},
-            "negative_number": {"spend": "-3"},
-            "not_integer": {"impressions": "10.5"},
-            "invalid_number": {"clicks": "很多"},
-            "currency_missing": {"spend": "5"},
-            "missing_identifier": {"asset_code": ""},
-        }
-        for code, override in cases.items():
-            with self.subTest(code=code):
-                row = parsing.normalize_row({**base, **override}, default_currency=None, today=today)
-                self.assertEqual(row.error, code)
-                self.assertIn(code, parsing.REASONS)
-
-    def test_codes_are_stable_printable_and_tolerant(self):
+class TestCodesAndFormatting(unittest.TestCase):
+    def test_codes_are_stable_printable_and_found_in_an_ad_name(self):
         code = codes.asset_code("ws_1", "av_1")
         self.assertRegex(code, r"^MK-[0-9A-HJKMNP-TV-Z]{6}$")
         self.assertEqual(code, codes.asset_code("ws_1", "av_1"))
         self.assertNotEqual(code, codes.asset_code("ws_2", "av_1"))
-        self.assertEqual(codes.normalize_code(code.lower()), code)
-        self.assertEqual(codes.normalize_code(code.replace("-", "")), code)
-        self.assertEqual(codes.normalize_code(code[3:]), code)
-        self.assertIsNone(codes.normalize_code("hello"))
         self.assertEqual(codes.codes_in_text(f"ad {code} and {code}"), [code])
+        self.assertEqual(codes.codes_in_text(f"夏季_{code.lower()}_v2"), [code])
+        self.assertEqual(codes.codes_in_text("hello"), [])
 
     def test_percent_formatting(self):
         self.assertEqual(stats.percent(0.38), "+38%")

@@ -9,7 +9,7 @@ import {
   runStatus,
   verdictStatus,
 } from '@/lib/assets/status-labels';
-import { buildRunOrigins, describeRun } from '@/lib/assets/run-display';
+import { describeRun } from '@/lib/assets/run-display';
 
 /** Issue #191: every enum the asset screens show maps to a translated label;
  * an unknown value gets a neutral label, never the raw string. */
@@ -88,38 +88,8 @@ describe('status labels', () => {
 });
 
 describe('run display', () => {
-  const plans = [
-    {
-      plan_id: 'tp_1',
-      product_name: ' Grizzl-E Classic ',
-      directions: [
-        { removed: false },
-        { removed: true },
-        { removed: false },
-      ] as never,
-      runs: [
-        { stage: 'sample', run_id: 'gr_sample' },
-        { stage: 'full', run_id: 'gr_full' },
-        { stage: 'full', run_id: null },
-      ] as never,
-    },
-  ];
-
-  it('indexes plan runs by run id with the active direction count', () => {
-    const origins = buildRunOrigins(plans);
-    expect(origins.get('gr_sample')).toEqual({
-      planId: 'tp_1',
-      productName: 'Grizzl-E Classic',
-      stage: 'sample',
-      directionCount: 2,
-    });
-    expect(origins.get('gr_full')?.stage).toBe('full');
-    expect(origins.size).toBe(2);
-  });
-
-  it('describes plan and workbench runs without their ids', () => {
-    const origins = buildRunOrigins(plans);
-    const full = describeRun(
+  it('describes a run by its product, without its id', () => {
+    const named = describeRun(
       {
         id: 'gr_full',
         status: 'partially_succeeded',
@@ -127,25 +97,27 @@ describe('run display', () => {
         total: 8,
         created_at: '2026-10-12T14:05:00',
       },
-      origins.get('gr_full'),
-      undefined,
+      'Acme Charge Classic',
       ta,
       tc
     );
-    expect(full.title).toBe('Ad test for Grizzl-E Classic · Full test');
-    expect(full.subtitle).toBe('2 directions · 10/12 14:05');
-    expect(full.statusLabel).toBe('Partly completed');
-    expect(full.ariaLabel).toBe(
-      'Ad test for Grizzl-E Classic · Full test, Partly completed, 7/8 done'
+    expect(named.title).toBe('Acme Charge Classic');
+    expect(named.subtitle).toBe('Advanced workbench · 10/12 14:05');
+    expect(named.statusLabel).toBe('Partly completed');
+    expect(named.ariaLabel).toBe(
+      'Acme Charge Classic, Partly completed, 7/8 done'
     );
 
-    const loading = describeRun({ id: 'gr_x' }, undefined, undefined, ta, tc);
+    const loading = describeRun({ id: 'gr_x' }, undefined, ta, tc);
     expect(loading.title).toBe('Loading product');
     expect(loading.subtitle).toBe('Advanced workbench');
     expect(loading.statusLabel).toBe('Status unknown');
 
-    for (const display of [full, loading]) {
-      expect(JSON.stringify(display)).not.toMatch(/gr_|tp_/);
+    const unknown = describeRun({ id: 'gr_y' }, null, ta, tc);
+    expect(unknown.title).toBe('Unnamed product');
+
+    for (const display of [named, loading, unknown]) {
+      expect(JSON.stringify(display)).not.toMatch(/gr_/);
     }
   });
 });

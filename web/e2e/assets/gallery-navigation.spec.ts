@@ -11,7 +11,7 @@ import {
 /** Internal identifiers that must never reach the front-flow page text
  * (front-flow contract §1 principle 2, Issue #191). */
 const INTERNAL_ID =
-  /\b(prod|lib|libver|gd|gr|av|rs|op|exp)_[A-Za-z0-9]{4,}|seeded-(run|asset|plan)/;
+  /\b(prod|lib|libver|gd|gr|av|rs|op|exp)_[A-Za-z0-9]{4,}|seeded-(run|asset)/;
 
 /**
  * Gallery navigation (Task 12, spec §14 rows 1/3/9/13). Uses
@@ -50,7 +50,7 @@ test.describe('Asset gallery', () => {
     );
   });
 
-  test('names batches by test and stage, with Chinese status and no ids', async ({
+  test('names batches by product, with a worded status and no ids', async ({
     page,
   }) => {
     await page.goto(ASSETS_URL);
@@ -58,8 +58,8 @@ test.describe('Asset gallery', () => {
     const run = page.getByTestId('batch-rail-run');
     await expect(run).toHaveCount(1);
     await expect(run).toHaveAttribute('data-run-id', RUN_ID);
-    await expect(run).toContainText(`Ad test for ${PRODUCT_NAME} · Samples`);
-    await expect(run).toContainText('2 directions');
+    await expect(run).toContainText(PRODUCT_NAME);
+    await expect(run).toContainText('Advanced workbench');
     await expect(run.getByTestId('batch-rail-status')).toHaveText('Completed');
     await expect(run).toContainText('2/2');
     await expect(page.getByTestId('asset-card').first()).toBeVisible();

@@ -163,12 +163,6 @@ export type DomainOperationMap = {
     requestBody: components['schemas']['EnrollmentCloseRequest'];
     successResponses: { 200: components['schemas']['EnrollmentResponse'] };
   };
-  commit_results_import: {
-    pathParams: { import_id: string };
-    queryParams: Record<string, never>;
-    requestBody: never;
-    successResponses: { 200: components['schemas']['ResultsImportView'] };
-  };
   complete_marketing_test_start: {
     pathParams: { test_id: string };
     queryParams: Record<string, never>;
@@ -479,12 +473,6 @@ export type DomainOperationMap = {
       201: components['schemas']['IntakeImageDownloadGrant'];
     };
   };
-  create_results_import: {
-    pathParams: Record<string, never>;
-    queryParams: Record<string, never>;
-    requestBody: components['schemas']['ResultsImportCreateRequest'];
-    successResponses: { 201: components['schemas']['ResultsImportView'] };
-  };
   create_scale_activation_preview: {
     pathParams: { meta_mode: string; enrollment_id: string };
     queryParams: Record<string, never>;
@@ -560,18 +548,6 @@ export type DomainOperationMap = {
     successResponses: {
       201: components['schemas']['TargetWithdrawalPreviewResponse'];
     };
-  };
-  create_test_plan: {
-    pathParams: Record<string, never>;
-    queryParams: Record<string, never>;
-    requestBody: components['schemas']['TestPlanCreateRequest'];
-    successResponses: { 202: components['schemas']['TestPlanAccepted'] };
-  };
-  create_test_plan_run: {
-    pathParams: { plan_id: string };
-    queryParams: Record<string, never>;
-    requestBody: components['schemas']['TestPlanRunRequest'];
-    successResponses: { 202: components['schemas']['TestPlanRunResult'] };
   };
   create_upload_intent: {
     pathParams: Record<string, never>;
@@ -768,12 +744,6 @@ export type DomainOperationMap = {
     queryParams: Record<string, never>;
     requestBody: never;
     successResponses: { 200: components['schemas']['GenerationCapabilities'] };
-  };
-  get_generation_defaults: {
-    pathParams: Record<string, never>;
-    queryParams: Record<string, never>;
-    requestBody: never;
-    successResponses: { 200: components['schemas']['GenerationDefaultsView'] };
   };
   get_generation_draft: {
     pathParams: { draft_id: string };
@@ -1158,29 +1128,11 @@ export type DomainOperationMap = {
     requestBody: never;
     successResponses: { 200: components['schemas']['ProductIntakeDetail'] };
   };
-  get_product_learnings: {
-    pathParams: { product_id: string };
-    queryParams: { evidence_mode?: string };
-    requestBody: never;
-    successResponses: { 200: components['schemas']['ProductLearnings'] };
-  };
   get_product_references: {
     pathParams: { product_id: string };
     queryParams: Record<string, never>;
     requestBody: never;
     successResponses: { 200: components['schemas']['ProductReferenceSet'] };
-  };
-  get_results_import: {
-    pathParams: { import_id: string };
-    queryParams: Record<string, never>;
-    requestBody: never;
-    successResponses: { 200: components['schemas']['ResultsImportView'] };
-  };
-  get_results_template: {
-    pathParams: { product_id: string };
-    queryParams: Record<string, never>;
-    requestBody: never;
-    successResponses: { 200: components['schemas']['ResultsTemplate'] };
   };
   get_scale_command_outcome: {
     pathParams: { meta_mode: string; identity: string };
@@ -1234,18 +1186,6 @@ export type DomainOperationMap = {
     queryParams: Record<string, never>;
     requestBody: never;
     successResponses: { 200: null };
-  };
-  get_test_plan: {
-    pathParams: { plan_id: string };
-    queryParams: Record<string, never>;
-    requestBody: never;
-    successResponses: { 200: components['schemas']['TestPlanDetail'] };
-  };
-  get_test_plan_results: {
-    pathParams: { plan_id: string };
-    queryParams: { evidence_mode?: string };
-    requestBody: never;
-    successResponses: { 200: components['schemas']['TestPlanResults'] };
   };
   get_usage: {
     pathParams: Record<string, never>;
@@ -1594,12 +1534,6 @@ export type DomainOperationMap = {
     requestBody: never;
     successResponses: { 200: components['schemas']['TargetListResponse'] };
   };
-  list_test_plans: {
-    pathParams: Record<string, never>;
-    queryParams: { product_id?: string; run_id?: string; limit?: string };
-    requestBody: never;
-    successResponses: { 200: components['schemas']['TestPlanList'] };
-  };
   pass_marketing_ad: {
     pathParams: { project_id: string; asset_version_id: string };
     queryParams: Record<string, never>;
@@ -1871,12 +1805,6 @@ export type DomainOperationMap = {
     requestBody: components['schemas']['ReviewCreative'];
     successResponses: { 201: components['schemas']['ResourceEnvelope'] };
   };
-  revise_test_plan: {
-    pathParams: { plan_id: string };
-    queryParams: Record<string, never>;
-    requestBody: components['schemas']['TestPlanReviseRequest'];
-    successResponses: { 200: components['schemas']['TestPlanDetail'] };
-  };
   revoke_credential: {
     pathParams: { credential_version_id: string };
     queryParams: Record<string, never>;
@@ -2020,12 +1948,6 @@ export type DomainOperationMap = {
     queryParams: Record<string, never>;
     requestBody: components['schemas']['UpdateExperimentEntryRequest'];
     successResponses: { 200: components['schemas']['ExperimentEntryMutation'] };
-  };
-  update_generation_defaults: {
-    pathParams: Record<string, never>;
-    queryParams: Record<string, never>;
-    requestBody: components['schemas']['GenerationDefaultsUpdate'];
-    successResponses: { 200: components['schemas']['GenerationDefaultsView'] };
   };
   update_generation_draft: {
     pathParams: { draft_id: string };

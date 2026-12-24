@@ -347,9 +347,6 @@ class WorkerRuntime:
         if job.type == "products.intake":
             await self._products_intake(job)
             return True
-        if job.type == "test_plans.draft":
-            await self._test_plan_draft(job)
-            return True
         if job.type == "external_creatives.process":
             await self._external_creative(job)
             return True
@@ -1775,60 +1772,6 @@ class WorkerRuntime:
             jobs.fail(
                 job.context, job.id, self.owner,
                 code=outcome.code or "external_creative_failed", detail=outcome.detail, retryable=False,
-            )
-
-    @runs_as(WORKER_ROLE)
-    async def _test_plan_draft(self, job: jobs.ClaimedJob) -> None:
-        """Fence for the test-plan drafting Job (Issues #163, #164).
-
-        ``run_plan_drafting`` owns the step, its evidence and the plan's
-        state (a ``byok`` plan drafts through the governed ``llm_chat``
-        client); this maps the outcome onto the Job, whose aggregated
-        Operation folds from it (``ready`` -> succeeded, an ambiguous paid
-        call -> uncertain, otherwise failed). An unexpected fault fails the
-        plan instead of crash-looping.
-        """
-        from .plans.worker import mark_plan_failed, run_plan_drafting
-
-        plan_id = str(job.payload.get("plan_id") or "")
-        if not plan_id:
-            jobs.fail(
-                job.context, job.id, self.owner,
-                code="missing_input", detail="缺少 plan_id", retryable=False,
-            )
-            return
-        jobs.mark_running(job.context, job.id, self.owner)
-        heartbeat = asyncio.create_task(self._heartbeat(job.context, job.id))
-        try:
-            outcome = await run_plan_drafting(
-                job.context, plan_id=plan_id, llm_client=self.llm_chat_client(),
-            )
-        except Exception as exc:  # noqa: BLE001 -- recorded on the plan, never a crash loop
-            logger.exception(
-                "test_plan_draft_failed",
-                extra={"workspace_id": job.context.workspace_id, "plan_id": plan_id},
-            )
-            mark_plan_failed(job.context, plan_id, code="internal_error", detail=type(exc).__name__)
-            jobs.fail(
-                job.context, job.id, self.owner,
-                code="test_plan_draft_failed", detail=str(exc)[:500], retryable=False,
-            )
-            return
-        finally:
-            heartbeat.cancel()
-        if outcome.kind == "ready":
-            jobs.succeed(job.context, job.id, self.owner)
-        elif outcome.kind == "uncertain":
-            # A paid drafting call whose outcome is unknown: reconcile, never
-            # resend blindly (Issue #164, same as product intake).
-            jobs.mark_uncertain(
-                job.context, job.id, self.owner, code=outcome.code, detail=outcome.detail,
-            )
-        else:
-            jobs.fail(
-                job.context, job.id, self.owner,
-                code=outcome.code or "test_plan_draft_failed",
-                detail=outcome.detail, retryable=False,
             )
 
     @runs_as(WORKER_ROLE)

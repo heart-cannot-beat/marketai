@@ -2,7 +2,6 @@ import env from '@/lib/env';
 
 const FEATURE_AREAS = new Set([
   'products',
-  'tests',
   'generate',
   'assets',
   'experiments',

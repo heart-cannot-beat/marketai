@@ -1,20 +1,19 @@
-"""The results loop: ad results -> dimension-value learnings (Issue #166).
+"""Ad results -> dimension-value learnings (Issue #166), as far as it is still used.
 
-The learning unit is the dimension value, not the image (blueprint §1):
+The learning unit is the dimension value, not the image (blueprint §1).
+Importing results, the results template and the learnings pages went with
+the legacy test flow (#410); the imported observations stay in the database.
 
-* :mod:`.parsing`     -- CSV / pasted table / JSON rows, header aliases,
-  number and date parsing, row validation.
 * :mod:`.codes`       -- the printable asset code (``MK-XXXXXX``) a seller
-  copies into a sheet or an ad name instead of an internal id.
+  copies into an ad name instead of an internal id. Exports, the ad package
+  and test reports use it.
 * :mod:`.attribution` -- AssetVersion -> RunItem -> test-plan combination
   (direction + factor values); evidence partitions.
 * :mod:`.stats`       -- deterministic main effects per factor value and
   direction: Wilson / Katz / Poisson intervals hulled with a seeded asset
   bootstrap, minimum samples, balance (confounding) check, verdicts and
   one-line Chinese sentences.
-* :mod:`.service`     -- import preview / commit, immutable snapshots,
-  views, and the value verdicts the plan drafter receives.
-* :mod:`.v1_router`   -- ``/api/v1/results/imports``,
-  ``/api/v1/products/{id}/learnings``, ``/api/v1/products/{id}/results/template``
-  and ``/api/v1/test-plans/{id}/results``.
+* :mod:`.service`     -- the immutable snapshot over the observations a
+  product already has, recomputed when an external creative's confirmed tags
+  place it in a plan.
 """

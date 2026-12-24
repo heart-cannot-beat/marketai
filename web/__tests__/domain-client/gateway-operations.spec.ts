@@ -9,6 +9,7 @@
  * allowlist itself so a duplicate or malformed entry fails fast in CI too.
  */
 import { DOMAIN_ALLOWLIST } from '@/lib/domain-client/generated/allowlist';
+import { matchAllowlistEntry } from '@/lib/domain-client/request-pipeline';
 
 describe('DomainGateway operation coverage', () => {
   const operationIds = DOMAIN_ALLOWLIST.map((e) => e.operationId);
@@ -152,6 +153,43 @@ describe('DomainGateway operation coverage', () => {
     // 292 -> 294: a pass that is the check `get_marketing_ideas_review`, `pass_marketing_ad` (#380).
     // 294 -> 296: an image and its automatic check under one confirmed maximum
     // `get_marketing_ideas_image_quote`, `start_marketing_ideas_image` (#381).
-    expect(DOMAIN_ALLOWLIST.length).toBe(296);
+    // 296 -> 283: the legacy tests are deleted: the seven operations of
+    // #163 and the six of #166 above (#410).
+    expect(DOMAIN_ALLOWLIST.length).toBe(283);
+  });
+
+  test('the deleted legacy tests have no route: the BFF answers 404 before the domain (#410)', () => {
+    // The handler answers `route_not_found` for a request no entry matches
+    // (domain-proxy-handler.spec.ts), so none of these reaches FastAPI.
+    const removed: [string, string[]][] = [
+      ['POST', ['test-plans']],
+      ['GET', ['test-plans']],
+      ['GET', ['test-plans', 'atp_1']],
+      ['POST', ['test-plans', 'atp_1', 'revise']],
+      ['POST', ['test-plans', 'atp_1', 'runs']],
+      ['GET', ['test-plans', 'atp_1', 'results']],
+      ['GET', ['generation', 'defaults']],
+      ['PUT', ['generation', 'defaults']],
+      ['POST', ['results', 'imports']],
+      ['GET', ['results', 'imports', 'rimp_1']],
+      ['POST', ['results', 'imports', 'rimp_1', 'commit']],
+      ['GET', ['products', 'prod_1', 'learnings']],
+      ['GET', ['products', 'prod_1', 'results', 'template']],
+    ];
+    expect(removed).toHaveLength(296 - 283);
+    for (const [method, path] of removed)
+      expect([method, path, matchAllowlistEntry(method, path)]).toEqual([
+        method,
+        path,
+        null,
+      ]);
+    const operationIds = DOMAIN_ALLOWLIST.map((entry) => entry.operationId);
+    for (const gone of [
+      'create_test_plan',
+      'get_generation_defaults',
+      'create_results_import',
+      'get_product_learnings',
+    ])
+      expect(operationIds).not.toContain(gone);
   });
 });
