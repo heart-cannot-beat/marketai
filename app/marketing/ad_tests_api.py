@@ -13,11 +13,12 @@ from app.generation.v1_router import _idempotency_key, _resource_command
 from app.platform.etag import extract_if_match, set_etag
 from app.platform.http_identity import request_tenant_context
 from app.platform.tenancy import TenantContext
-from . import ad_test_schedule, ad_tests, ideas, ladder, ladder_generation, ladder_rounds, workflow
+from . import ad_test_schedule, ad_tests, conclusion, ideas, ladder, ladder_generation, ladder_rounds, workflow
 from .ad_tests_contracts import (EndMarketingLadder, EndMarketingTestRoundEarly, MarketingClaimResults, MarketingLadder, MarketingLadderAnswers, MarketingLadderQuote,
     MarketingLadderCap, MarketingLadderGenerationAnswers, MarketingLadderGenerationQuote, MarketingLadderRoundAnswers, MarketingLadderRoundQuote, RaiseMarketingTestCap,
     MarketingTestAnswers, MarketingTestDetail, MarketingTestHistory, MarketingTestQuote, MarketingTestResult, MarketingTestRoundSchedule, MoveMarketingTestStart,
     StartMarketingLadder, StartMarketingLadderRound, StartMarketingTest)
+from .conclusion_contracts import MarketingProductConclusion
 from .service import MarketingError
 
 router = APIRouter(prefix="/marketing/tests", tags=["marketing"])
@@ -187,6 +188,23 @@ def get_result(test_id: str, round_id: str, response: Response, ctx: TenantConte
         test, row = _test_round(session, ctx, test_id, round_id)
         set_etag(response, row.revision)
         return ad_test_schedule.result(session, ctx, test, row)
+
+
+#: What a product's tests have found is read by product, not by test (#421).
+conclusion_router = APIRouter(prefix="/marketing/conclusion", tags=["marketing"])
+
+
+@conclusion_router.get("", operation_id="get_marketing_product_conclusion", response_model=MarketingProductConclusion)
+def get_product_conclusion(product_id: str = Query(min_length=1, max_length=64),
+                           test_id: str | None = Query(default=None, min_length=1, max_length=64),
+                           ctx: TenantContext = Depends(request_tenant_context)):
+    """What the product's tests have found so far, for its Results view (step 3 design §5.2): the test to show --
+    the one asked for, else the newest that has a result --, each round's groups as its latest evaluation left
+    them, where each group that met the cost per order stands with Localization, and the claims and ways of
+    telling compared so far. Tests made the earlier way never appear. Reading evaluates nothing and writes
+    nothing; a product or test this workspace does not have is a 404."""
+    with tenant_session(ctx) as session:
+        return conclusion.conclusion(session, ctx, product_id, test_id)
 
 
 #: Taking the kept ads of ads-first ideas to a test starts from the ideas (#248).

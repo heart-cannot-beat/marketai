@@ -1102,6 +1102,13 @@ export const BFF_ROUTES: readonly BffRoute[] = [
     requiresIdempotency: false,
   },
   {
+    operationId: 'get_marketing_product_conclusion',
+    method: 'GET',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/conclusion',
+    pathParams: [],
+    requiresIdempotency: false,
+  },
+  {
     operationId: 'get_marketing_project',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/projects/:project_id',

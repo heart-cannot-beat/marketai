@@ -2444,6 +2444,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/marketing/conclusion': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Product Conclusion
+     * @description What the product's tests have found so far, for its Results view (step 3 design §5.2): the test to show --
+     *     the one asked for, else the newest that has a result --, each round's groups as its latest evaluation left
+     *     them, where each group that met the cost per order stands with Localization, and the claims and ways of
+     *     telling compared so far. Tests made the earlier way never appear. Reading evaluates nothing and writes
+     *     nothing; a product or test this workspace does not have is a 404.
+     */
+    get: operations['get_marketing_product_conclusion'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/marketing/first-batch': {
     parameters: {
       query?: never;
@@ -10708,6 +10732,183 @@ export interface components {
       ordinal: number;
       outcome?: ('won' | 'lost' | 'retry_later' | 'not_yet') | null;
     };
+    /**
+     * @description One claim or way of telling a round compared, as that round's latest evaluation left it. An orders round
+     *     reads ``goal``; the others ``outcome``.
+     */
+    MarketingConclusionFinding: {
+      /** @enum {string} */
+      kind: 'claim' | 'expression';
+      label: string;
+      /** @enum {string} */
+      metric: 'cost_per_add_to_cart' | 'ctr' | 'cpa';
+      /** @enum {string} */
+      outcome: 'won' | 'lost' | 'retry_later' | 'not_yet';
+      goal?: ('meets_goal' | 'misses_goal' | 'not_clear') | null;
+      test_id: string;
+      /** Format: date */
+      started_on: string;
+      round_id: string;
+      ordinal: number;
+      /** @enum {string} */
+      execution_mode: 'byok' | 'mock';
+    };
+    /**
+     * @description Where a group stands with Localization (design §5.4, §5.7): each group that met the cost per order, and
+     *     each group that has a handoff written -- one that no longer stands is said even after its group stopped
+     *     passing. The states are ``app.marketing.evidence_handoff.group_standings``'s; ``reason`` is a refusal code
+     *     with ``params`` for its sentence. Confirming happens on the test page.
+     */
+    MarketingConclusionHandoff: {
+      round_id: string;
+      ordinal: number;
+      group_id: string;
+      label: string;
+      /** @enum {string} */
+      state: 'can_hand_off' | 'handed_off' | 'needs_reconfirm' | 'cannot';
+      handed: number;
+      available: number;
+      reason?: string | null;
+      params?: {
+        [key: string]: components['schemas']['JsonValue'];
+      } | null;
+      decision_id?: string | null;
+    };
+    /** @description The round whose result is still to come or to be read. */
+    MarketingConclusionOpenRound: {
+      ordinal: number;
+      /** Format: date */
+      result_date: string;
+      /** @enum {string} */
+      status: 'ready' | 'report_missing' | 'waiting';
+    };
+    /**
+     * @description One round as the Results view shows it. ``result`` and ``groups`` are the latest evaluation's, and only
+     *     while ``status`` is ``read``: that evaluation is past the wait for attribution and, for the test's latest
+     *     round, still reads the round's latest report. Otherwise the page sends the reader to the test page, where
+     *     the latest round's result is read (``ready``).
+     *
+     *     The test page reads only the latest round again, so an earlier round keeps its last result: ``outdated``
+     *     says its reports, ad matches, days or reviews changed after that result was read. ``no_result``: the round
+     *     is closed and has no result to show.
+     */
+    MarketingConclusionRound: {
+      id: string;
+      ordinal: number;
+      /** @enum {string} */
+      compares: 'claims' | 'expressions' | 'elements' | 'single';
+      /** @enum {string} */
+      metric: 'cost_per_add_to_cart' | 'ctr' | 'cpa';
+      /** @enum {string} */
+      attribution_window:
+        | '1d_click'
+        | '7d_click'
+        | '1d_view'
+        | '1d_click_1d_view'
+        | '7d_click_1d_view';
+      /** Format: date */
+      start_date: string;
+      /** Format: date */
+      end_date: string;
+      /** Format: date */
+      result_date: string;
+      /** @enum {string} */
+      status: 'read' | 'ready' | 'report_missing' | 'waiting' | 'no_result';
+      /** @default false */
+      outdated: boolean;
+      result?: ('winner' | 'no_conclusion' | 'passed' | 'none_passed') | null;
+      why_not_separated?:
+        | (
+            | 'short_of_data'
+            | 'unsteady_daily_numbers'
+            | 'uneven_spend'
+            | 'observational'
+            | 'overlapping'
+          )
+        | null;
+      groups: components['schemas']['MarketingLadderGroup'][];
+    };
+    /**
+     * @description What the whole test has found so far, from the rounds that are ``read``.
+     *
+     *     ``passed_by_orders``: ``groups`` met the cost per order, cheapest first. ``leading``: no group did, and
+     *     ``groups`` won the latest round judged by adds to cart or click rate (``metric``); orders have not confirmed
+     *     them. A step-2 test, every round of which is judged by orders, otherwise says ``not_clear`` -- ``remaining``
+     *     is how many orders the closest group still needs, None when something else holds it back -- or
+     *     ``none_passed``. ``none``: nothing of the above.
+     */
+    MarketingConclusionSummary: {
+      /** @enum {string} */
+      kind:
+        | 'passed_by_orders'
+        | 'leading'
+        | 'not_clear'
+        | 'none_passed'
+        | 'none';
+      metric?: ('cost_per_add_to_cart' | 'ctr' | 'cpa') | null;
+      groups: components['schemas']['MarketingLadderStandingGroup'][];
+      remaining?: number | null;
+    };
+    /** @description The chosen test: a sentence's worth of what it found, its rounds newest first, and what can follow. */
+    MarketingConclusionTest: {
+      id: string;
+      ladder: boolean;
+      /** @enum {string} */
+      execution_mode: 'byok' | 'mock';
+      /** @enum {string} */
+      currency:
+        | 'AED'
+        | 'AUD'
+        | 'BRL'
+        | 'CAD'
+        | 'CHF'
+        | 'CNY'
+        | 'EUR'
+        | 'GBP'
+        | 'HKD'
+        | 'IDR'
+        | 'INR'
+        | 'JPY'
+        | 'KRW'
+        | 'MXN'
+        | 'MYR'
+        | 'NZD'
+        | 'PHP'
+        | 'PLN'
+        | 'SAR'
+        | 'SEK'
+        | 'SGD'
+        | 'THB'
+        | 'TWD'
+        | 'USD'
+        | 'VND'
+        | 'ZAR';
+      target_cost: string;
+      ended: boolean;
+      summary: components['schemas']['MarketingConclusionSummary'];
+      open_round?: components['schemas']['MarketingConclusionOpenRound'] | null;
+      rounds: components['schemas']['MarketingConclusionRound'][];
+      handoffs: components['schemas']['MarketingConclusionHandoff'][];
+    };
+    /** @description A test of the product that has a result: one round's latest evaluation is past the wait for attribution. */
+    MarketingConclusionTestOption: {
+      id: string;
+      /** Format: date */
+      started_on: string;
+      rounds: number;
+      /** @enum {string} */
+      execution_mode: 'byok' | 'mock';
+    };
+    /** @description The product's test in progress while no test of it has a result. */
+    MarketingConclusionWaiting: {
+      ordinal: number;
+      /** Format: date */
+      result_date: string;
+      /** @enum {string} */
+      status: 'ready' | 'report_missing' | 'waiting';
+      test_id: string;
+      package_made: boolean;
+    };
     /** @description A test made the earlier way (plan first) that stands for the product, with each round's reports. */
     MarketingEarlierTest: {
       id: string;
@@ -11266,6 +11467,22 @@ export interface components {
       images: number;
       missing: number;
       in_latest_round: boolean;
+    };
+    /**
+     * @description ``get_marketing_product_conclusion``: what the product's tests have found so far.
+     *
+     *     Only test projects count; tests made the earlier way never appear. ``empty`` says why there is no test to
+     *     show: the product has none (``no_tests``), one is in progress and no round has a result yet (``waiting``,
+     *     with ``waiting``), or all ended without one (``none_reported``). Every number is a round's latest
+     *     evaluation's; reading evaluates nothing and writes nothing.
+     */
+    MarketingProductConclusion: {
+      product_id: string;
+      empty?: ('no_tests' | 'waiting' | 'none_reported') | null;
+      waiting?: components['schemas']['MarketingConclusionWaiting'] | null;
+      tests: components['schemas']['MarketingConclusionTestOption'][];
+      test?: components['schemas']['MarketingConclusionTest'] | null;
+      findings: components['schemas']['MarketingConclusionFinding'][];
     };
     MarketingProjectDetail: {
       id: string;
@@ -18906,6 +19123,38 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['PlannerCapabilities'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  get_marketing_product_conclusion: {
+    parameters: {
+      query: {
+        product_id: string;
+        test_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MarketingProductConclusion'];
         };
       };
       /** @description Validation Error */

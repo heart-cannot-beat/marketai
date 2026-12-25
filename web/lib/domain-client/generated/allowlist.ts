@@ -2404,6 +2404,25 @@ export const DOMAIN_ALLOWLIST = [
     forwardConditionalHeaders: false,
   },
   {
+    operationId: 'get_marketing_product_conclusion',
+    method: 'GET',
+    bffPattern: '/api/domain/v1/w/:slug/marketing/conclusion',
+    fastapiPathTemplate: '/api/v1/marketing/conclusion',
+    pathParams: [],
+    querySchema: z
+      .object({
+        product_id: z.string(),
+        test_id: z.string().optional(),
+      })
+      .strict(),
+    requestBodyValidator: null,
+    requestMediaTypes: [],
+    maxRequestBytes: 0,
+    maxResponseBytes: 1048576,
+    requiresIdempotency: false,
+    forwardConditionalHeaders: false,
+  },
+  {
     operationId: 'get_marketing_project',
     method: 'GET',
     bffPattern: '/api/domain/v1/w/:slug/marketing/projects/:project_id',

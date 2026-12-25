@@ -4071,6 +4071,33 @@ export const OPERATION_REGISTRY: ReadonlyMap<string, OperationEntry> = new Map([
     },
   ],
   [
+    'get_marketing_product_conclusion',
+    {
+      operationId: 'get_marketing_product_conclusion',
+      method: 'GET',
+      pathTemplate: '/api/v1/marketing/conclusion',
+      pathParams: [],
+      queryParams: ['product_id', 'test_id'],
+      requestMediaTypes: [],
+      requiresIdempotency: false,
+      maxRequestBytes: 0,
+      maxResponseBytes: 1048576,
+      responses: {
+        ...COMMON_ERROR_RESPONSES,
+        200: {
+          mediaTypes: ['application/json'],
+          body: { validatorId: 'get_marketing_product_conclusion_200' },
+          locationShapes: [],
+        },
+        422: {
+          mediaTypes: ['application/problem+json'],
+          body: { validatorId: 'problem_details' },
+          locationShapes: [],
+        },
+      },
+    },
+  ],
+  [
     'get_marketing_project',
     {
       operationId: 'get_marketing_project',

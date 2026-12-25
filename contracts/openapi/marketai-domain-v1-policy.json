@@ -1078,6 +1078,12 @@
     "maxResponseBytes": 524288,
     "forwardConditionalHeaders": false
   },
+  "get_marketing_product_conclusion": {
+    "bffPattern": "/api/domain/v1/w/:slug/marketing/conclusion",
+    "maxRequestBytes": 0,
+    "maxResponseBytes": 1048576,
+    "forwardConditionalHeaders": false
+  },
   "create_marketing_ideas": {
     "bffPattern": "/api/domain/v1/w/:slug/marketing/ideas",
     "maxRequestBytes": 65536,

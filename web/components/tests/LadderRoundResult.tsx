@@ -57,6 +57,152 @@ export function roundSentence(
   }
 }
 
+export interface LadderGroupCardProps {
+  group: LadderGroup;
+  /** What the group's round is judged by. */
+  metric: LadderRound['metric'];
+  currency: string;
+  /** asset_version_id -> ad name, for the per-ad rows; missing reads "Ad N". */
+  adNames?: Record<string, string>;
+  /** The fold with each ad's own numbers; the Results view leaves it out. */
+  showAds?: boolean;
+}
+
+/**
+ * One group of a read round: its name, its result in the round's own words,
+ * what it spent, its adds to cart or orders, the cost of one and the range
+ * that cost is probably in, and how much it is short. Only an order round
+ * reads `goal`; the other rounds never say "meets the goal".
+ */
+export function LadderGroupCard({
+  group,
+  metric,
+  currency,
+  adNames,
+  showAds = true,
+}: LadderGroupCardProps) {
+  const { t, i18n } = useTranslation('tests');
+  const lang = i18n.language;
+  const byOrders = metric === 'cpa';
+
+  const estimateLine = (value: string | null | undefined) => {
+    const text = estimateText(metric, value, currency, lang);
+    if (!text) return null;
+    if (metric === 'ctr') return t('ladder-result-rate', { rate: text });
+    return t(byOrders ? 'ladder-result-cost-order' : 'ladder-result-cost-add', {
+      cost: text,
+    });
+  };
+  const reasonLines = () => {
+    const known = group.reason_codes
+      .filter((code) => (LADDER_REASONS as string[]).includes(code))
+      .map((code) => t(`ladder-reason-${code}`));
+    const lines = new Set(known);
+    if (group.reason_codes.length > known.length || lines.size === 0)
+      lines.add(t('ladder-reason-other'));
+    return Array.from(lines);
+  };
+
+  const status = byOrders ? (group.goal ?? 'not_clear') : group.outcome;
+  const short = group.remaining ?? 0;
+  const estimate = estimateLine(group.estimate);
+  return (
+    <li
+      className="min-w-0 space-y-2 rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-700"
+      data-testid="ladder-group"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="min-w-0 break-words font-semibold">{group.label}</p>
+        <span
+          className={classNames(
+            'rounded-full px-3 py-1 text-xs font-semibold',
+            byOrders
+              ? GOAL_STYLE[status as keyof typeof GOAL_STYLE]
+              : OUTCOME_STYLE[group.outcome]
+          )}
+          data-testid="ladder-group-status"
+        >
+          {byOrders
+            ? t(`run-result-status-${status}`)
+            : t(`ladder-outcome-${group.outcome}`)}
+        </span>
+      </div>
+      {byOrders && group.outcome === 'won' && (
+        <p>{t('ladder-result-separated')}</p>
+      )}
+      <p className="break-words">
+        {t('ladder-result-spend', {
+          spend: moneyLabel(lang, group.spend, currency),
+        })}
+        {metric === 'cost_per_add_to_cart' &&
+          group.adds_to_cart != null &&
+          ` · ${t('ladder-result-adds', { count: Number(group.adds_to_cart) })}`}
+        {byOrders &&
+          group.purchases != null &&
+          ` · ${t('run-result-orders', {
+            count: Number(group.purchases),
+            orders: group.purchases,
+          })}`}
+      </p>
+      {estimate && <p className="break-words">{estimate}</p>}
+      {group.interval_low != null && group.interval_high != null && (
+        <p className="break-words text-gray-600 dark:text-gray-400">
+          {t('ladder-result-interval', {
+            low: estimateText(metric, group.interval_low, currency, lang),
+            high: estimateText(metric, group.interval_high, currency, lang),
+          })}
+        </p>
+      )}
+      {short > 0 && (
+        <p>
+          {byOrders
+            ? t('run-result-short', { count: short })
+            : t('ladder-result-adds-short', { count: short })}
+        </p>
+      )}
+      {group.outcome === 'not_yet' && short === 0 && (
+        <ul role="list" className="space-y-1">
+          {reasonLines().map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+      {showAds && group.ads.length > 0 && (
+        <details className="text-xs">
+          <summary className="flex min-h-11 cursor-pointer items-center font-semibold">
+            {t('ladder-result-ads-heading')}
+          </summary>
+          <ul role="list" className="space-y-1 pb-2">
+            {group.ads.map((ad, index) => (
+              <li key={ad.asset_version_id} className="break-words">
+                {[
+                  adNames?.[ad.asset_version_id] ??
+                    t('ladder-result-ad-number', { number: index + 1 }),
+                  moneyLabel(lang, ad.spend, currency),
+                  metric === 'cost_per_add_to_cart' && ad.adds_to_cart != null
+                    ? t('ladder-result-adds', {
+                        count: Number(ad.adds_to_cart),
+                      })
+                    : null,
+                  byOrders && ad.purchases != null
+                    ? t('run-result-orders', {
+                        count: Number(ad.purchases),
+                        orders: ad.purchases,
+                      })
+                    : null,
+                  estimateText(metric, ad.estimate, currency, lang),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </li>
+  );
+}
+
 export interface LadderRoundResultProps {
   round: LadderRound;
   currency: string;
@@ -99,7 +245,6 @@ export function LadderRoundResult({
   const id = useId();
   const lang = i18n.language;
   const read = Boolean(round.result);
-  const byOrders = round.metric === 'cpa';
 
   const seeButton = (label: string) =>
     onSeeResult ? (
@@ -154,24 +299,6 @@ export function LadderRoundResult({
       ? t(`ladder-why-${round.why_not_separated}`)
       : null;
 
-  const estimateLine = (value: string | null | undefined) => {
-    const text = estimateText(round.metric, value, currency, lang);
-    if (!text) return null;
-    if (round.metric === 'ctr') return t('ladder-result-rate', { rate: text });
-    return t(byOrders ? 'ladder-result-cost-order' : 'ladder-result-cost-add', {
-      cost: text,
-    });
-  };
-  const reasonLines = (group: LadderGroup) => {
-    const known = group.reason_codes
-      .filter((code) => (LADDER_REASONS as string[]).includes(code))
-      .map((code) => t(`ladder-reason-${code}`));
-    const lines = new Set(known);
-    if (group.reason_codes.length > known.length || lines.size === 0)
-      lines.add(t('ladder-reason-other'));
-    return Array.from(lines);
-  };
-
   const steps = (next?.steps ?? []).filter((step) => step !== 'end');
   const ordered = next?.recommended
     ? [
@@ -209,124 +336,15 @@ export function LadderRoundResult({
       </p>
 
       <ul role="list" className="grid grid-cols-1 gap-3">
-        {round.groups.map((group) => {
-          const status = byOrders ? (group.goal ?? 'not_clear') : group.outcome;
-          const short = group.remaining ?? 0;
-          const estimate = estimateLine(group.estimate);
-          return (
-            <li
-              key={group.id}
-              className="min-w-0 space-y-2 rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-700"
-              data-testid="ladder-group"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <p className="min-w-0 break-words font-semibold">
-                  {group.label}
-                </p>
-                <span
-                  className={classNames(
-                    'rounded-full px-3 py-1 text-xs font-semibold',
-                    byOrders
-                      ? GOAL_STYLE[status as keyof typeof GOAL_STYLE]
-                      : OUTCOME_STYLE[group.outcome]
-                  )}
-                >
-                  {byOrders
-                    ? t(`run-result-status-${status}`)
-                    : t(`ladder-outcome-${group.outcome}`)}
-                </span>
-              </div>
-              {byOrders && group.outcome === 'won' && (
-                <p>{t('ladder-result-separated')}</p>
-              )}
-              <p className="break-words">
-                {t('ladder-result-spend', {
-                  spend: moneyLabel(lang, group.spend, currency),
-                })}
-                {round.metric === 'cost_per_add_to_cart' &&
-                  group.adds_to_cart != null &&
-                  ` · ${t('ladder-result-adds', { count: Number(group.adds_to_cart) })}`}
-                {byOrders &&
-                  group.purchases != null &&
-                  ` · ${t('run-result-orders', {
-                    count: Number(group.purchases),
-                    orders: group.purchases,
-                  })}`}
-              </p>
-              {estimate && <p className="break-words">{estimate}</p>}
-              {group.interval_low != null && group.interval_high != null && (
-                <p className="break-words text-gray-600 dark:text-gray-400">
-                  {t('ladder-result-interval', {
-                    low: estimateText(
-                      round.metric,
-                      group.interval_low,
-                      currency,
-                      lang
-                    ),
-                    high: estimateText(
-                      round.metric,
-                      group.interval_high,
-                      currency,
-                      lang
-                    ),
-                  })}
-                </p>
-              )}
-              {short > 0 && (
-                <p>
-                  {byOrders
-                    ? t('run-result-short', { count: short })
-                    : t('ladder-result-adds-short', { count: short })}
-                </p>
-              )}
-              {group.outcome === 'not_yet' && short === 0 && (
-                <ul role="list" className="space-y-1">
-                  {reasonLines(group).map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
-              )}
-              {group.ads.length > 0 && (
-                <details className="text-xs">
-                  <summary className="flex min-h-11 cursor-pointer items-center font-semibold">
-                    {t('ladder-result-ads-heading')}
-                  </summary>
-                  <ul role="list" className="space-y-1 pb-2">
-                    {group.ads.map((ad, index) => (
-                      <li key={ad.asset_version_id} className="break-words">
-                        {[
-                          adNames?.[ad.asset_version_id] ??
-                            t('ladder-result-ad-number', { number: index + 1 }),
-                          moneyLabel(lang, ad.spend, currency),
-                          round.metric === 'cost_per_add_to_cart' &&
-                          ad.adds_to_cart != null
-                            ? t('ladder-result-adds', {
-                                count: Number(ad.adds_to_cart),
-                              })
-                            : null,
-                          byOrders && ad.purchases != null
-                            ? t('run-result-orders', {
-                                count: Number(ad.purchases),
-                                orders: ad.purchases,
-                              })
-                            : null,
-                          estimateText(
-                            round.metric,
-                            ad.estimate,
-                            currency,
-                            lang
-                          ),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-            </li>
-          );
-        })}
+        {round.groups.map((group) => (
+          <LadderGroupCard
+            key={group.id}
+            group={group}
+            metric={round.metric}
+            currency={currency}
+            adNames={adNames}
+          />
+        ))}
       </ul>
 
       {handoff}

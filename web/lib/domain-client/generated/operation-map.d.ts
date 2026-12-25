@@ -995,6 +995,14 @@ export type DomainOperationMap = {
       200: components['schemas']['MarketingLadderRoundQuote'];
     };
   };
+  get_marketing_product_conclusion: {
+    pathParams: Record<string, never>;
+    queryParams: { product_id: string; test_id?: string };
+    requestBody: never;
+    successResponses: {
+      200: components['schemas']['MarketingProductConclusion'];
+    };
+  };
   get_marketing_project: {
     pathParams: { project_id: string };
     queryParams: {
