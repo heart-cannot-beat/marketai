@@ -143,7 +143,8 @@ ads-first-e2e:
 # The test ladder (ADR 0020, #326): the same stack with the web also built with
 # NEXT_PUBLIC_MARKETAI_TEST_LADDER=true (QC instead of Keep, claims, ways of
 # telling, elements), Controlled Mock only. Only test-ladder.spec.ts runs: the
-# "keep" suites skip themselves against this build.
+# "keep" suites skip themselves against this build. It ends on the product's
+# Results view (#422): example data is marked and cannot be handed off.
 # Tear down with `docker compose -p test-ladder down -v --rmi local`.
 TEST_LADDER_COMPOSE = docker compose -p test-ladder -f docker-compose.yml -f docker-compose.ads-first.yml --env-file deploy/docker/.env.compose
 

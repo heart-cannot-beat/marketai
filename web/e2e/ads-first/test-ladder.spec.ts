@@ -9,6 +9,9 @@
  * and result, where one claim won. Round 2 compares four ways of telling the
  * winning claim (two newly made, the cap raised), round 3 compares versions
  * of the winning way's headline by orders: exactly one version meets the goal.
+ * The product's Results view (step 3 design 2026-12-23 §8, #422) says the same
+ * with the test page's own numbers, marks it as example data, and offers
+ * nothing to hand off to localization: example data never is.
  * "Stop here" ends the test and the page lists that one group. In Controlled
  * Mock the test ends `user_stopped` (`asset_only` is for BYOK rounds only).
  *
@@ -22,7 +25,7 @@ import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import type { Locator, Page } from '@playwright/test';
-import { expect, test } from '../golden-path/fixtures';
+import { expect, readJson, test } from '../golden-path/fixtures';
 import { en } from '../support/copy';
 import {
   LADDER_SKIP_REASON,
@@ -1222,6 +1225,89 @@ test('claims → ways of telling → elements, then stop here (Controlled Mock, 
     });
     await expectNoInternalIds(page);
     await shot(page, '28-round-3-result', result);
+  });
+
+  await test.step('the Results view: the same sentence and numbers; example data is marked and nothing can be handed off to localization', async () => {
+    // The test page has nothing to hand off: the group met the goal on example data.
+    await expect(page.getByTestId('ladder-mock')).toBeVisible();
+    await expect(page.getByTestId('group-handoff')).toHaveCount(0);
+    const onTestPage = await page
+      .getByTestId('ladder-round-result')
+      .first()
+      .getByTestId('ladder-group')
+      .filter({ hasText: en('tests', 'run-result-status-meets_goal') })
+      .innerText();
+
+    await page.getByTestId('product-view-results').click();
+    const results = page.getByTestId('product-conclusion');
+    await expect(
+      results.getByRole('heading', { name: en('tests', 'conclusion-title') })
+    ).toBeVisible({ timeout: 60_000 });
+    // The sentence on top names the version that met the goal, and says it is example data.
+    const summary = results.getByTestId('conclusion-summary');
+    await expect(summary).toHaveAttribute('data-kind', 'passed_by_orders');
+    await expect(summary.getByTestId('conclusion-sentence')).toContainText(
+      winnerLabel
+    );
+    await expect(summary.getByTestId('conclusion-sentence')).toContainText(
+      'met the goal by orders'
+    );
+    await expect(summary.getByTestId('conclusion-mock')).toHaveText(
+      en('tests', 'ladder-mock-note')
+    );
+    // Round by round, newest first: three rounds, each read, and the group
+    // that met the goal carries the numbers the test page shows for it.
+    const rounds = results.getByTestId('conclusion-round');
+    await expect(rounds).toHaveCount(3);
+    for (const index of [0, 1, 2])
+      await expect(rounds.nth(index)).toHaveAttribute('data-status', 'read');
+    await expect(
+      rounds.nth(0).getByTestId('conclusion-round-sentence')
+    ).toContainText(winnerLabel);
+    const passed = rounds
+      .nth(0)
+      .getByTestId('ladder-group')
+      .filter({
+        hasText: en('tests', 'run-result-status-meets_goal'),
+      });
+    await expect(passed).toHaveCount(1);
+    const lines = await passed.locator('p').allInnerTexts();
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    for (const line of lines) expect(onTestPage).toContain(line.trim());
+    // What can follow: nothing is handed off on example data, no link to
+    // localization, and scaling is "not yet".
+    const next = results.getByTestId('conclusion-after-pass');
+    await expect(next.getByTestId('conclusion-handoff-mock')).toHaveText(
+      en('tests', 'conclusion-handoff-mock')
+    );
+    await expect(next.getByTestId('conclusion-handoff')).toHaveCount(0);
+    await expect(next.getByRole('link')).toHaveCount(0);
+    await expect(next.getByTestId('conclusion-scale')).toContainText(
+      en('tests', 'conclusion-scale-not-yet')
+    );
+    // What the product's tests compared: every claim of round 1 and every
+    // way of telling of round 2.
+    await expect(results.getByTestId('conclusion-finding')).toHaveCount(
+      claimCount + 4
+    );
+    // The page holds links only: nothing on it starts or pays for anything.
+    await expect(results.getByRole('button')).toHaveCount(0);
+    await expectNoInternalIds(page);
+    await shot(page, '36-results');
+    await shot(page, '37-results-next', next);
+    await expectFitsPhone(page);
+
+    // Localization offers no source from this test.
+    const sources = await readJson<{ eligible_sources: unknown[] }>(
+      await page.request.get(`/api/domain/v1/w/${slug}/localization/workspace`)
+    );
+    expect(sources.eligible_sources).toEqual([]);
+
+    await results.getByTestId('conclusion-open-test').click();
+    await expect(page).toHaveURL(testUrl);
+    await expect(page.getByTestId('ladder-end')).toBeVisible({
+      timeout: 60_000,
+    });
   });
 
   await test.step('stop here: the test ends; the page lists the one combination that met the goal by orders', async () => {
