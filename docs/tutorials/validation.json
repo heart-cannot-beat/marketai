@@ -1750,5 +1750,115 @@
         }
       ]
     }
+  },
+  "ads_first_tutorial_step_3_2026_12_25": {
+    "issue": "#422",
+    "base_main_sha": "66926734c9a77a0b4f94c01d5befb3c7a3184175",
+    "scope": "ads-first-tutorial.html gains a chapter, results and handing off to localization (ads-first step 3, ADR 0021): the Results view, what can follow a pass, handing a group that met the goal by orders to localization on the test page, after the handoff, and confirming again; figures 36-42 and their text, plus an updated masthead, contents, route, version note and one-sentence pointers in steps 17 and 26; figures 1-35 unchanged",
+    "screenshot_mode": "local Compose stack built from 6692673, web built with NEXT_PUBLIC_MARKETAI_ADS_FIRST=true and NEXT_PUBLIC_MARKETAI_TEST_LADDER=true (NEXT_PUBLIC_MARKETAI_PASS_IS_CHECK unset); English interface; browser time zone UTC; no real provider, no real key, no Meta write, nothing paid. Figures 36 and 37: controlled Mock with the fictional tutorial product. Figures 38-42 are NOT controlled Mock, because an example-data test can never be handed off: a test with real-delivery standing (three rounds, the last judged by orders) was written into a test Workspace of the stack's database with the repository's own test fixtures (those of tests/test_ads_first_step_3_e2e.py), its reports are made-up numbers for the fictional Acme Charge Home and its two ads are plain placeholder images; before figure 42 the offer's new version was published by a script as the Owner, not on the creative library page",
+    "screenshot_source": "Figures 36 and 37: web/e2e/ads-first/test-ladder.spec.ts with E2E_ADS_FIRST_SHOTS set. Figures 38-42: a local walk-through script and a seeding script that are not in the repository, so these five cannot be retaken from it. View 1280 x 1100 px, JPEG 1000 px wide (browser: Chromium headless shell 1255 through a local-only config)",
+    "screenshots": [
+      {
+        "figure": 36,
+        "name": "36-results.jpg",
+        "sha256": "1f9c44c3e1fd5c5882181cd01c121f5768904b7d456d85cc518894522f8eea76",
+        "bytes": 113287,
+        "captured_at": "2026-12-25",
+        "data": "controlled Mock"
+      },
+      {
+        "figure": 37,
+        "name": "37-results-next.jpg",
+        "sha256": "163d3176be936f71bba3dfe50872c2c95b52889638468c7ed48a0b7914fdb609",
+        "bytes": 118451,
+        "captured_at": "2026-12-25",
+        "data": "controlled Mock"
+      },
+      {
+        "figure": 38,
+        "name": "38-handoff-form.jpg",
+        "sha256": "0d34daf363e8fd96d71c9894bd9e6478dd2620872675ec99dbee71e68e48f95a",
+        "bytes": 118602,
+        "captured_at": "2026-12-25",
+        "data": "test fixtures written into the local stack"
+      },
+      {
+        "figure": 39,
+        "name": "39-handoff-done.jpg",
+        "sha256": "adf06e0cfcddf150063d85b4d10f0d8fd750b1217eb974650a87bd159d5073d7",
+        "bytes": 128065,
+        "captured_at": "2026-12-25",
+        "data": "test fixtures written into the local stack"
+      },
+      {
+        "figure": 40,
+        "name": "40-localization.jpg",
+        "sha256": "f0d8be19f7f5de823dc3cc039d2b02733e0f9534b50d4f25699f4e7dc8fe29a2",
+        "bytes": 94294,
+        "captured_at": "2026-12-25",
+        "data": "test fixtures written into the local stack"
+      },
+      {
+        "figure": 41,
+        "name": "41-results-handed.jpg",
+        "sha256": "f109aab0eb4e70747f4a86bf9c0340ef86148563564a4683941d4a3f96ec4965",
+        "bytes": 115999,
+        "captured_at": "2026-12-25",
+        "data": "test fixtures written into the local stack"
+      },
+      {
+        "figure": 42,
+        "name": "42-handoff-reconfirm.jpg",
+        "sha256": "b20c4ace3416f9c687d29655fabfc624fd9dc9a15848dbb22f940c22f58e4e32",
+        "bytes": 133044,
+        "captured_at": "2026-12-25",
+        "data": "test fixtures written into the local stack"
+      }
+    ],
+    "paid_calls": 0,
+    "browser_validation": {
+      "status": "passed",
+      "surface": "Chromium headless shell 1255 (@playwright/test from web/node_modules) via file protocol with the browser context offline",
+      "desktop": {
+        "width": 1440,
+        "height": 1000
+      },
+      "mobile": {
+        "width": 390,
+        "height": 844,
+        "deviceScaleFactor": 2
+      },
+      "anchors_counted": "every in-page link (contents and pointers in the text)",
+      "checks": [
+        {
+          "viewport": "desktop",
+          "file": "ads-first-tutorial.html",
+          "contentImages": 42,
+          "contentImagesDecoded": 42,
+          "anchors": {
+            "count": 54,
+            "missing": [],
+            "duplicateIds": []
+          },
+          "horizontalOverflowPx": 0,
+          "viewerOpens": true,
+          "externalRequests": 0
+        },
+        {
+          "viewport": "mobile",
+          "file": "ads-first-tutorial.html",
+          "contentImages": 42,
+          "contentImagesDecoded": 42,
+          "anchors": {
+            "count": 54,
+            "missing": [],
+            "duplicateIds": []
+          },
+          "horizontalOverflowPx": 0,
+          "viewerOpens": true,
+          "externalRequests": 0
+        }
+      ]
+    }
   }
 }
