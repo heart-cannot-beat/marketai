@@ -769,16 +769,25 @@ def confirmed_audience(session, ctx, row, pending: str | None = None) -> str | N
     return None
 
 
-def publish_verified(session, ctx, row, *, excluding: str | None = None, pending=(),
-                     pending_audience: str | None = None) -> str | None:
+def _understanding_redrafting(session, ctx, row) -> bool:
+    """Whether this project's understanding was asked for again and has not come back, or nobody knows yet."""
+    call = service.open_call(session, ctx, row.id)
+    return call is not None and call.kind == "understanding"
+
+
+def publish_verified(session, ctx, row, *, pending=(), pending_audience: str | None = None) -> str | None:
     """Publish what the user has checked as the product's creative-library version; its id, or ``None``.
 
     The version holds the facts checked in every ads-first project of the product, oldest project first,
     so one project's edit never drops what another has checked, and the product's checked photos (the
-    newest decision on each photo, from whichever project). ``excluding`` leaves one project's facts out:
-    its understanding is about to be drafted again and will come back unchecked (photos stay: they do not
-    come from the understanding). ``pending``: this project's photo decisions a verification is about to
-    record (``photo_decisions``); ``pending_audience``: the audience words it is about to confirm.
+    newest decision on each photo, from whichever project). ``pending``: this project's photo decisions a
+    verification is about to record (``photo_decisions``); ``pending_audience``: the audience words it is
+    about to confirm.
+
+    A project whose understanding is being drafted again (``_understanding_redrafting``) has its facts and
+    its audience left out, whichever project publishes (#388): the facts come back unchecked (#198), the
+    audience perhaps in other words. Photos stay: they do not come from the understanding. A drafting that
+    failed changed nothing, so the next publish holds that project's checked facts again.
 
     The audience is the one the user confirmed in each project whose understanding still says it (#224),
     else, as before, the markets of the projects that have something checked.
@@ -804,12 +813,13 @@ def publish_verified(session, ctx, row, *, excluding: str | None = None, pending
     for project in session.scalars(select(MarketingProjectRecord).where(
             MarketingProjectRecord.workspace_id == ctx.workspace_id, MarketingProjectRecord.product_id == row.product_id,
             MarketingProjectRecord.flow == ideas.FLOW).order_by(MarketingProjectRecord.created_at, MarketingProjectRecord.id)).all():
-        checked = [fact["statement"] for fact in (project.understanding_json or {}).get("facts", [])
-                   if fact.get("confirmation") == "confirmed"] if project.id != excluding else []
+        redrafting = _understanding_redrafting(session, ctx, project)
+        checked = [] if redrafting else [fact["statement"] for fact in (project.understanding_json or {}).get("facts", [])
+                                         if fact.get("confirmation") == "confirmed"]
         statements += [statement for statement in dict.fromkeys(checked) if statement not in statements]
         # The audience the user confirmed in this project, while the understanding still says it (#224).
-        audience = confirmed_audience(session, ctx, project, pending_audience if project.id == row.id else None) \
-            if project.id != excluding else None
+        audience = None if redrafting else confirmed_audience(
+            session, ctx, project, pending_audience if project.id == row.id else None)
         if audience and audience not in audiences:
             audiences.append(audience)
         # Without a confirmed audience it is the market of each project that has something checked: a project's
@@ -971,12 +981,6 @@ def checked_understanding(row, fact_ids) -> dict:
     return document
 
 
-def _understanding_redrafting(session, ctx, row) -> bool:
-    """Whether this project's understanding was asked for again and has not come back, or nobody knows yet."""
-    call = service.open_call(session, ctx, row.id)
-    return call is not None and call.kind == "understanding"
-
-
 def record_verification(session, ctx, row, *, facts=(), appearance=(), findings=(), photos=(), audience: str | None = None,
                         qc_mark_id: str | None = None) -> Record:
     """Append what the user confirmed, publish the checked content as the product's version and audit it.
@@ -992,13 +996,10 @@ def record_verification(session, ctx, row, *, facts=(), appearance=(), findings=
                **({"qc_mark_id": qc_mark_id} if qc_mark_id else {})}
     now, actor = utcnow(), _actor(ctx)
     pending = [{**line, "actor_id": actor, "decided_at": _stamp(now)} for line in photos]
-    # ``verify`` is refused while AI drafts, but a pass that checks nothing new is not (#380). Facts about to come back
-    # unchecked then stay out of the product's version, as when their drafting was asked for (#198).
-    excluding = row.id if _understanding_redrafting(session, ctx, row) else None
     record = Record(id=new_id("mie"), workspace_id=ctx.workspace_id, project_id=row.id, kind="verification",
                     project_revision=row.revision, actor_id=actor, content_json=content, content_hash=digest(content),
-                    library_version_id=publish_verified(session, ctx, row, excluding=excluding, pending=pending,
-                                                        pending_audience=audience), created_at=now)
+                    library_version_id=publish_verified(session, ctx, row, pending=pending, pending_audience=audience),
+                    created_at=now)
     session.add(record)
     decided = {decision: [line["photo_id"] for line in photos if line["decision"] == decision] for decision in ("verified", "rejected")}
     append_event(session, event_type="marketing.ideas_verified", resource_type="marketing_project", resource_id=row.id,

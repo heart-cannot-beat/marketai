@@ -769,12 +769,13 @@ def start_ideas_planning(session, ctx, row, revision, kind, mode, quote_hash, st
         call = service.start_planning(session, ctx, row, revision, "understanding", mode, quote_hash,
                                       ad_language=row.ad_language, strategy_language=strategy_language, flow=FLOW)
         # The new understanding comes back unchecked, so what this project had checked leaves the product's
-        # published version now, when the user asks for it (#198). A call that fails leaves the facts
+        # published version now, when the user asks for it (#198): the call just admitted says so to every
+        # publish of the product until it has come back (#388). A call that fails leaves the facts
         # checked here and the version one step behind until the next check: never ahead of the facts.
         from . import ideas_export
         if (any(fact.get("confirmation") == "confirmed" for fact in (row.understanding_json or {}).get("facts", []))
                 or ideas_export.confirmed_audience(session, ctx, row) is not None):  # a confirmed audience too (#224)
-            ideas_export.publish_verified(session, ctx, row, excluding=row.id)
+            ideas_export.publish_verified(session, ctx, row)
         return call
     if row.state not in DRAFTABLE or not row.understanding_json:
         raise service.MarketingError("understanding_required", "请先生成或完善产品理解。")
